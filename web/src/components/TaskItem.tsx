@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { Avatar, AvatarFallback } from "@ui-sdk/react/avatar";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Input } from "@ui-sdk/react/input";
 import { type createMenuController, MenuTrigger } from "@ui-sdk/react/menu";
 import { CalendarIcon, FileTextIcon, GripVerticalIcon, MoreHorizontalIcon, Trash2Icon } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { UserAvatar } from "@/components/ui/user-avatar";
 import { formatDueDate } from "@/lib/dates";
-import { actions, usernameOf } from "@/lib/store";
-import { cn, initials } from "@/lib/utils";
+import { t, tf } from "@/lib/i18n";
+import { actions, displayName, displayNameOf, profileOf } from "@/lib/store";
+import { cn } from "@/lib/utils";
 import type { Task } from "../../../shared/types.ts";
 
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
@@ -203,9 +204,9 @@ export function TaskItem({
   const meta = !shared
     ? null
     : task.done && task.completedBy
-      ? `Done by @${usernameOf(task.completedBy)}`
+      ? tf("people.doneBy", { name: displayNameOf(task.completedBy, t("common.someone")) })
       : task.createdBy && !compact
-        ? `Added by @${usernameOf(task.createdBy)}`
+        ? tf("people.addedBy", { name: displayNameOf(task.createdBy, t("common.someone")) })
         : null;
 
   const due =
@@ -215,7 +216,8 @@ export function TaskItem({
         ? { label: formatDueDate(task.dueDate).label, tone: "normal" as const }
         : null;
 
-  const assigneeName = shared && task.assignedTo !== null ? usernameOf(task.assignedTo) : null;
+  const assignee = shared && task.assignedTo !== null ? profileOf(task.assignedTo) : undefined;
+  const assigneeLabel = assignee ? tf("people.assignedTo", { name: displayName(assignee) }) : "";
 
   return (
     <li
@@ -331,18 +333,16 @@ export function TaskItem({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {assigneeName && task.assignedTo !== null && (
+          {assignee && (
             <button
               type="button"
               tabIndex={-1}
-              title={`Assigned to @${assigneeName}`}
-              aria-label={`Assigned to @${assigneeName}`}
-              onClick={() => onAssigneeClick?.(task.assignedTo!)}
+              title={assigneeLabel}
+              aria-label={assigneeLabel}
+              onClick={() => onAssigneeClick?.(assignee.id)}
               className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Avatar className="size-6 ring-1 ring-border">
-                <AvatarFallback className="text-[0.625rem]">{initials(assigneeName)}</AvatarFallback>
-              </Avatar>
+              <UserAvatar user={assignee} size="xs" className="ring-1 ring-border" />
             </button>
           )}
           <MenuTrigger

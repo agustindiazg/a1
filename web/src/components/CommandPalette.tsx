@@ -7,7 +7,6 @@ import {
   CalendarIcon,
   CheckCircle2Icon,
   CircleIcon,
-  KeyRoundIcon,
   KeyboardIcon,
   LanguagesIcon,
   ListTodoIcon,
@@ -15,12 +14,13 @@ import {
   MoonIcon,
   Rows3Icon,
   SearchIcon,
+  SettingsIcon,
   SunIcon,
   UserCheckIcon,
   UsersIcon,
   type LucideIcon,
 } from "lucide-react";
-import { setLocale, useLocale } from "@/lib/i18n";
+import { setLocale, t, useLocale } from "@/lib/i18n";
 import { actions, prefsOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
@@ -162,11 +162,18 @@ export function CommandPalette() {
         run: () => setLocale(locale === "es" ? "en" : "es"),
       },
       {
+        id: "act:settings",
+        group: "Actions",
+        label: t("settings.title", locale),
+        icon: SettingsIcon,
+        run: () => actions.openSettings(),
+      },
+      {
         id: "act:tokens",
         group: "Actions",
-        label: "API tokens",
-        icon: KeyRoundIcon,
-        run: () => actions.setTokensOpen(true),
+        label: t("settings.tokens", locale),
+        icon: SettingsIcon,
+        run: () => actions.openSettings("tokens"),
       },
       {
         id: "act:shortcuts",

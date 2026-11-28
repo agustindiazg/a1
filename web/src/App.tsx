@@ -1,13 +1,14 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle } from "@ui-sdk/react/drawer";
 import { ConfirmDialog } from "@/components/ui/confirm";
 import { Toaster } from "@/components/ui/toaster";
-import { ApiTokensDialog } from "@/components/ApiTokensDialog";
 import { AuthScreen } from "@/components/AuthScreen";
 import { CommandPalette } from "@/components/CommandPalette";
 import { JoinScreen } from "@/components/JoinScreen";
 import { ListView } from "@/components/ListView";
 import { NameDialog } from "@/components/NameDialog";
+// Loaded on first visit: the photo cropper and the settings sections are heavy and rarely used.
+const SettingsView = lazy(() => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView })));
 import { ShareDialog } from "@/components/ShareDialog";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { Sidebar } from "@/components/Sidebar";
@@ -46,7 +47,7 @@ export function App() {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const s = getState();
-      if (s.phase !== "ready" || s.dialog || s.commandOpen || s.shortcutsOpen || s.tokensOpen) return;
+      if (s.phase !== "ready" || s.dialog || s.commandOpen || s.shortcutsOpen) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (isEditableElement(document.activeElement)) return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
@@ -77,7 +78,7 @@ export function App() {
       {phase === "loading" ? null : phase === "signed-out" ? (
         <AuthScreen />
       ) : (
-        <div className="flex h-full">
+        <div className="relative flex h-full overflow-hidden">
           {/* Desktop: fixed sidebar */}
           <DesktopSidebar />
 
@@ -90,9 +91,13 @@ export function App() {
             </DrawerContent>
           </Drawer>
 
-          <main className="min-w-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+          <main className="relative min-w-0 flex-1 overflow-y-auto overscroll-y-contain pb-[env(safe-area-inset-bottom)]">
             {view === "join" && joinToken ? (
               <JoinScreen token={joinToken} />
+            ) : view === "settings" ? (
+              <Suspense fallback={null}>
+                <SettingsView />
+              </Suspense>
             ) : view === "today" || view === "upcoming" || view === "assigned" ? (
               <SmartView mode={view} onOpenLists={() => setDrawerOpen(true)} />
             ) : list ? (
@@ -106,7 +111,6 @@ export function App() {
       <ListDialogs />
       <CommandPalette />
       <ShortcutsDialog />
-      <ApiTokensDialog />
       <Toaster />
       <ConfirmDialog />
     </>
@@ -164,7 +168,7 @@ function DesktopSidebar() {
       inert={collapsed}
       aria-hidden={collapsed || undefined}
       className={cn(
-        "hidden shrink-0 overflow-hidden bg-muted/40 transition-[width] duration-200 ease-out motion-reduce:transition-none md:block",
+        "relative hidden shrink-0 overflow-hidden bg-muted/40 transition-[width] duration-200 ease-out motion-reduce:transition-none md:block",
         collapsed ? "w-0" : "w-64 border-r",
       )}
     >

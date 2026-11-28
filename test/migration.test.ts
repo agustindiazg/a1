@@ -1,0 +1,166 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHash, randomBytes, scryptSync } from "node:crypto";
+import { TOKEN_SCOPES, type ApiToken, type Me, type SessionInfo, type Snapshot } from "../shared/types.ts";
+import { client, startServer } from "./helpers.ts";
+
+// The schema as it was before the account work (what existing deployments have on disk).
+const OLD_SCHEMA = `
+  CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, password_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL, is_guest INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at INTEGER NOT NULL);
+  CREATE TABLE lists (id INTEGER PRIMARY KEY, name TEXT NOT NULL, owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL);
+  CREATE TABLE list_members (list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, joined_at INTEGER NOT NULL DEFAULT 0,
+    position REAL NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (list_id, user_id));
+  CREATE TABLE tasks (id INTEGER PRIMARY KEY, list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE, title TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0, created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    completed_by INTEGER REFERENCES users(id) ON DELETE SET NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+    deleted_at INTEGER, position REAL NOT NULL DEFAULT 0, due_date TEXT, assigned_to INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    notes TEXT);
+  CREATE TABLE api_tokens (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, prefix TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, last_used_at INTEGER);
+  CREATE TABLE list_prefs (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+    completed TEXT NOT NULL CHECK (completed IN ('inline', 'section', 'hide')),
+    muted INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0, push INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, list_id));
+`;
+
+function columns(db: DatabaseSync, table: string): string[] {
+  return (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+}
+
+function hash(password: string): string {
+  const salt = randomBytes(16);
+  return `${salt.toString("hex")}:${scryptSync(password, salt, 64).toString("hex")}`;
+}
+
+test("migrates a database created with the previous schema, keeping users, sessions and data", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "a1-migrate-"));
+  const file = join(dir, "old.db");
+  const now = Date.now();
+  const old = new DatabaseSync(file);
+  old.exec(OLD_SCHEMA);
+  old.prepare("INSERT INTO users (id, username, password_hash, created_at) VALUES (1, 'oldie', ?, ?)").run(hash("password123"), now - 864e5);
+  old.prepare("INSERT INTO users (id, username, password_hash, created_at, is_guest) VALUES (2, 'guest_0ld0ld00', '', ?, 1)").run(now);
+  old.prepare("INSERT INTO sessions (token, user_id, created_at) VALUES ('tok-used', 1, ?)").run(now - 10 * 60_000);
+  old.prepare("INSERT INTO sessions (token, user_id, created_at) VALUES ('tok-idle', 1, ?)").run(now - 20 * 60_000);
+  old.prepare("INSERT INTO sessions (token, user_id, created_at) VALUES ('tok-guest', 2, ?)").run(now);
+  old.prepare("INSERT INTO lists (id, name, owner_id, created_at) VALUES (1, 'Old list', 1, ?)").run(now);
+  old.prepare("INSERT INTO list_members (list_id, user_id) VALUES (1, 1), (1, 2)").run();
+  old.prepare("INSERT INTO list_prefs (user_id, list_id, completed, muted) VALUES (1, 1, 'section', 1), (2, 1, 'inline', 0)").run();
+  old.prepare("INSERT INTO tasks (list_id, title, created_by, created_at, updated_at) VALUES (1, 'Old task', 1, ?, ?)").run(now, now);
+  const legacySecret = "a1_legacy_token_secret_for_migration_test";
+  const legacyHash = createHash("sha256").update(legacySecret).digest("hex");
+  old.prepare("INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, created_at) VALUES (1, 1, 'Legacy CLI', 'a1_legacy_t', ?, ?)").run(legacyHash, now - 864e5);
+  old.close();
+
+  try {
+    let srv = await startServer(file);
+    try {
+      const c = client(srv.base);
+      c.cookie = "sid=tok-used";
+      const me = await c<Me>("GET", "/api/me");
+      assert.equal(me.status, 200);
+      assert.deepEqual(me.body, {
+        id: 1,
+        username: "oldie",
+        displayName: null,
+        avatarVersion: null,
+        guest: false,
+        email: null,
+        defaultCompleted: "section",
+      });
+      const state = (await c<Snapshot>("GET", "/api/state")).body;
+      assert.deepEqual(state.lists[0]!.members.map((m) => m.username), ["guest_0ld0ld00", "oldie"]);
+      assert.deepEqual(state.tasks.map((t) => t.title), ["Old task"]);
+      // Legacy list_prefs with completed='section' + muted=1 migrated to nullable completed (inherits global default).
+      assert.deepEqual(state.prefs, { 1: { muted: true } });
+
+      // last_used_at was backfilled with created_at; the session in use got touched.
+      const sessions = (await c<{ sessions: SessionInfo[] }>("GET", "/api/me/sessions")).body.sessions;
+      assert.equal(sessions.length, 2);
+      const [used, idle] = sessions as [SessionInfo, SessionInfo];
+      assert.equal(used.current, true);
+      assert.equal(used.createdAt, now - 10 * 60_000);
+      assert.ok(used.lastUsedAt >= now);
+      assert.equal(idle.current, false);
+      assert.equal(idle.userAgent, null);
+      assert.equal(idle.lastUsedAt, idle.createdAt);
+
+      // Legacy API tokens keep all data scopes, get expiresAt = null, and are blocked from session-only account routes.
+      const tokens = (await c<{ tokens: ApiToken[] }>("GET", "/api/tokens")).body.tokens;
+      assert.equal(tokens.length, 1);
+      assert.deepEqual(tokens[0]!.scopes, [...TOKEN_SCOPES]);
+      assert.equal(tokens[0]!.expiresAt, null);
+      const legacyHeaders = { Authorization: `Bearer ${legacySecret}`, "Content-Type": "application/json" };
+      assert.equal((await fetch(`${srv.base}/api/state`, { headers: legacyHeaders })).status, 200);
+      assert.equal((await fetch(`${srv.base}/api/lists/1/tasks`, { method: "POST", headers: legacyHeaders, body: JSON.stringify({ title: "Via legacy token" }) })).status, 201);
+      assert.equal((await fetch(`${srv.base}/api/tokens`, { method: "POST", headers: legacyHeaders, body: JSON.stringify({ name: "mint" }) })).status, 403);
+      assert.equal((await fetch(`${srv.base}/api/me/sessions`, { method: "DELETE", headers: legacyHeaders })).status, 403);
+
+      // Old accounts get the new features: profile edits, password login, upgrading an old guest.
+      assert.equal((await c<Me>("PATCH", "/api/me", { displayName: "Old Timer", email: "old@example.com" })).body.displayName, "Old Timer");
+      const login = client(srv.base);
+      assert.equal((await login("POST", "/api/login", { username: "oldie", password: "password123" })).status, 200);
+      const g = client(srv.base);
+      g.cookie = "sid=tok-guest";
+      assert.equal((await g<Me>("POST", "/api/me/upgrade", { username: "newbie", password: "password123" })).body.guest, false);
+    } finally {
+      await srv.stop();
+    }
+
+    const db = new DatabaseSync(file);
+    for (const col of ["display_name", "email", "password_changed_at", "default_completed"]) assert.ok(columns(db, "users").includes(col), col);
+    for (const col of ["user_agent", "last_used_at"]) assert.ok(columns(db, "sessions").includes(col), col);
+    for (const col of ["scopes", "expires_at"]) assert.ok(columns(db, "api_tokens").includes(col), col);
+    assert.deepEqual(columns(db, "avatars"), ["user_id", "image", "mime", "version"]);
+    // Email uniqueness is enforced by the database too, case-insensitively.
+    assert.throws(() => db.prepare("UPDATE users SET email = 'OLD@example.com' WHERE id = 2").run(), /UNIQUE/);
+    db.close();
+
+    // Migrations are idempotent: a second start on the migrated file works.
+    srv = await startServer(file);
+    try {
+      const c = client(srv.base);
+      c.cookie = "sid=tok-used";
+      assert.equal((await c<Me>("GET", "/api/me")).body.email, "old@example.com");
+    } finally {
+      await srv.stop();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("starts on a copy of the real data/todo.db", { skip: !existsSync("data/todo.db") && "no data/todo.db" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "a1-realdb-"));
+  const file = join(dir, "todo.db");
+  copyFileSync("data/todo.db", file);
+  if (existsSync("data/todo.db-wal")) copyFileSync("data/todo.db-wal", `${file}-wal`);
+  try {
+    const srv = await startServer(file);
+    try {
+      assert.equal((await client(srv.base)("GET", "/api/me")).status, 401);
+      const c = client(srv.base);
+      assert.equal((await c("POST", "/api/signup", { username: `migr_${randomBytes(3).toString("hex")}`, password: "password123" })).status, 200);
+      assert.equal((await c<Me>("GET", "/api/me")).status, 200);
+    } finally {
+      await srv.stop();
+    }
+    const db = new DatabaseSync(file);
+    assert.ok(columns(db, "users").includes("display_name"));
+    assert.ok(columns(db, "sessions").includes("last_used_at"));
+    const nulls = db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE last_used_at IS NULL").get() as { n: number };
+    assert.equal(nulls.n, 0, "every existing session got last_used_at backfilled");
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

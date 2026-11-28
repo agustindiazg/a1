@@ -1,56 +1,45 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { Avatar, AvatarFallback } from "@ui-sdk/react/avatar";
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "@ui-sdk/react/alert-dialog";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import {
   createMenuController,
   Menu,
   MenuContent,
   MenuContextTrigger,
-  MenuItem,
-  MenuItemIcon,
-  MenuItemIndicator,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuSeparator,
-  MenuSub,
-  MenuSubContent,
-  MenuSubTrigger,
   MenuTrigger,
 } from "@ui-sdk/react/menu";
 import {
   ArchiveIcon,
   CalendarDaysIcon,
   CalendarIcon,
-  ChevronRightIcon,
   GripVerticalIcon,
-  KeyRoundIcon,
-  KeyboardIcon,
-  LanguagesIcon,
   ListTodoIcon,
   LogOutIcon,
-  MonitorIcon,
-  MoonIcon,
   MoreHorizontalIcon,
   PanelLeftCloseIcon,
   PlusIcon,
-  Rows3Icon,
   SearchIcon,
-  SunIcon,
-  SunMoonIcon,
+  SettingsIcon,
   UserCheckIcon,
   UsersIcon,
   type LucideIcon,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ListMenuItems, runListAction } from "@/components/ListMenu";
-import { confirm } from "@/components/ui/confirm";
+import { UserAvatar } from "@/components/ui/user-avatar";
 import { NameDialog } from "@/components/NameDialog";
-import type { Density, Theme } from "@/lib/appearance";
 import { isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
-import { setLocale, t, useLocale, type Locale } from "@/lib/i18n";
+import { t, tf, useLocale } from "@/lib/i18n";
 import { toggleSidebarKeepingFocus } from "@/lib/sidebar";
-import { actions, prefsOf, useStore, type ConnectionStatus } from "@/lib/store";
-import { cn, initials } from "@/lib/utils";
+import { actions, displayName, prefsOf, useStore, type ConnectionStatus } from "@/lib/store";
+import { cn } from "@/lib/utils";
 import type { List } from "../../../shared/types.ts";
 
 export function ConnectionBadge({
@@ -344,16 +333,7 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
       </nav>
 
       {user && (
-        <div className="flex items-center gap-2 rounded-md border p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-          <Avatar className="size-8">
-            <AvatarFallback className="text-xs">{initials(user.username)}</AvatarFallback>
-          </Avatar>
-          <div className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-sm font-medium">@{user.username}</span>
-            {user.guest && <span className="text-xs text-muted-foreground">Guest account</span>}
-          </div>
-          <AccountMenu />
-        </div>
+        <AccountFooter onNavigate={onNavigate} />
       )}
 
       <NameDialog
@@ -508,128 +488,88 @@ function ListRow({
   );
 }
 
-const themes: { value: Theme; label: string; icon: LucideIcon }[] = [
-  { value: "system", label: "System", icon: MonitorIcon },
-  { value: "light", label: "Light", icon: SunIcon },
-  { value: "dark", label: "Dark", icon: MoonIcon },
-];
-
-const densities: { value: Density; label: string }[] = [
-  { value: "comfortable", label: "Comfortable" },
-  { value: "compact", label: "Compact" },
-];
-
-function AccountMenu() {
-  const { theme, density, user } = useStore();
+function AccountFooter({ onNavigate }: { onNavigate?: () => void }) {
+  const { user, view } = useStore();
   const locale = useLocale();
+  const [guestSignOutOpen, setGuestSignOutOpen] = useState(false);
 
-  async function signOut() {
-    // A guest has no password, so signing out means losing the account for good.
-    if (
-      user?.guest &&
-      !(await confirm({
-        title: "Sign out of this guest account?",
-        description: `@${user.username} has no password, so you won't be able to sign back in. Its lists and tasks stay with anyone you shared them with.`,
-        action: "Sign out",
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    await actions.signOut();
+  if (!user) return null;
+
+  function openSettings(section: "account" | null = null) {
+    actions.openSettings(section);
+    onNavigate?.();
   }
 
   return (
-    <Menu
-      onAction={(value) => {
-        if (value === "logout") void signOut();
-        else if (value === "tokens") actions.setTokensOpen(true);
-        else if (value === "shortcuts") actions.setShortcutsOpen(true);
-      }}
-    >
-      <MenuTrigger aria-label="Account" className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
-        <MoreHorizontalIcon />
-      </MenuTrigger>
-      <MenuContent side="top" align="end" collisionPadding={8}>
-        <MenuSub>
-          <SubTrigger icon={SunMoonIcon} label={t("account.theme", locale)} />
-          <MenuSubContent collisionPadding={8}>
-            <MenuRadioGroup name="theme" value={theme} onValueChange={actions.setTheme}>
-              {themes.map(({ value, label, icon: Icon }) => (
-                <MenuRadioItem key={value} value={value}>
-                  <MenuItemIndicator />
-                  <MenuItemIcon>
-                    <Icon />
-                  </MenuItemIcon>
-                  {label}
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </MenuSubContent>
-        </MenuSub>
-        <MenuSub>
-          <SubTrigger icon={Rows3Icon} label={t("account.density", locale)} />
-          <MenuSubContent collisionPadding={8}>
-            <MenuRadioGroup name="density" value={density} onValueChange={actions.setDensity}>
-              {densities.map(({ value, label }) => (
-                <MenuRadioItem key={value} value={value}>
-                  <MenuItemIndicator />
-                  {label}
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </MenuSubContent>
-        </MenuSub>
-        <MenuSub>
-          <SubTrigger icon={LanguagesIcon} label={t("account.language", locale)} />
-          <MenuSubContent collisionPadding={8}>
-            <MenuRadioGroup name="locale" value={locale} onValueChange={(v) => setLocale(v as Locale)}>
-              <MenuRadioItem value="en">
-                <MenuItemIndicator />
-                English
-              </MenuRadioItem>
-              <MenuRadioItem value="es">
-                <MenuItemIndicator />
-                Español
-              </MenuRadioItem>
-            </MenuRadioGroup>
-          </MenuSubContent>
-        </MenuSub>
-        <MenuSeparator />
-        <MenuItem value="tokens">
-          <MenuItemIcon>
-            <KeyRoundIcon />
-          </MenuItemIcon>
-          {t("account.apiTokens", locale)}
-        </MenuItem>
-        <MenuItem value="shortcuts">
-          <MenuItemIcon>
-            <KeyboardIcon />
-          </MenuItemIcon>
-          {t("account.shortcuts", locale)}
-        </MenuItem>
-        <MenuSeparator />
-        <MenuItem value="logout">
-          <MenuItemIcon>
-            <LogOutIcon />
-          </MenuItemIcon>
-          {t("account.signOut", locale)}
-        </MenuItem>
-      </MenuContent>
-    </Menu>
-  );
-}
+    <div className="flex flex-col gap-1.5 pb-[env(safe-area-inset-bottom)]">
+      <SmartViewRow
+        icon={SettingsIcon}
+        label={t("account.settings", locale)}
+        active={view === "settings"}
+        count={0}
+        onSelect={() => openSettings()}
+      />
 
-function SubTrigger({ icon: Icon, label }: { icon: LucideIcon; label: string }) {
-  return (
-    <MenuSubTrigger className="after:hidden">
-      <MenuItemIcon>
-        <Icon />
-      </MenuItemIcon>
-      {label}
-      <MenuItemIcon mirror className="ml-auto text-muted-foreground">
-        <ChevronRightIcon />
-      </MenuItemIcon>
-    </MenuSubTrigger>
+      <div className="flex items-center gap-2 rounded-md border p-2">
+        <UserAvatar user={user} size="md" />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-sm font-medium">{displayName(user)}</span>
+          {user.guest ? (
+            <span className="truncate text-xs text-muted-foreground">
+              {t("guest.label", locale)} ·{" "}
+              <button
+                type="button"
+                aria-label={t("guest.saveItLabel", locale)}
+                onClick={() => openSettings("account")}
+                className="rounded-sm font-medium text-foreground underline underline-offset-2 outline-none hover:no-underline focus-visible:ring-[3px] focus-visible:ring-ring"
+              >
+                {t("guest.saveIt", locale)}
+              </button>
+            </span>
+          ) : (
+            user.displayName && <span className="truncate text-xs text-muted-foreground">@{user.username}</span>
+          )}
+        </div>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("account.signOut", locale)}
+          title={t("account.signOut", locale)}
+          onClick={() => (user.guest ? setGuestSignOutOpen(true) : void actions.signOut())}
+          className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+        >
+          <LogOutIcon />
+        </Button>
+      </div>
+
+      <AlertDialog
+        open={guestSignOutOpen}
+        onOpenChange={(open, details) => {
+          setGuestSignOutOpen(open);
+          if (open) return;
+          if (details.returnValue === "save") openSettings("account");
+          else if (details.returnValue === "signout") void actions.signOut();
+        }}
+      >
+        <AlertDialogBackdrop />
+        <AlertDialogContent>
+          <div className="flex flex-col gap-2">
+            <AlertDialogTitle className="text-lg font-semibold">{t("guest.signOutTitle", locale)}</AlertDialogTitle>
+            <AlertDialogDescription className="text-muted-foreground">
+              {tf("guest.signOutBody", { name: `@${user.username}` }, locale)}
+            </AlertDialogDescription>
+          </div>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <AlertDialogClose className={buttonVariants({ variant: "ghost" })}>{t("common.cancel", locale)}</AlertDialogClose>
+            <AlertDialogClose value="signout" className={buttonVariants({ variant: "destructive" })}>
+              {t("guest.signOutAnyway", locale)}
+            </AlertDialogClose>
+            <AlertDialogClose value="save" className={buttonVariants({ variant: "default" })}>
+              {t("guest.saveAccount", locale)}
+            </AlertDialogClose>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
   );
 }

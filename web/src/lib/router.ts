@@ -1,20 +1,40 @@
-// Lightweight URL sync for /lists/:id, /today, /upcoming, /assigned, and /join/:token.
+// Lightweight URL sync for /lists/:id, /today, /upcoming, /assigned, /settings[/:section] and /join/:token.
+
+export const SETTINGS_SECTIONS = [
+  "profile",
+  "account",
+  "devices",
+  "notifications",
+  "tokens",
+  "preferences",
+  "help",
+  "danger",
+] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export type RouteTarget =
   | { kind: "list"; listId: number }
   | { kind: "today" }
   | { kind: "upcoming" }
   | { kind: "assigned" }
+  | { kind: "settings"; section: SettingsSection | null }
   | { kind: "join"; token: string }
   | { kind: "default" };
 
 const LIST_PATH = /^\/lists\/(\d+)\/?$/;
 const JOIN_PATH = /^\/join\/([a-zA-Z0-9_-]+)\/?$/;
+const SETTINGS_PATH = /^\/settings(?:\/([a-z]+))?\/?$/;
+
+function isSection(value: string | undefined): value is SettingsSection {
+  return (SETTINGS_SECTIONS as readonly string[]).includes(value ?? "");
+}
 
 export function parseRoute(pathname = location.pathname): RouteTarget {
   if (pathname === "/today" || pathname === "/today/") return { kind: "today" };
   if (pathname === "/upcoming" || pathname === "/upcoming/") return { kind: "upcoming" };
   if (pathname === "/assigned" || pathname === "/assigned/") return { kind: "assigned" };
+  const settingsMatch = SETTINGS_PATH.exec(pathname);
+  if (settingsMatch) return { kind: "settings", section: isSection(settingsMatch[1]) ? settingsMatch[1] : null };
   const joinMatch = JOIN_PATH.exec(pathname);
   if (joinMatch) return { kind: "join", token: joinMatch[1]! };
   const listMatch = LIST_PATH.exec(pathname);
@@ -32,6 +52,8 @@ export function routeToPath(target: RouteTarget): string {
       return "/upcoming";
     case "assigned":
       return "/assigned";
+    case "settings":
+      return target.section ? `/settings/${target.section}` : "/settings";
     case "join":
       return `/join/${target.token}`;
     case "default":

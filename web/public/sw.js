@@ -32,7 +32,7 @@ self.addEventListener("fetch", (e) => {
 });
 
 self.addEventListener("push", (e) => {
-  let data = { title: "A1 Todo", body: "A shared list was updated", listId: null };
+  let data = { title: "A1 Todo", body: "A shared list was updated", listId: null, icon: null };
   try {
     if (e.data) data = { ...data, ...e.data.json() };
   } catch {
@@ -41,7 +41,8 @@ self.addEventListener("push", (e) => {
   e.waitUntil(
     self.registration.showNotification(data.title, {
       body: data.body,
-      icon: "/icon.svg",
+      // The server sends the actor's photo when they have one.
+      icon: data.icon || "/icon.svg",
       badge: "/icon.svg",
       tag: data.listId ? `a1-list-${data.listId}` : "a1-todo",
       data: { url: data.listId ? `/lists/${data.listId}` : "/" },

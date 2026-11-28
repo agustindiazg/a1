@@ -11,7 +11,6 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Avatar, AvatarFallback } from "@ui-sdk/react/avatar";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Input } from "@ui-sdk/react/input";
 import {
@@ -46,16 +45,18 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toaster";
+import { UserAvatar } from "@/components/ui/user-avatar";
+import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { DueDateDialog } from "@/components/DueDateDialog";
 import { ListMenuItems, runListAction } from "@/components/ListMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, formatDueDate, todayIso } from "@/lib/dates";
-import { t, useLocale } from "@/lib/i18n";
+import { t, tf, useLocale } from "@/lib/i18n";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { storageGet, storageSet } from "@/lib/storage";
-import { actions, getState, prefsOf, useStore, usernameOf } from "@/lib/store";
-import { cn, initials } from "@/lib/utils";
+import { actions, completedModeOf, displayName, displayNameOf, getState, useStore } from "@/lib/store";
+import { cn } from "@/lib/utils";
 import type { CompletedMode, List, Member, Task } from "../../../shared/types.ts";
 
 const modeAnnouncement: Record<CompletedMode, string> = {
@@ -107,7 +108,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   const { lists, tasks, user, onlineUsers, flashing, settling, density, status, pendingOps } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
-  const mode = prefsOf(list.id).completed;
+  const mode = completedModeOf(list.id);
   const shared = list.members.length > 1;
   const compact = density === "compact";
   const addInput = useRef<HTMLInputElement>(null);
@@ -389,16 +390,15 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
             {list.members.slice(0, 4).map((m, i) => {
               const selected = activeFilter === m.id;
               const online = m.id !== user?.id && onlineUsers.has(m.id);
+              const name = displayName(m);
+              const label = `${tf("people.filterBy", { name }, locale)}${online ? ` · ${t("people.online", locale)}` : ""}`;
               return (
                 <button
                   key={m.id}
                   type="button"
                   aria-pressed={selected}
-                  title={
-                    selected
-                      ? `Clear filter (@${m.username})`
-                      : `Filter by @${m.username}${online ? " · Online" : ""}`
-                  }
+                  aria-label={label}
+                  title={`${name} (@${m.username})${online ? ` · ${t("people.online", locale)}` : ""}`}
                   onClick={() => setAssigneeFilter((cur) => (cur === m.id ? null : m.id))}
                   className={cn(
                     "relative rounded-full transition-transform outline-none hover:z-10 hover:scale-105 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring",
@@ -406,17 +406,17 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
                     selected && "z-10",
                   )}
                 >
-                  <Avatar
+                  <UserAvatar
+                    user={m}
+                    size="sm"
                     className={cn(
-                      "size-7 ring-2",
+                      "ring-2",
                       selected ? "ring-primary" : activeFilter !== null ? "opacity-50 ring-background" : "ring-background",
                     )}
-                  >
-                    <AvatarFallback className="text-[0.625rem]">{initials(m.username)}</AvatarFallback>
-                  </Avatar>
+                  />
                   {online && (
                     <span
-                      aria-label="Online"
+                      aria-hidden="true"
                       className="absolute right-0 bottom-0 size-2 rounded-full bg-success ring-2 ring-background"
                     />
                   )}
@@ -462,7 +462,8 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
       {activeFilter !== null && (
         <div className="-mt-2 flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-1.5 text-xs">
           <span className="text-muted-foreground">
-            Showing tasks assigned to <span className="font-medium text-foreground">@{usernameOf(activeFilter)}</span>
+            {t("people.showingAssigned", locale)}{" "}
+            <span className="font-medium text-foreground">{displayNameOf(activeFilter, t("common.someone", locale))}</span>
           </span>
           <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => setAssigneeFilter(null)}>
             <XIcon className="size-3" />
@@ -547,7 +548,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
             {parsedMention.assignee && (
               <span className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-foreground">
                 <UserCheckIcon aria-hidden="true" className="size-3" />
-                Assign to @{parsedMention.assignee.username}
+                {tf("people.assignChip", { name: displayName(parsedMention.assignee) }, locale)}
               </span>
             )}
           </div>
@@ -578,7 +579,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
         {all.length === 0 ? (
           <p className="py-12 text-center text-sm text-muted-foreground">
             {activeFilter !== null
-              ? `No tasks assigned to @${usernameOf(activeFilter)} in this list.`
+              ? tf("people.noneAssigned", { name: displayNameOf(activeFilter, t("common.someone", locale)) }, locale)
               : t("task.empty", locale)}
           </p>
         ) : mode === "inline" ? (
@@ -672,10 +673,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
                     </MenuSubTrigger>
                     <MenuSubContent collisionPadding={8}>
                       {list.members.map((m) => (
-                        <MenuItem key={m.id} value={`assign:${m.id}`}>
-                          @{m.username}
-                          {live.assignedTo === m.id && <span className="ml-auto pl-3 text-xs text-muted-foreground">✓</span>}
-                        </MenuItem>
+                        <AssigneeMenuItem key={m.id} member={m} checked={live.assignedTo === m.id} />
                       ))}
                       {live.assignedTo !== null && (
                         <>

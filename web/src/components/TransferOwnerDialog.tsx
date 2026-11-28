@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
-import { Avatar, AvatarFallback } from "@ui-sdk/react/avatar";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { actions, useStore } from "@/lib/store";
-import { cn, initials } from "@/lib/utils";
+import { UserAvatar } from "@/components/ui/user-avatar";
+import { actions, displayName, useStore } from "@/lib/store";
+import { cn } from "@/lib/utils";
 import type { List } from "../../../shared/types.ts";
 
 type Props = { list: List; open: boolean; onOpenChange: (open: boolean) => void; onClosed?: () => void };
@@ -77,10 +77,11 @@ export function TransferOwnerDialog({ list, open, onOpenChange, onClosed }: Prop
                         onChange={() => setSelected(m.id)}
                         className="size-4 accent-primary"
                       />
-                      <Avatar className="size-7">
-                        <AvatarFallback className="text-xs">{initials(m.username)}</AvatarFallback>
-                      </Avatar>
-                      <span className="flex-1 truncate font-medium">@{m.username}</span>
+                      <UserAvatar user={m} size="sm" />
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate font-medium">{displayName(m)}</span>
+                        <span className="truncate text-xs text-muted-foreground">@{m.username}</span>
+                      </span>
                     </label>
                   </li>
                 );

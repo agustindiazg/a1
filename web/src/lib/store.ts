@@ -3,6 +3,7 @@
 // and drains any queued offline writes before staying live over Server-Sent Events.
 
 import { useSyncExternalStore } from "react";
+import { t } from "./i18n";
 import { toast } from "@/components/ui/toaster";
 import { api, setUnauthorizedHandler, UnauthorizedError } from "./api";
 import { applyTheme, DENSITY_KEY, savedDensity, savedTheme, THEME_KEY, type Density, type Theme } from "./appearance";
@@ -17,16 +18,31 @@ import {
   saveCachedSnapshot,
   type OutboxOp,
 } from "./offline";
-import { getPendingInvite, parseRoute, setPendingInvite, syncRouteUrl, type RouteTarget } from "./router";
+import {
+  getPendingInvite,
+  parseRoute,
+  setPendingInvite,
+  syncRouteUrl,
+  type RouteTarget,
+  type SettingsSection,
+} from "./router";
 import { ensurePushSubscription, showLocalNotification } from "./push";
 import { storageGet, storageSet } from "./storage";
 import {
+  DEFAULT_COMPLETED_MODE,
   DEFAULT_LIST_PREFS,
   type ApiToken,
+  type CompletedMode,
+  type CreateApiTokenRequest,
+  type GuestUpgrade,
   type InvitePreview,
   type List,
   type ListPrefs,
   type Me,
+  type MeUpdate,
+  type PasswordChange,
+  type Profile,
+  type SessionInfo,
   type ServerEventName,
   type ServerEvents,
   type Snapshot,
@@ -39,7 +55,7 @@ export type ConnectionStatus = "connecting" | "live" | "offline";
 
 export type ListDialog = { kind: "share" | "rename" | "transfer-leave"; listId: number };
 
-export type ActiveView = "list" | "today" | "upcoming" | "assigned" | "join";
+export type ActiveView = "list" | "today" | "upcoming" | "assigned" | "settings" | "join";
 
 /** A task the local user just checked: shown in place ("hold"), then animating out ("leave"). */
 export type Settling = "hold" | "leave";
@@ -51,8 +67,8 @@ export type State = {
   tasks: ReadonlyMap<number, Task>;
   /** This user's per-list display prefs. Lists without an entry use DEFAULT_LIST_PREFS. */
   prefs: ReadonlyMap<number, ListPrefs>;
-  /** Known userId → username map (includes former members). */
-  users: ReadonlyMap<number, string>;
+  /** Known profiles by user id (includes former members). Never key anything on usernames. */
+  users: ReadonlyMap<number, Profile>;
   /** Per-list last_seen_at timestamp for unread activity dots. */
   lastSeen: ReadonlyMap<number, number>;
   /** Shared-list peers currently online over SSE. */
@@ -60,6 +76,8 @@ export type State = {
   view: ActiveView;
   currentListId: number | null;
   joinToken: string | null;
+  /** The Settings section to scroll to (from /settings/:section), if any. */
+  settingsSection: SettingsSection | null;
   status: ConnectionStatus;
   /** Queued offline writes waiting to sync. */
   pendingOps: number;
@@ -71,7 +89,6 @@ export type State = {
   dialog: ListDialog | null;
   commandOpen: boolean;
   shortcutsOpen: boolean;
-  tokensOpen: boolean;
   theme: Theme;
   density: Density;
 };
@@ -92,11 +109,13 @@ let state: State = {
     initialRoute.kind === "today" ||
     initialRoute.kind === "upcoming" ||
     initialRoute.kind === "assigned" ||
+    initialRoute.kind === "settings" ||
     initialRoute.kind === "join"
       ? initialRoute.kind
       : "list",
   currentListId: initialRoute.kind === "list" ? initialRoute.listId : Number(storageGet("listId")) || null,
   joinToken: initialRoute.kind === "join" ? initialRoute.token : null,
+  settingsSection: initialRoute.kind === "settings" ? initialRoute.section : null,
   status: navigator.onLine ? "connecting" : "offline",
   pendingOps: 0,
   flashing: new Set(),
@@ -104,7 +123,6 @@ let state: State = {
   dialog: null,
   commandOpen: false,
   shortcutsOpen: false,
-  tokensOpen: false,
   theme: savedTheme(),
   density: savedDensity(),
 };
@@ -193,21 +211,85 @@ function currentRouteTarget(s: State): RouteTarget {
   if (s.view === "today") return { kind: "today" };
   if (s.view === "upcoming") return { kind: "upcoming" };
   if (s.view === "assigned") return { kind: "assigned" };
+  if (s.view === "settings") return { kind: "settings", section: s.settingsSection };
   if (s.view === "join" && s.joinToken) return { kind: "join", token: s.joinToken };
   if (s.currentListId !== null) return { kind: "list", listId: s.currentListId };
   return { kind: "default" };
 }
 
-export function usernameOf(id: number | null): string {
-  if (id === null) return "someone";
+/** The name to show for a person: their display name, else their username. */
+export function displayName(p: Pick<Profile, "username" | "displayName">): string {
+  return p.displayName?.trim() || p.username;
+}
+
+/** Everything known about a user id: the signed-in user, the users map, or a list member. */
+export function profileOf(id: number | null): Profile | undefined {
+  if (id === null) return undefined;
+  if (state.user?.id === id) return state.user;
   const cached = state.users.get(id);
   if (cached) return cached;
-  for (const l of state.lists.values()) for (const m of l.members) if (m.id === id) return m.username;
-  return "someone";
+  for (const l of state.lists.values()) for (const m of l.members) if (m.id === id) return m;
+  return undefined;
+}
+
+/** Display name for a user id, or `fallback` for an unknown one. */
+/**
+ * "Ana (@ana)", or "@ana" without a display name. For notifications about what someone did:
+ * display names aren't unique, so the @username is what tells two "Ana"s apart.
+ */
+export function whoIs(id: number | null): string {
+  const p = profileOf(id);
+  if (!p) return "someone";
+  return p.displayName ? `${p.displayName} (@${p.username})` : `@${p.username}`;
+}
+
+export function displayNameOf(id: number | null, fallback = "someone"): string {
+  const p = profileOf(id);
+  return p ? displayName(p) : fallback;
+}
+
+/** Old cached snapshots stored usernames as plain strings; newer servers send profiles. */
+/** A profile from the server or from an older offline cache (a bare username, or missing fields). */
+function toProfile(id: number, value: Profile | string): Profile {
+  if (typeof value === "string") return { id, username: value, displayName: null, avatarVersion: null };
+  return { id, username: value.username, displayName: value.displayName ?? null, avatarVersion: value.avatarVersion ?? null };
+}
+
+/** Puts a changed profile everywhere it shows: the users map, every list's members, and `user` if it's us. */
+function applyProfile(s: State, profile: Profile): Partial<State> {
+  const clean: Profile = {
+    id: profile.id,
+    username: profile.username,
+    displayName: profile.displayName,
+    avatarVersion: profile.avatarVersion,
+  };
+  let lists: Map<number, List> | null = null;
+  for (const [id, l] of s.lists) {
+    if (!l.members.some((m) => m.id === clean.id)) continue;
+    lists ??= new Map(s.lists);
+    lists.set(id, { ...l, members: l.members.map((m) => (m.id === clean.id ? clean : m)) });
+  }
+  return {
+    users: withEntry(s.users, clean.id, clean),
+    ...(lists ? { lists } : {}),
+    ...(s.user && s.user.id === clean.id ? { user: { ...s.user, ...clean } } : {}),
+  };
+}
+
+function applyMe(me: Me): void {
+  set((s) => ({ ...applyProfile(s, me), user: me }));
 }
 
 export function prefsOf(listId: number): ListPrefs {
   return state.prefs.get(listId) ?? DEFAULT_LIST_PREFS;
+}
+
+export function defaultCompletedMode(): CompletedMode {
+  return state.user?.defaultCompleted ?? DEFAULT_COMPLETED_MODE;
+}
+
+export function completedModeOf(listId: number): CompletedMode {
+  return state.prefs.get(listId)?.completed ?? defaultCompletedMode();
 }
 
 export function prefersReducedMotion(): boolean {
@@ -278,7 +360,7 @@ async function flushOutbox(): Promise<boolean> {
 let events: EventSource | null = null;
 
 function applySnapshot(snap: Snapshot, { syncUrl = true } = {}): void {
-  const lists = sortedListMap(snap.lists);
+  const lists = sortedListMap(snap.lists.map((l) => ({ ...l, members: l.members.map((m) => toProfile(m.id, m)) })));
   const route = parseRoute();
   set((s) => {
     // Keep any offline-created optimistic tasks (negative ids) until outbox finishes flushing.
@@ -290,15 +372,28 @@ function applySnapshot(snap: Snapshot, { syncUrl = true } = {}): void {
     const nextView: ActiveView =
       route.kind === "join"
         ? "join"
-        : s.view === "today" || s.view === "upcoming" || s.view === "assigned"
-          ? s.view
-          : "list";
-    const users = new Map<number, string>(Object.entries(snap.users ?? {}).map(([id, name]) => [Number(id), name]));
-    for (const l of lists.values()) for (const m of l.members) users.set(m.id, m.username);
+        : route.kind === "settings"
+          ? "settings"
+          : s.view === "today" || s.view === "upcoming" || s.view === "assigned" || s.view === "settings"
+            ? s.view
+            : "list";
+    // JSON object keys arrive as strings.
+    const users = new Map<number, Profile>(
+      Object.entries((snap.users ?? {}) as Record<string, Profile | string>).map(([id, p]) => [Number(id), toProfile(Number(id), p)]),
+    );
+    for (const l of lists.values()) for (const m of l.members) users.set(m.id, m);
+    // A cached snapshot from before profiles existed lacks these fields.
+    const user: Me = {
+      ...snap.user,
+      displayName: snap.user.displayName ?? null,
+      avatarVersion: snap.user.avatarVersion ?? null,
+      email: snap.user.email ?? null,
+    };
+    users.set(user.id, { id: user.id, username: user.username, displayName: user.displayName, avatarVersion: user.avatarVersion });
     const lastSeen = new Map<number, number>(Object.entries(snap.lastSeen ?? {}).map(([id, ts]) => [Number(id), ts]));
     return {
       phase: "ready",
-      user: snap.user,
+      user,
       lists,
       tasks,
       // JSON object keys arrive as strings.
@@ -308,6 +403,7 @@ function applySnapshot(snap: Snapshot, { syncUrl = true } = {}): void {
       onlineUsers: new Set(snap.onlineUserIds ?? []),
       view: nextView,
       joinToken: route.kind === "join" ? route.token : s.joinToken,
+      settingsSection: route.kind === "settings" ? route.section : s.settingsSection,
       currentListId: nextCurrent,
     };
   });
@@ -385,15 +481,15 @@ function connect(): void {
     if (prev && !prev.done && task.done && task.completedBy !== state.user?.id && !prefsOf(task.listId).muted) {
       const listName = state.lists.get(task.listId)?.name;
       const inOther = (state.view !== "list" || task.listId !== state.currentListId) && listName ? ` in "${listName}"` : "";
-      toast.success(`@${usernameOf(task.completedBy)} completed a task${inOther}`, { description: task.title });
+      toast.success(`${whoIs(task.completedBy)} completed a task${inOther}`, { description: task.title });
       if (document.visibilityState !== "visible" && prefsOf(task.listId).push) {
-        showLocalNotification(`@${usernameOf(task.completedBy)} completed in ${listName ?? "A1 Todo"}`, task.title, task.listId);
+        showLocalNotification(`${displayNameOf(task.completedBy)} completed in ${listName ?? "A1 Todo"}`, task.title, task.listId);
       }
     } else if (!prev && task.createdBy !== state.user?.id && document.visibilityState !== "visible") {
       const p = prefsOf(task.listId);
       if (p.push && !p.muted) {
         const listName = state.lists.get(task.listId)?.name ?? "A1 Todo";
-        showLocalNotification(`@${usernameOf(task.createdBy)} added to ${listName}`, task.title, task.listId);
+        showLocalNotification(`${displayNameOf(task.createdBy)} added to ${listName}`, task.title, task.listId);
       }
     }
     if (state.view === "list" && state.currentListId === task.listId) {
@@ -427,7 +523,7 @@ function connect(): void {
       const nextTasks = new Map(s.tasks);
       for (const t of tasks ?? []) nextTasks.set(t.id, t);
       const nextUsers = new Map(s.users);
-      for (const m of list.members) nextUsers.set(m.id, m.username);
+      for (const m of list.members) nextUsers.set(m.id, m);
       // Preserve our local per-user position if we already have the list.
       const existing = s.lists.get(list.id);
       const merged = existing ? { ...list, position: existing.position } : list;
@@ -438,7 +534,7 @@ function connect(): void {
         currentListId: s.currentListId ?? list.id,
       };
     });
-    if (isNew && list.ownerId !== state.user?.id) toast.info(`@${usernameOf(list.ownerId)} shared "${list.name}" with you`);
+    if (isNew && list.ownerId !== state.user?.id) toast.info(`${whoIs(list.ownerId)} shared "${list.name}" with you`);
   });
   on(source, "list-removed", ({ listId }) => removeList(listId));
   on(source, "lists-order", ({ listIds }) => set((s) => ({ lists: reorderListMap(s.lists, listIds) })));
@@ -454,6 +550,8 @@ function connect(): void {
       return { onlineUsers: next };
     }),
   );
+  on(source, "user", ({ user }) => set((s) => applyProfile(s, user)));
+  on(source, "me", ({ me }) => applyMe(me));
 }
 
 function signedOut(): void {
@@ -473,7 +571,6 @@ function signedOut(): void {
     pendingOps: 0,
     commandOpen: false,
     shortcutsOpen: false,
-    tokensOpen: false,
   });
 }
 setUnauthorizedHandler(signedOut);
@@ -484,6 +581,8 @@ addEventListener("popstate", () => {
   const target = parseRoute();
   if (target.kind === "today" || target.kind === "upcoming" || target.kind === "assigned") {
     set({ view: target.kind, joinToken: null });
+  } else if (target.kind === "settings") {
+    set({ view: "settings", settingsSection: target.section, joinToken: null });
   } else if (target.kind === "join") {
     set({ view: "join", joinToken: target.token });
   } else if (target.kind === "list" && state.lists.has(target.listId)) {
@@ -625,8 +724,79 @@ export const actions = {
     set({ shortcutsOpen });
   },
 
-  setTokensOpen(tokensOpen: boolean): void {
-    set({ tokensOpen });
+  /** Opens Settings, scrolled to `section` if given. */
+  openSettings(section: SettingsSection | null = null): void {
+    set({ view: "settings", settingsSection: section, joinToken: null, commandOpen: false });
+    syncRouteUrl({ kind: "settings", section });
+  },
+
+  /** Leaves Settings for the list you were on (the phone's back button). */
+  closeSettings(): void {
+    const id = state.currentListId;
+    if (id !== null && state.lists.has(id)) actions.selectList(id);
+    else actions.selectView("today");
+  },
+
+  // ---------- account (see the "Account endpoints" contract in shared/types.ts) ----------
+
+  async updateMe(patch: MeUpdate): Promise<Me> {
+    const me = await api<Me>("PATCH", "/api/me", patch);
+    applyMe(me);
+    return me;
+  },
+
+  /** Sets the user's global default completed-tasks mode across lists (optimistic, synced to all devices). */
+  async setDefaultCompleted(defaultCompleted: CompletedMode): Promise<void> {
+    const prev = state.user;
+    if (!prev || prev.defaultCompleted === defaultCompleted) return;
+    const optimistic: Me = { ...prev, defaultCompleted };
+    set({ user: optimistic });
+    try {
+      const saved = await api<Me>("PATCH", "/api/me", { defaultCompleted });
+      if (state.user === optimistic) applyMe(saved);
+    } catch {
+      if (state.user === optimistic) set({ user: prev });
+      toast.error(t("list.prefsError"));
+    }
+  },
+
+  /** `image` is already cropped and resized (see AVATAR_SIZE); its type must be one of AVATAR_TYPES. */
+  async uploadAvatar(image: Blob): Promise<Me> {
+    const me = await api<Me>("PUT", "/api/me/avatar", { raw: image, contentType: image.type });
+    applyMe(me);
+    return me;
+  },
+
+  async removeAvatar(): Promise<Me> {
+    const me = await api<Me>("DELETE", "/api/me/avatar");
+    applyMe(me);
+    return me;
+  },
+
+  async changePassword(change: PasswordChange): Promise<number> {
+    const { revokedSessions } = await api<{ ok: true; revokedSessions: number }>("POST", "/api/me/password", change);
+    return revokedSessions;
+  },
+
+  /** Turns this guest into a full account on the same user row: lists, tasks and shares stay. */
+  async upgradeGuest(upgrade: GuestUpgrade): Promise<Me> {
+    const me = await api<Me>("POST", "/api/me/upgrade", upgrade);
+    applyMe(me);
+    return me;
+  },
+
+  async listSessions(): Promise<SessionInfo[]> {
+    const { sessions } = await api<{ sessions: SessionInfo[] }>("GET", "/api/me/sessions");
+    return sessions;
+  },
+
+  async revokeSession(id: number): Promise<void> {
+    await api("DELETE", `/api/me/sessions/${id}`);
+  },
+
+  async revokeOtherSessions(): Promise<number> {
+    const { revokedSessions } = await api<{ ok: true; revokedSessions: number }>("DELETE", "/api/me/sessions");
+    return revokedSessions;
   },
 
   async listApiTokens(): Promise<ApiToken[]> {
@@ -634,8 +804,12 @@ export const actions = {
     return tokens;
   },
 
-  async createApiToken(name: string): Promise<{ token: ApiToken; secret: string }> {
-    return api<{ token: ApiToken; secret: string }>("POST", "/api/tokens", { name });
+  async createApiToken(
+    name: string,
+    opts?: Omit<CreateApiTokenRequest, "name">,
+  ): Promise<{ token: ApiToken; secret: string }> {
+    const payload: CreateApiTokenRequest = { name, ...opts };
+    return api<{ token: ApiToken; secret: string }>("POST", "/api/tokens", payload);
   },
 
   async revokeApiToken(id: number): Promise<void> {
@@ -769,7 +943,7 @@ export const actions = {
   checkTask(id: number, done: boolean): void {
     const task = state.tasks.get(id);
     if (!task) return;
-    const mode = prefsOf(task.listId).completed;
+    const mode = completedModeOf(task.listId);
     stopSettling(id);
     if (done && mode !== "inline" && !prefersReducedMotion()) startSettling(id);
     void actions.updateTask(id, { done }).then((saved) => {
@@ -968,7 +1142,13 @@ export const actions = {
 
   async setListPrefs(listId: number, patch: Partial<ListPrefs>): Promise<void> {
     const prev = state.prefs.get(listId);
-    const optimistic: ListPrefs = { ...prefsOf(listId), ...patch };
+    const merged: ListPrefs = { ...prefsOf(listId), ...patch };
+    const optimistic: ListPrefs = {
+      ...(merged.completed ? { completed: merged.completed } : {}),
+      ...(merged.muted ? { muted: true } : {}),
+      ...(merged.archived ? { archived: true } : {}),
+      ...(merged.push ? { push: true } : {}),
+    };
     set((s) => ({ prefs: withEntry(s.prefs, listId, optimistic) }));
     if (!navigator.onLine) {
       await queueOfflineOp({ method: "PATCH", path: `/api/lists/${listId}/prefs`, body: patch });
@@ -986,7 +1166,7 @@ export const actions = {
       if (state.prefs.get(listId) === optimistic) {
         set((s) => ({ prefs: prev ? withEntry(s.prefs, listId, prev) : without(s.prefs, listId) }));
       }
-      toast.error("Couldn't save that setting");
+      toast.error(t("list.prefsError"));
     }
   },
 
@@ -997,8 +1177,9 @@ export const actions = {
     return users;
   },
 
-  async addMember(listId: number, username: string): Promise<void> {
-    const list = await api<List>("POST", `/api/lists/${listId}/members`, { username });
+  /** By user id: usernames can change, so a name picked a moment ago might belong to someone else now. */
+  async addMember(listId: number, userId: number): Promise<void> {
+    const list = await api<List>("POST", `/api/lists/${listId}/members`, { userId });
     set((s) => ({ lists: withEntry(s.lists, list.id, { ...list, position: s.lists.get(listId)?.position ?? list.position }) }));
   },
 

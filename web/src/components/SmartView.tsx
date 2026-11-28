@@ -30,6 +30,7 @@ import { Card } from "@/components/ui/card";
 import { toast } from "@/components/ui/toaster";
 import { DueDateDialog } from "@/components/DueDateDialog";
 import { ConnectionBadge } from "@/components/Sidebar";
+import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, formatDayHeading, todayIso } from "@/lib/dates";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
@@ -398,10 +399,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
                     </MenuSubTrigger>
                     <MenuSubContent collisionPadding={8}>
                       {parent.members.map((m) => (
-                        <MenuItem key={m.id} value={`assign:${m.id}`}>
-                          @{m.username}
-                          {live.assignedTo === m.id && <span className="ml-auto pl-3 text-xs text-muted-foreground">✓</span>}
-                        </MenuItem>
+                        <AssigneeMenuItem key={m.id} member={m} checked={live.assignedTo === m.id} />
                       ))}
                       {live.assignedTo !== null && (
                         <>

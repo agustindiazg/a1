@@ -172,8 +172,8 @@ test("user search: your people, fragments, ordering, escaping", async () => {
     const r = await me.c<UserSearchResponse>("GET", path);
     assert.equal(r.status, 200);
     assert.deepEqual(r.body.users, [
-      { id: pal2.id, username: "Xsrch_pal2", sharedLists: 1 },
-      { id: pal.id, username: "srch_pal", sharedLists: 2 },
+      { id: pal2.id, username: "Xsrch_pal2", displayName: null, avatarVersion: null, sharedLists: 1 },
+      { id: pal.id, username: "srch_pal", displayName: null, avatarVersion: null, sharedLists: 2 },
     ]);
   }
 
@@ -219,6 +219,13 @@ test("list prefs: snapshot, PATCH, validation, and per-user live sync", async ()
 
   // Empty patch returns the current prefs unchanged.
   assert.deepEqual((await ann.c<ListPrefs>("PATCH", `/api/lists/${ann.listId}/prefs`, {})).body, { completed: "hide" });
+
+  // Clearing the per-list override with null reverts to inheriting the user's global default and drops an empty row.
+  const cleared = await ann.c<ListPrefs>("PATCH", `/api/lists/${ann.listId}/prefs`, { completed: null });
+  assert.equal(cleared.status, 200);
+  assert.deepEqual(cleared.body, {});
+  assert.deepEqual(await laptop.next("prefs", (d) => d.listId === ann.listId), { listId: ann.listId, prefs: {} });
+  assert.deepEqual((await ann.c<Snapshot>("GET", "/api/state")).body.prefs, {});
 
   assert.equal((await ann.c("PATCH", `/api/lists/${ann.listId}/prefs`, { completed: "bogus" })).status, 400);
   assert.equal((await ann.c("PATCH", `/api/lists/${ann.listId}/prefs`, { completed: 1 })).status, 400);
@@ -596,15 +603,15 @@ test("assignment, notes, historical usernames, mute, archive, and list-seen", as
   const refreshed = snapAfter.tasks.find((t) => t.id === bobTask.id)!;
   assert.equal(refreshed.assignedTo, null);
   assert.equal(refreshed.createdBy, bob.id);
-  assert.equal(snapAfter.users[bob.id], "f3_bob");
+  assert.deepEqual(snapAfter.users[bob.id], { id: bob.id, username: "f3_bob", displayName: null, avatarVersion: null });
 
   // Per-user mute, archive, and list-seen sync only to the user's own devices.
   const laptopStream = await subscribe(aliceLaptop.cookie);
   const muted = await alice.c<ListPrefs>("PATCH", `/api/lists/${alice.listId}/prefs`, { muted: true, archived: true });
   assert.equal(muted.status, 200);
-  assert.deepEqual(muted.body, { completed: "section", muted: true, archived: true });
+  assert.deepEqual(muted.body, { muted: true, archived: true });
   const prefEv = await laptopStream.next("prefs", (d) => d.listId === alice.listId);
-  assert.deepEqual(prefEv.prefs, { completed: "section", muted: true, archived: true });
+  assert.deepEqual(prefEv.prefs, { muted: true, archived: true });
   assert.equal((await alice.c("PATCH", `/api/lists/${alice.listId}/prefs`, { muted: "yes" })).status, 400);
   assert.equal((await alice.c("PATCH", `/api/lists/${alice.listId}/prefs`, { archived: 1 })).status, 400);
 

@@ -45,7 +45,7 @@ export function AuthScreen() {
   }
 
   return (
-    <main className="flex min-h-full items-center justify-center bg-muted/40 p-4">
+    <main className="relative flex min-h-full items-center justify-center bg-muted/40 p-4">
       <Card className="w-full max-w-sm">
         <CardHeader className="items-center text-center">
           <img src="/icon.svg" alt="" className="mb-2 size-10" />
@@ -71,7 +71,7 @@ export function AuthScreen() {
               <FieldLabel className="font-medium">Password</FieldLabel>
               <PasswordInput name="password" required autoComplete={signup ? "new-password" : "current-password"}>
                 <PasswordInputControl minLength={8} className="h-9" />
-                <PasswordInputToggle />
+                <PasswordInputToggle aria-label={t("password.show", locale)} />
               </PasswordInput>
               {signup && <FieldDescription className="text-muted-foreground">At least 8 characters.</FieldDescription>}
             </Field>

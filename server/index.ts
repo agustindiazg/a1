@@ -1,21 +1,34 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
-import { join, normalize, extname } from "node:path";
+import { join, normalize, extname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual, type BinaryLike } from "node:crypto";
 import { promisify } from "node:util";
 import { db, tx, one, all, type ApiTokenRow, type ListPrefsRow, type ListRow, type TaskRow, type UserRow } from "./db.ts";
 import { getVapidPublicKey, notifyListPush } from "./push.ts";
-import { DEFAULT_LIST_PREFS } from "../shared/types.ts";
+import {
+  AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_LIST_PREFS, DISPLAY_NAME_MAX, GUEST_PREFIX, PASSWORD_MIN,
+  TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
+} from "../shared/types.ts";
 import type {
-  ApiToken, CompletedMode, InvitePreview, List, ListPrefs, ServerEventName, ServerEvents, Snapshot, Task, UserSearchResponse, UserSearchResult,
+  ApiToken, CompletedMode, InvitePreview, List, ListPrefs, Me, Profile, ServerEventName, ServerEvents, SessionInfo, Snapshot, Task,
+  TokenScope, UserSearchResponse, UserSearchResult,
 } from "../shared/types.ts";
 
 const scrypt = promisify(scryptCb) as (password: BinaryLike, salt: BinaryLike, keylen: number) => Promise<Buffer>;
 const PORT = Number(process.env.PORT ?? 3000);
 const STATIC_DIR = join(import.meta.dirname, "..", "dist");
 const SESSION_DAYS = 30;
+const SESSION_TOUCH_MS = 60_000;
 
-type SessionUser = { id: number; username: string; guest: boolean; token: string };
+/**
+ * Authenticated principal.
+ * - `via: "session"`: browser cookie session; allowed on all authenticated routes (including session-only account routes).
+ * - `via: "token"`: personal API token; only allowed on routes declaring a `scope` included in `scopes`.
+ */
+type SessionUser =
+  | { id: number; username: string; guest: boolean; via: "session"; token: string; scopes: null; tokenId: null }
+  | { id: number; username: string; guest: boolean; via: "token"; token: ""; scopes: ReadonlySet<TokenScope>; tokenId: number };
 type Ctx = { user: SessionUser; params: Record<string, string>; query: URLSearchParams };
 type Handler = (req: IncomingMessage, res: ServerResponse, ctx: Ctx) => unknown;
 
@@ -33,9 +46,13 @@ class HttpError extends Error {
 
 const rateBuckets = new Map<string, number[]>();
 
+// X-Forwarded-For is only trusted when the app runs behind a proxy that sets it (TRUST_PROXY=1).
+// Otherwise any client could send a new value per request and dodge every per-IP rate limit.
+const TRUST_PROXY = process.env.TRUST_PROXY === "1";
+
 function clientIp(req: IncomingMessage): string {
   const fwd = req.headers["x-forwarded-for"];
-  if (typeof fwd === "string" && fwd.trim()) return fwd.split(",")[0]!.trim();
+  if (TRUST_PROXY && typeof fwd === "string" && fwd.trim()) return fwd.split(",")[0]!.trim();
   return req.socket.remoteAddress ?? "unknown";
 }
 
@@ -94,42 +111,117 @@ function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
+function parseStoredScopes(raw: string): TokenScope[] {
+  const valid = new Set<string>(TOKEN_SCOPES);
+  const picked = new Set<TokenScope>(["read"]);
+  for (const part of raw.split(/\s+/)) {
+    if (valid.has(part)) picked.add(part as TokenScope);
+  }
+  return TOKEN_SCOPES.filter((s) => picked.has(s));
+}
+
+function parseTokenScopes(value: unknown): TokenScope[] {
+  if (value === undefined) return [...TOKEN_SCOPE_PRESETS.tasks];
+  if (!Array.isArray(value)) throw new HttpError(400, "scopes must be an array");
+  const valid = new Set<string>(TOKEN_SCOPES);
+  const picked = new Set<TokenScope>(["read"]);
+  for (const item of value) {
+    if (typeof item !== "string" || !valid.has(item)) {
+      throw new HttpError(400, `Unknown scope: ${String(item)}`);
+    }
+    picked.add(item as TokenScope);
+  }
+  return TOKEN_SCOPES.filter((s) => picked.has(s));
+}
+
+function parseTokenExpiry(value: unknown, now: number): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 3650) {
+    throw new HttpError(400, "expiresInDays must be an integer between 1 and 3650, or null");
+  }
+  return now + value * 86_400_000;
+}
+
 function currentUser(req: IncomingMessage): SessionUser | null {
   const token = parseCookies(req.headers.cookie).sid;
   if (token) {
-    const row = one<{ id: number; username: string; is_guest: 0 | 1; created_at: number }>(
-      db.prepare("SELECT u.id, u.username, u.is_guest, s.created_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?"),
+    const row = one<{ id: number; username: string; is_guest: 0 | 1; created_at: number; last_used_at: number | null }>(
+      q.sessionUser,
       token,
     );
     if (row) {
-      if (Date.now() - row.created_at > SESSION_DAYS * 864e5) {
-        db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
+      const now = Date.now();
+      if (now - row.created_at > SESSION_DAYS * 864e5) {
+        q.deleteSession.run(token);
       } else {
-        return { id: row.id, username: row.username, guest: row.is_guest === 1, token };
+        // At most one write per session per minute.
+        if (now - (row.last_used_at ?? 0) > SESSION_TOUCH_MS) q.touchSession.run(now, token);
+        return { id: row.id, username: row.username, guest: row.is_guest === 1, via: "session", token, scopes: null, tokenId: null };
       }
     }
   }
   const authHeader = req.headers.authorization;
-  if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
-    const raw = authHeader.slice(7).trim();
+  const bearer = typeof authHeader === "string" ? /^Bearer\s+(.+)$/i.exec(authHeader) : null;
+  if (bearer) {
+    const raw = bearer[1]!.trim();
     if (!raw) return null;
-    const row = one<{ token_id: number; id: number; username: string; is_guest: 0 | 1 }>(
-      db.prepare(`
-        SELECT t.id AS token_id, u.id, u.username, u.is_guest
-        FROM api_tokens t JOIN users u ON u.id = t.user_id
-        WHERE t.token_hash = ?`),
+    const row = one<{ token_id: number; scopes: string; expires_at: number | null; id: number; username: string; is_guest: 0 | 1 }>(
+      q.tokenUser,
       sha256Hex(raw),
     );
     if (!row) return null;
-    db.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?").run(Date.now(), row.token_id);
-    return { id: row.id, username: row.username, guest: row.is_guest === 1, token: "" };
+    const now = Date.now();
+    if (row.expires_at !== null && row.expires_at <= now) return null;
+    q.touchToken.run(now, row.token_id);
+    return {
+      id: row.id,
+      username: row.username,
+      guest: row.is_guest === 1,
+      via: "token",
+      token: "",
+      scopes: new Set(parseStoredScopes(row.scopes)),
+      tokenId: row.token_id,
+    };
   }
   return null;
 }
 
 // ---------- data access ----------
 
+// Every query that returns people selects these columns (see toProfile), joined with
+// `LEFT JOIN avatars a ON a.user_id = u.id`.
+const PROFILE_COLS = "u.id, u.username, u.display_name, a.version AS avatar_version";
+type ProfileRow = { id: number; username: string; display_name: string | null; avatar_version: number | null };
+
 const q = {
+  sessionUser: db.prepare(`
+    SELECT u.id, u.username, u.is_guest, s.created_at, s.last_used_at
+    FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`),
+  tokenUser: db.prepare(`
+    SELECT t.id AS token_id, t.scopes, t.expires_at, u.id, u.username, u.is_guest
+    FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?`),
+  touchToken: db.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?"),
+  touchSession: db.prepare("UPDATE sessions SET last_used_at = ? WHERE token = ?"),
+  deleteSession: db.prepare("DELETE FROM sessions WHERE token = ?"),
+  sessionsForUser: db.prepare(`
+    SELECT id, token, user_agent, created_at, COALESCE(last_used_at, created_at) AS last_used_at
+    FROM sessions WHERE user_id = ? AND created_at > ?
+    ORDER BY COALESCE(last_used_at, created_at) DESC, id DESC`),
+  sessionById: db.prepare("SELECT token FROM sessions WHERE id = ? AND user_id = ?"),
+  otherSessionTokens: db.prepare("SELECT token FROM sessions WHERE user_id = ? AND token != ?"),
+  me: db.prepare(`SELECT ${PROFILE_COLS}, u.is_guest, u.email, u.default_completed FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id = ?`),
+  userById: db.prepare("SELECT * FROM users WHERE id = ?"),
+  sharesList: db.prepare(`
+    SELECT 1 FROM list_members a JOIN list_members b ON b.list_id = a.list_id
+    WHERE a.user_id = ? AND b.user_id = ? LIMIT 1`),
+  usernameTaken: db.prepare("SELECT 1 FROM users WHERE username = ? AND id != ?"),
+  emailTaken: db.prepare("SELECT 1 FROM users WHERE email = ? AND id != ?"),
+  avatar: db.prepare("SELECT image, mime FROM avatars WHERE user_id = ?"),
+  upsertAvatar: db.prepare(`
+    INSERT INTO avatars (user_id, image, mime, version) VALUES (?1, ?2, ?3, ?4)
+    ON CONFLICT (user_id) DO UPDATE SET image = excluded.image, mime = excluded.mime,
+      version = MAX(avatars.version + 1, excluded.version)`),
+  deleteAvatar: db.prepare("DELETE FROM avatars WHERE user_id = ?"),
   // Single-query bulk snapshot helpers (no N+1 per list).
   stateLists: db.prepare(`
     SELECT l.id, l.name, l.owner_id, l.created_at, m.position, m.last_seen_at
@@ -137,10 +229,11 @@ const q = {
     WHERE m.user_id = ?
     ORDER BY m.position ASC, l.created_at ASC`),
   stateMembers: db.prepare(`
-    SELECT m.list_id, u.id, u.username
+    SELECT m.list_id, ${PROFILE_COLS}
     FROM list_members my
     JOIN list_members m ON m.list_id = my.list_id
     JOIN users u ON u.id = m.user_id
+    LEFT JOIN avatars a ON a.user_id = u.id
     WHERE my.user_id = ?
     ORDER BY u.username`),
   stateTasks: db.prepare(`
@@ -153,7 +246,9 @@ const q = {
   listPosition: db.prepare("SELECT position FROM list_members WHERE list_id = ? AND user_id = ?"),
   maxListPosition: db.prepare("SELECT COALESCE(MAX(position), 0) AS maxPos FROM list_members WHERE user_id = ?"),
   maxTaskPosition: db.prepare("SELECT COALESCE(MAX(position), 0) AS maxPos FROM tasks WHERE list_id = ? AND deleted_at IS NULL"),
-  members: db.prepare("SELECT u.id, u.username FROM list_members m JOIN users u ON u.id = m.user_id WHERE m.list_id = ? ORDER BY u.username"),
+  members: db.prepare(`
+    SELECT ${PROFILE_COLS} FROM list_members m JOIN users u ON u.id = m.user_id LEFT JOIN avatars a ON a.user_id = u.id
+    WHERE m.list_id = ? ORDER BY u.username`),
   memberIds: db.prepare("SELECT user_id FROM list_members WHERE list_id = ?"),
   isMember: db.prepare("SELECT 1 FROM list_members WHERE list_id = ? AND user_id = ?"),
   tasksForList: db.prepare("SELECT * FROM tasks WHERE list_id = ? AND deleted_at IS NULL ORDER BY position DESC, created_at DESC"),
@@ -180,10 +275,11 @@ const q = {
   // (the latest joined_at of either side across the lists you share), minus the members of list ?2
   // (the list being shared, so people who already have access don't use up the 8 slots).
   people: db.prepare(`
-    SELECT u.id, u.username, COUNT(*) AS sharedLists, MAX(MAX(me.joined_at, them.joined_at)) AS recent
+    SELECT ${PROFILE_COLS}, COUNT(*) AS sharedLists, MAX(MAX(me.joined_at, them.joined_at)) AS recent
     FROM list_members me
     JOIN list_members them ON them.list_id = me.list_id AND them.user_id != me.user_id
     JOIN users u ON u.id = them.user_id
+    LEFT JOIN avatars a ON a.user_id = u.id
     WHERE me.user_id = ?1
       AND u.id NOT IN (SELECT user_id FROM list_members WHERE list_id = ?2)
     GROUP BY u.id
@@ -193,10 +289,11 @@ const q = {
   // share a list with, plus exact (case-insensitive) match (?4 = "frag") for strangers so nobody can
   // enumerate usernames across the platform.
   searchUsers: db.prepare(`
-    SELECT u.id, u.username,
+    SELECT ${PROFILE_COLS},
       (SELECT COUNT(*) FROM list_members me JOIN list_members them ON them.list_id = me.list_id
        WHERE me.user_id = ?1 AND them.user_id = u.id) AS sharedLists
     FROM users u
+    LEFT JOIN avatars a ON a.user_id = u.id
     WHERE u.id != ?1 AND (
       (u.username LIKE ?2 ESCAPE '\\' AND EXISTS (
         SELECT 1 FROM list_members me JOIN list_members them ON them.list_id = me.list_id
@@ -231,7 +328,7 @@ const COMPLETED_MODES: readonly CompletedMode[] = ["inline", "section", "hide"];
 
 function formatPrefs(row: ListPrefsRow): ListPrefs {
   return {
-    completed: row.completed,
+    ...(row.completed ? { completed: row.completed } : {}),
     ...(row.muted ? { muted: true } : {}),
     ...(row.archived ? { archived: true } : {}),
     ...(row.push ? { push: true } : {}),
@@ -243,8 +340,10 @@ function toApiToken(row: ApiTokenRow): ApiToken {
     id: row.id,
     name: row.name,
     prefix: row.prefix,
+    scopes: parseStoredScopes(row.scopes),
     createdAt: row.created_at,
     lastUsedAt: row.last_used_at,
+    expiresAt: row.expires_at,
   };
 }
 
@@ -255,6 +354,21 @@ function prefsOf(userId: number, listId: number): ListPrefs {
 
 function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, "\\$&");
+}
+
+function toProfile(r: ProfileRow): Profile {
+  return { id: r.id, username: r.username, displayName: r.display_name, avatarVersion: r.avatar_version };
+}
+
+function getMe(userId: number): Me {
+  const r = one<ProfileRow & { is_guest: 0 | 1; email: string | null; default_completed: CompletedMode }>(q.me, userId);
+  if (!r) throw new HttpError(401, "Not signed in");
+  return { ...toProfile(r), guest: r.is_guest === 1, email: r.email, defaultCompleted: r.default_completed };
+}
+
+/** Everything in Me except the private fields, i.e. what peers may see. */
+function profileOf(me: Me): Profile {
+  return { id: me.id, username: me.username, displayName: me.displayName, avatarVersion: me.avatarVersion };
 }
 
 function toTask(t: TaskRow): Task {
@@ -268,7 +382,7 @@ function toTask(t: TaskRow): Task {
 function getList(id: number, forUserId?: number): List {
   const l = one<ListRow>(q.list, id);
   if (!l) throw new HttpError(404, "List not found");
-  const members = all<{ id: number; username: string }>(q.members, id).map(({ id, username }) => ({ id, username }));
+  const members = all<ProfileRow>(q.members, id).map(toProfile);
   const posRow = forUserId === undefined ? undefined : one<{ position: number }>(q.listPosition, id, forUserId);
   return { id: l.id, name: l.name, ownerId: l.owner_id, position: posRow?.position ?? l.created_at, members };
 }
@@ -319,7 +433,8 @@ function createList(userId: number, name: string): number {
 // ---------- realtime (Server-Sent Events) ----------
 // In-memory fan-out with per-user sequence buffer for Last-Event-ID replay.
 
-type Stream = { res: ServerResponse; token: string };
+/** `end()` unregisters the stream synchronously (so no event is written after it) and closes it. */
+type Stream = { res: ServerResponse; token: string; tokenId: number | null; end: () => void };
 type BufferedEvent = { seq: number; payload: string };
 const streams = new Map<number, Set<Stream>>();
 const eventHistory = new Map<number, BufferedEvent[]>();
@@ -346,6 +461,39 @@ function peersOf(userId: number): number[] {
   return all<{ user_id: number }>(q.peerIds, userId, userId).map((r) => r.user_id);
 }
 
+/** Ends the open SSE streams of these signed-out sessions (by session token). */
+function endSessionStreams(userId: number, tokens: Iterable<string>): void {
+  const set = new Set(tokens);
+  set.delete(""); // API-token streams aren't sessions
+  if (set.size === 0) return;
+  for (const s of [...(streams.get(userId) ?? [])]) if (set.has(s.token)) s.end();
+}
+
+/** Ends any open SSE streams authenticated with a revoked API token. */
+function endTokenStreams(userId: number, tokenId: number): void {
+  for (const s of [...(streams.get(userId) ?? [])]) if (s.tokenId === tokenId) s.end();
+}
+
+/** A profile changed: tell everyone who shares a list with this user, and their own devices. */
+function announceProfile(me: Me): void {
+  sendTo([me.id, ...peersOf(me.id)], "user", { user: profileOf(me) });
+}
+
+/** The account changed: only this user's own devices get the private `Me`. */
+function announceMe(me: Me): void {
+  sendTo([me.id], "me", { me });
+}
+
+function sameProfile(a: Profile, b: Profile): boolean {
+  return a.username === b.username && a.displayName === b.displayName && a.avatarVersion === b.avatarVersion;
+}
+
+/** Sends `user` (if the public profile changed) and `me` (if anything changed) after an account write. */
+function announceAccountChange(before: Me, after: Me): void {
+  if (!sameProfile(before, after)) announceProfile(after);
+  if (JSON.stringify(before) !== JSON.stringify(after)) announceMe(after);
+}
+
 function openStream(req: IncomingMessage, res: ServerResponse, user: SessionUser): void {
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
@@ -359,24 +507,29 @@ function openStream(req: IncomingMessage, res: ServerResponse, user: SessionUser
     const hist = eventHistory.get(user.id) ?? [];
     for (const ev of hist) if (ev.seq > lastId) res.write(ev.payload);
   }
-  const entry: Stream = { res, token: user.token };
   const wasOnline = (streams.get(user.id)?.size ?? 0) > 0;
   const set = streams.get(user.id) ?? new Set<Stream>();
+  const ping = setInterval(() => res.write(": ping\n\n"), 25_000);
+  // Runs once, whether the client went away or the server ended the stream (sign-out, revoked session).
+  let closed = false;
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(ping);
+    set.delete(entry);
+    if (set.size === 0) {
+      if (streams.get(user.id) === set) streams.delete(user.id);
+      const peers = peersOf(user.id);
+      if (peers.length > 0) sendTo(peers, "presence", { userId: user.id, online: false });
+    }
+  };
+  const entry: Stream = { res, token: user.token, tokenId: user.tokenId, end: () => { cleanup(); res.end(); } };
+  res.on("close", cleanup);
   streams.set(user.id, set.add(entry));
   if (!wasOnline) {
     const peers = peersOf(user.id);
     if (peers.length > 0) sendTo(peers, "presence", { userId: user.id, online: true });
   }
-  const ping = setInterval(() => res.write(": ping\n\n"), 25_000);
-  req.on("close", () => {
-    clearInterval(ping);
-    set.delete(entry);
-    if (set.size === 0) {
-      streams.delete(user.id);
-      const peers = peersOf(user.id);
-      if (peers.length > 0) sendTo(peers, "presence", { userId: user.id, online: false });
-    }
-  });
 }
 
 // ---------- http plumbing ----------
@@ -406,6 +559,95 @@ function text(value: unknown, field: string, max = 500): string {
   if (typeof value !== "string" || !value.trim()) throw new HttpError(400, `${field} is required`);
   if (value.length > max) throw new HttpError(400, `${field} is too long`);
   return value.trim();
+}
+
+// ---------- account validation (rules live in shared/types.ts so the client can mirror them) ----------
+
+function parseUsername(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) throw new HttpError(400, "Username is required");
+  const username = value.trim();
+  if (username.length > USERNAME_MAX) throw new HttpError(400, `Username must be at most ${USERNAME_MAX} characters`);
+  if (!USERNAME_PATTERN.test(username)) throw new HttpError(400, "Username may only contain letters, numbers, _ . -");
+  // guest_, guest. and guest- all read as guest accounts.
+  if (/^guest[_.-]/i.test(username)) {
+    throw new HttpError(400, `Usernames starting with "${GUEST_PREFIX}" are reserved for guests`);
+  }
+  if (!/[a-z0-9]/i.test(username)) throw new HttpError(400, "Username needs at least one letter or number");
+  return username;
+}
+
+function parsePassword(value: unknown, field: string): string {
+  if (typeof value !== "string" || value.length < PASSWORD_MIN) {
+    throw new HttpError(400, `${field} must be at least ${PASSWORD_MIN} characters`);
+  }
+  if (value.length > 1024) throw new HttpError(400, `${field} is too long`);
+  return value;
+}
+
+function parseDisplayName(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string") throw new HttpError(400, "displayName must be a string or null");
+  const name = value.trim();
+  if (!name) return null;
+  if ([...name].length > DISPLAY_NAME_MAX) throw new HttpError(400, `Display name must be at most ${DISPLAY_NAME_MAX} characters`);
+  if (/[\u0000-\u001f\u007f]/.test(name)) throw new HttpError(400, "Display name can't contain control characters");
+  // Format characters (right-to-left overrides, zero-width spaces, bidi isolates) can make one name
+  // look like another or hide text; a leading @ would read as someone's username.
+  if (/\p{Cf}/u.test(name)) throw new HttpError(400, "Display name can't contain invisible or direction characters");
+  if (name.startsWith("@")) throw new HttpError(400, "Display name can't start with @");
+  return name;
+}
+
+function parseEmail(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string") throw new HttpError(400, "email must be a string or null");
+  const email = value.trim().toLowerCase();
+  if (!email) return null;
+  const at = email.indexOf("@");
+  const domain = email.slice(at + 1);
+  const ok = email.length <= 254 && at > 0 && at === email.lastIndexOf("@") && !/\s/.test(email)
+    && domain.includes(".") && !domain.startsWith(".") && !domain.endsWith(".");
+  if (!ok) throw new HttpError(400, "That doesn't look like an email address");
+  return email;
+}
+
+/** Runs a write, turning a lost race on a unique username/email into 409 instead of 500. */
+function uniqueWrite<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg.includes("UNIQUE constraint failed: users.username")) throw new HttpError(409, "Username is taken");
+    if (msg.includes("UNIQUE constraint failed: users.email")) throw new HttpError(409, "Email is already in use");
+    throw err;
+  }
+}
+
+/** Reads a raw (non-JSON) body, refusing anything past `max` bytes with 413. */
+async function readRaw(req: IncomingMessage, max: number): Promise<Buffer> {
+  const tooBig = () => new HttpError(413, `Body too large (max ${max} bytes)`, { Connection: "close" });
+  if (Number(req.headers["content-length"] ?? 0) > max) throw tooBig();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > max) throw tooBig();
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+type AvatarType = (typeof AVATAR_TYPES)[number];
+
+function matchesMagic(type: AvatarType, b: Buffer): boolean {
+  switch (type) {
+    case "image/png":
+      return b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    case "image/jpeg":
+      return b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+    case "image/webp":
+      return b.length >= 12 && b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP";
+  }
 }
 
 function parseDueDate(value: unknown): string | null {
@@ -440,38 +682,47 @@ function parseAssignee(value: unknown, listId: number): number | null {
 
 // ---------- routes ----------
 
-type Route = { method: string; regex: RegExp; handler: Handler; auth: boolean };
-const routes: Route[] = [];
+export type Route = { method: string; pattern: string; regex: RegExp; handler: Handler; auth: boolean; scope?: TokenScope };
+export const routes: Route[] = [];
 
-function route(method: string, pattern: string, handler: Handler, { auth = true } = {}): void {
+/**
+ * Registers an API route. Safe by default: omitting `scope` makes an authenticated route
+ * session-only (API tokens receive 403). Declaring `scope` allows tokens carrying that scope.
+ */
+function route(
+  method: string,
+  pattern: string,
+  handler: Handler,
+  { auth = true, scope }: { auth?: boolean; scope?: TokenScope } = {},
+): void {
   const regex = new RegExp(`^${pattern.replace(/:(\w+)/g, (_, name: string) => `(?<${name}>${name === "token" ? "[a-zA-Z0-9_-]+" : "\\d+"})`)}$`);
-  routes.push({ method, regex, handler, auth });
+  routes.push({ method, pattern, regex, handler, auth, ...(scope ? { scope } : {}) });
 }
 
 function startSession(req: IncomingMessage, res: ServerResponse, userId: number): void {
   const token = randomBytes(32).toString("base64url");
-  db.prepare("INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)").run(token, userId, Date.now());
+  const userAgent = (req.headers["user-agent"] ?? "").slice(0, 300) || null;
+  const now = Date.now();
+  db.prepare("INSERT INTO sessions (token, user_id, created_at, user_agent, last_used_at) VALUES (?, ?, ?, ?, ?)")
+    .run(token, userId, now, userAgent, now);
   json(res, 200, { ok: true }, { "Set-Cookie": sessionCookie(req, token, SESSION_DAYS * 86400) });
 }
 
 route("POST", "/api/signup", async (req, res) => {
   checkRateLimit(`signup:ip:${clientIp(req)}`, 50, 15 * 60_000);
   const body = await readJson(req);
-  const username = text(body.username, "Username", 32);
-  if (!/^[a-zA-Z0-9_.-]+$/.test(username)) throw new HttpError(400, "Username may only contain letters, numbers, _ . -");
-  if (username.toLowerCase().startsWith(GUEST_PREFIX)) throw new HttpError(400, `Usernames starting with "${GUEST_PREFIX}" are reserved for guests`);
-  if (typeof body.password !== "string" || body.password.length < 8) throw new HttpError(400, "Password must be at least 8 characters");
+  const username = parseUsername(body.username);
+  const password = parsePassword(body.password, "Password");
   if (q.userByName.get(username)) throw new HttpError(409, "Username is taken");
-  const hash = await hashPassword(body.password);
-  const { lastInsertRowid } = db.prepare("INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)").run(username, hash, Date.now());
-  const userId = Number(lastInsertRowid);
+  const hash = await hashPassword(password);
+  const userId = uniqueWrite(() =>
+    Number(db.prepare("INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)").run(username, hash, Date.now()).lastInsertRowid));
   createList(userId, "My tasks");
   startSession(req, res, userId);
 }, { auth: false });
 
 // One-click guest account: a random guest_xxxxxxxx user with no password, signed in right away.
-// It's a normal user otherwise (can share, be invited), so it can be upgraded later in place.
-const GUEST_PREFIX = "guest_";
+// It's a normal user otherwise (can share, be invited), so it can be upgraded in place (POST /api/me/upgrade).
 const WELCOME_TASKS = [
   "Check me off ✓",
   "Right-click (or long-press) a list in the sidebar for options",
@@ -505,6 +756,8 @@ route("POST", "/api/login", async (req, res) => {
   const body = await readJson(req);
   const rawUsername = String(body.username ?? "").trim();
   checkRateLimit(`login:user:${ip}:${rawUsername.toLowerCase()}`, 10, 5 * 60_000);
+  // Also per account across all IPs, so rotating addresses doesn't allow unlimited guesses.
+  checkRateLimit(`login:account:${rawUsername.toLowerCase()}`, 30, 15 * 60_000);
   const row = one<UserRow>(q.userByName, rawUsername);
   if (!row || !(await verifyPassword(String(body.password ?? ""), row.password_hash))) {
     throw new HttpError(401, "Wrong username or password");
@@ -514,20 +767,22 @@ route("POST", "/api/login", async (req, res) => {
 
 route("POST", "/api/logout", (req, res, { user }) => {
   db.prepare("DELETE FROM sessions WHERE token = ?").run(user.token);
-  for (const s of streams.get(user.id) ?? []) if (s.token === user.token) s.res.end();
+  endSessionStreams(user.id, [user.token]);
   json(res, 200, { ok: true }, { "Set-Cookie": sessionCookie(req, "", 0) });
 });
 
 // Full snapshot: loaded on start and after reconnect using 3 JOIN queries (no N+1).
 route("GET", "/api/state", (_req, res, { user }) => {
   const listRows = all<ListRow & { position: number; last_seen_at: number }>(q.stateLists, user.id);
-  const membersByList = new Map<number, { id: number; username: string }[]>();
-  const users: Record<number, string> = { [user.id]: user.username };
-  for (const m of all<{ list_id: number; id: number; username: string }>(q.stateMembers, user.id)) {
+  const me = getMe(user.id);
+  const membersByList = new Map<number, Profile[]>();
+  const users: Record<number, Profile> = { [me.id]: profileOf(me) };
+  for (const m of all<ProfileRow & { list_id: number }>(q.stateMembers, user.id)) {
+    const profile = users[m.id] ?? toProfile(m);
     const arr = membersByList.get(m.list_id) ?? [];
-    arr.push({ id: m.id, username: m.username });
+    arr.push(profile);
     membersByList.set(m.list_id, arr);
-    users[m.id] = m.username;
+    users[m.id] = profile;
   }
   const lists: List[] = listRows.map((l) => ({
     id: l.id,
@@ -546,17 +801,17 @@ route("GET", "/api/state", (_req, res, { user }) => {
   }
   if (missingIds.size > 0) {
     const placeholders = [...missingIds].map(() => "?").join(",");
-    for (const u of all<{ id: number; username: string }>(
-      db.prepare(`SELECT id, username FROM users WHERE id IN (${placeholders})`),
+    for (const u of all<ProfileRow>(
+      db.prepare(`SELECT ${PROFILE_COLS} FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id IN (${placeholders})`),
       ...missingIds,
     )) {
-      users[u.id] = u.username;
+      users[u.id] = toProfile(u);
     }
   }
   const lastSeen: Record<number, number> = Object.fromEntries(listRows.map((l) => [l.id, l.last_seen_at]));
   const onlineUserIds = peersOf(user.id).filter((uid) => (streams.get(uid)?.size ?? 0) > 0);
   const snapshot: Snapshot = {
-    user: { id: user.id, username: user.username, guest: user.guest },
+    user: me,
     lists,
     tasks,
     prefs: Object.fromEntries(all<ListPrefsRow>(q.prefsForUser, user.id).map((p) => [p.list_id, formatPrefs(p)])),
@@ -565,6 +820,166 @@ route("GET", "/api/state", (_req, res, { user }) => {
     onlineUserIds,
   };
   json(res, 200, snapshot);
+}, { scope: "read" });
+
+// ---------- account: profile, avatar, password, guest upgrade, sessions ----------
+
+route("GET", "/api/me", (_req, res, { user }) => {
+  json(res, 200, getMe(user.id));
+}, { scope: "read" });
+
+route("PATCH", "/api/me", async (req, res, { user }) => {
+  const body = await readJson(req);
+  const before = getMe(user.id);
+  const sets: string[] = [];
+  const values: (string | null)[] = [];
+  if (body.username !== undefined) {
+    if (before.guest) throw new HttpError(400, "Guests need to create an account (upgrade) before choosing a username");
+    const username = parseUsername(body.username);
+    if (q.usernameTaken.get(username, user.id)) throw new HttpError(409, "Username is taken");
+    sets.push("username = ?");
+    values.push(username);
+  }
+  if (body.displayName !== undefined) {
+    sets.push("display_name = ?");
+    values.push(parseDisplayName(body.displayName));
+  }
+  if (body.email !== undefined) {
+    if (before.guest) throw new HttpError(400, "Guests need to create an account (upgrade) before adding an email");
+    const email = parseEmail(body.email);
+    if (email !== null && q.emailTaken.get(email, user.id)) throw new HttpError(409, "Email is already in use");
+    sets.push("email = ?");
+    values.push(email);
+  }
+  if (body.defaultCompleted !== undefined) {
+    if (!COMPLETED_MODES.includes(body.defaultCompleted as CompletedMode)) {
+      throw new HttpError(400, `defaultCompleted must be one of: ${COMPLETED_MODES.join(", ")}`);
+    }
+    sets.push("default_completed = ?");
+    values.push(body.defaultCompleted as CompletedMode);
+  }
+  if (sets.length > 0) {
+    uniqueWrite(() => db.prepare(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`).run(...values, user.id));
+  }
+  const after = getMe(user.id);
+  announceAccountChange(before, after);
+  json(res, 200, after);
+});
+
+route("PUT", "/api/me/avatar", async (req, res, { user }) => {
+  const type = (req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+  if (!(AVATAR_TYPES as readonly string[]).includes(type)) {
+    throw new HttpError(415, `Photo must be one of: ${AVATAR_TYPES.join(", ")}`);
+  }
+  const image = await readRaw(req, AVATAR_MAX_BYTES);
+  if (!matchesMagic(type as AvatarType, image)) throw new HttpError(415, `The file isn't a valid ${type} image`);
+  const before = getMe(user.id);
+  // Versions only grow, even across delete + re-upload, so an old immutable-cached URL never shows a new photo.
+  q.upsertAvatar.run(user.id, image, type, Math.max(Date.now(), (before.avatarVersion ?? 0) + 1));
+  const after = getMe(user.id);
+  announceAccountChange(before, after);
+  json(res, 200, after);
+});
+
+route("DELETE", "/api/me/avatar", (_req, res, { user }) => {
+  const before = getMe(user.id);
+  q.deleteAvatar.run(user.id);
+  const after = getMe(user.id);
+  announceAccountChange(before, after);
+  json(res, 200, after);
+});
+
+route("GET", "/api/users/:id/avatar", (_req, res, { user, params }) => {
+  const ownerId = Number(params.id);
+  // Only you and people you share a list with (the people who see your profile) get your photo.
+  // Others get the same 404 as "no photo", so ids can't be probed.
+  const visible = ownerId === user.id || q.sharesList.get(user.id, ownerId);
+  const row = visible ? one<{ image: Uint8Array; mime: string }>(q.avatar, ownerId) : undefined;
+  if (!row) throw new HttpError(404, "No photo");
+  res.writeHead(200, {
+    "Content-Type": row.mime,
+    "Content-Length": String(row.image.byteLength),
+    // The URL carries ?v=<version>, so a given URL's bytes never change. Private: it needs a
+    // session, so a CDN in front must not store it and hand it to others.
+    "Cache-Control": "private, max-age=31536000, immutable",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'",
+  });
+  res.end(row.image);
+});
+
+route("POST", "/api/me/password", async (req, res, { user }) => {
+  checkRateLimit(`password:user:${user.id}`, 10, 5 * 60_000);
+  const body = await readJson(req);
+  const row = one<UserRow>(q.userById, user.id)!;
+  if (row.is_guest) throw new HttpError(400, "Guests don't have a password yet: create an account instead");
+  const newPassword = parsePassword(body.newPassword, "New password");
+  if (typeof body.currentPassword !== "string" || !(await verifyPassword(body.currentPassword, row.password_hash))) {
+    throw new HttpError(401, "Current password is wrong");
+  }
+  const hash = await hashPassword(newPassword);
+  const revoked = tx(() => {
+    db.prepare("UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ?").run(hash, Date.now(), user.id);
+    const tokens = all<{ token: string }>(q.otherSessionTokens, user.id, user.token).map((r) => r.token);
+    db.prepare("DELETE FROM sessions WHERE user_id = ? AND token != ?").run(user.id, user.token);
+    return tokens;
+  });
+  endSessionStreams(user.id, revoked);
+  announceMe(getMe(user.id));
+  json(res, 200, { ok: true, revokedSessions: revoked.length });
+});
+
+route("POST", "/api/me/upgrade", async (req, res, { user }) => {
+  const body = await readJson(req);
+  const before = getMe(user.id);
+  if (!before.guest) throw new HttpError(400, "This account already has a password");
+  const username = parseUsername(body.username);
+  const password = parsePassword(body.password, "Password");
+  const email = parseEmail(body.email);
+  if (q.usernameTaken.get(username, user.id)) throw new HttpError(409, "Username is taken");
+  if (email !== null && q.emailTaken.get(email, user.id)) throw new HttpError(409, "Email is already in use");
+  const hash = await hashPassword(password);
+  const { changes } = uniqueWrite(() =>
+    db.prepare("UPDATE users SET username = ?, password_hash = ?, email = ?, is_guest = 0, password_changed_at = ? WHERE id = ? AND is_guest = 1")
+      .run(username, hash, email, Date.now(), user.id));
+  // Two upgrades at once: the first one wins; the second must not report success.
+  if (Number(changes) === 0) throw new HttpError(409, "This account was already saved from another device");
+  const after = getMe(user.id);
+  announceAccountChange(before, after);
+  json(res, 200, after);
+});
+
+route("GET", "/api/me/sessions", (_req, res, { user }) => {
+  const rows = all<{ id: number; token: string; user_agent: string | null; created_at: number; last_used_at: number }>(
+    q.sessionsForUser, user.id, Date.now() - SESSION_DAYS * 864e5,
+  );
+  const sessions: SessionInfo[] = rows.map((r) => ({
+    id: r.id,
+    current: r.token === user.token,
+    userAgent: r.user_agent,
+    createdAt: r.created_at,
+    lastUsedAt: r.last_used_at,
+  }));
+  json(res, 200, { sessions });
+});
+
+route("DELETE", "/api/me/sessions/:id", (_req, res, { user, params }) => {
+  const row = one<{ token: string }>(q.sessionById, Number(params.id), user.id);
+  if (!row) throw new HttpError(404, "Session not found");
+  if (row.token === user.token) throw new HttpError(400, "That's this device: sign out instead");
+  q.deleteSession.run(row.token);
+  endSessionStreams(user.id, [row.token]);
+  json(res, 200, { ok: true });
+});
+
+route("DELETE", "/api/me/sessions", (_req, res, { user }) => {
+  const revoked = tx(() => {
+    const tokens = all<{ token: string }>(q.otherSessionTokens, user.id, user.token).map((r) => r.token);
+    db.prepare("DELETE FROM sessions WHERE user_id = ? AND token != ?").run(user.id, user.token);
+    return tokens;
+  });
+  endSessionStreams(user.id, revoked);
+  json(res, 200, { ok: true, revokedSessions: revoked.length });
 });
 
 // ---------- personal API tokens & Web Push ----------
@@ -577,13 +992,16 @@ route("GET", "/api/tokens", (_req, res, { user }) => {
 route("POST", "/api/tokens", async (req, res, { user }) => {
   const existingCount = all<ApiTokenRow>(q.tokensForUser, user.id).length;
   if (existingCount >= 20) throw new HttpError(400, "Maximum of 20 API tokens per account");
-  const name = text((await readJson(req)).name, "Name", 64);
+  const body = await readJson(req);
+  const name = text(body.name, "Name", 64);
+  const scopes = parseTokenScopes(body.scopes);
+  const now = Date.now();
+  const expiresAt = parseTokenExpiry(body.expiresInDays, now);
   const secret = `a1_${randomBytes(24).toString("base64url")}`;
   const prefix = secret.slice(0, 11);
-  const now = Date.now();
   const { lastInsertRowid } = db
-    .prepare("INSERT INTO api_tokens (user_id, name, prefix, token_hash, created_at) VALUES (?, ?, ?, ?, ?)")
-    .run(user.id, name, prefix, sha256Hex(secret), now);
+    .prepare("INSERT INTO api_tokens (user_id, name, prefix, token_hash, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(user.id, name, prefix, sha256Hex(secret), scopes.join(" "), now, expiresAt);
   const row = one<ApiTokenRow>(db.prepare("SELECT * FROM api_tokens WHERE id = ?"), Number(lastInsertRowid))!;
   json(res, 201, { token: toApiToken(row), secret });
 });
@@ -592,6 +1010,7 @@ route("DELETE", "/api/tokens/:id", (_req, res, { user, params }) => {
   const id = Number(params.id);
   const resDel = db.prepare("DELETE FROM api_tokens WHERE id = ? AND user_id = ?").run(id, user.id);
   if (resDel.changes === 0) throw new HttpError(404, "Token not found");
+  endTokenStreams(user.id, id);
   json(res, 204);
 });
 
@@ -625,21 +1044,28 @@ route("GET", "/api/users", (_req, res, { user, query }) => {
   // Optional: the list being shared. Only honored for lists you're in.
   const listId = Number(query.get("excludeList"));
   const exclude = Number.isInteger(listId) && q.isMember.get(listId, user.id) ? listId : -1;
+  type Row = ProfileRow & { sharedLists: number };
   const rows = fragment
-    ? all<UserSearchResult>(q.searchUsers, user.id, `%${escapeLike(fragment)}%`, `${escapeLike(fragment)}%`, fragment)
-    : all<UserSearchResult>(q.people, user.id, exclude);
-  const body: UserSearchResponse = { users: rows.map(({ id, username, sharedLists }) => ({ id, username, sharedLists })) };
+    ? all<Row>(q.searchUsers, user.id, `%${escapeLike(fragment)}%`, `${escapeLike(fragment)}%`, fragment)
+    : all<Row>(q.people, user.id, exclude);
+  const body: UserSearchResponse = {
+    // A stranger's photo is only served to people who share a list with them, so don't point at it.
+    users: rows.map((r): UserSearchResult => {
+      const profile = toProfile(r);
+      return { ...profile, avatarVersion: r.sharedLists > 0 ? profile.avatarVersion : null, sharedLists: r.sharedLists };
+    }),
+  };
   json(res, 200, body);
-});
+}, { scope: "sharing" });
 
-route("GET", "/api/events", (req, res, { user }) => openStream(req, res, user));
+route("GET", "/api/events", (req, res, { user }) => openStream(req, res, user), { scope: "read" });
 
 route("POST", "/api/lists", async (req, res, { user }) => {
   const name = text((await readJson(req)).name, "Name", 100);
   const list = getList(createList(user.id, name), user.id);
   broadcast(list.id, "list", { list, tasks: [] });
   json(res, 201, list);
-});
+}, { scope: "lists:write" });
 
 route("PATCH", "/api/lists/order", async (req, res, { user }) => {
   const body = await readJson(req);
@@ -654,7 +1080,7 @@ route("PATCH", "/api/lists/order", async (req, res, { user }) => {
   });
   sendTo([user.id], "lists-order", { listIds: ids });
   json(res, 200, { ok: true });
-});
+}, { scope: "lists:write" });
 
 route("PATCH", "/api/lists/:id", async (req, res, { user, params }) => {
   const id = Number(params.id);
@@ -664,7 +1090,7 @@ route("PATCH", "/api/lists/:id", async (req, res, { user, params }) => {
   const list = getList(id);
   broadcast(id, "list", { list });
   json(res, 200, list);
-});
+}, { scope: "lists:write" });
 
 route("DELETE", "/api/lists/:id", (_req, res, { user, params }) => {
   const id = Number(params.id);
@@ -674,28 +1100,38 @@ route("DELETE", "/api/lists/:id", (_req, res, { user, params }) => {
   db.prepare("DELETE FROM lists WHERE id = ?").run(id);
   sendTo(members, "list-removed", { listId: id });
   json(res, 204);
-});
+}, { scope: "lists:write" });
 
 route("POST", "/api/lists/:id/members", async (req, res, { user, params }) => {
   const id = Number(params.id);
   requireMember(id, user);
-  const username = text((await readJson(req)).username, "Username", 32);
-  const invitee = one<UserRow>(q.userByName, username);
-  if (!invitee) throw new HttpError(404, `No user named "${username}"`);
+  // Prefer `userId`: usernames can change, so a name picked from search a moment ago could
+  // belong to someone else by now. `username` stays for typed names and API clients.
+  const body = await readJson(req);
+  let invitee: UserRow | undefined;
+  if (body.userId !== undefined) {
+    if (!Number.isInteger(body.userId)) throw new HttpError(400, "userId must be an integer");
+    invitee = one<UserRow>(q.userById, body.userId as number);
+    if (!invitee) throw new HttpError(404, "That person no longer exists");
+  } else {
+    const username = text(body.username, "Username", 32);
+    invitee = one<UserRow>(q.userByName, username);
+    if (!invitee) throw new HttpError(404, `No user named "${username}"`);
+  }
   addListMember(id, invitee.id);
   const list = getList(id, user.id);
   broadcast(id, "list", { list });
   // The new member also needs the list's existing tasks.
   sendTo([invitee.id], "list", { list: getList(id, invitee.id), tasks: tasksOf(id) });
   json(res, 200, list);
-});
+}, { scope: "sharing" });
 
 route("GET", "/api/lists/:id/invite", (_req, res, { user, params }) => {
   const id = Number(params.id);
   requireMember(id, user);
   const row = one<{ token: string }>(q.inviteForList, id);
   json(res, 200, { token: row?.token ?? null });
-});
+}, { scope: "sharing" });
 
 route("POST", "/api/lists/:id/invite", (_req, res, { user, params }) => {
   const id = Number(params.id);
@@ -704,7 +1140,7 @@ route("POST", "/api/lists/:id/invite", (_req, res, { user, params }) => {
   const token = randomBytes(18).toString("base64url");
   q.upsertInvite.run(id, token, user.id, Date.now());
   json(res, 200, { token });
-});
+}, { scope: "sharing" });
 
 route("DELETE", "/api/lists/:id/invite", (_req, res, { user, params }) => {
   const id = Number(params.id);
@@ -712,7 +1148,7 @@ route("DELETE", "/api/lists/:id/invite", (_req, res, { user, params }) => {
   if (getList(id).ownerId !== user.id) throw new HttpError(403, "Only the owner can manage invite links");
   q.deleteInvite.run(id);
   json(res, 204);
-});
+}, { scope: "sharing" });
 
 route("GET", "/api/invites/:token", (req, res, { params }) => {
   const row = one<{ list_id: number; token: string; list_name: string; owner_username: string; member_count: number }>(
@@ -744,7 +1180,7 @@ route("POST", "/api/invites/:token/join", (_req, res, { user, params }) => {
     sendTo([user.id], "list", { list, tasks: tasksOf(row.list_id) });
   }
   json(res, 200, { list });
-});
+}, { scope: "sharing" });
 
 route("PATCH", "/api/lists/:id/owner", async (req, res, { user, params }) => {
   const id = Number(params.id);
@@ -759,7 +1195,7 @@ route("PATCH", "/api/lists/:id/owner", async (req, res, { user, params }) => {
   const list = getList(id);
   broadcast(id, "list", { list });
   json(res, 200, list);
-});
+}, { scope: "sharing" });
 
 route("DELETE", "/api/lists/:id/members/:userId", (_req, res, { user, params, query }) => {
   const id = Number(params.id);
@@ -814,7 +1250,7 @@ route("DELETE", "/api/lists/:id/members/:userId", (_req, res, { user, params, qu
   broadcast(id, "list", { list: getList(id) });
   if (clearedTasks.length > 0) broadcast(id, "tasks-batch", { listId: id, tasks: clearedTasks });
   json(res, 204);
-});
+}, { scope: "sharing" });
 
 route("POST", "/api/lists/:id/seen", (_req, res, { user, params }) => {
   const listId = Number(params.id);
@@ -823,7 +1259,7 @@ route("POST", "/api/lists/:id/seen", (_req, res, { user, params }) => {
   q.markSeen.run(lastSeenAt, listId, user.id);
   sendTo([user.id], "list-seen", { listId, lastSeenAt });
   json(res, 200, { lastSeenAt });
-});
+}, { scope: "lists:write" });
 
 route("PATCH", "/api/lists/:id/prefs", async (req, res, { user, params }) => {
   const listId = Number(params.id);
@@ -831,15 +1267,15 @@ route("PATCH", "/api/lists/:id/prefs", async (req, res, { user, params }) => {
   const body = await readJson(req);
   const current = prefsOf(user.id, listId);
   let changed = false;
-  let completed = current.completed;
+  let completed: CompletedMode | null = current.completed ?? null;
   let muted = Boolean(current.muted);
   let archived = Boolean(current.archived);
   let push = Boolean(current.push);
   if (body.completed !== undefined) {
-    if (!COMPLETED_MODES.includes(body.completed as CompletedMode)) {
-      throw new HttpError(400, `completed must be one of: ${COMPLETED_MODES.join(", ")}`);
+    if (body.completed !== null && !COMPLETED_MODES.includes(body.completed as CompletedMode)) {
+      throw new HttpError(400, `completed must be one of: ${COMPLETED_MODES.join(", ")}, or null`);
     }
-    completed = body.completed as CompletedMode;
+    completed = body.completed as CompletedMode | null;
     changed = true;
   }
   if (body.muted !== undefined) {
@@ -858,17 +1294,21 @@ route("PATCH", "/api/lists/:id/prefs", async (req, res, { user, params }) => {
     changed = true;
   }
   const next: ListPrefs = {
-    completed,
+    ...(completed ? { completed } : {}),
     ...(muted ? { muted: true } : {}),
     ...(archived ? { archived: true } : {}),
     ...(push ? { push: true } : {}),
   };
   if (changed) {
-    q.upsertPrefs.run(user.id, listId, completed, muted ? 1 : 0, archived ? 1 : 0, push ? 1 : 0);
+    if (completed === null && !muted && !archived && !push) {
+      q.deletePrefs.run(user.id, listId);
+    } else {
+      q.upsertPrefs.run(user.id, listId, completed, muted ? 1 : 0, archived ? 1 : 0, push ? 1 : 0);
+    }
     sendTo([user.id], "prefs", { listId, prefs: next });
   }
   json(res, 200, next);
-});
+}, { scope: "lists:write" });
 
 route("POST", "/api/lists/:id/tasks", async (req, res, { user, params }) => {
   const listId = Number(params.id);
@@ -899,14 +1339,10 @@ route("POST", "/api/lists/:id/tasks", async (req, res, { user, params }) => {
   broadcast(listId, "task", { task });
   const listRow = one<ListRow>(q.list, listId);
   if (listRow) {
-    notifyListPush(listId, user.id, {
-      title: `@${user.username} added to ${listRow.name}`,
-      body: task.title,
-      listId,
-    });
+    notifyListPush(listId, user.id, { action: "added to", listName: listRow.name, body: task.title });
   }
   json(res, 201, task);
-});
+}, { scope: "tasks:write" });
 
 route("POST", "/api/lists/:id/tasks/bulk", async (req, res, { user, params }) => {
   const listId = Number(params.id);
@@ -929,7 +1365,7 @@ route("POST", "/api/lists/:id/tasks/bulk", async (req, res, { user, params }) =>
   });
   broadcast(listId, "tasks-batch", { listId, tasks });
   json(res, 201, { tasks });
-});
+}, { scope: "tasks:write" });
 
 route("DELETE", "/api/lists/:id/tasks", (_req, res, { user, params, query }) => {
   const listId = Number(params.id);
@@ -949,7 +1385,7 @@ route("DELETE", "/api/lists/:id/tasks", (_req, res, { user, params, query }) => 
   });
   if (taskIds.length > 0) broadcast(listId, "tasks-removed", { listId, taskIds });
   json(res, 200, { taskIds });
-});
+}, { scope: "tasks:write" });
 
 route("POST", "/api/lists/:id/uncheck-all", (_req, res, { user, params }) => {
   const listId = Number(params.id);
@@ -967,7 +1403,7 @@ route("POST", "/api/lists/:id/uncheck-all", (_req, res, { user, params }) => {
   });
   if (tasks.length > 0) broadcast(listId, "tasks-batch", { listId, tasks });
   json(res, 200, { tasks });
-});
+}, { scope: "tasks:write" });
 
 route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
   const existing = getTask(Number(params.id));
@@ -1020,15 +1456,11 @@ route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
   if (!existing.done && task.done) {
     const listRow = one<ListRow>(q.list, task.listId);
     if (listRow) {
-      notifyListPush(task.listId, user.id, {
-        title: `@${user.username} completed in ${listRow.name}`,
-        body: task.title,
-        listId: task.listId,
-      });
+      notifyListPush(task.listId, user.id, { action: "completed in", listName: listRow.name, body: task.title });
     }
   }
   json(res, 200, task);
-});
+}, { scope: "tasks:write" });
 
 route("DELETE", "/api/tasks/:id", (_req, res, { user, params }) => {
   const existing = getTask(Number(params.id));
@@ -1037,7 +1469,7 @@ route("DELETE", "/api/tasks/:id", (_req, res, { user, params }) => {
   db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?").run(now, now, existing.id);
   broadcast(existing.list_id, "task-removed", { taskId: existing.id, listId: existing.list_id });
   json(res, 204);
-});
+}, { scope: "tasks:write" });
 
 route("POST", "/api/tasks/:id/restore", (_req, res, { user, params }) => {
   const existing = one<TaskRow>(q.taskAny, Number(params.id));
@@ -1049,7 +1481,7 @@ route("POST", "/api/tasks/:id/restore", (_req, res, { user, params }) => {
   const task = toTask(getTask(existing.id));
   broadcast(task.listId, "task", { task });
   json(res, 200, task);
-});
+}, { scope: "tasks:write" });
 
 // ---------- static files (the built web app in dist/) ----------
 
@@ -1087,7 +1519,24 @@ const server = createServer(async (req, res) => {
       const match = r.method === req.method ? r.regex.exec(pathname) : null;
       if (!match) continue;
       const user = currentUser(req);
-      if (r.auth && !user) throw new HttpError(401, "Not signed in");
+      if (r.auth && !user) {
+        const hasBearer = typeof req.headers.authorization === "string" && /^Bearer\s+/i.test(req.headers.authorization);
+        throw new HttpError(
+          401,
+          hasBearer ? "Invalid or expired token" : "Not signed in",
+          hasBearer ? { "WWW-Authenticate": 'Bearer error="invalid_token"' } : undefined,
+        );
+      }
+      if (r.auth && user?.via === "token") {
+        if (!r.scope) {
+          throw new HttpError(403, "This endpoint requires a browser session");
+        }
+        if (!user.scopes.has(r.scope)) {
+          throw new HttpError(403, `Missing required scope: ${r.scope}`, {
+            "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${r.scope}"`,
+          });
+        }
+      }
       return await r.handler(req, res, { user: user as SessionUser, params: match.groups ?? {}, query: searchParams });
     }
     throw new HttpError(404, "Not found");
@@ -1100,4 +1549,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => console.log(`Todo server on http://localhost:${PORT}`));
+const isMain = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+if (isMain) {
+  server.listen(PORT, () => console.log(`Todo server on http://localhost:${PORT}`));
+}

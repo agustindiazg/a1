@@ -1,0 +1,120 @@
+// Shared helpers for end-to-end tests: start a real server, cookie-jar clients, SSE subscriptions.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import type { ServerEventName, ServerEvents } from "../shared/types.ts";
+
+let nextPort = 4100 + Math.floor(Math.random() * 500);
+
+export type TestServer = { base: string; stop: () => Promise<void> };
+
+export async function startServer(databasePath = ":memory:"): Promise<TestServer> {
+  const port = nextPort++;
+  const proc = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "server/index.ts"], {
+    env: { ...process.env, PORT: String(port), DATABASE_PATH: databasePath },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  await once(proc.stdout!, "data");
+  return {
+    base: `http://localhost:${port}`,
+    stop: async () => {
+      if (proc.exitCode !== null) return;
+      proc.kill();
+      await once(proc, "exit");
+    },
+  };
+}
+
+export type Res<T> = { status: number; body: T; headers: Headers };
+export type Client = (<T = unknown>(method: string, path: string, body?: unknown) => Promise<Res<T>>) & {
+  cookie: string;
+  /** Sends a raw (non-JSON) body. */
+  raw: <T = unknown>(method: string, path: string, bytes: Uint8Array, contentType: string) => Promise<Res<T>>;
+  /** Fetches without parsing the body (e.g. images). */
+  fetch: (path: string) => Promise<Response>;
+};
+
+export function client(base: string, userAgent = "test-agent"): Client {
+  const handle = async (res: Response) => {
+    const set = res.headers.get("set-cookie");
+    if (set) call.cookie = set.split(";")[0] ?? "";
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : null, headers: res.headers };
+  };
+  const call = (async (method: string, path: string, body?: unknown) =>
+    handle(await fetch(base + path, {
+      method,
+      headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), cookie: call.cookie, "user-agent": userAgent },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }))) as Client;
+  call.cookie = "";
+  call.raw = (async (method: string, path: string, bytes: Uint8Array, contentType: string) =>
+    handle(await fetch(base + path, {
+      method,
+      headers: { "Content-Type": contentType, cookie: call.cookie, "user-agent": userAgent },
+      body: bytes,
+    }))) as Client["raw"];
+  call.fetch = (path) => fetch(base + path, { headers: { cookie: call.cookie, "user-agent": userAgent } });
+  return call;
+}
+
+type Received = { [K in ServerEventName]: { type: K; data: ServerEvents[K] } }[ServerEventName];
+
+export async function subscribe(base: string, cookie: string) {
+  const ctrl = new AbortController();
+  const res = await fetch(`${base}/api/events`, { headers: { cookie }, signal: ctrl.signal });
+  if (res.status !== 200) throw new Error(`SSE connect failed: ${res.status}`);
+  const received: Received[] = [];
+  const rawLog: string[] = [];
+  let ended = false;
+  void (async () => {
+    const decoder = new TextDecoder();
+    let buf = "";
+    try {
+      for await (const chunk of res.body!) {
+        buf += decoder.decode(chunk, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n\n")) >= 0) {
+          const block = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          rawLog.push(block);
+          const type = block.match(/^event: (.*)$/m)?.[1];
+          const data = block.match(/^data: (.*)$/m)?.[1];
+          if (type && data) received.push({ type, data: JSON.parse(data) } as Received);
+        }
+      }
+      ended = true; // the server closed the stream
+    } catch {
+      // aborted
+    }
+  })();
+  const waitFor = async (cond: () => boolean, what: string, ms = 2000) => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      if (cond()) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error(`Timed out waiting for ${what}`);
+  };
+  return {
+    close: () => ctrl.abort(),
+    /** Everything received so far, verbatim (to assert something never leaked). */
+    raw: () => rawLog.join("\n\n"),
+    ended: () => ended,
+    waitEnded: (ms = 2000) => waitFor(() => ended, "the server to end the stream", ms),
+    async next<K extends ServerEventName>(type: K, pred: (data: ServerEvents[K]) => boolean = () => true, ms = 2000) {
+      let hit: ServerEvents[K] | undefined;
+      await waitFor(() => {
+        const i = received.findIndex((e) => e.type === type && pred(e.data as ServerEvents[K]));
+        if (i < 0) return false;
+        hit = received.splice(i, 1)[0]!.data as ServerEvents[K];
+        return true;
+      }, `"${type}" event`, ms);
+      return hit!;
+    },
+    async none<K extends ServerEventName>(type: K, pred: (data: ServerEvents[K]) => boolean = () => true, ms = 300) {
+      await new Promise((r) => setTimeout(r, ms));
+      const hit = received.find((e) => e.type === type && pred(e.data as ServerEvents[K]));
+      if (hit) throw new Error(`Unexpected "${type}" event: ${JSON.stringify(hit.data)}`);
+    },
+  };
+}

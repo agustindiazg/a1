@@ -2,10 +2,84 @@
 
 export type User = { id: number; username: string };
 
-export type Member = User;
+/**
+ * What everyone who shares a list with this user sees. Usernames can change at any time,
+ * so code must always key on `id`, never on `username`.
+ */
+export type Profile = User & {
+  /** Optional friendly name; null = show the username. */
+  displayName: string | null;
+  /** Bumped on every photo change; null = no photo (show initials). See avatarUrl(). */
+  avatarVersion: number | null;
+};
 
-/** The signed-in user. A guest has no password yet (see POST /api/guest). */
-export type Me = User & { guest: boolean };
+export type Member = Profile;
+
+/** The signed-in user. A guest has no password yet (see POST /api/guest and /api/me/upgrade). */
+export type Me = Profile & {
+  guest: boolean;
+  /** Optional, private (never sent to other users). Not verified yet (that's Phase 4). */
+  email: string | null;
+  /** Default completed-tasks display mode across all lists (overridable per list in ListPrefs). */
+  defaultCompleted: CompletedMode;
+};
+
+// ---------- account rules (server validates; client mirrors them for instant feedback) ----------
+
+export const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]+$/;
+export const USERNAME_MAX = 32;
+/** Reserved for guest accounts: a real account's username can't start with it. */
+export const GUEST_PREFIX = "guest_";
+export const DISPLAY_NAME_MAX = 50;
+export const PASSWORD_MIN = 8;
+/** Avatars are cropped and resized in the browser to AVATAR_SIZE x AVATAR_SIZE before upload. */
+export const AVATAR_SIZE = 256;
+export const AVATAR_MAX_BYTES = 256 * 1024;
+export const AVATAR_TYPES = ["image/webp", "image/png", "image/jpeg"] as const;
+
+/** Where a user's photo is served. The version makes the URL change (and caches bust) on every new photo. */
+export function avatarUrl(userId: number, avatarVersion: number): string {
+  return `/api/users/${userId}/avatar?v=${avatarVersion}`;
+}
+
+/**
+ * Account endpoints (session-only; API tokens get 403, except GET /api/me which needs `read`).
+ *
+ * GET    /api/me                                → Me (scope: read)
+ * PATCH  /api/me            MeUpdate             → Me (session-only)
+ *        409 username or email taken; 400 invalid. Any field omitted = unchanged.
+ *        Guests can set displayName and the avatar; username/email need /upgrade first (400).
+ * PUT    /api/me/avatar     raw image bytes      → Me (session-only)
+ *        Content-Type one of AVATAR_TYPES, at most AVATAR_MAX_BYTES (413), bytes must match the type (415).
+ * DELETE /api/me/avatar                         → Me (session-only)
+ * GET    /api/users/:id/avatar?v=N             → the image (404 when none, session-only). Immutable-cached.
+ * POST   /api/me/password   PasswordChange       → { ok: true; revokedSessions: number } (session-only)
+ *        401 wrong current password; 400 for guests (use /upgrade) or a too-short password.
+ *        Signs out every OTHER session of this user. API tokens keep working (revoke them separately).
+ * POST   /api/me/upgrade    GuestUpgrade         → Me   (guests only, session-only; 400 otherwise)
+ *        Same user row: lists, tasks and shares stay. The current session stays signed in.
+ * GET    /api/me/sessions                       → { sessions: SessionInfo[] }  (newest use first, session-only)
+ * DELETE /api/me/sessions/:id                   → { ok: true }   (404 if not yours; can't revoke the current one: 400)
+ * DELETE /api/me/sessions                       → { ok: true; revokedSessions: number }  (all except the current one)
+ */
+export type MeUpdate = {
+  username?: string;
+  displayName?: string | null;
+  email?: string | null;
+  defaultCompleted?: CompletedMode;
+};
+export type PasswordChange = { currentPassword: string; newPassword: string };
+export type GuestUpgrade = { username: string; password: string; email?: string | null };
+
+export type SessionInfo = {
+  /** Numeric id for revoking. Never the session token itself. */
+  id: number;
+  /** The session making this request. */
+  current: boolean;
+  userAgent: string | null;
+  createdAt: number;
+  lastUsedAt: number;
+};
 
 export type List = {
   id: number;
@@ -40,27 +114,48 @@ export type InvitePreview = {
 };
 
 /**
- * How a user wants completed tasks shown in one list. Per user *and* per list,
- * synced across that user's devices.
+ * How a user wants completed tasks shown. Global default lives on `Me.defaultCompleted`;
+ * per-list `ListPrefs.completed` optionally overrides it for one list (null/omitted = inherit).
  * - "inline":  stay in place, crossed out
  * - "section": move to a collapsible "Completed" section (default)
  * - "hide":    hidden entirely
  */
 export type CompletedMode = "inline" | "section" | "hide";
+export const DEFAULT_COMPLETED_MODE: CompletedMode = "section";
 export type ListPrefs = {
-  completed: CompletedMode;
+  completed?: CompletedMode | null;
   muted?: boolean;
   archived?: boolean;
   push?: boolean;
 };
-export const DEFAULT_LIST_PREFS: ListPrefs = { completed: "section" };
+export const DEFAULT_LIST_PREFS: ListPrefs = {};
+
+/** OAuth-style scopes for personal API tokens (and future MCP / OAuth clients). `read` is always included. */
+export const TOKEN_SCOPES = ["read", "tasks:write", "lists:write", "sharing"] as const;
+export type TokenScope = (typeof TOKEN_SCOPES)[number];
+
+export const TOKEN_SCOPE_PRESETS = {
+  read: ["read"],
+  tasks: ["read", "tasks:write"],
+  full: ["read", "tasks:write", "lists:write", "sharing"],
+} as const satisfies Record<string, readonly TokenScope[]>;
+
+export type TokenScopePreset = keyof typeof TOKEN_SCOPE_PRESETS;
+
+export type CreateApiTokenRequest = {
+  name: string;
+  scopes?: TokenScope[];
+  expiresInDays?: number | null;
+};
 
 export type ApiToken = {
   id: number;
   name: string;
   prefix: string;
+  scopes: TokenScope[];
   createdAt: number;
   lastUsedAt: number | null;
+  expiresAt: number | null;
 };
 
 /** GET /api/state. `prefs` only has entries for lists the user customized. */
@@ -69,8 +164,8 @@ export type Snapshot = {
   lists: List[];
   tasks: Task[];
   prefs: Record<number, ListPrefs>;
-  /** Known userId → username map (includes former members referenced by existing tasks). */
-  users: Record<number, string>;
+  /** Known profiles by id (includes former members referenced by existing tasks). */
+  users: Record<number, Profile>;
   /** Per-list timestamp of when this user last viewed the list (for unread activity dots). */
   lastSeen: Record<number, number>;
   /** Peers currently connected with an active SSE stream. */
@@ -86,7 +181,7 @@ export type Snapshot = {
  * Never includes yourself. At most 8 results.
  * `sharedLists` is how many lists you currently share with them (0 for strangers).
  */
-export type UserSearchResult = User & { sharedLists: number };
+export type UserSearchResult = Profile & { sharedLists: number };
 export type UserSearchResponse = { users: UserSearchResult[] };
 
 /** PATCH /api/lists/:id/prefs  body: Partial<ListPrefs>  → ListPrefs */
@@ -108,6 +203,13 @@ export type ServerEvents = {
   "list-seen": { listId: number; lastSeenAt: number };
   /** Sent to shared-list peers when someone connects or disconnects. */
   presence: { userId: number; online: boolean };
+  /**
+   * A profile changed (username, display name or photo). Sent to everyone who shares a list
+   * with that user, and to that user's own devices.
+   */
+  user: { user: Profile };
+  /** The signed-in user's own account changed (email, guest upgrade...). Sent only to their own devices. */
+  me: { me: Me };
 };
 
 export type ServerEventName = keyof ServerEvents;

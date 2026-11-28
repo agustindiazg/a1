@@ -65,6 +65,12 @@
   }
 }
 
+/* Keep ui-sdk's visually-hidden absolute inputs contained by their controls so they never expand document scroll height. */
+[data-slot="switch"],
+[data-slot="file-input"] {
+  position: relative;
+}
+
 /* Toasts: keep them clear of the home indicator in an installed PWA. */
 [data-slot="toast-region"] {
   margin-bottom: env(safe-area-inset-bottom);

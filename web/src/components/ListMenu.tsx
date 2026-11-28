@@ -28,15 +28,15 @@ import {
 } from "lucide-react";
 import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toaster";
-import { t, useLocale } from "@/lib/i18n";
-import { actions, getState, prefsOf, useStore, usernameOf } from "@/lib/store";
-import type { CompletedMode, List } from "../../../shared/types.ts";
+import { t, tf, useLocale, type I18nKey } from "@/lib/i18n";
+import { actions, getState, prefsOf, profileOf, useStore } from "@/lib/store";
+import { DEFAULT_COMPLETED_MODE, type CompletedMode, type List } from "../../../shared/types.ts";
 
 /** How each completed-tasks mode is named: in the submenu, and as the sub-trigger's value. */
-export const completedModes: { value: CompletedMode; label: string; short: string }[] = [
-  { value: "section", label: "Show in a Completed section", short: "Section" },
-  { value: "inline", label: "Keep in place, crossed out", short: "Crossed out" },
-  { value: "hide", label: "Hide completed tasks", short: "Hidden" },
+export const completedModes: { value: CompletedMode; labelKey: I18nKey; shortKey: I18nKey }[] = [
+  { value: "section", labelKey: "completed.section", shortKey: "completed.sectionShort" },
+  { value: "inline", labelKey: "completed.inline", shortKey: "completed.inlineShort" },
+  { value: "hide", labelKey: "completed.hide", shortKey: "completed.hideShort" },
 ];
 
 /** The actions for one list. Used by the list header's ⋯ menu and the sidebar's context menu. */
@@ -44,11 +44,14 @@ export function ListMenuItems({ list }: { list: List }) {
   const { user, tasks } = useStore(); // also re-renders when prefs change
   const locale = useLocale();
   const prefs = prefsOf(list.id);
-  const mode = prefs.completed;
+  const override = prefs.completed ?? null;
+  const defaultMode = user?.defaultCompleted ?? DEFAULT_COMPLETED_MODE;
   const muted = Boolean(prefs.muted);
   const archived = Boolean(prefs.archived);
   const push = Boolean(prefs.push);
-  const short = completedModes.find((m) => m.value === mode)?.short;
+  const defaultShort = t(completedModes.find((m) => m.value === defaultMode)!.shortKey, locale);
+  const short = override ? t(completedModes.find((m) => m.value === override)!.shortKey, locale) : t("completed.default", locale);
+  const ariaValue = override ? short : tf("completed.useDefault", { mode: defaultShort }, locale);
   const isOwner = list.ownerId === user?.id;
   const shared = list.members.length > 1;
   let doneCount = 0;
@@ -77,7 +80,7 @@ export function ListMenuItems({ list }: { list: List }) {
       <MenuSeparator />
       <MenuSub>
         {/* The value text is aria-hidden so typeahead matches "Completed tasks" only; aria-label keeps it for screen readers. */}
-        <MenuSubTrigger aria-label={`Completed tasks: ${short}`} className="after:hidden">
+        <MenuSubTrigger aria-label={`${t("list.completedTasks", locale)}: ${ariaValue}`} className="after:hidden">
           <MenuItemIcon>
             <ListChecksIcon />
           </MenuItemIcon>
@@ -92,16 +95,21 @@ export function ListMenuItems({ list }: { list: List }) {
         <MenuSubContent collisionPadding={8}>
           <MenuRadioGroup
             name="completed"
-            value={mode}
-            onValueChange={(completed) => void actions.setListPrefs(list.id, { completed })}
+            value={override ?? "default"}
+            onValueChange={(value) => void actions.setListPrefs(list.id, { completed: value === "default" ? null : (value as CompletedMode) })}
           >
             <MenuGroupLabel className="text-[0.6875rem] font-medium tracking-wide uppercase">
-              Only you see this setting
+              {t("completed.onlyYou", locale)}
             </MenuGroupLabel>
+            <MenuRadioItem value="default" closeOnSelect>
+              <MenuItemIndicator />
+              {tf("completed.useDefault", { mode: defaultShort }, locale)}
+            </MenuRadioItem>
+            <MenuSeparator />
             {completedModes.map((m) => (
               <MenuRadioItem key={m.value} value={m.value} closeOnSelect>
                 <MenuItemIndicator />
-                {m.label}
+                {t(m.labelKey, locale)}
               </MenuRadioItem>
             ))}
           </MenuRadioGroup>
@@ -191,7 +199,8 @@ export async function runListAction(list: List | undefined, value: string): Prom
     const lines = [`# ${list.name}`, ""];
     for (const tk of mine) {
       const meta: string[] = [];
-      if (tk.assignedTo !== null) meta.push(`@${usernameOf(tk.assignedTo)}`);
+      const assignee = profileOf(tk.assignedTo);
+      if (assignee) meta.push(`@${assignee.username}`);
       if (tk.dueDate) meta.push(`due ${tk.dueDate}`);
       const suffix = meta.length ? ` (${meta.join(", ")})` : "";
       lines.push(`- [${tk.done ? "x" : " "}] ${tk.title}${suffix}`);

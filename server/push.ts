@@ -2,6 +2,7 @@
 
 import { createCipheriv, createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign } from "node:crypto";
 import { all, db, one, type PushSubscriptionRow } from "./db.ts";
+import { avatarUrl } from "../shared/types.ts";
 
 type VapidKeys = { publicKey: string; privateKeyPem: string; subject: string };
 
@@ -85,14 +86,32 @@ const qSubsForUsers = db.prepare(`
   WHERE p.push = 1 AND p.muted = 0 AND s.user_id != ?2
 `);
 const qDeleteSub = db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?");
+const qActor = db.prepare(`
+  SELECT u.username, u.display_name, a.version AS avatar_version
+  FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id = ?`);
 
-export type PushPayload = { title: string; body: string; listId: number };
+/** What the service worker receives. `icon` is the actor's photo URL (same origin), when they have one. */
+export type PushPayload = { title: string; body: string; listId: number; icon?: string };
+export type PushEvent = { action: "added to" | "completed in"; listName: string; body: string };
+
+/** Builds the notification for an action by `actorId`: "Ana (@ana) added to Groceries" (or "@ana ..." without a display name). */
+export function buildPushPayload(listId: number, actorId: number, event: PushEvent): PushPayload {
+  const actor = one<{ username: string; display_name: string | null; avatar_version: number | null }>(qActor, actorId);
+  // Always carry the @username: display names aren't unique, so the name alone could pass as someone else.
+  const name = !actor ? "Someone" : actor.display_name ? `${actor.display_name} (@${actor.username})` : `@${actor.username}`;
+  return {
+    title: `${name} ${event.action} ${event.listName}`,
+    body: event.body,
+    listId,
+    ...(actor?.avatar_version != null ? { icon: avatarUrl(actorId, actor.avatar_version) } : {}),
+  };
+}
 
 /** Fire-and-forget Web Push delivery to subscribed list members (other than actor). */
-export function notifyListPush(listId: number, actorId: number, payload: PushPayload): void {
+export function notifyListPush(listId: number, actorId: number, event: PushEvent): void {
   const subs = all<PushSubscriptionRow>(qSubsForUsers, listId, actorId);
   if (subs.length === 0) return;
-  const raw = Buffer.from(JSON.stringify(payload), "utf8");
+  const raw = Buffer.from(JSON.stringify(buildPushPayload(listId, actorId, event)), "utf8");
   for (const sub of subs) {
     void (async () => {
       try {

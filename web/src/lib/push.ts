@@ -53,3 +53,31 @@ export function showLocalNotification(title: string, body: string, listId: numbe
     // ignore environments where direct Notification constructor is restricted
   }
 }
+
+export type PushStatus = "on" | "off" | "denied" | "unsupported" | "local-only";
+
+/** Whether this device gets push notifications, without asking for permission. */
+export async function getPushStatus(): Promise<PushStatus> {
+  if (typeof Notification === "undefined") return "unsupported";
+  if (Notification.permission === "denied") return "denied";
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+    return Notification.permission === "granted" ? "local-only" : "off";
+  }
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = await reg?.pushManager.getSubscription();
+    return sub && Notification.permission === "granted" ? "on" : "off";
+  } catch {
+    return "off";
+  }
+}
+
+/** Stops push on this device: unsubscribes in the browser and tells the server to forget the endpoint. */
+export async function disablePushSubscription(): Promise<void> {
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = await reg?.pushManager.getSubscription();
+  if (!sub) return;
+  const { endpoint } = sub;
+  await sub.unsubscribe();
+  await api("DELETE", "/api/push/subscribe", { endpoint }).catch(() => {});
+}

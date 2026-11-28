@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { CompletedMode } from "../shared/types.ts";
+import { TOKEN_SCOPES, type CompletedMode } from "../shared/types.ts";
 
 const file = process.env.DATABASE_PATH ?? "data/todo.db";
 if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
@@ -50,10 +50,11 @@ db.exec(`
   );
 
   -- One row per (user, list) the user customized; absent means DEFAULT_LIST_PREFS.
+  -- completed IS NULL inherits users.default_completed.
   CREATE TABLE IF NOT EXISTS list_prefs (
     user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     list_id   INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
-    completed TEXT NOT NULL CHECK (completed IN ('inline', 'section', 'hide')),
+    completed TEXT CHECK (completed IS NULL OR completed IN ('inline', 'section', 'hide')),
     PRIMARY KEY (user_id, list_id)
   );
 
@@ -130,6 +131,33 @@ if (!hasColumn("list_prefs", "push")) {
   db.exec("ALTER TABLE list_prefs ADD COLUMN push INTEGER NOT NULL DEFAULT 0");
 }
 
+// list_prefs.completed: make nullable so NULL inherits users.default_completed.
+// Older DBs had NOT NULL and wrote 'section' even when only muted/archived/push changed.
+const completedCol = (db.prepare("PRAGMA table_info(list_prefs)").all() as { name: string; notnull: number }[]).find(
+  (c) => c.name === "completed",
+);
+if (completedCol && completedCol.notnull === 1) {
+  tx(() => {
+    db.exec(`
+      CREATE TABLE list_prefs_new (
+        user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        list_id   INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+        completed TEXT CHECK (completed IS NULL OR completed IN ('inline', 'section', 'hide')),
+        muted     INTEGER NOT NULL DEFAULT 0,
+        archived  INTEGER NOT NULL DEFAULT 0,
+        push      INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, list_id)
+      );
+      INSERT INTO list_prefs_new (user_id, list_id, completed, muted, archived, push)
+      SELECT user_id, list_id, CASE WHEN completed = 'section' THEN NULL ELSE completed END, muted, archived, push
+      FROM list_prefs;
+      DROP TABLE list_prefs;
+      ALTER TABLE list_prefs_new RENAME TO list_prefs;
+      DELETE FROM list_prefs WHERE completed IS NULL AND muted = 0 AND archived = 0 AND push = 0;
+    `);
+  });
+}
+
 // list_members.last_seen_at: per-user timestamp for subtle unread activity dot on shared lists.
 if (!hasColumn("list_members", "last_seen_at")) {
   tx(() => {
@@ -139,6 +167,7 @@ if (!hasColumn("list_members", "last_seen_at")) {
 }
 
 // Personal API tokens, Web Push subscriptions, and server-level config (e.g. generated VAPID keys).
+const ALL_TOKEN_SCOPES = TOKEN_SCOPES.join(" ");
 db.exec(`
   CREATE TABLE IF NOT EXISTS api_tokens (
     id           INTEGER PRIMARY KEY,
@@ -146,8 +175,10 @@ db.exec(`
     name         TEXT NOT NULL,
     prefix       TEXT NOT NULL,
     token_hash   TEXT NOT NULL UNIQUE,
+    scopes       TEXT NOT NULL DEFAULT '${ALL_TOKEN_SCOPES}',
     created_at   INTEGER NOT NULL,
-    last_used_at INTEGER
+    last_used_at INTEGER,
+    expires_at   INTEGER
   );
 
   CREATE TABLE IF NOT EXISTS push_subscriptions (
@@ -163,6 +194,15 @@ db.exec(`
     value TEXT NOT NULL
   );
 `);
+
+// api_tokens.scopes & expires_at: space-separated OAuth-style scopes and optional expiration.
+// Existing tokens created before scopes existed keep full data access (session-only account routes are always blocked).
+if (!hasColumn("api_tokens", "scopes")) {
+  db.exec(`ALTER TABLE api_tokens ADD COLUMN scopes TEXT NOT NULL DEFAULT '${ALL_TOKEN_SCOPES}'`);
+}
+if (!hasColumn("api_tokens", "expires_at")) {
+  db.exec("ALTER TABLE api_tokens ADD COLUMN expires_at INTEGER");
+}
 
 // Shareable revocable invite link per list, and idempotency keys for safe offline retries.
 db.exec(`
@@ -182,14 +222,87 @@ db.exec(`
   );
 `);
 
+// ---------- accounts (Phase 1): profiles, email, avatars, session management ----------
+
+// users.display_name: optional friendly name (null = show the username).
+if (!hasColumn("users", "display_name")) {
+  db.exec("ALTER TABLE users ADD COLUMN display_name TEXT");
+}
+// users.email: optional, private, stored trimmed + lower-cased. Unique when set.
+if (!hasColumn("users", "email")) {
+  db.exec("ALTER TABLE users ADD COLUMN email TEXT");
+}
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email COLLATE NOCASE) WHERE email IS NOT NULL");
+if (!hasColumn("users", "password_changed_at")) {
+  db.exec("ALTER TABLE users ADD COLUMN password_changed_at INTEGER");
+}
+// users.default_completed: per-user default completed-tasks mode across lists (lists can override in list_prefs).
+if (!hasColumn("users", "default_completed")) {
+  db.exec("ALTER TABLE users ADD COLUMN default_completed TEXT NOT NULL DEFAULT 'section' CHECK (default_completed IN ('inline', 'section', 'hide'))");
+}
+
+// One photo per user. `version` only ever grows (it's part of the immutable-cached URL).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS avatars (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    image   BLOB NOT NULL,
+    mime    TEXT NOT NULL,
+    version INTEGER NOT NULL
+  );
+`);
+
+// sessions.user_agent / last_used_at: shown in "Where you're signed in". Sessions are exposed to
+// clients by their numeric `id` (never by token).
+if (!hasColumn("sessions", "user_agent")) {
+  db.exec("ALTER TABLE sessions ADD COLUMN user_agent TEXT");
+}
+if (!hasColumn("sessions", "last_used_at")) {
+  tx(() => {
+    db.exec("ALTER TABLE sessions ADD COLUMN last_used_at INTEGER");
+    db.exec("UPDATE sessions SET last_used_at = created_at");
+  });
+}
+// sessions.id: a stable INTEGER PRIMARY KEY. An implicit rowid can be renumbered by VACUUM or
+// reused after a delete, so a stale "Devices" row could revoke a different session.
+// SQLite can't add a primary key in place, so the table is rebuilt once (keeping every session).
+if (!hasColumn("sessions", "id")) {
+  tx(() => {
+    db.exec(`
+      CREATE TABLE sessions_new (
+        id           INTEGER PRIMARY KEY,
+        token        TEXT NOT NULL UNIQUE,
+        user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at   INTEGER NOT NULL,
+        user_agent   TEXT,
+        last_used_at INTEGER
+      );
+      INSERT INTO sessions_new (id, token, user_id, created_at, user_agent, last_used_at)
+        SELECT rowid, token, user_id, created_at, user_agent, last_used_at FROM sessions;
+      DROP TABLE sessions;
+      ALTER TABLE sessions_new RENAME TO sessions;
+    `);
+  });
+}
+db.exec("CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id)");
+
 // ---------- row types (snake_case, as stored) ----------
 
-export type UserRow = { id: number; username: string; password_hash: string; is_guest: 0 | 1; created_at: number };
+export type UserRow = {
+  id: number;
+  username: string;
+  password_hash: string;
+  is_guest: 0 | 1;
+  created_at: number;
+  display_name: string | null;
+  email: string | null;
+  password_changed_at: number | null;
+  default_completed: CompletedMode;
+};
 export type ListRow = { id: number; name: string; owner_id: number; created_at: number };
 export type ListPrefsRow = {
   user_id: number;
   list_id: number;
-  completed: CompletedMode;
+  completed: CompletedMode | null;
   muted: 0 | 1;
   archived: 0 | 1;
   push: 0 | 1;
@@ -200,8 +313,10 @@ export type ApiTokenRow = {
   name: string;
   prefix: string;
   token_hash: string;
+  scopes: string;
   created_at: number;
   last_used_at: number | null;
+  expires_at: number | null;
 };
 export type PushSubscriptionRow = {
   endpoint: string;

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAsyncOptions } from "@ui-sdk/react/async-options";
-import { Avatar, AvatarFallback } from "@ui-sdk/react/avatar";
 import {
   Combobox,
   ComboboxContent,
@@ -33,13 +32,18 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toaster";
-import { actions, useStore } from "@/lib/store";
-import { cn, initials } from "@/lib/utils";
+import { UserAvatar } from "@/components/ui/user-avatar";
+import { t, useLocale } from "@/lib/i18n";
+import { actions, displayName, useStore } from "@/lib/store";
+import { cn } from "@/lib/utils";
 import type { List, Member, UserSearchResult } from "../../../shared/types.ts";
 
 type Props = { list: List; open: boolean; onOpenChange: (open: boolean) => void; onClosed?: () => void };
 
 type Person = { value: string; label: string; disabled: boolean; user: UserSearchResult };
+
+/** Combobox values are user ids (as strings): usernames can change at any time. */
+const valueOf = (u: { id: number }) => String(u.id);
 
 /** "@Bob " → "Bob": what the server searches for. */
 const clean = (q: string) => q.trim().replace(/^@/, "").trim();
@@ -58,8 +62,8 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
   const people = useAsyncOptions(search, { immediate: true, debounce: 200 });
   const [query, setQuery] = useState("");
   const [popupOpen, setPopupOpen] = useState(false);
-  /** Invites on their way: user id → username. */
-  const [pending, setPending] = useState<ReadonlyMap<number, string>>(new Map());
+  /** Invites on their way, by user id. */
+  const [pending, setPending] = useState<ReadonlyMap<number, UserSearchResult>>(new Map());
   const [fresh, setFresh] = useState<ReadonlySet<number>>(new Set());
   const [error, setError] = useState("");
   const [announcement, setAnnouncement] = useState("");
@@ -148,7 +152,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
   const searching = people.query !== "";
   const choices = useMemo(() => {
     const hasAccess = (u: UserSearchResult) => list.members.some((m) => m.id === u.id) || pending.has(u.id);
-    const all: Person[] = people.items.map((u) => ({ value: u.username, label: u.username, disabled: hasAccess(u), user: u }));
+    const all: Person[] = people.items.map((u) => ({ value: valueOf(u), label: displayName(u), disabled: hasAccess(u), user: u }));
     // Keep the server's order, but people who already have access go last.
     return [...all.filter((p) => !p.disabled), ...all.filter((p) => p.disabled)];
   }, [people.items, list.members, pending]);
@@ -169,24 +173,25 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
     if (next && failed) people.reload();
   }
 
-  async function invite(username: string) {
-    const person = choices.find((p) => p.value === username);
+  async function invite(value: string) {
+    const person = choices.find((p) => p.value === value);
     if (!person || person.disabled) return;
     const { id } = person.user;
     changeQuery("");
     setError("");
-    setPending((p) => new Map(p).set(id, username));
+    setPending((p) => new Map(p).set(id, person.user));
     try {
-      await actions.addMember(list.id, username);
+      // By id, not username: the person picked is the person invited, even after a rename.
+      await actions.addMember(list.id, id);
       if (!isOpen.current) return;
-      setAnnouncement(`Invited @${username}.`);
+      setAnnouncement(`Invited ${displayName(person.user)}.`);
       setFresh((s) => new Set(s).add(id));
       setTimeout(() => setFresh((s) => new Set([...s].filter((x) => x !== id))), 900);
     } catch (err) {
       if (!isOpen.current) return;
       // A server error carries a useful message; a network failure ("Failed to fetch") doesn't.
       const fromServer = err instanceof Error && !(err instanceof TypeError) && err.message;
-      setError(fromServer || `Couldn't invite @${username}. Try again.`);
+      setError(fromServer || `Couldn't invite ${displayName(person.user)}. Try again.`);
     } finally {
       setPending((p) => new Map([...p].filter(([x]) => x !== id)));
     }
@@ -202,7 +207,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
       await actions.removeMember(list.id, member.id);
       (neighbor ?? searchBox.current?.querySelector("input"))?.focus();
     } catch (err) {
-      setError(err instanceof Error ? err.message : `Couldn't remove @${member.username}.`);
+      setError(err instanceof Error ? err.message : `Couldn't remove ${displayName(member)}.`);
     }
   }
 
@@ -210,7 +215,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
   async function makeOwner(member: Member) {
     if (
       !(await confirm({
-        title: `Make @${member.username} the owner?`,
+        title: `Make ${displayName(member)} the owner?`,
         description: `They'll be able to delete "${list.name}" and manage members. You'll stay on the list as a member.`,
         action: "Transfer ownership",
       }))
@@ -220,9 +225,9 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
     setError("");
     try {
       await actions.transferOwnership(list.id, member.id);
-      if (isOpen.current) setAnnouncement(`@${member.username} is now the owner.`);
+      if (isOpen.current) setAnnouncement(`${displayName(member)} is now the owner.`);
     } catch (err) {
-      if (isOpen.current) setError(err instanceof Error ? err.message : `Couldn't transfer ownership to @${member.username}.`);
+      if (isOpen.current) setError(err instanceof Error ? err.message : `Couldn't transfer ownership to ${displayName(member)}.`);
     }
   }
 
@@ -261,7 +266,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
             changeQuery(next);
           }}
           value={null}
-          onValueChange={(username) => username && void invite(username)}
+          onValueChange={(value) => value && void invite(value)}
           open={popupOpen}
           onOpenChange={openPopup}
           autoHighlight
@@ -413,8 +418,8 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      title={`Make @${m.username} the owner`}
-                      aria-label={`Make @${m.username} the owner`}
+                      title={`Make ${displayName(m)} the owner`}
+                      aria-label={`Make ${displayName(m)} the owner`}
                       onClick={() => void makeOwner(m)}
                     >
                       <CrownIcon />
@@ -422,7 +427,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={`Remove @${m.username}`}
+                      aria-label={`Remove ${displayName(m)}`}
                       onClick={(event) => void removeMember(m, event.currentTarget)}
                     >
                       <XIcon />
@@ -431,8 +436,8 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
                 ) : null}
               </MemberRow>
             ))}
-            {pendingRows.map(([id, username]) => (
-              <MemberRow key={`pending-${id}`} member={{ id, username }} you={false} fresh={false}>
+            {pendingRows.map(([id, person]) => (
+              <MemberRow key={`pending-${id}`} member={person} you={false} fresh={false}>
                 <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Loader2Icon aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
                   Inviting…
@@ -463,18 +468,21 @@ function PersonOption({ person, pending }: { person: Person; pending: boolean })
     : user.sharedLists > 0
       ? `shares ${plural(user.sharedLists, "list")}`
       : null;
+  // "Ana, @ana" with a display name; just "@bob" without one (not "bob, @bob").
+  const name = user.displayName ? `${user.displayName}, @${user.username}` : `@${user.username}`;
   return (
     <ComboboxItem
       value={person.value}
       label={person.label}
       disabled={person.disabled}
-      aria-label={note ? `@${user.username}, ${note}` : `@${user.username}`}
+      aria-label={note ? `${name}, ${note}` : name}
       className="gap-2.5 py-1.5 in-data-[presentation=sheet]:min-h-11"
     >
-      <Avatar className="size-7">
-        <AvatarFallback className="text-[0.625rem]">{initials(user.username)}</AvatarFallback>
-      </Avatar>
-      <span className="flex-1 truncate font-medium">@{user.username}</span>
+      <UserAvatar user={user} size="sm" />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate font-medium">{displayName(user)}</span>
+        {user.displayName && <span className="truncate text-xs text-muted-foreground">@{user.username}</span>}
+      </span>
       {person.disabled && !pending ? (
         <span className="flex items-center gap-1 text-xs text-muted-foreground">
           Has access
@@ -490,23 +498,24 @@ function PersonOption({ person, pending }: { person: Person; pending: boolean })
 type MemberRowProps = { member: Member; you: boolean; online?: boolean; fresh: boolean; children: ReactNode };
 
 function MemberRow({ member, you, online = false, fresh, children }: MemberRowProps) {
+  const locale = useLocale();
   return (
     <li className={cn("flex items-center gap-3 px-3 py-2 transition-colors duration-500", fresh && "bg-muted duration-0")}>
       <div className="relative">
-        <Avatar className="size-8">
-          <AvatarFallback className="text-xs">{initials(member.username)}</AvatarFallback>
-        </Avatar>
+        <UserAvatar user={member} size="md" />
         {online && (
-          <span
-            aria-label="Online"
-            className="absolute right-0 bottom-0 size-2.5 rounded-full bg-success ring-2 ring-background"
-          />
+          <span aria-hidden="true" className="absolute right-0 bottom-0 size-2.5 rounded-full bg-success ring-2 ring-background" />
         )}
       </div>
-      <span className="flex-1 truncate font-medium">
-        @{member.username}
-        {you && <span className="font-normal text-muted-foreground"> (you)</span>}
-        {online && <span className="ml-1.5 text-xs font-normal text-muted-foreground">· Online</span>}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate font-medium">
+          {displayName(member)}
+          {you && <span className="font-normal text-muted-foreground"> {t("common.you", locale)}</span>}
+        </span>
+        <span className="truncate text-xs text-muted-foreground">
+          @{member.username}
+          {online && ` · ${t("people.online", locale)}`}
+        </span>
       </span>
       {children}
     </li>

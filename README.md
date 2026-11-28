@@ -14,10 +14,20 @@ Mark a task done on your phone, and it updates right away on your laptop and for
 ### Guest accounts
 
 - `POST /api/guest` creates a normal user with `is_guest = 1` and no password (`password_hash = ""`), so password login always fails for it. The session cookie is the only way in (30 days).
-- The `guest_` username prefix is reserved: sign-up rejects it.
+- The `guest_` username prefix (and `guest.` / `guest-`) is reserved: sign-up and renames reject it.
 - Guests can share lists and be invited like anyone else.
-- Signing out of a guest account asks for confirmation, because the account can't be signed into again.
-- **Designed to be upgraded later:** turning a guest into a full account only needs to set a username/email/password on the same user row and clear `is_guest`, so its lists, tasks and shares stay. That endpoint isn't built yet.
+- Signing out of a guest account asks for confirmation, because the account can't be signed into again. Its first option is "Save account".
+- **Saving a guest account** (`POST /api/me/upgrade`, Settings › Account) sets a username, password and optional email on the same user row and clears `is_guest`, so its lists, tasks and shares stay.
+
+### Accounts and settings
+
+`/settings` has Profile (photo, display name, username), Account (email, password), Devices (signed-in sessions), Notifications, API tokens, Preferences (theme, density, language, default completed-tasks mode) and a Danger zone (coming in Phase 2).
+
+- **Usernames can change any time** (if free). Everything references users by id, so nothing needs migrating; always key on `id`, never on `username`. Inviting from search sends the user id for the same reason.
+- **Profile changes are live:** a `user` SSE event reaches everyone who shares a list with that person; a `me` event reaches their own devices. Email is private and never sent to anyone else.
+- **Photos** are cropped and resized in the browser (256×256 WebP) and stored in SQLite. The server checks the type by magic bytes and the size while streaming, and serves a photo only to its owner and people who share a list with them.
+- **Changing the password** signs out every other session (live). API tokens keep working; account endpoints reject API tokens.
+- **Rate limits** are per IP and per account. Set `TRUST_PROXY=1` only when running behind a proxy that sets `X-Forwarded-For`; otherwise that header is ignored so it can't be used to dodge limits.
 
 ## Project layout
 
@@ -93,6 +103,7 @@ Serve it over HTTPS: browsers only install a PWA and run its service worker on H
 | `PORT`          | `3000`         |                                            |
 | `DATABASE_PATH` | `data/todo.db` | `:memory:` for throwaway runs              |
 | `NODE_ENV`      | –              | `production` sets the `Secure` cookie flag |
+| `TRUST_PROXY`   | –              | `1` behind a proxy/load balancer (Fly, Railway, Cloudflare…): read the client IP from `X-Forwarded-For`. Without it, every user behind the proxy shares one IP for rate limits |
 
 ### Scaling beyond one instance
 
@@ -102,7 +113,7 @@ To scale out, move to Postgres and replace `sendTo()` in `server/index.ts` with 
 ## Not done yet
 
 - Login rate limiting and password reset
-- Upgrading a guest to a full account (email + password); rate limiting `POST /api/guest`; cleaning up abandoned guest accounts
+- Account Phase 2: delete account, export data, cleaning up abandoned guest accounts. Phase 4: email verification and password recovery (Resend). Merging a guest into an existing account. Full plan: "A1 Todo: plan de cuenta de usuario y ajustes".
 - Offline writes (the app shell loads offline, but edits need a connection)
 - Drag-to-reorder and due dates
 - Code-splitting: the JS bundle is ~170 KB gzipped
