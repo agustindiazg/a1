@@ -1,0 +1,1047 @@
+// Client state + live sync + offline cache & outbox.
+// On start, hydrates immediately from IndexedDB if available, then reconciles with /api/state
+// and drains any queued offline writes before staying live over Server-Sent Events.
+
+import { useSyncExternalStore } from "react";
+import { toast } from "@/components/ui/toaster";
+import { api, setUnauthorizedHandler, UnauthorizedError } from "./api";
+import { applyTheme, DENSITY_KEY, savedDensity, savedTheme, THEME_KEY, type Density, type Theme } from "./appearance";
+import {
+  clearOfflineData,
+  enqueueOutbox,
+  isNetworkError,
+  listOutbox,
+  loadCachedSnapshot,
+  newOpId,
+  removeOutboxOp,
+  saveCachedSnapshot,
+  type OutboxOp,
+} from "./offline";
+import { getPendingInvite, parseRoute, setPendingInvite, syncRouteUrl, type RouteTarget } from "./router";
+import { ensurePushSubscription, showLocalNotification } from "./push";
+import { storageGet, storageSet } from "./storage";
+import {
+  DEFAULT_LIST_PREFS,
+  type ApiToken,
+  type InvitePreview,
+  type List,
+  type ListPrefs,
+  type Me,
+  type ServerEventName,
+  type ServerEvents,
+  type Snapshot,
+  type Task,
+  type UserSearchResponse,
+  type UserSearchResult,
+} from "../../../shared/types.ts";
+
+export type ConnectionStatus = "connecting" | "live" | "offline";
+
+export type ListDialog = { kind: "share" | "rename" | "transfer-leave"; listId: number };
+
+export type ActiveView = "list" | "today" | "upcoming" | "assigned" | "join";
+
+/** A task the local user just checked: shown in place ("hold"), then animating out ("leave"). */
+export type Settling = "hold" | "leave";
+
+export type State = {
+  phase: "loading" | "signed-out" | "ready";
+  user: Me | null;
+  lists: ReadonlyMap<number, List>;
+  tasks: ReadonlyMap<number, Task>;
+  /** This user's per-list display prefs. Lists without an entry use DEFAULT_LIST_PREFS. */
+  prefs: ReadonlyMap<number, ListPrefs>;
+  /** Known userId → username map (includes former members). */
+  users: ReadonlyMap<number, string>;
+  /** Per-list last_seen_at timestamp for unread activity dots. */
+  lastSeen: ReadonlyMap<number, number>;
+  /** Shared-list peers currently online over SSE. */
+  onlineUsers: ReadonlySet<number>;
+  view: ActiveView;
+  currentListId: number | null;
+  joinToken: string | null;
+  status: ConnectionStatus;
+  /** Queued offline writes waiting to sync. */
+  pendingOps: number;
+  /** Tasks changed by someone else a moment ago, highlighted briefly. */
+  flashing: ReadonlySet<number>;
+  /** Tasks the local user just completed, kept in the open list for a moment. */
+  settling: ReadonlyMap<number, Settling>;
+  /** The share/rename/transfer dialog, for any list (not just the current one). */
+  dialog: ListDialog | null;
+  commandOpen: boolean;
+  shortcutsOpen: boolean;
+  tokensOpen: boolean;
+  theme: Theme;
+  density: Density;
+};
+
+const initialRoute = parseRoute();
+if (initialRoute.kind === "join") setPendingInvite(initialRoute.token);
+
+let state: State = {
+  phase: "loading",
+  user: null,
+  lists: new Map(),
+  tasks: new Map(),
+  prefs: new Map(),
+  users: new Map(),
+  lastSeen: new Map(),
+  onlineUsers: new Set(),
+  view:
+    initialRoute.kind === "today" ||
+    initialRoute.kind === "upcoming" ||
+    initialRoute.kind === "assigned" ||
+    initialRoute.kind === "join"
+      ? initialRoute.kind
+      : "list",
+  currentListId: initialRoute.kind === "list" ? initialRoute.listId : Number(storageGet("listId")) || null,
+  joinToken: initialRoute.kind === "join" ? initialRoute.token : null,
+  status: navigator.onLine ? "connecting" : "offline",
+  pendingOps: 0,
+  flashing: new Set(),
+  settling: new Map(),
+  dialog: null,
+  commandOpen: false,
+  shortcutsOpen: false,
+  tokensOpen: false,
+  theme: savedTheme(),
+  density: savedDensity(),
+};
+
+const listeners = new Set<() => void>();
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function schedulePersistSnapshot(): void {
+  if (state.phase !== "ready" || !state.user) return;
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    if (state.phase !== "ready" || !state.user) return;
+    const snap: Snapshot = {
+      user: state.user,
+      lists: [...state.lists.values()],
+      tasks: [...state.tasks.values()],
+      prefs: Object.fromEntries([...state.prefs.entries()]),
+      users: Object.fromEntries([...state.users.entries()]),
+      lastSeen: Object.fromEntries([...state.lastSeen.entries()]),
+      onlineUserIds: [],
+    };
+    void saveCachedSnapshot(snap);
+  }, 150);
+}
+
+function set(patch: Partial<State> | ((s: State) => Partial<State>)): void {
+  state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
+  // A dialog for a list that's gone (deleted, left, unshared) closes by itself.
+  if (state.dialog && !state.lists.has(state.dialog.listId)) state = { ...state, dialog: null };
+  if (state.currentListId !== null) storageSet("listId", String(state.currentListId));
+  for (const l of listeners) l();
+  schedulePersistSnapshot();
+}
+
+export function useStore(): State {
+  return useSyncExternalStore(
+    (l) => (listeners.add(l), () => listeners.delete(l)),
+    () => state,
+  );
+}
+
+/** The current state, for event handlers outside React's render. */
+export function getState(): State {
+  return state;
+}
+
+// ---------- map helpers (state stays immutable for React) ----------
+
+function withEntry<V>(map: ReadonlyMap<number, V>, id: number, value: V): Map<number, V> {
+  return new Map(map).set(id, value);
+}
+
+function without<V>(map: ReadonlyMap<number, V>, id: number): Map<number, V> {
+  const next = new Map(map);
+  next.delete(id);
+  return next;
+}
+
+function firstListId(lists: ReadonlyMap<number, List>): number | null {
+  return lists.keys().next().value ?? null;
+}
+
+function sortedListMap(lists: List[]): Map<number, List> {
+  const ordered = [...lists].sort((a, b) => a.position - b.position || a.id - b.id);
+  return new Map(ordered.map((l) => [l.id, l]));
+}
+
+function reorderListMap(lists: ReadonlyMap<number, List>, orderedIds: number[]): Map<number, List> {
+  const next = new Map<number, List>();
+  let pos = 1024;
+  for (const id of orderedIds) {
+    const l = lists.get(id);
+    if (l) {
+      next.set(id, { ...l, position: pos });
+      pos += 1024;
+    }
+  }
+  for (const [id, l] of lists) {
+    if (!next.has(id)) next.set(id, { ...l, position: pos }), (pos += 1024);
+  }
+  return next;
+}
+
+function currentRouteTarget(s: State): RouteTarget {
+  if (s.view === "today") return { kind: "today" };
+  if (s.view === "upcoming") return { kind: "upcoming" };
+  if (s.view === "assigned") return { kind: "assigned" };
+  if (s.view === "join" && s.joinToken) return { kind: "join", token: s.joinToken };
+  if (s.currentListId !== null) return { kind: "list", listId: s.currentListId };
+  return { kind: "default" };
+}
+
+export function usernameOf(id: number | null): string {
+  if (id === null) return "someone";
+  const cached = state.users.get(id);
+  if (cached) return cached;
+  for (const l of state.lists.values()) for (const m of l.members) if (m.id === id) return m.username;
+  return "someone";
+}
+
+export function prefsOf(listId: number): ListPrefs {
+  return state.prefs.get(listId) ?? DEFAULT_LIST_PREFS;
+}
+
+export function prefersReducedMotion(): boolean {
+  return matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+// ---------- offline outbox ----------
+
+let flushing = false;
+const tempIdMap = new Map<number, number>();
+
+function remapId(id: number): number {
+  return tempIdMap.get(id) ?? id;
+}
+
+function remapPath(path: string): string {
+  return path.replace(/\/tasks\/(-\d+)/, (_, neg: string) => `/tasks/${remapId(Number(neg))}`);
+}
+
+async function queueOfflineOp(op: Omit<OutboxOp, "opId" | "createdAt">, opId = newOpId()): Promise<void> {
+  await enqueueOutbox({ ...op, opId, createdAt: Date.now() });
+  const count = (await listOutbox()).length;
+  set({ pendingOps: count, status: "offline" });
+}
+
+async function flushOutbox(): Promise<boolean> {
+  if (flushing || !navigator.onLine) return false;
+  flushing = true;
+  let flushedAny = false;
+  try {
+    const ops = await listOutbox();
+    set({ pendingOps: ops.length });
+    for (const op of ops) {
+      const path = remapPath(op.path);
+      try {
+        const res = await api<Task | ListPrefs | { ok: boolean } | void>(op.method, path, op.body);
+        if (op.tempTaskId !== undefined && res && typeof res === "object" && "id" in res) {
+          const saved = res as Task;
+          tempIdMap.set(op.tempTaskId, saved.id);
+          set((s) => {
+            const next = without(s.tasks, op.tempTaskId!);
+            next.set(saved.id, saved);
+            return { tasks: next };
+          });
+        }
+        await removeOutboxOp(op.opId);
+        flushedAny = true;
+      } catch (err) {
+        if (err instanceof UnauthorizedError) return false;
+        if (isNetworkError(err)) {
+          set({ status: "offline" });
+          return false;
+        }
+        // Server rejected with 4xx (e.g. task already deleted): drop bad op so queue doesn't jam.
+        await removeOutboxOp(op.opId);
+      }
+      const remaining = (await listOutbox()).length;
+      set({ pendingOps: remaining });
+    }
+    return flushedAny;
+  } finally {
+    flushing = false;
+  }
+}
+
+// ---------- sync ----------
+
+let events: EventSource | null = null;
+
+function applySnapshot(snap: Snapshot, { syncUrl = true } = {}): void {
+  const lists = sortedListMap(snap.lists);
+  const route = parseRoute();
+  set((s) => {
+    // Keep any offline-created optimistic tasks (negative ids) until outbox finishes flushing.
+    const tasks = new Map(snap.tasks.map((t) => [t.id, t]));
+    for (const [id, t] of s.tasks) if (id < 0 && !tasks.has(id)) tasks.set(id, t);
+
+    const preferred = route.kind === "list" && lists.has(route.listId) ? route.listId : s.currentListId;
+    const nextCurrent = preferred !== null && lists.has(preferred) ? preferred : firstListId(lists);
+    const nextView: ActiveView =
+      route.kind === "join"
+        ? "join"
+        : s.view === "today" || s.view === "upcoming" || s.view === "assigned"
+          ? s.view
+          : "list";
+    const users = new Map<number, string>(Object.entries(snap.users ?? {}).map(([id, name]) => [Number(id), name]));
+    for (const l of lists.values()) for (const m of l.members) users.set(m.id, m.username);
+    const lastSeen = new Map<number, number>(Object.entries(snap.lastSeen ?? {}).map(([id, ts]) => [Number(id), ts]));
+    return {
+      phase: "ready",
+      user: snap.user,
+      lists,
+      tasks,
+      // JSON object keys arrive as strings.
+      prefs: new Map(Object.entries(snap.prefs).map(([id, p]) => [Number(id), p])),
+      users,
+      lastSeen,
+      onlineUsers: new Set(snap.onlineUserIds ?? []),
+      view: nextView,
+      joinToken: route.kind === "join" ? route.token : s.joinToken,
+      currentListId: nextCurrent,
+    };
+  });
+  if (syncUrl) syncRouteUrl(currentRouteTarget(state), { replace: true });
+}
+
+async function loadSnapshot(): Promise<void> {
+  const snap = await api<Snapshot>("GET", "/api/state");
+  applySnapshot(snap);
+  void saveCachedSnapshot(snap);
+}
+
+function on<K extends ServerEventName>(source: EventSource, type: K, handle: (data: ServerEvents[K]) => void): void {
+  source.addEventListener(type, (e) => handle(JSON.parse((e as MessageEvent<string>).data) as ServerEvents[K]));
+}
+
+function flash(id: number): void {
+  set((s) => ({ flashing: new Set(s.flashing).add(id) }));
+  setTimeout(() => set((s) => {
+    const next = new Set(s.flashing);
+    next.delete(id);
+    return { flashing: next };
+  }), 900);
+}
+
+function removeList(listId: number): void {
+  set((s) => {
+    const lists = without(s.lists, listId);
+    const tasks = new Map([...s.tasks].filter(([, t]) => t.listId !== listId));
+    const nextCurrent = s.currentListId === listId ? firstListId(lists) : s.currentListId;
+    return {
+      lists,
+      tasks,
+      prefs: without(s.prefs, listId), // the server forgets them too, so a re-invite starts from defaults
+      currentListId: nextCurrent,
+    };
+  });
+  if (state.phase === "ready" && state.view === "list") {
+    syncRouteUrl(currentRouteTarget(state), { replace: true });
+  }
+}
+
+function connect(): void {
+  if (!navigator.onLine) {
+    set({ status: "offline" });
+    return;
+  }
+  events?.close();
+  set({ status: "connecting" });
+  const source = new EventSource("/api/events");
+  events = source;
+
+  // Fires on the first connect *and* every reconnect, draining offline ops then resyncing.
+  source.onopen = () => {
+    set({ status: "live" });
+    void flushOutbox().then(() => loadSnapshot().catch(() => {}));
+  };
+  source.onerror = () => {
+    set({ status: navigator.onLine ? "connecting" : "offline" });
+    // A dead session makes EventSource give up; find out whether to sign in or retry.
+    if (source.readyState === EventSource.CLOSED) {
+      if (!navigator.onLine) return;
+      fetch("/api/state")
+        .then((r) => (r.status === 401 ? signedOut() : setTimeout(connect, 3000)))
+        .catch(() => setTimeout(connect, 3000));
+    }
+  };
+
+  on(source, "task", ({ task }) => {
+    const prev = state.tasks.get(task.id);
+    if (prev && prev.updatedAt > task.updatedAt) return; // stale echo
+    set((s) => ({ tasks: withEntry(s.tasks, task.id, task) }));
+    if (!task.done) stopSettling(task.id);
+    if (prev && prev.done !== task.done) flash(task.id);
+    if (prev && !prev.done && task.done && task.completedBy !== state.user?.id && !prefsOf(task.listId).muted) {
+      const listName = state.lists.get(task.listId)?.name;
+      const inOther = (state.view !== "list" || task.listId !== state.currentListId) && listName ? ` in "${listName}"` : "";
+      toast.success(`@${usernameOf(task.completedBy)} completed a task${inOther}`, { description: task.title });
+      if (document.visibilityState !== "visible" && prefsOf(task.listId).push) {
+        showLocalNotification(`@${usernameOf(task.completedBy)} completed in ${listName ?? "A1 Todo"}`, task.title, task.listId);
+      }
+    } else if (!prev && task.createdBy !== state.user?.id && document.visibilityState !== "visible") {
+      const p = prefsOf(task.listId);
+      if (p.push && !p.muted) {
+        const listName = state.lists.get(task.listId)?.name ?? "A1 Todo";
+        showLocalNotification(`@${usernameOf(task.createdBy)} added to ${listName}`, task.title, task.listId);
+      }
+    }
+    if (state.view === "list" && state.currentListId === task.listId) {
+      void actions.markListSeen(task.listId);
+    }
+  });
+  on(source, "tasks-batch", ({ tasks }) => {
+    set((s) => {
+      const next = new Map(s.tasks);
+      for (const task of tasks) {
+        const prev = next.get(task.id);
+        if (prev && prev.updatedAt > task.updatedAt) continue;
+        next.set(task.id, task);
+        if (!task.done) stopSettling(task.id);
+      }
+      return { tasks: next };
+    });
+  });
+  on(source, "task-removed", ({ taskId }) => set((s) => ({ tasks: without(s.tasks, taskId) })));
+  on(source, "tasks-removed", ({ taskIds }) => {
+    const drop = new Set(taskIds);
+    set((s) => {
+      const next = new Map(s.tasks);
+      for (const id of drop) next.delete(id);
+      return { tasks: next };
+    });
+  });
+  on(source, "list", ({ list, tasks }) => {
+    const isNew = !state.lists.has(list.id);
+    set((s) => {
+      const nextTasks = new Map(s.tasks);
+      for (const t of tasks ?? []) nextTasks.set(t.id, t);
+      const nextUsers = new Map(s.users);
+      for (const m of list.members) nextUsers.set(m.id, m.username);
+      // Preserve our local per-user position if we already have the list.
+      const existing = s.lists.get(list.id);
+      const merged = existing ? { ...list, position: existing.position } : list;
+      return {
+        lists: withEntry(s.lists, list.id, merged),
+        tasks: nextTasks,
+        users: nextUsers,
+        currentListId: s.currentListId ?? list.id,
+      };
+    });
+    if (isNew && list.ownerId !== state.user?.id) toast.info(`@${usernameOf(list.ownerId)} shared "${list.name}" with you`);
+  });
+  on(source, "list-removed", ({ listId }) => removeList(listId));
+  on(source, "lists-order", ({ listIds }) => set((s) => ({ lists: reorderListMap(s.lists, listIds) })));
+  on(source, "prefs", ({ listId, prefs }) => set((s) => ({ prefs: withEntry(s.prefs, listId, prefs) })));
+  on(source, "list-seen", ({ listId, lastSeenAt }) =>
+    set((s) => ({ lastSeen: withEntry(s.lastSeen, listId, Math.max(s.lastSeen.get(listId) ?? 0, lastSeenAt)) })),
+  );
+  on(source, "presence", ({ userId, online }) =>
+    set((s) => {
+      const next = new Set(s.onlineUsers);
+      if (online) next.add(userId);
+      else next.delete(userId);
+      return { onlineUsers: next };
+    }),
+  );
+}
+
+function signedOut(): void {
+  events?.close();
+  events = null;
+  tempIdMap.clear();
+  void clearOfflineData();
+  set({
+    phase: "signed-out",
+    user: null,
+    lists: new Map(),
+    tasks: new Map(),
+    prefs: new Map(),
+    users: new Map(),
+    lastSeen: new Map(),
+    onlineUsers: new Set(),
+    pendingOps: 0,
+    commandOpen: false,
+    shortcutsOpen: false,
+    tokensOpen: false,
+  });
+}
+setUnauthorizedHandler(signedOut);
+
+// Keep browser back/forward navigation synced with the active view/list.
+addEventListener("popstate", () => {
+  if (state.phase !== "ready") return;
+  const target = parseRoute();
+  if (target.kind === "today" || target.kind === "upcoming" || target.kind === "assigned") {
+    set({ view: target.kind, joinToken: null });
+  } else if (target.kind === "join") {
+    set({ view: "join", joinToken: target.token });
+  } else if (target.kind === "list" && state.lists.has(target.listId)) {
+    set({ view: "list", currentListId: target.listId, joinToken: null });
+  }
+});
+
+// Mobile browsers freeze background tabs; resync as soon as the app is visible again.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || state.phase !== "ready") return;
+  if (!navigator.onLine) return set({ status: "offline" });
+  if (!events || events.readyState === EventSource.CLOSED) connect();
+  else void flushOutbox().then(() => loadSnapshot().catch(() => {}));
+});
+addEventListener("online", () => {
+  if (state.phase !== "ready") return;
+  connect();
+});
+addEventListener("offline", () => set({ status: "offline" }));
+
+// ---------- completing a task: hold it in place, then let it leave ----------
+
+const HOLD_MS = 600;
+const LEAVE_MS = 200;
+const settleTimers = new Map<number, ReturnType<typeof setTimeout>[]>();
+
+function setSettling(id: number, phase: Settling | null): void {
+  set((s) => ({ settling: phase ? withEntry(s.settling, id, phase) : without(s.settling, id) }));
+}
+
+function stopSettling(id: number): void {
+  for (const t of settleTimers.get(id) ?? []) clearTimeout(t);
+  settleTimers.delete(id);
+  if (state.settling.has(id)) setSettling(id, null);
+}
+
+function startSettling(id: number): void {
+  stopSettling(id);
+  setSettling(id, "hold");
+  settleTimers.set(id, [
+    setTimeout(() => setSettling(id, "leave"), HOLD_MS),
+    setTimeout(() => stopSettling(id), HOLD_MS + LEAVE_MS),
+  ]);
+}
+
+// ---------- helpers ----------
+
+let nextTempId = -1;
+
+function nextLocalTaskPosition(listId: number): number {
+  let max = 0;
+  for (const t of state.tasks.values()) if (t.listId === listId && t.position > max) max = t.position;
+  return Math.max(max + 1024, Date.now());
+}
+
+function fail(err: unknown): void {
+  toast.error(err instanceof Error ? err.message : "Something went wrong");
+}
+
+async function finishPendingInvite(): Promise<void> {
+  const token = getPendingInvite();
+  if (!token) return;
+  setPendingInvite(null);
+  try {
+    const { list } = await api<{ list: List }>("POST", `/api/invites/${encodeURIComponent(token)}/join`);
+    await loadSnapshot();
+    set({ view: "list", currentListId: list.id, joinToken: null });
+    syncRouteUrl({ kind: "list", listId: list.id }, { replace: true });
+    toast.success(`Joined "${list.name}"`);
+  } catch (err) {
+    fail(err);
+  }
+}
+
+// ---------- actions ----------
+
+export const actions = {
+  async boot(): Promise<void> {
+    const [cached, queued] = await Promise.all([loadCachedSnapshot(), listOutbox()]);
+    if (cached) {
+      applySnapshot(cached, { syncUrl: false });
+      set({ pendingOps: queued.length, status: navigator.onLine ? "connecting" : "offline" });
+    }
+    if (!navigator.onLine) {
+      if (!cached) signedOut();
+      return;
+    }
+    try {
+      await flushOutbox();
+      await loadSnapshot();
+      connect();
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        signedOut();
+      } else if (cached) {
+        set({ status: "offline" });
+      } else {
+        signedOut();
+      }
+    }
+  },
+
+  async signIn(mode: "login" | "signup", username: string, password: string): Promise<void> {
+    await api("POST", mode === "login" ? "/api/login" : "/api/signup", { username, password });
+    await loadSnapshot();
+    connect();
+    await finishPendingInvite();
+  },
+
+  /** One click: the server creates a guest_xxxxxxxx account and signs it in. */
+  async signInAsGuest(): Promise<void> {
+    await api("POST", "/api/guest");
+    await loadSnapshot();
+    connect();
+    await finishPendingInvite();
+  },
+
+  async signOut(): Promise<void> {
+    await api("POST", "/api/logout").catch(() => {});
+    signedOut();
+  },
+
+  selectList(id: number): void {
+    set({ view: "list", currentListId: id, joinToken: null });
+    syncRouteUrl({ kind: "list", listId: id });
+    void actions.markListSeen(id);
+  },
+
+  selectView(view: "today" | "upcoming" | "assigned"): void {
+    set({ view, joinToken: null });
+    syncRouteUrl({ kind: view });
+  },
+
+  setCommandOpen(commandOpen: boolean): void {
+    set({ commandOpen });
+  },
+
+  setShortcutsOpen(shortcutsOpen: boolean): void {
+    set({ shortcutsOpen });
+  },
+
+  setTokensOpen(tokensOpen: boolean): void {
+    set({ tokensOpen });
+  },
+
+  async listApiTokens(): Promise<ApiToken[]> {
+    const { tokens } = await api<{ tokens: ApiToken[] }>("GET", "/api/tokens");
+    return tokens;
+  },
+
+  async createApiToken(name: string): Promise<{ token: ApiToken; secret: string }> {
+    return api<{ token: ApiToken; secret: string }>("POST", "/api/tokens", { name });
+  },
+
+  async revokeApiToken(id: number): Promise<void> {
+    await api("DELETE", `/api/tokens/${id}`);
+  },
+
+  async toggleListPush(listId: number): Promise<void> {
+    const enabled = Boolean(prefsOf(listId).push);
+    if (enabled) {
+      await actions.setListPrefs(listId, { push: false });
+      toast.info("Push notifications disabled for this list");
+      return;
+    }
+    const result = await ensurePushSubscription();
+    if (result === "unsupported") {
+      toast.error("Notifications are not supported in this browser");
+      return;
+    }
+    if (result === "denied") {
+      toast.error("Notification permission was blocked in your browser settings");
+      return;
+    }
+    await actions.setListPrefs(listId, { push: true });
+    toast.success("Push notifications enabled for this list");
+  },
+
+  jumpToTask(taskId: number): void {
+    const task = state.tasks.get(taskId);
+    if (!task) return;
+    actions.selectList(task.listId);
+    flash(taskId);
+    requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(`li[data-task-id="${taskId}"]`);
+      row?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      row?.focus();
+    });
+  },
+
+  async markListSeen(listId: number): Promise<void> {
+    if (!state.lists.has(listId)) return;
+    const now = Date.now();
+    const prev = state.lastSeen.get(listId) ?? 0;
+    if (now - prev < 1500) return; // debounce rapid calls
+    set((s) => ({ lastSeen: withEntry(s.lastSeen, listId, now) }));
+    if (!navigator.onLine) return;
+    await api("POST", `/api/lists/${listId}/seen`).catch(() => {});
+  },
+
+  openDialog(kind: ListDialog["kind"], listId: number): void {
+    set({ dialog: { kind, listId } });
+  },
+
+  closeDialog(): void {
+    set({ dialog: null });
+  },
+
+  /** Optimistic insert; queues to offline outbox on network failure, rolls back on 4xx. */
+  async addTask(
+    listId: number,
+    title: string,
+    opts: { dueDate?: string | null; assignedTo?: number | null; notes?: string | null } = {},
+  ): Promise<boolean> {
+    const tempId = nextTempId--;
+    const opId = newOpId();
+    const now = Date.now();
+    const position = nextLocalTaskPosition(listId);
+    const dueDate = opts.dueDate ?? null;
+    const assignedTo = opts.assignedTo ?? null;
+    const notes = opts.notes ?? null;
+    const optimistic: Task = {
+      id: tempId,
+      listId,
+      title,
+      done: false,
+      position,
+      dueDate,
+      assignedTo,
+      notes,
+      createdBy: state.user?.id ?? null,
+      completedBy: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    set((s) => ({ tasks: withEntry(s.tasks, tempId, optimistic) }));
+    const body = {
+      title,
+      ...(dueDate ? { dueDate } : {}),
+      ...(assignedTo !== null ? { assignedTo } : {}),
+      ...(notes ? { notes } : {}),
+      clientOpId: opId,
+    };
+    if (!navigator.onLine) {
+      await queueOfflineOp({ method: "POST", path: `/api/lists/${listId}/tasks`, body, tempTaskId: tempId }, opId);
+      return true;
+    }
+    try {
+      const task = await api<Task>("POST", `/api/lists/${listId}/tasks`, body);
+      tempIdMap.set(tempId, task.id);
+      set((s) => {
+        const next = without(s.tasks, tempId);
+        const cur = next.get(task.id);
+        if (!cur || cur.updatedAt <= task.updatedAt) next.set(task.id, task);
+        return { tasks: next };
+      });
+      return true;
+    } catch (err) {
+      if (isNetworkError(err)) {
+        await queueOfflineOp({ method: "POST", path: `/api/lists/${listId}/tasks`, body, tempTaskId: tempId }, opId);
+        return true;
+      }
+      set((s) => ({ tasks: without(s.tasks, tempId) }));
+      fail(err);
+      return false;
+    }
+  },
+
+  async addTasksBulk(listId: number, titles: string[]): Promise<number> {
+    const { tasks } = await api<{ tasks: Task[] }>("POST", `/api/lists/${listId}/tasks/bulk`, { titles });
+    set((s) => {
+      const next = new Map(s.tasks);
+      for (const task of tasks) next.set(task.id, task);
+      return { tasks: next };
+    });
+    return tasks.length;
+  },
+
+  /**
+   * The local user checks or unchecks a task. Where completed tasks move away (section, hide),
+   * the row first stays in place for a moment; unchecking during that moment cancels the move.
+   */
+  checkTask(id: number, done: boolean): void {
+    const task = state.tasks.get(id);
+    if (!task) return;
+    const mode = prefsOf(task.listId).completed;
+    stopSettling(id);
+    if (done && mode !== "inline" && !prefersReducedMotion()) startSettling(id);
+    void actions.updateTask(id, { done }).then((saved) => {
+      if (!saved || !done || mode !== "hide") return;
+      toast("Task completed", {
+        description: task.title,
+        action: {
+          label: "Undo",
+          onAction: () => (state.tasks.has(id) ? actions.checkTask(id, false) : toast.info("That task was deleted")),
+        },
+      });
+    });
+  },
+
+  /** Optimistic; queues offline on network error, rolls back on server 4xx. */
+  async updateTask(
+    id: number,
+    patch: {
+      done?: boolean;
+      title?: string;
+      listId?: number;
+      position?: number;
+      dueDate?: string | null;
+      assignedTo?: number | null;
+      notes?: string | null;
+    },
+  ): Promise<boolean> {
+    const prev = state.tasks.get(id);
+    if (!prev || !state.user) return false;
+    const completedBy = patch.done === undefined ? prev.completedBy : patch.done ? state.user.id : null;
+    const optimistic: Task = { ...prev, ...patch, completedBy, updatedAt: Date.now() };
+    set((s) => ({ tasks: withEntry(s.tasks, id, optimistic) }));
+    const targetId = remapId(id);
+    if (!navigator.onLine || targetId < 0) {
+      await queueOfflineOp({ method: "PATCH", path: `/api/tasks/${targetId}`, body: patch });
+      return true;
+    }
+    try {
+      const saved = await api<Task>("PATCH", `/api/tasks/${targetId}`, patch);
+      const cur = state.tasks.get(saved.id);
+      if (!cur || cur.updatedAt <= saved.updatedAt) set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      return true;
+    } catch (err) {
+      if (isNetworkError(err)) {
+        await queueOfflineOp({ method: "PATCH", path: `/api/tasks/${targetId}`, body: patch });
+        return true;
+      }
+      set((s) => ({ tasks: withEntry(s.tasks, id, prev) }));
+      if (!prev.done) stopSettling(id);
+      fail(err);
+      return false;
+    }
+  },
+
+  reorderTask(id: number, position: number): void {
+    void actions.updateTask(id, { position });
+  },
+
+  async deleteTask(id: number): Promise<void> {
+    const prev = state.tasks.get(id);
+    if (!prev) return;
+    stopSettling(id);
+    set((s) => ({ tasks: without(s.tasks, id) }));
+    const targetId = remapId(id);
+    if (!navigator.onLine || targetId < 0) {
+      await queueOfflineOp({ method: "DELETE", path: `/api/tasks/${targetId}` });
+      toast("Task deleted", {
+        description: prev.title,
+        action: { label: "Undo", onAction: () => void actions.restoreTask(id) },
+      });
+      return;
+    }
+    try {
+      await api("DELETE", `/api/tasks/${targetId}`);
+      toast("Task deleted", {
+        description: prev.title,
+        action: {
+          label: "Undo",
+          onAction: () => void actions.restoreTask(targetId),
+        },
+      });
+    } catch (err) {
+      if (isNetworkError(err)) {
+        await queueOfflineOp({ method: "DELETE", path: `/api/tasks/${targetId}` });
+        return;
+      }
+      set((s) => ({ tasks: withEntry(s.tasks, id, prev) }));
+      fail(err);
+    }
+  },
+
+  async restoreTask(id: number): Promise<void> {
+    const targetId = remapId(id);
+    if (!navigator.onLine || targetId < 0) {
+      await queueOfflineOp({ method: "POST", path: `/api/tasks/${targetId}/restore` });
+      return;
+    }
+    try {
+      const task = await api<Task>("POST", `/api/tasks/${targetId}/restore`);
+      set((s) => ({ tasks: withEntry(s.tasks, task.id, task) }));
+    } catch (err) {
+      fail(err);
+    }
+  },
+
+  async clearCompleted(listId: number): Promise<void> {
+    const removed = [...state.tasks.values()].filter((t) => t.listId === listId && t.done && t.id > 0);
+    if (removed.length === 0) return;
+    set((s) => {
+      const next = new Map(s.tasks);
+      for (const t of removed) next.delete(t.id);
+      return { tasks: next };
+    });
+    try {
+      await api<{ taskIds: number[] }>("DELETE", `/api/lists/${listId}/tasks?done=1`);
+    } catch (err) {
+      set((s) => {
+        const next = new Map(s.tasks);
+        for (const t of removed) next.set(t.id, t);
+        return { tasks: next };
+      });
+      fail(err);
+    }
+  },
+
+  async uncheckAll(listId: number): Promise<void> {
+    const affected = [...state.tasks.values()].filter((t) => t.listId === listId && t.done && t.id > 0);
+    if (affected.length === 0) return;
+    set((s) => {
+      const next = new Map(s.tasks);
+      for (const t of affected) next.set(t.id, { ...t, done: false, completedBy: null });
+      return { tasks: next };
+    });
+    try {
+      const { tasks } = await api<{ tasks: Task[] }>("POST", `/api/lists/${listId}/uncheck-all`);
+      set((s) => {
+        const next = new Map(s.tasks);
+        for (const t of tasks) next.set(t.id, t);
+        return { tasks: next };
+      });
+    } catch (err) {
+      set((s) => {
+        const next = new Map(s.tasks);
+        for (const t of affected) next.set(t.id, t);
+        return { tasks: next };
+      });
+      fail(err);
+    }
+  },
+
+  async createList(name: string): Promise<void> {
+    const list = await api<List>("POST", "/api/lists", { name });
+    set((s) => ({ lists: withEntry(s.lists, list.id, list), view: "list", currentListId: list.id, joinToken: null }));
+    syncRouteUrl({ kind: "list", listId: list.id });
+  },
+
+  async renameList(id: number, name: string): Promise<void> {
+    const list = await api<List>("PATCH", `/api/lists/${id}`, { name });
+    set((s) => ({ lists: withEntry(s.lists, id, { ...list, position: s.lists.get(id)?.position ?? list.position }) }));
+  },
+
+  async reorderLists(listIds: number[]): Promise<void> {
+    const prev = state.lists;
+    set((s) => ({ lists: reorderListMap(s.lists, listIds) }));
+    if (!navigator.onLine) {
+      await queueOfflineOp({ method: "PATCH", path: "/api/lists/order", body: { listIds } });
+      return;
+    }
+    try {
+      await api("PATCH", "/api/lists/order", { listIds });
+    } catch (err) {
+      if (isNetworkError(err)) {
+        await queueOfflineOp({ method: "PATCH", path: "/api/lists/order", body: { listIds } });
+        return;
+      }
+      set({ lists: prev });
+      fail(err);
+    }
+  },
+
+  async deleteList(id: number): Promise<void> {
+    await api("DELETE", `/api/lists/${id}`);
+    removeList(id); // don't wait for the live event, so the caller can move focus
+  },
+
+  async transferOwnership(listId: number, userId: number): Promise<void> {
+    const list = await api<List>("PATCH", `/api/lists/${listId}/owner`, { userId });
+    set((s) => ({ lists: withEntry(s.lists, list.id, { ...list, position: s.lists.get(listId)?.position ?? list.position }) }));
+  },
+
+  async leaveListAsOwner(listId: number, transferToUserId: number): Promise<void> {
+    if (!state.user) return;
+    await api("DELETE", `/api/lists/${listId}/members/${state.user.id}?transferTo=${transferToUserId}`);
+    removeList(listId);
+  },
+
+  async setListPrefs(listId: number, patch: Partial<ListPrefs>): Promise<void> {
+    const prev = state.prefs.get(listId);
+    const optimistic: ListPrefs = { ...prefsOf(listId), ...patch };
+    set((s) => ({ prefs: withEntry(s.prefs, listId, optimistic) }));
+    if (!navigator.onLine) {
+      await queueOfflineOp({ method: "PATCH", path: `/api/lists/${listId}/prefs`, body: patch });
+      return;
+    }
+    try {
+      const saved = await api<ListPrefs>("PATCH", `/api/lists/${listId}/prefs`, patch);
+      if (state.prefs.get(listId) === optimistic) set((s) => ({ prefs: withEntry(s.prefs, listId, saved) }));
+    } catch (err) {
+      if (isNetworkError(err)) {
+        await queueOfflineOp({ method: "PATCH", path: `/api/lists/${listId}/prefs`, body: patch });
+        return;
+      }
+      // A newer choice may have been made (and saved) meanwhile; don't clobber it.
+      if (state.prefs.get(listId) === optimistic) {
+        set((s) => ({ prefs: prev ? withEntry(s.prefs, listId, prev) : without(s.prefs, listId) }));
+      }
+      toast.error("Couldn't save that setting");
+    }
+  },
+
+  /** `listId` is the list being shared: its members are left out of "your people". */
+  async searchUsers(listId: number, query: string, { signal }: { signal: AbortSignal }): Promise<UserSearchResult[]> {
+    const params = new URLSearchParams({ q: query, excludeList: String(listId) });
+    const { users } = await api<UserSearchResponse>("GET", `/api/users?${params}`, undefined, { signal });
+    return users;
+  },
+
+  async addMember(listId: number, username: string): Promise<void> {
+    const list = await api<List>("POST", `/api/lists/${listId}/members`, { username });
+    set((s) => ({ lists: withEntry(s.lists, list.id, { ...list, position: s.lists.get(listId)?.position ?? list.position }) }));
+  },
+
+  async removeMember(listId: number, userId: number): Promise<void> {
+    await api("DELETE", `/api/lists/${listId}/members/${userId}`);
+    if (userId === state.user?.id) removeList(listId);
+  },
+
+  async getInvite(listId: number): Promise<string | null> {
+    const { token } = await api<{ token: string | null }>("GET", `/api/lists/${listId}/invite`);
+    return token;
+  },
+
+  async createInvite(listId: number): Promise<string> {
+    const { token } = await api<{ token: string }>("POST", `/api/lists/${listId}/invite`);
+    return token;
+  },
+
+  async revokeInvite(listId: number): Promise<void> {
+    await api("DELETE", `/api/lists/${listId}/invite`);
+  },
+
+  async previewInvite(token: string): Promise<InvitePreview> {
+    return api<InvitePreview>("GET", `/api/invites/${encodeURIComponent(token)}`);
+  },
+
+  async joinInvite(token: string): Promise<List> {
+    setPendingInvite(null);
+    const { list } = await api<{ list: List }>("POST", `/api/invites/${encodeURIComponent(token)}/join`);
+    await loadSnapshot();
+    set({ view: "list", currentListId: list.id, joinToken: null });
+    syncRouteUrl({ kind: "list", listId: list.id }, { replace: true });
+    return list;
+  },
+
+  setTheme(theme: Theme): void {
+    storageSet(THEME_KEY, theme);
+    applyTheme(theme);
+    set({ theme });
+  },
+
+  setDensity(density: Density): void {
+    storageSet(DENSITY_KEY, density);
+    set({ density });
+  },
+};

@@ -1,0 +1,514 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useAsyncOptions } from "@ui-sdk/react/async-options";
+import { Avatar, AvatarFallback } from "@ui-sdk/react/avatar";
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxGroupLabel,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxLabel,
+  ComboboxList,
+  ComboboxStatus,
+  ComboboxTrigger,
+  type ListData,
+} from "@ui-sdk/react/combobox";
+import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  CopyIcon,
+  CrownIcon,
+  Link2Icon,
+  Link2OffIcon,
+  Loader2Icon,
+  RefreshCwIcon,
+  SearchIcon,
+  Share2Icon,
+  XIcon,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { confirm } from "@/components/ui/confirm";
+import { toast } from "@/components/ui/toaster";
+import { actions, useStore } from "@/lib/store";
+import { cn, initials } from "@/lib/utils";
+import type { List, Member, UserSearchResult } from "../../../shared/types.ts";
+
+type Props = { list: List; open: boolean; onOpenChange: (open: boolean) => void; onClosed?: () => void };
+
+type Person = { value: string; label: string; disabled: boolean; user: UserSearchResult };
+
+/** "@Bob " → "Bob": what the server searches for. */
+const clean = (q: string) => q.trim().replace(/^@/, "").trim();
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
+  const { user, onlineUsers } = useStore();
+  const isOwner = list.ownerId === user?.id;
+  const helpId = useId();
+
+  const search = useCallback(
+    (q: string, options: { signal: AbortSignal }) => actions.searchUsers(list.id, q, options),
+    [list.id],
+  );
+  const people = useAsyncOptions(search, { immediate: true, debounce: 200 });
+  const [query, setQuery] = useState("");
+  const [popupOpen, setPopupOpen] = useState(false);
+  /** Invites on their way: user id → username. */
+  const [pending, setPending] = useState<ReadonlyMap<number, string>>(new Map());
+  const [fresh, setFresh] = useState<ReadonlySet<number>>(new Set());
+  const [error, setError] = useState("");
+  const [announcement, setAnnouncement] = useState("");
+  const [inviteToken, setInviteToken] = useState<string | null>(null);
+  const [inviteBusy, setInviteBusy] = useState(false);
+
+  // Refresh "your people" and invite link each time the dialog opens.
+  const { reload } = people;
+  const wasOpen = useRef(open);
+  // Lets late results (an invite finishing after the dialog closed) be ignored.
+  const isOpen = useRef(open);
+  isOpen.current = open;
+  const searchBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) {
+      if (!wasOpen.current) reload();
+      actions
+        .getInvite(list.id)
+        .then((token) => isOpen.current && setInviteToken(token))
+        .catch(() => {});
+    }
+    wasOpen.current = open;
+  }, [open, reload, list.id]);
+
+  const inviteUrl = inviteToken ? `${location.origin}/join/${inviteToken}` : null;
+
+  async function createOrResetInvite() {
+    setInviteBusy(true);
+    setError("");
+    try {
+      const token = await actions.createInvite(list.id);
+      if (!isOpen.current) return;
+      setInviteToken(token);
+      setAnnouncement("Invite link created.");
+    } catch (err) {
+      if (isOpen.current) setError(err instanceof Error ? err.message : "Couldn't create invite link");
+    } finally {
+      if (isOpen.current) setInviteBusy(false);
+    }
+  }
+
+  async function disableInvite() {
+    if (
+      !(await confirm({
+        title: "Disable invite link?",
+        description: "Anyone with the old link won't be able to join. Current members keep access.",
+        action: "Disable link",
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
+    setInviteBusy(true);
+    setError("");
+    try {
+      await actions.revokeInvite(list.id);
+      if (!isOpen.current) return;
+      setInviteToken(null);
+      setAnnouncement("Invite link disabled.");
+    } catch (err) {
+      if (isOpen.current) setError(err instanceof Error ? err.message : "Couldn't disable invite link");
+    } finally {
+      if (isOpen.current) setInviteBusy(false);
+    }
+  }
+
+  async function copyInviteLink() {
+    if (!inviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      toast.success("Invite link copied");
+    } catch {
+      toast.info(inviteUrl);
+    }
+  }
+
+  async function nativeShareInvite() {
+    if (!inviteUrl || typeof navigator.share !== "function") return;
+    try {
+      await navigator.share({ title: `Join "${list.name}" on A1 Todo`, url: inviteUrl });
+    } catch {
+      // user cancelled share sheet
+    }
+  }
+
+  const searching = people.query !== "";
+  const choices = useMemo(() => {
+    const hasAccess = (u: UserSearchResult) => list.members.some((m) => m.id === u.id) || pending.has(u.id);
+    const all: Person[] = people.items.map((u) => ({ value: u.username, label: u.username, disabled: hasAccess(u), user: u }));
+    // Keep the server's order, but people who already have access go last.
+    return [...all.filter((p) => !p.disabled), ...all.filter((p) => p.disabled)];
+  }, [people.items, list.members, pending]);
+  const failed = people.status === "error";
+  const items: ListData<string, Person> = failed
+    ? []
+    : searching || choices.length === 0
+      ? choices
+      : [{ type: "group", label: "Your people", items: choices }];
+
+  function changeQuery(next: string) {
+    setQuery(next);
+    people.setQuery(clean(next));
+  }
+
+  function openPopup(next: boolean) {
+    setPopupOpen(next);
+    if (next && failed) people.reload();
+  }
+
+  async function invite(username: string) {
+    const person = choices.find((p) => p.value === username);
+    if (!person || person.disabled) return;
+    const { id } = person.user;
+    changeQuery("");
+    setError("");
+    setPending((p) => new Map(p).set(id, username));
+    try {
+      await actions.addMember(list.id, username);
+      if (!isOpen.current) return;
+      setAnnouncement(`Invited @${username}.`);
+      setFresh((s) => new Set(s).add(id));
+      setTimeout(() => setFresh((s) => new Set([...s].filter((x) => x !== id))), 900);
+    } catch (err) {
+      if (!isOpen.current) return;
+      // A server error carries a useful message; a network failure ("Failed to fetch") doesn't.
+      const fromServer = err instanceof Error && !(err instanceof TypeError) && err.message;
+      setError(fromServer || `Couldn't invite @${username}. Try again.`);
+    } finally {
+      setPending((p) => new Map([...p].filter(([x]) => x !== id)));
+    }
+  }
+
+  /** Remove someone, then keep focus in the dialog: the next ✕, the previous one, or the search box. */
+  async function removeMember(member: Member, button: HTMLElement) {
+    const row = button.closest("li");
+    const neighbor = [row?.nextElementSibling, row?.previousElementSibling]
+      .map((li) => li?.querySelector<HTMLElement>('button[aria-label^="Remove"]'))
+      .find(Boolean);
+    try {
+      await actions.removeMember(list.id, member.id);
+      (neighbor ?? searchBox.current?.querySelector("input"))?.focus();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Couldn't remove @${member.username}.`);
+    }
+  }
+
+  /** Transfer ownership to another member after confirmation. */
+  async function makeOwner(member: Member) {
+    if (
+      !(await confirm({
+        title: `Make @${member.username} the owner?`,
+        description: `They'll be able to delete "${list.name}" and manage members. You'll stay on the list as a member.`,
+        action: "Transfer ownership",
+      }))
+    ) {
+      return;
+    }
+    setError("");
+    try {
+      await actions.transferOwnership(list.id, member.id);
+      if (isOpen.current) setAnnouncement(`@${member.username} is now the owner.`);
+    } catch (err) {
+      if (isOpen.current) setError(err instanceof Error ? err.message : `Couldn't transfer ownership to @${member.username}.`);
+    }
+  }
+
+  const option = (p: Person) => <PersonOption key={p.value} person={p} pending={pending.has(p.user.id)} />;
+  const pendingRows = [...pending].filter(([id]) => !list.members.some((m) => m.id === id));
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChangeComplete={(next) => !next && onClosed?.()}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) {
+          changeQuery("");
+          setError("");
+          setAnnouncement("");
+        }
+      }}
+    >
+      <DialogBackdrop />
+      {/* Opened from a menu counts as opened by code, which would focus the input and raise a phone's keyboard. */}
+      <DialogContent initialFocus={matchMedia("(pointer: coarse)").matches ? "content" : undefined}>
+        <div className="flex flex-col gap-1.5">
+          <DialogTitle className="text-lg font-semibold">Share "{list.name}"</DialogTitle>
+          <DialogDescription className="text-muted-foreground">Everyone here sees changes to this list live.</DialogDescription>
+        </div>
+
+        <Combobox
+          items={items}
+          filter={false}
+          status={people.status}
+          query={query}
+          onQueryChange={(next, details) => {
+            if (details.reason === "item-press") return; // invite() empties it
+            if (details.reason === "input-change") setError("");
+            changeQuery(next);
+          }}
+          value={null}
+          onValueChange={(username) => username && void invite(username)}
+          open={popupOpen}
+          onOpenChange={openPopup}
+          autoHighlight
+          presentation="auto"
+        >
+          <div className="flex flex-col gap-1.5">
+            <ComboboxLabel className="text-sm font-medium">Invite people</ComboboxLabel>
+            <div ref={searchBox} className="relative">
+              <SearchIcon
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-muted-foreground"
+              />
+              <ComboboxInput
+                placeholder="Search by username…"
+                autoCapitalize="none"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={33}
+                aria-describedby={helpId}
+                onClick={() => openPopup(true)}
+                className="h-9 pl-9 text-base sm:text-sm"
+              />
+              <ComboboxTrigger aria-label="Show people">
+                <ChevronDownIcon aria-hidden="true" />
+              </ComboboxTrigger>
+            </div>
+            <p id={helpId} className="text-xs text-muted-foreground">
+              Search your people, or type someone's exact username.
+            </p>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+          </div>
+
+          <ComboboxContent className="data-[presentation=sheet]:h-[70dvh]">
+            <ComboboxStatus className="sr-only">
+              {(s) => (failed ? "Couldn't search right now." : s.loading ? "Searching…" : `${s.count} ${s.count === 1 ? "person" : "people"}`)}
+            </ComboboxStatus>
+            <ComboboxEmpty>
+              {(s) =>
+                failed ? (
+                  "Couldn't search right now."
+                ) : s.loading || !s.empty ? null : !clean(query) ? (
+                  "Search your people or type an exact username."
+                ) : (
+                  <>
+                    <p className="text-foreground">No one matches “{clean(query)}”.</p>
+                    <p className="mt-1 text-xs">For people you haven't shared with yet, type their exact username.</p>
+                  </>
+                )
+              }
+            </ComboboxEmpty>
+            <ComboboxList>
+              {failed ? null : searching || choices.length === 0 ? (
+                choices.map(option)
+              ) : (
+                <ComboboxGroup>
+                  <ComboboxGroupLabel className="px-2 pt-1.5 pb-1 text-[0.6875rem] font-medium tracking-wide text-muted-foreground uppercase">
+                    Your people
+                  </ComboboxGroupLabel>
+                  {choices.map(option)}
+                </ComboboxGroup>
+              )}
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+
+        {(inviteUrl || isOwner) && (
+          <section className="flex flex-col gap-2" aria-labelledby={`${helpId}-link`}>
+            <h3 id={`${helpId}-link`} className="text-sm font-medium">
+              Invite link
+            </h3>
+            {inviteUrl ? (
+              <div className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-2.5">
+                <div className="flex items-center gap-2">
+                  <Link2Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{inviteUrl}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void copyInviteLink()}>
+                    <CopyIcon />
+                    Copy link
+                  </Button>
+                  {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
+                    <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void nativeShareInvite()}>
+                      <Share2Icon />
+                      Share
+                    </Button>
+                  )}
+                  {isOwner && (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 text-muted-foreground"
+                        disabled={inviteBusy}
+                        onClick={() => void createOrResetInvite()}
+                      >
+                        <RefreshCwIcon />
+                        Reset
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 text-muted-foreground hover:text-destructive"
+                        disabled={inviteBusy}
+                        onClick={() => void disableInvite()}
+                      >
+                        <Link2OffIcon />
+                        Disable
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-dashed px-3 py-2.5">
+                <p className="text-xs text-muted-foreground">Anyone with the link can join this list.</p>
+                <Button type="button" size="sm" variant="outline" disabled={inviteBusy} onClick={() => void createOrResetInvite()}>
+                  <Link2Icon />
+                  Create link
+                </Button>
+              </div>
+            )}
+          </section>
+        )}
+
+        <section className="flex flex-col gap-2" aria-labelledby={`${helpId}-access`}>
+          <h3 id={`${helpId}-access`} className="text-sm font-medium">
+            People with access · {list.members.length}
+          </h3>
+          <ul className="flex flex-col divide-y rounded-lg border" aria-labelledby={`${helpId}-access`}>
+            {list.members.map((m) => (
+              <MemberRow
+                key={m.id}
+                member={m}
+                you={m.id === user?.id}
+                online={m.id !== user?.id && onlineUsers.has(m.id)}
+                fresh={fresh.has(m.id)}
+              >
+                {m.id === list.ownerId ? (
+                  <Badge variant="secondary">Owner</Badge>
+                ) : isOwner ? (
+                  <div className="flex items-center gap-0.5">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      title={`Make @${m.username} the owner`}
+                      aria-label={`Make @${m.username} the owner`}
+                      onClick={() => void makeOwner(m)}
+                    >
+                      <CrownIcon />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Remove @${m.username}`}
+                      onClick={(event) => void removeMember(m, event.currentTarget)}
+                    >
+                      <XIcon />
+                    </Button>
+                  </div>
+                ) : null}
+              </MemberRow>
+            ))}
+            {pendingRows.map(([id, username]) => (
+              <MemberRow key={`pending-${id}`} member={{ id, username }} you={false} fresh={false}>
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Loader2Icon aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
+                  Inviting…
+                </span>
+              </MemberRow>
+            ))}
+          </ul>
+        </section>
+
+        <p className="sr-only" aria-live="polite">
+          {announcement}
+        </p>
+
+        <div className="flex justify-end">
+          <DialogClose className={buttonVariants({ variant: "outline" })}>Done</DialogClose>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PersonOption({ person, pending }: { person: Person; pending: boolean }) {
+  const { user } = person;
+  const note = person.disabled
+    ? pending
+      ? "inviting"
+      : "already has access"
+    : user.sharedLists > 0
+      ? `shares ${plural(user.sharedLists, "list")}`
+      : null;
+  return (
+    <ComboboxItem
+      value={person.value}
+      label={person.label}
+      disabled={person.disabled}
+      aria-label={note ? `@${user.username}, ${note}` : `@${user.username}`}
+      className="gap-2.5 py-1.5 in-data-[presentation=sheet]:min-h-11"
+    >
+      <Avatar className="size-7">
+        <AvatarFallback className="text-[0.625rem]">{initials(user.username)}</AvatarFallback>
+      </Avatar>
+      <span className="flex-1 truncate font-medium">@{user.username}</span>
+      {person.disabled && !pending ? (
+        <span className="flex items-center gap-1 text-xs text-muted-foreground">
+          Has access
+          <CheckIcon aria-hidden="true" className="size-3.5" />
+        </span>
+      ) : user.sharedLists > 0 ? (
+        <span className="text-xs text-muted-foreground">Shares {plural(user.sharedLists, "list")}</span>
+      ) : null}
+    </ComboboxItem>
+  );
+}
+
+type MemberRowProps = { member: Member; you: boolean; online?: boolean; fresh: boolean; children: ReactNode };
+
+function MemberRow({ member, you, online = false, fresh, children }: MemberRowProps) {
+  return (
+    <li className={cn("flex items-center gap-3 px-3 py-2 transition-colors duration-500", fresh && "bg-muted duration-0")}>
+      <div className="relative">
+        <Avatar className="size-8">
+          <AvatarFallback className="text-xs">{initials(member.username)}</AvatarFallback>
+        </Avatar>
+        {online && (
+          <span
+            aria-label="Online"
+            className="absolute right-0 bottom-0 size-2.5 rounded-full bg-success ring-2 ring-background"
+          />
+        )}
+      </div>
+      <span className="flex-1 truncate font-medium">
+        @{member.username}
+        {you && <span className="font-normal text-muted-foreground"> (you)</span>}
+        {online && <span className="ml-1.5 text-xs font-normal text-muted-foreground">· Online</span>}
+      </span>
+      {children}
+    </li>
+  );
+}

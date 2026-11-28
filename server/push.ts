@@ -1,0 +1,117 @@
+// Zero-dependency Web Push (VAPID + RFC 8291 aes128gcm) using only Node built-in `node:crypto`.
+
+import { createCipheriv, createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign } from "node:crypto";
+import { all, db, one, type PushSubscriptionRow } from "./db.ts";
+
+type VapidKeys = { publicKey: string; privateKeyPem: string; subject: string };
+
+let cachedVapid: VapidKeys | null = null;
+
+function getVapidKeys(): VapidKeys {
+  if (cachedVapid) return cachedVapid;
+  const subject = process.env.VAPID_SUBJECT ?? "mailto:admin@localhost";
+  const envPub = process.env.VAPID_PUBLIC_KEY;
+  const envPriv = process.env.VAPID_PRIVATE_KEY;
+  if (envPub && envPriv) {
+    cachedVapid = { publicKey: envPub, privateKeyPem: envPriv, subject };
+    return cachedVapid;
+  }
+  const pubRow = one<{ value: string }>(db.prepare("SELECT value FROM server_config WHERE key = 'vapid_public_key'"));
+  const privRow = one<{ value: string }>(db.prepare("SELECT value FROM server_config WHERE key = 'vapid_private_key'"));
+  if (pubRow && privRow) {
+    cachedVapid = { publicKey: pubRow.value, privateKeyPem: privRow.value, subject };
+    return cachedVapid;
+  }
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const jwk = publicKey.export({ format: "jwk" });
+  const rawPub = Buffer.concat([
+    Buffer.from([0x04]),
+    Buffer.from(jwk.x!, "base64url"),
+    Buffer.from(jwk.y!, "base64url"),
+  ]).toString("base64url");
+  const privPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  db.prepare("INSERT OR REPLACE INTO server_config (key, value) VALUES ('vapid_public_key', ?)").run(rawPub);
+  db.prepare("INSERT OR REPLACE INTO server_config (key, value) VALUES ('vapid_private_key', ?)").run(privPem);
+  cachedVapid = { publicKey: rawPub, privateKeyPem: privPem, subject };
+  return cachedVapid;
+}
+
+export function getVapidPublicKey(): string {
+  return getVapidKeys().publicKey;
+}
+
+function vapidAuthHeader(endpoint: string): string {
+  const { publicKey, privateKeyPem, subject } = getVapidKeys();
+  const aud = new URL(endpoint).origin;
+  const exp = Math.floor(Date.now() / 1000) + 12 * 3600;
+  const header = Buffer.from(JSON.stringify({ typ: "JWT", alg: "ES256" })).toString("base64url");
+  const claims = Buffer.from(JSON.stringify({ aud, exp, sub: subject })).toString("base64url");
+  const signingInput = `${header}.${claims}`;
+  const sig = sign("sha256", Buffer.from(signingInput), {
+    key: createPrivateKey(privateKeyPem),
+    dsaEncoding: "ieee-p1363",
+  }).toString("base64url");
+  return `vapid t=${signingInput}.${sig}, k=${publicKey}`;
+}
+
+function encryptAes128Gcm(plaintext: Buffer, clientPublicKeyB64: string, authSecretB64: string): Buffer {
+  const uaPublic = Buffer.from(clientPublicKeyB64, "base64url");
+  const authSecret = Buffer.from(authSecretB64, "base64url");
+  const asEcdh = createECDH("prime256v1");
+  asEcdh.generateKeys();
+  const asPublic = asEcdh.getPublicKey();
+  const sharedSecret = asEcdh.computeSecret(uaPublic);
+
+  const keyInfo = Buffer.concat([Buffer.from("WebPush: info\0"), uaPublic, asPublic]);
+  const ikm = Buffer.from(hkdfSync("sha256", sharedSecret, authSecret, keyInfo, 32));
+
+  const salt = randomBytes(16);
+  const cek = Buffer.from(hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: aes128gcm\0"), 16));
+  const nonce = Buffer.from(hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: nonce\0"), 12));
+
+  const cipher = createCipheriv("aes-128-gcm", cek, nonce);
+  const padded = Buffer.concat([plaintext, Buffer.from([0x02])]);
+  const encrypted = Buffer.concat([cipher.update(padded), cipher.final(), cipher.getAuthTag()]);
+
+  const rs = Buffer.alloc(4);
+  rs.writeUInt32BE(4096, 0);
+  const header = Buffer.concat([salt, rs, Buffer.from([asPublic.length]), asPublic]);
+  return Buffer.concat([header, encrypted]);
+}
+
+const qSubsForUsers = db.prepare(`
+  SELECT s.* FROM push_subscriptions s
+  JOIN list_prefs p ON p.user_id = s.user_id AND p.list_id = ?1
+  WHERE p.push = 1 AND p.muted = 0 AND s.user_id != ?2
+`);
+const qDeleteSub = db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?");
+
+export type PushPayload = { title: string; body: string; listId: number };
+
+/** Fire-and-forget Web Push delivery to subscribed list members (other than actor). */
+export function notifyListPush(listId: number, actorId: number, payload: PushPayload): void {
+  const subs = all<PushSubscriptionRow>(qSubsForUsers, listId, actorId);
+  if (subs.length === 0) return;
+  const raw = Buffer.from(JSON.stringify(payload), "utf8");
+  for (const sub of subs) {
+    void (async () => {
+      try {
+        const body = encryptAes128Gcm(raw, sub.p256dh, sub.auth);
+        const res = await fetch(sub.endpoint, {
+          method: "POST",
+          headers: {
+            TTL: "60",
+            "Content-Encoding": "aes128gcm",
+            "Content-Type": "application/octet-stream",
+            Authorization: vapidAuthHeader(sub.endpoint),
+          },
+          body: new Uint8Array(body),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.status === 404 || res.status === 410) qDeleteSub.run(sub.endpoint);
+      } catch {
+        // best-effort delivery; ignore transient push service failures
+      }
+    })();
+  }
+}

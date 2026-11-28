@@ -1,0 +1,121 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
+import { Input } from "@ui-sdk/react/input";
+import { PasswordInput, PasswordInputControl, PasswordInputToggle } from "@ui-sdk/react/password-input";
+import { UserRoundIcon, UsersIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { getPendingInvite } from "@/lib/router";
+import { t, useLocale } from "@/lib/i18n";
+import { actions } from "@/lib/store";
+import type { InvitePreview } from "../../../shared/types.ts";
+
+export function AuthScreen() {
+  const locale = useLocale();
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const [invite, setInvite] = useState<InvitePreview | null>(null);
+  const signup = mode === "signup";
+
+  useEffect(() => {
+    const token = getPendingInvite();
+    if (!token) return;
+    let active = true;
+    actions
+      .previewInvite(token)
+      .then((data) => active && setInvite(data))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setPending(true);
+    setError("");
+    try {
+      await actions.signIn(mode, String(form.get("username")).trim(), String(form.get("password")));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong");
+      setPending(false);
+    }
+  }
+
+  return (
+    <main className="flex min-h-full items-center justify-center bg-muted/40 p-4">
+      <Card className="w-full max-w-sm">
+        <CardHeader className="items-center text-center">
+          <img src="/icon.svg" alt="" className="mb-2 size-10" />
+          <CardTitle className="text-xl">{signup ? t("auth.createAccount", locale) : t("auth.welcome", locale)}</CardTitle>
+          <CardDescription>{t("auth.subtitle", locale)}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {invite && (
+            <div className="mb-4 flex items-center gap-2.5 rounded-lg border bg-muted/50 px-3 py-2 text-xs">
+              <UsersIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              <p className="min-w-0 text-muted-foreground">
+                Sign in or create an account to join <span className="font-medium text-foreground">“{invite.listName}”</span>{" "}
+                shared by @{invite.ownerUsername}.
+              </p>
+            </div>
+          )}
+          <form onSubmit={onSubmit} className="flex flex-col gap-4">
+            <Field name="username">
+              <FieldLabel className="font-medium">Username</FieldLabel>
+              <Input required maxLength={32} autoComplete="username" autoCapitalize="none" spellCheck={false} className="h-9" />
+            </Field>
+            <Field>
+              <FieldLabel className="font-medium">Password</FieldLabel>
+              <PasswordInput name="password" required autoComplete={signup ? "new-password" : "current-password"}>
+                <PasswordInputControl minLength={8} className="h-9" />
+                <PasswordInputToggle />
+              </PasswordInput>
+              {signup && <FieldDescription className="text-muted-foreground">At least 8 characters.</FieldDescription>}
+            </Field>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <Button type="submit" disabled={pending} focusableWhenDisabled className="w-full">
+              {signup ? "Create account" : "Sign in"}
+            </Button>
+          </form>
+          <div className="my-4 flex items-center gap-3 text-xs text-muted-foreground uppercase">
+            <span className="h-px flex-1 bg-border" />
+            or
+            <span className="h-px flex-1 bg-border" />
+          </div>
+          <Button
+            variant="outline"
+            className="w-full"
+            pendingAnnouncement="Creating guest account"
+            onClick={() =>
+              actions.signInAsGuest().catch((err: unknown) => setError(err instanceof Error ? err.message : "Something went wrong"))
+            }
+          >
+            <UserRoundIcon />
+            Try it as a guest
+          </Button>
+          <p className="mt-1.5 text-center text-xs text-muted-foreground">No account needed. You get a random guest username.</p>
+          <p className="mt-4 text-center text-sm text-muted-foreground">
+            {signup ? "Already have an account?" : "New here?"}{" "}
+            <button
+              type="button"
+              className="font-medium text-foreground underline underline-offset-4"
+              onClick={() => {
+                setMode(signup ? "login" : "signup");
+                setError("");
+              }}
+            >
+              {signup ? "Sign in" : "Create an account"}
+            </button>
+          </p>
+        </CardContent>
+      </Card>
+    </main>
+  );
+}

@@ -1,0 +1,13 @@
+{
+  "name": "A1 Todo",
+  "short_name": "A1 Todo",
+  "description": "Shared todo lists that update live on every device.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f6f9",
+  "theme_color": "#4f46e5",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

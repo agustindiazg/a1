@@ -1,0 +1,71 @@
+/* Must come first so app styles win over ui-sdk's behavior CSS. */
+@layer ui-sdk;
+
+@import "tailwindcss";
+/* ui-sdk's default look for every component, themed below with shadcn's tokens. */
+@import "@ui-sdk/core/web.css" layer(components);
+
+/* shadcn "neutral" theme, mapped onto ui-sdk's --ui-* tokens. */
+:root {
+  --ui-radius: 0.625rem;
+  --ui-font-size: 0.875rem;
+  --ui-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Opaque so focus rings keep 3:1 contrast against the page (WCAG 1.4.11). */
+  --ui-ring: light-dark(oklch(0.556 0 0), oklch(0.708 0 0));
+  --success: light-dark(oklch(0.627 0.17 149), oklch(0.723 0.19 150));
+  --warning: light-dark(oklch(0.666 0.157 58), oklch(0.769 0.165 70));
+}
+
+/* Theme chosen in the account menu (lib/appearance.ts). The build rewrites light-dark() into
+   variables keyed on prefers-color-scheme; for a color-scheme declared here it also sets those
+   variables, which an inline style.colorScheme wouldn't. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* Expose the tokens to Tailwind: bg-background, text-muted-foreground, border-border... */
+@theme inline {
+  --color-background: var(--ui-background);
+  --color-foreground: var(--ui-foreground);
+  --color-muted: var(--ui-muted);
+  --color-muted-foreground: var(--ui-muted-foreground);
+  --color-border: var(--ui-border);
+  --color-input: var(--ui-input);
+  --color-primary: var(--ui-primary);
+  --color-primary-foreground: var(--ui-primary-foreground);
+  --color-destructive: var(--ui-destructive);
+  --color-ring: var(--ui-ring);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --radius-sm: calc(var(--ui-radius) - 4px);
+  --radius-md: calc(var(--ui-radius) - 2px);
+  --radius-lg: var(--ui-radius);
+  --radius-xl: calc(var(--ui-radius) + 4px);
+  --font-sans: var(--ui-font-sans);
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    background: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Toasts: keep them clear of the home indicator in an installed PWA. */
+[data-slot="toast-region"] {
+  margin-bottom: env(safe-area-inset-bottom);
+}

@@ -1,0 +1,278 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
+import { Input } from "@ui-sdk/react/input";
+import {
+  ArchiveIcon,
+  CalendarDaysIcon,
+  CalendarIcon,
+  CheckCircle2Icon,
+  CircleIcon,
+  KeyRoundIcon,
+  KeyboardIcon,
+  LanguagesIcon,
+  ListTodoIcon,
+  MonitorIcon,
+  MoonIcon,
+  Rows3Icon,
+  SearchIcon,
+  SunIcon,
+  UserCheckIcon,
+  UsersIcon,
+  type LucideIcon,
+} from "lucide-react";
+import { setLocale, useLocale } from "@/lib/i18n";
+import { actions, prefsOf, useStore } from "@/lib/store";
+import { cn } from "@/lib/utils";
+
+type PaletteItem = {
+  id: string;
+  group: "Views" | "Lists" | "Tasks" | "Actions";
+  label: string;
+  meta?: string;
+  icon: LucideIcon;
+  dim?: boolean;
+  run: () => void;
+};
+
+export function CommandPalette() {
+  const { commandOpen, lists, tasks, theme, density } = useStore();
+  const locale = useLocale();
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (commandOpen) {
+      setQuery("");
+      setActiveIndex(0);
+    }
+  }, [commandOpen]);
+
+  const hasSharedList = useMemo(() => [...lists.values()].some((l) => l.members.length > 1), [lists]);
+
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const out: PaletteItem[] = [];
+
+    const matches = (haystack: string) => !q || haystack.toLowerCase().includes(q);
+
+    // Smart views
+    if (matches("today due overdue")) {
+      out.push({
+        id: "view:today",
+        group: "Views",
+        label: "Today",
+        icon: CalendarIcon,
+        run: () => actions.selectView("today"),
+      });
+    }
+    if (matches("upcoming week schedule")) {
+      out.push({
+        id: "view:upcoming",
+        group: "Views",
+        label: "Upcoming",
+        icon: CalendarDaysIcon,
+        run: () => actions.selectView("upcoming"),
+      });
+    }
+    if (hasSharedList && matches("assigned to me mine")) {
+      out.push({
+        id: "view:assigned",
+        group: "Views",
+        label: "Assigned to me",
+        icon: UserCheckIcon,
+        run: () => actions.selectView("assigned"),
+      });
+    }
+
+    // Lists
+    for (const l of lists.values()) {
+      const archived = Boolean(prefsOf(l.id).archived);
+      if (matches(`${l.name} ${archived ? "archived" : ""}`)) {
+        out.push({
+          id: `list:${l.id}`,
+          group: "Lists",
+          label: l.name,
+          meta: archived ? "Archived" : l.members.length > 1 ? `${l.members.length} members` : undefined,
+          icon: archived ? ArchiveIcon : l.members.length > 1 ? UsersIcon : ListTodoIcon,
+          dim: archived,
+          run: () => actions.selectList(l.id),
+        });
+      }
+    }
+
+    // Tasks (show matching tasks when searching, or top open tasks if query is given)
+    if (q) {
+      const taskMatches = [...tasks.values()]
+        .filter((t) => matches(`${t.title} ${t.notes ?? ""}`))
+        .sort((a, b) => Number(a.done) - Number(b.done) || b.updatedAt - a.updatedAt)
+        .slice(0, 12);
+      for (const t of taskMatches) {
+        const listName = lists.get(t.listId)?.name;
+        out.push({
+          id: `task:${t.id}`,
+          group: "Tasks",
+          label: t.title,
+          meta: listName,
+          icon: t.done ? CheckCircle2Icon : CircleIcon,
+          dim: t.done,
+          run: () => actions.jumpToTask(t.id),
+        });
+      }
+    }
+
+    // Quick actions
+    const quickActions: PaletteItem[] = [
+      {
+        id: "act:theme-light",
+        group: "Actions",
+        label: "Theme: Light",
+        meta: theme === "light" ? "Active" : undefined,
+        icon: SunIcon,
+        run: () => actions.setTheme("light"),
+      },
+      {
+        id: "act:theme-dark",
+        group: "Actions",
+        label: "Theme: Dark",
+        meta: theme === "dark" ? "Active" : undefined,
+        icon: MoonIcon,
+        run: () => actions.setTheme("dark"),
+      },
+      {
+        id: "act:theme-system",
+        group: "Actions",
+        label: "Theme: System",
+        meta: theme === "system" ? "Active" : undefined,
+        icon: MonitorIcon,
+        run: () => actions.setTheme("system"),
+      },
+      {
+        id: "act:density",
+        group: "Actions",
+        label: density === "compact" ? "Density: Comfortable" : "Density: Compact",
+        icon: Rows3Icon,
+        run: () => actions.setDensity(density === "compact" ? "comfortable" : "compact"),
+      },
+      {
+        id: "act:lang",
+        group: "Actions",
+        label: locale === "es" ? "Language: English" : "Idioma: Español",
+        icon: LanguagesIcon,
+        run: () => setLocale(locale === "es" ? "en" : "es"),
+      },
+      {
+        id: "act:tokens",
+        group: "Actions",
+        label: "API tokens",
+        icon: KeyRoundIcon,
+        run: () => actions.setTokensOpen(true),
+      },
+      {
+        id: "act:shortcuts",
+        group: "Actions",
+        label: "Keyboard shortcuts",
+        meta: "?",
+        icon: KeyboardIcon,
+        run: () => actions.setShortcutsOpen(true),
+      },
+    ];
+    for (const a of quickActions) {
+      if (matches(a.label)) out.push(a);
+    }
+
+    return out;
+  }, [query, lists, tasks, hasSharedList, theme, density, locale]);
+
+  const clampedIndex = Math.min(activeIndex, Math.max(0, results.length - 1));
+
+  function execute(item: PaletteItem | undefined) {
+    if (!item) return;
+    actions.setCommandOpen(false);
+    item.run();
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveIndex((i) => (results.length ? (i + 1) % results.length : 0));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveIndex((i) => (results.length ? (i - 1 + results.length) % results.length : 0));
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      execute(results[clampedIndex]);
+    }
+  }
+
+  // Group results preserving order for section headers.
+  let lastGroup: PaletteItem["group"] | null = null;
+
+  return (
+    <Dialog open={commandOpen} onOpenChange={(next) => actions.setCommandOpen(next)}>
+      <DialogBackdrop />
+      <DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
+        <DialogTitle className="sr-only">Search lists, tasks, and actions</DialogTitle>
+        <div className="relative border-b">
+          <SearchIcon
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            ref={inputRef}
+            autoFocus
+            value={query}
+            onChange={(e) => {
+              setQuery(e.currentTarget.value);
+              setActiveIndex(0);
+            }}
+            onKeyDown={onKeyDown}
+            placeholder="Jump to a list, search tasks, or run an action…"
+            aria-label="Search lists, tasks, and actions"
+            className="h-12 w-full rounded-none border-0 bg-transparent pl-10 pr-4 text-base shadow-none focus-visible:ring-0 sm:text-sm"
+          />
+        </div>
+
+        <div className="max-h-80 overflow-y-auto p-1.5" role="listbox" aria-label="Search results">
+          {results.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">No matching lists, tasks, or actions.</p>
+          ) : (
+            results.map((item, idx) => {
+              const showHeader = item.group !== lastGroup;
+              lastGroup = item.group;
+              const Icon = item.icon;
+              const selected = idx === clampedIndex;
+              return (
+                <div key={item.id}>
+                  {showHeader && (
+                    <div className="px-2.5 pt-2 pb-1 text-[0.6875rem] font-medium tracking-wide text-muted-foreground uppercase">
+                      {item.group}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => execute(item)}
+                    className={cn(
+                      "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors",
+                      selected && "bg-muted",
+                      item.dim && "text-muted-foreground",
+                    )}
+                  >
+                    <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                    <span className={cn("min-w-0 flex-1 truncate", item.group === "Tasks" && item.dim && "line-through")}>
+                      {item.label}
+                    </span>
+                    {item.meta && <span className="shrink-0 text-xs text-muted-foreground">{item.meta}</span>}
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

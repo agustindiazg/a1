@@ -1,0 +1,70 @@
+// Lightweight URL sync for /lists/:id, /today, /upcoming, /assigned, and /join/:token.
+
+export type RouteTarget =
+  | { kind: "list"; listId: number }
+  | { kind: "today" }
+  | { kind: "upcoming" }
+  | { kind: "assigned" }
+  | { kind: "join"; token: string }
+  | { kind: "default" };
+
+const LIST_PATH = /^\/lists\/(\d+)\/?$/;
+const JOIN_PATH = /^\/join\/([a-zA-Z0-9_-]+)\/?$/;
+
+export function parseRoute(pathname = location.pathname): RouteTarget {
+  if (pathname === "/today" || pathname === "/today/") return { kind: "today" };
+  if (pathname === "/upcoming" || pathname === "/upcoming/") return { kind: "upcoming" };
+  if (pathname === "/assigned" || pathname === "/assigned/") return { kind: "assigned" };
+  const joinMatch = JOIN_PATH.exec(pathname);
+  if (joinMatch) return { kind: "join", token: joinMatch[1]! };
+  const listMatch = LIST_PATH.exec(pathname);
+  if (listMatch) return { kind: "list", listId: Number(listMatch[1]) };
+  return { kind: "default" };
+}
+
+export function routeToPath(target: RouteTarget): string {
+  switch (target.kind) {
+    case "list":
+      return `/lists/${target.listId}`;
+    case "today":
+      return "/today";
+    case "upcoming":
+      return "/upcoming";
+    case "assigned":
+      return "/assigned";
+    case "join":
+      return `/join/${target.token}`;
+    case "default":
+      return "/";
+  }
+}
+
+export function syncRouteUrl(target: RouteTarget, { replace = false } = {}): void {
+  const path = routeToPath(target);
+  if (location.pathname === path) return;
+  try {
+    if (replace) history.replaceState(null, "", path);
+    else history.pushState(null, "", path);
+  } catch {
+    // ignore in restricted environments
+  }
+}
+
+const PENDING_INVITE_KEY = "a1:pendingInviteToken";
+
+export function getPendingInvite(): string | null {
+  try {
+    return sessionStorage.getItem(PENDING_INVITE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setPendingInvite(token: string | null): void {
+  try {
+    if (token) sessionStorage.setItem(PENDING_INVITE_KEY, token);
+    else sessionStorage.removeItem(PENDING_INVITE_KEY);
+  } catch {
+    // ignore
+  }
+}

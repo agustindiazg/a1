@@ -1,0 +1,874 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FocusEvent,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { Avatar, AvatarFallback } from "@ui-sdk/react/avatar";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { Input } from "@ui-sdk/react/input";
+import {
+  createMenuController,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuItemIcon,
+  MenuSeparator,
+  MenuSub,
+  MenuSubContent,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "@ui-sdk/react/menu";
+import {
+  CalendarIcon,
+  ChevronRightIcon,
+  FileTextIcon,
+  FolderInputIcon,
+  MenuIcon,
+  MoreHorizontalIcon,
+  PanelLeftOpenIcon,
+  PencilIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  Trash2Icon,
+  UserCheckIcon,
+  UserPlusIcon,
+  XIcon,
+} from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { confirm } from "@/components/ui/confirm";
+import { toast } from "@/components/ui/toaster";
+import { DueDateDialog } from "@/components/DueDateDialog";
+import { ListMenuItems, runListAction } from "@/components/ListMenu";
+import { ConnectionBadge } from "@/components/Sidebar";
+import { TaskItem } from "@/components/TaskItem";
+import { addDaysIso, formatDueDate, todayIso } from "@/lib/dates";
+import { t, useLocale } from "@/lib/i18n";
+import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
+import { storageGet, storageSet } from "@/lib/storage";
+import { actions, getState, prefsOf, useStore, usernameOf } from "@/lib/store";
+import { cn, initials } from "@/lib/utils";
+import type { CompletedMode, List, Member, Task } from "../../../shared/types.ts";
+
+const modeAnnouncement: Record<CompletedMode, string> = {
+  section: "Completed tasks: in a section",
+  inline: "Completed tasks: crossed out in place",
+  hide: "Completed tasks: hidden",
+};
+
+/** Parse pasted multi-line text (plain lists, bullets, markdown checklists) into individual titles. */
+function parsePastedLines(raw: string): string[] {
+  if (!raw.includes("\n")) return [];
+  const items = raw
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*(?:[-*•]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/, "").trim())
+    .filter(Boolean)
+    .map((line) => line.slice(0, 500));
+  return items.length >= 2 ? items.slice(0, 50) : [];
+}
+
+/** Extract an `@username` mention matching a member of a shared list, returning the clean title + member. */
+function parseMention(raw: string, members: Member[]): { title: string; assignee: Member | null } {
+  if (members.length < 2) return { title: raw.trim(), assignee: null };
+  const matches = [...raw.matchAll(/(?:^|\s)@([a-zA-Z0-9_.-]+)\b/g)];
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const m = matches[i]!;
+    const handle = m[1]!.toLowerCase();
+    const member = members.find((u) => u.username.toLowerCase() === handle);
+    if (member) {
+      const start = m.index!;
+      const end = start + m[0].length;
+      const cleaned = `${raw.slice(0, start)} ${raw.slice(end)}`.replace(/\s+/g, " ").trim();
+      if (cleaned) return { title: cleaned, assignee: member };
+    }
+  }
+  return { title: raw.trim(), assignee: null };
+}
+
+function positionForInsert(orderedDesc: Task[], draggedId: number, insertIndex: number): number {
+  const rest = orderedDesc.filter((t) => t.id !== draggedId);
+  if (rest.length === 0) return Date.now();
+  if (insertIndex <= 0) return rest[0]!.position + 1024;
+  if (insertIndex >= rest.length) return rest[rest.length - 1]!.position - 1024;
+  const above = rest[insertIndex - 1]!.position;
+  const below = rest[insertIndex]!.position;
+  return (above + below) / 2;
+}
+
+export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () => void }) {
+  const { lists, tasks, user, onlineUsers, flashing, settling, density, status, pendingOps } = useStore();
+  const locale = useLocale();
+  const sidebarCollapsed = useSidebarCollapsed();
+  const mode = prefsOf(list.id).completed;
+  const shared = list.members.length > 1;
+  const compact = density === "compact";
+  const addInput = useRef<HTMLInputElement>(null);
+  const openListRef = useRef<HTMLUListElement>(null);
+  const [draft, setDraft] = useState("");
+  const [draftDue, setDraftDue] = useState<string | null>(null);
+  const [assigneeFilter, setAssigneeFilter] = useState<number | null>(null);
+  const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
+  const [editingNotesId, setEditingNotesId] = useState<number | null>(null);
+  const [dueDateTaskId, setDueDateTaskId] = useState<number | null>(null);
+  const [taskMenu] = useState(() => createMenuController<Task>());
+  /** "hide" mode: completed tasks shown anyway, for this visit (ListView is keyed by list). */
+  const [revealed, setRevealed] = useState(false);
+
+  // Drag-to-reorder state for open tasks.
+  const [draggingId, setDraggingId] = useState<number | null>(null);
+  const [dropIndicator, setDropIndicator] = useState<{ id: number; edge: "before" | "after" } | null>(null);
+  const dropIndicatorRef = useRef(dropIndicator);
+  dropIndicatorRef.current = dropIndicator;
+
+  // Mark list seen when opened.
+  useEffect(() => {
+    void actions.markListSeen(list.id);
+  }, [list.id]);
+
+  // Clear assignee filter if the filtered member leaves the list.
+  const activeFilter = assigneeFilter !== null && list.members.some((m) => m.id === assigneeFilter) ? assigneeFilter : null;
+
+  // Keyboard shortcut: `n` or `c` focuses the "Add a task" input when not typing.
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const s = getState();
+      if (s.dialog || s.commandOpen || s.shortcutsOpen) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const el = document.activeElement;
+      if (el instanceof HTMLElement && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      if (event.key === "n" || event.key === "c") {
+        event.preventDefault();
+        addInput.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const { all, open, done } = useMemo(() => {
+    const mine = [...tasks.values()].filter(
+      (t) => t.listId === list.id && (activeFilter === null || t.assignedTo === activeFilter),
+    );
+    // A task the local user just checked stays with the open ones for a moment.
+    const isOpen = (t: Task) => !t.done || settling.has(t.id);
+    const byPos = (a: Task, b: Task) => b.position - a.position || b.createdAt - a.createdAt;
+    return {
+      all: mine.toSorted(byPos),
+      open: mine.filter(isOpen).sort(byPos),
+      done: mine.filter((t) => !isOpen(t)).sort((a, b) => b.updatedAt - a.updatedAt),
+    };
+  }, [tasks, settling, list.id, activeFilter]);
+
+  const otherLists = useMemo(() => [...lists.values()].filter((l) => l.id !== list.id), [lists, list.id]);
+
+  const parsedMention = useMemo(() => parseMention(draft, list.members), [draft, list.members]);
+
+  // If the user is typing something already sitting in Completed (e.g. groceries), offer 1-tap restore.
+  const completedMatch = useMemo(() => {
+    const q = parsedMention.title.toLowerCase();
+    if (!q) return null;
+    return done.find((t) => t.title.toLowerCase() === q) ?? null;
+  }, [parsedMention.title, done]);
+
+  // Tell screen readers when the mode changes (not on first render).
+  const [announcement, setAnnouncement] = useState("");
+  const lastMode = useRef(mode);
+  useEffect(() => {
+    if (lastMode.current === mode) return;
+    lastMode.current = mode;
+    setAnnouncement(modeAnnouncement[mode]);
+  }, [mode]);
+
+  const focusFix = useFocusFixup(addInput);
+
+  async function addTask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const { title, assignee } = parseMention(draft, list.members);
+    if (!title) return;
+    const raw = draft;
+    const due = draftDue;
+    const assignedTo = assignee?.id ?? activeFilter;
+    setDraft("");
+    setDraftDue(null);
+    const ok = await actions.addTask(list.id, title, { dueDate: due, assignedTo });
+    // Restore the typed text if the request failed and the user hasn't started typing again.
+    if (!ok) {
+      setDraft((cur) => (cur === "" ? raw : cur));
+      setDraftDue((cur) => cur ?? due);
+    }
+  }
+
+  async function onPaste(event: ClipboardEvent<HTMLInputElement>) {
+    const raw = event.clipboardData.getData("text");
+    const items = parsePastedLines(raw);
+    if (items.length < 2) return;
+    event.preventDefault();
+    try {
+      const count = await actions.addTasksBulk(list.id, items);
+      toast.success(`Added ${count} tasks`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't add pasted tasks");
+    }
+  }
+
+  async function clearCompleted() {
+    if (done.length === 0) return;
+    if (
+      await confirm({
+        title: `Clear ${done.length} completed ${done.length === 1 ? "task" : "tasks"}?`,
+        description: shared
+          ? "Completed tasks will be removed from this list for everyone."
+          : "Completed tasks will be removed from this list.",
+        action: "Clear completed",
+        destructive: true,
+      })
+    ) {
+      await actions.clearCompleted(list.id);
+    }
+  }
+
+  function runTaskAction(task: Task | undefined, value: string) {
+    if (!task) return;
+    if (value === "edit") return setEditingTaskId(task.id);
+    if (value === "notes") return setEditingNotesId(task.id);
+    if (value === "delete") return void actions.deleteTask(task.id);
+    if (value === "due:today") return void actions.updateTask(task.id, { dueDate: todayIso() });
+    if (value === "due:tomorrow") return void actions.updateTask(task.id, { dueDate: addDaysIso(1) });
+    if (value === "due:next-week") return void actions.updateTask(task.id, { dueDate: addDaysIso(7) });
+    if (value === "due:clear") return void actions.updateTask(task.id, { dueDate: null });
+    if (value === "due:pick") return setDueDateTaskId(task.id);
+    if (value === "assign:clear") return void actions.updateTask(task.id, { assignedTo: null });
+    if (value.startsWith("assign:")) {
+      const uid = Number(value.slice(7));
+      return void actions.updateTask(task.id, { assignedTo: uid });
+    }
+    if (value.startsWith("move:")) {
+      const targetId = Number(value.slice(5));
+      const target = lists.get(targetId);
+      if (!target || targetId === task.listId) return;
+      void actions.updateTask(task.id, { listId: targetId }).then((ok) => {
+        if (ok) toast.info(`Moved to "${target.name}"`, { description: task.title });
+      });
+    }
+  }
+
+  function startTaskDrag(task: Task, event: ReactPointerEvent<HTMLButtonElement>, sourceList: Task[]) {
+    if (event.button !== 0 || sourceList.length < 2) return;
+    event.preventDefault();
+    setDraggingId(task.id);
+    setDropIndicator(null);
+
+    const onMove = (e: PointerEvent) => {
+      const ul = openListRef.current;
+      if (!ul) return;
+      const rows = [...ul.querySelectorAll<HTMLLIElement>("li[data-task-id]")];
+      let hit: { id: number; edge: "before" | "after" } | null = null;
+      for (const li of rows) {
+        const rect = li.getBoundingClientRect();
+        if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
+          const id = Number(li.dataset.taskId);
+          if (id !== task.id) {
+            hit = { id, edge: e.clientY < rect.top + rect.height / 2 ? "before" : "after" };
+          }
+          break;
+        }
+      }
+      setDropIndicator(hit);
+    };
+
+    const onEnd = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+      const drop = dropIndicatorRef.current;
+      setDraggingId(null);
+      setDropIndicator(null);
+      if (!drop) return;
+      const rest = sourceList.filter((t) => t.id !== task.id);
+      const idx = rest.findIndex((t) => t.id === drop.id);
+      if (idx < 0) return;
+      const insertIndex = drop.edge === "before" ? idx : idx + 1;
+      const nextPos = positionForInsert(sourceList, task.id, insertIndex);
+      actions.reorderTask(task.id, nextPos);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+  }
+
+  function moveTaskByKey(task: Task, direction: -1 | 1, sourceList: Task[]) {
+    const idx = sourceList.findIndex((t) => t.id === task.id);
+    const nextIdx = idx + direction;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= sourceList.length) return;
+    const nextPos = positionForInsert(sourceList, task.id, nextIdx);
+    actions.reorderTask(task.id, nextPos);
+    setAnnouncement(`Moved "${task.title}" ${direction < 0 ? "up" : "down"}.`);
+  }
+
+  const renderRow = (t: Task, reorderableList?: Task[]) => {
+    const canDrag = Boolean(reorderableList && reorderableList.length > 1 && !t.done && activeFilter === null);
+    const dragState =
+      draggingId === t.id
+        ? "dragging"
+        : dropIndicator?.id === t.id
+          ? dropIndicator.edge === "before"
+            ? "drop-before"
+            : "drop-after"
+          : null;
+    return (
+      <TaskItem
+        key={t.id}
+        task={t}
+        shared={shared}
+        compact={compact}
+        flashing={flashing.has(t.id)}
+        leaving={mode !== "inline" && settling.get(t.id) === "leave"}
+        menu={taskMenu}
+        editing={editingTaskId === t.id}
+        onStartEdit={() => setEditingTaskId(t.id)}
+        onStopEdit={() => setEditingTaskId((cur) => (cur === t.id ? null : cur))}
+        editingNotes={editingNotesId === t.id}
+        onStartEditNotes={() => setEditingNotesId(t.id)}
+        onStopEditNotes={() => setEditingNotesId((cur) => (cur === t.id ? null : cur))}
+        onOpenDueDate={() => setDueDateTaskId(t.id)}
+        onAssigneeClick={(uid) => setAssigneeFilter((cur) => (cur === uid ? null : uid))}
+        draggable={canDrag}
+        dragState={dragState}
+        onDragHandlePointerDown={canDrag ? (e) => startTaskDrag(t, e, reorderableList!) : undefined}
+        onMoveByKey={canDrag ? (dir) => moveTaskByKey(t, dir, reorderableList!) : undefined}
+      />
+    );
+  };
+
+  const dueDateTask = dueDateTaskId !== null ? (tasks.get(dueDateTaskId) ?? null) : null;
+
+  return (
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-6 sm:px-6 sm:py-10">
+      <header className="flex items-center gap-2">
+        <Button variant="ghost" size="icon" className="-ml-2 md:hidden" aria-label="Show lists" onClick={onOpenLists}>
+          <MenuIcon />
+        </Button>
+        {sidebarCollapsed && (
+          <Button
+            variant="ghost"
+            size="icon"
+            data-sidebar-toggle="expand"
+            aria-label="Show sidebar"
+            title="Show sidebar (⌘B)"
+            onClick={toggleSidebarKeepingFocus}
+            className="-ml-2 hidden md:inline-flex"
+          >
+            <PanelLeftOpenIcon />
+          </Button>
+        )}
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h1 tabIndex={-1} data-list-heading className="truncate text-2xl font-semibold tracking-tight outline-none">
+            {list.name}
+          </h1>
+          {(status !== "live" || pendingOps > 0) && (
+            <div className="flex md:hidden">
+              <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-0" />
+            </div>
+          )}
+        </div>
+
+        {shared && (
+          <div className="flex items-center -space-x-1" role="group" aria-label="Filter by member">
+            {list.members.slice(0, 4).map((m, i) => {
+              const selected = activeFilter === m.id;
+              const online = m.id !== user?.id && onlineUsers.has(m.id);
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={selected}
+                  title={
+                    selected
+                      ? `Clear filter (@${m.username})`
+                      : `Filter by @${m.username}${online ? " · Online" : ""}`
+                  }
+                  onClick={() => setAssigneeFilter((cur) => (cur === m.id ? null : m.id))}
+                  className={cn(
+                    "relative rounded-full transition-transform outline-none hover:z-10 hover:scale-105 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring",
+                    i >= 2 && "hidden sm:inline-flex",
+                    selected && "z-10",
+                  )}
+                >
+                  <Avatar
+                    className={cn(
+                      "size-7 ring-2",
+                      selected ? "ring-primary" : activeFilter !== null ? "opacity-50 ring-background" : "ring-background",
+                    )}
+                  >
+                    <AvatarFallback className="text-[0.625rem]">{initials(m.username)}</AvatarFallback>
+                  </Avatar>
+                  {online && (
+                    <span
+                      aria-label="Online"
+                      className="absolute right-0 bottom-0 size-2 rounded-full bg-success ring-2 ring-background"
+                    />
+                  )}
+                </button>
+              );
+            })}
+            {list.members.length > 2 && (
+              <button
+                type="button"
+                onClick={() => actions.openDialog("share", list.id)}
+                className="inline-flex size-7 items-center justify-center rounded-full bg-muted text-[0.625rem] font-medium text-muted-foreground ring-2 ring-background sm:hidden"
+                aria-label={`${list.members.length} members`}
+              >
+                +{list.members.length - 2}
+              </button>
+            )}
+            {list.members.length > 4 && (
+              <button
+                type="button"
+                onClick={() => actions.openDialog("share", list.id)}
+                className="hidden size-7 items-center justify-center rounded-full bg-muted text-[0.625rem] font-medium text-muted-foreground ring-2 ring-background sm:inline-flex"
+                aria-label={`${list.members.length} members`}
+              >
+                +{list.members.length - 4}
+              </button>
+            )}
+          </div>
+        )}
+        <Button variant="outline" size="sm" onClick={() => actions.openDialog("share", list.id)}>
+          <UserPlusIcon />
+          <span className="hidden sm:inline">{t("list.share", locale)}</span>
+        </Button>
+        <Menu presentation="auto" onAction={(value) => void runListAction(list, value)}>
+          <MenuTrigger aria-label="List options" className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
+            <MoreHorizontalIcon />
+          </MenuTrigger>
+          <MenuContent align="end" collisionPadding={8}>
+            <ListMenuItems list={list} />
+          </MenuContent>
+        </Menu>
+      </header>
+
+      {activeFilter !== null && (
+        <div className="-mt-2 flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-1.5 text-xs">
+          <span className="text-muted-foreground">
+            Showing tasks assigned to <span className="font-medium text-foreground">@{usernameOf(activeFilter)}</span>
+          </span>
+          <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => setAssigneeFilter(null)}>
+            <XIcon className="size-3" />
+            Clear filter
+          </Button>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2">
+        <form onSubmit={addTask} className="relative">
+          <PlusIcon
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            ref={addInput}
+            name="title"
+            value={draft}
+            onChange={(e) => setDraft(e.currentTarget.value)}
+            onPaste={onPaste}
+            placeholder={shared ? t("task.addPlaceholderShared", locale) : t("task.addPlaceholder", locale)}
+            aria-label="New task"
+            maxLength={500}
+            autoComplete="off"
+            className={cn("h-11 w-full pl-9 pr-12 text-base shadow-xs sm:text-sm", draft.trim() && "pr-24")}
+          />
+          <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1">
+            <Menu
+              onAction={(v) => {
+                if (v === "today") setDraftDue(todayIso());
+                else if (v === "tomorrow") setDraftDue(addDaysIso(1));
+                else if (v === "next-week") setDraftDue(addDaysIso(7));
+                else if (v === "clear") setDraftDue(null);
+              }}
+            >
+              <MenuTrigger
+                aria-label={draftDue ? `Due date: ${formatDueDate(draftDue).label}` : "Set due date for new task"}
+                className={buttonVariants({
+                  variant: "ghost",
+                  size: "icon-sm",
+                  className: cn("size-8", draftDue ? "text-foreground" : "text-muted-foreground"),
+                })}
+              >
+                <CalendarIcon />
+              </MenuTrigger>
+              <MenuContent align="end" collisionPadding={8}>
+                <MenuItem value="today">Today</MenuItem>
+                <MenuItem value="tomorrow">Tomorrow</MenuItem>
+                <MenuItem value="next-week">Next week</MenuItem>
+                {draftDue && (
+                  <>
+                    <MenuSeparator />
+                    <MenuItem value="clear">Clear date</MenuItem>
+                  </>
+                )}
+              </MenuContent>
+            </Menu>
+            {draft.trim() && (
+              <Button type="submit" size="sm" className="h-8 px-2.5 text-xs">
+                {t("task.add", locale)}
+              </Button>
+            )}
+          </div>
+        </form>
+
+        {(draftDue || parsedMention.assignee) && (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            {draftDue && (
+              <span className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-foreground">
+                <CalendarIcon aria-hidden="true" className="size-3" />
+                Due {formatDueDate(draftDue).label}
+                <button
+                  type="button"
+                  aria-label="Clear due date"
+                  onClick={() => setDraftDue(null)}
+                  className="ml-0.5 rounded hover:text-destructive"
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </span>
+            )}
+            {parsedMention.assignee && (
+              <span className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-foreground">
+                <UserCheckIcon aria-hidden="true" className="size-3" />
+                Assign to @{parsedMention.assignee.username}
+              </span>
+            )}
+          </div>
+        )}
+
+        {completedMatch && (
+          <div className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+            <span className="truncate">“{completedMatch.title}” is already in Completed.</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 shrink-0 px-2 text-xs text-foreground"
+              onClick={() => {
+                actions.checkTask(completedMatch.id, false);
+                setDraft("");
+                addInput.current?.focus();
+              }}
+            >
+              <RotateCcwIcon className="size-3.5" />
+              Restore
+            </Button>
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-6" {...focusFix}>
+        {all.length === 0 ? (
+          <p className="py-12 text-center text-sm text-muted-foreground">
+            {activeFilter !== null
+              ? `No tasks assigned to @${usernameOf(activeFilter)} in this list.`
+              : t("task.empty", locale)}
+          </p>
+        ) : mode === "inline" ? (
+          <TaskCard listRef={openListRef} label="Tasks">
+            {all.map((t) => renderRow(t, all))}
+          </TaskCard>
+        ) : (
+          <>
+            {open.length > 0 ? (
+              <TaskCard listRef={openListRef} label="Open tasks">
+                {open.map((t) => renderRow(t, open))}
+              </TaskCard>
+            ) : (
+              <p className="py-4 text-center text-sm text-muted-foreground">{t("task.allDone", locale)}</p>
+            )}
+            {done.length > 0 &&
+              (mode === "section" ? (
+                <CompletedSection listId={list.id} count={done.length} onClear={() => void clearCompleted()}>
+                  {done.map((t) => renderRow(t))}
+                </CompletedSection>
+              ) : (
+                <HiddenCompleted count={done.length} revealed={revealed} onRevealedChange={setRevealed}>
+                  {done.map((t) => renderRow(t))}
+                </HiddenCompleted>
+              ))}
+          </>
+        )}
+      </div>
+
+      <Menu
+        controller={taskMenu}
+        presentation="auto"
+        onAction={(value) => runTaskAction(tasks.get(taskMenu.getPayload()?.id ?? -1), value)}
+      >
+        <MenuContent<Task> align="end" collisionPadding={8}>
+          {(s) => {
+            const live = s.payload && tasks.get(s.payload.id);
+            if (!live) return null;
+            return (
+              <>
+                <MenuItem value="edit">
+                  <MenuItemIcon>
+                    <PencilIcon />
+                  </MenuItemIcon>
+                  Edit
+                </MenuItem>
+                <MenuItem value="notes">
+                  <MenuItemIcon>
+                    <FileTextIcon />
+                  </MenuItemIcon>
+                  {live.notes ? "Edit note" : "Add note"}
+                </MenuItem>
+                <MenuSub>
+                  <MenuSubTrigger className="after:hidden">
+                    <MenuItemIcon>
+                      <CalendarIcon />
+                    </MenuItemIcon>
+                    Due date
+                    <MenuItemIcon mirror className="ml-auto text-muted-foreground">
+                      <ChevronRightIcon />
+                    </MenuItemIcon>
+                  </MenuSubTrigger>
+                  <MenuSubContent collisionPadding={8}>
+                    <MenuItem value="due:today">Today</MenuItem>
+                    <MenuItem value="due:tomorrow">Tomorrow</MenuItem>
+                    <MenuItem value="due:next-week">Next week</MenuItem>
+                    <MenuItem value="due:pick">Pick date…</MenuItem>
+                    {live.dueDate && (
+                      <>
+                        <MenuSeparator />
+                        <MenuItem value="due:clear">
+                          <MenuItemIcon>
+                            <XIcon />
+                          </MenuItemIcon>
+                          Clear date
+                        </MenuItem>
+                      </>
+                    )}
+                  </MenuSubContent>
+                </MenuSub>
+                {shared && (
+                  <MenuSub>
+                    <MenuSubTrigger className="after:hidden">
+                      <MenuItemIcon>
+                        <UserCheckIcon />
+                      </MenuItemIcon>
+                      Assign to
+                      <MenuItemIcon mirror className="ml-auto text-muted-foreground">
+                        <ChevronRightIcon />
+                      </MenuItemIcon>
+                    </MenuSubTrigger>
+                    <MenuSubContent collisionPadding={8}>
+                      {list.members.map((m) => (
+                        <MenuItem key={m.id} value={`assign:${m.id}`}>
+                          @{m.username}
+                          {live.assignedTo === m.id && <span className="ml-auto pl-3 text-xs text-muted-foreground">✓</span>}
+                        </MenuItem>
+                      ))}
+                      {live.assignedTo !== null && (
+                        <>
+                          <MenuSeparator />
+                          <MenuItem value="assign:clear">
+                            <MenuItemIcon>
+                              <XIcon />
+                            </MenuItemIcon>
+                            Unassign
+                          </MenuItem>
+                        </>
+                      )}
+                    </MenuSubContent>
+                  </MenuSub>
+                )}
+                {otherLists.length > 0 && (
+                  <MenuSub>
+                    <MenuSubTrigger className="after:hidden">
+                      <MenuItemIcon>
+                        <FolderInputIcon />
+                      </MenuItemIcon>
+                      Move to…
+                      <MenuItemIcon mirror className="ml-auto text-muted-foreground">
+                        <ChevronRightIcon />
+                      </MenuItemIcon>
+                    </MenuSubTrigger>
+                    <MenuSubContent collisionPadding={8}>
+                      {otherLists.map((target) => (
+                        <MenuItem key={target.id} value={`move:${target.id}`}>
+                          {target.name}
+                        </MenuItem>
+                      ))}
+                    </MenuSubContent>
+                  </MenuSub>
+                )}
+                <MenuSeparator />
+                <MenuItem value="delete" destructive>
+                  <MenuItemIcon>
+                    <Trash2Icon />
+                  </MenuItemIcon>
+                  Delete
+                </MenuItem>
+              </>
+            );
+          }}
+        </MenuContent>
+      </Menu>
+
+      <DueDateDialog task={dueDateTask} onClose={() => setDueDateTaskId(null)} />
+
+      <p className="sr-only" aria-live="polite">
+        {announcement}
+      </p>
+    </div>
+  );
+}
+
+function TaskCard({
+  label,
+  className,
+  listRef,
+  children,
+}: {
+  label: string;
+  className?: string;
+  listRef?: RefObject<HTMLUListElement | null>;
+  children: ReactNode;
+}) {
+  return (
+    <Card className={className ?? "gap-0 overflow-hidden py-0"}>
+      <ul ref={listRef} className="divide-y" aria-label={label}>
+        {children}
+      </ul>
+    </Card>
+  );
+}
+
+/** "section" mode: a collapsible Completed section, remembered open or closed per list on this device. */
+function CompletedSection({
+  listId,
+  count,
+  onClear,
+  children,
+}: {
+  listId: number;
+  count: number;
+  onClear: () => void;
+  children: ReactNode;
+}) {
+  const key = `completedOpen:${listId}`;
+  const [open, setOpen] = useState(() => storageGet(key) === "1");
+  return (
+    <Collapsible
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        storageSet(key, next ? "1" : "0");
+      }}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <CollapsibleTrigger className={buttonVariants({ variant: "ghost", size: "sm", className: "-ml-3 text-muted-foreground" })}>
+          Completed ({count})
+        </CollapsibleTrigger>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
+          onClick={onClear}
+        >
+          Clear
+        </Button>
+      </div>
+      <CollapsiblePanel>
+        <TaskCard label="Completed tasks" className="mt-2 gap-0 overflow-hidden py-0">
+          {children}
+        </TaskCard>
+      </CollapsiblePanel>
+    </Collapsible>
+  );
+}
+
+type HiddenCompletedProps = {
+  count: number;
+  /** Owned by ListView (keyed by list), so it lasts the whole visit even when the count drops to 0. */
+  revealed: boolean;
+  onRevealedChange: (revealed: boolean) => void;
+  children: ReactNode;
+};
+
+/** "hide" mode: a line that reveals the completed tasks for this visit only; the saved mode stays. */
+function HiddenCompleted({ count, revealed, onRevealedChange: setRevealed, children }: HiddenCompletedProps) {
+  const link = buttonVariants({
+    variant: "ghost",
+    size: "sm",
+    className: "h-auto px-1.5 py-0.5 font-medium text-foreground underline-offset-4 hover:underline",
+  });
+
+  if (!revealed) {
+    return (
+      <p className="-mt-2 flex items-center gap-1 text-sm text-muted-foreground">
+        {count} completed hidden ·
+        <button type="button" className={link} aria-label={`Show ${count} completed ${count === 1 ? "task" : "tasks"}`} onClick={() => setRevealed(true)}>
+          Show
+        </button>
+      </p>
+    );
+  }
+  return (
+    <section aria-label="Completed tasks" className="flex flex-col gap-2">
+      <div className="flex items-center gap-1 text-sm text-muted-foreground">
+        <h2>Completed ({count})</h2>·
+        <button type="button" className={link} aria-label={`Hide ${count} completed ${count === 1 ? "task" : "tasks"}`} onClick={() => setRevealed(false)}>
+          Hide
+        </button>
+      </div>
+      <TaskCard label="Completed tasks">{children}</TaskCard>
+    </section>
+  );
+}
+
+type FocusedRow = { row: HTMLElement; list: HTMLElement; index: number };
+
+/**
+ * When the focused task row leaves the DOM (checked into another section, hidden, removed by
+ * someone else), focus the next row, else the previous one, else the "Add a task" input.
+ * Spread the returned handlers on the element around the task lists.
+ */
+function useFocusFixup(fallback: RefObject<HTMLInputElement | null>) {
+  const focused = useRef<FocusedRow | null>(null);
+
+  useLayoutEffect(() => {
+    const f = focused.current;
+    if (!f || f.row.isConnected) return;
+    focused.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const rows = f.list.isConnected ? [...f.list.querySelectorAll<HTMLElement>(":scope > li[data-task-id]")] : [];
+    (rows[f.index] ?? rows[f.index - 1] ?? fallback.current)?.focus();
+  });
+
+  return {
+    onFocus(e: FocusEvent) {
+      const row = (e.target as HTMLElement).closest<HTMLElement>("li[data-task-id]");
+      const list = row?.parentElement;
+      focused.current = row && list ? { row, list, index: [...list.children].indexOf(row) } : null;
+    },
+    onBlur(e: FocusEvent) {
+      if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget)) return; // onFocus takes over
+      const row = focused.current?.row;
+      // A blur caused by the row's removal keeps the record, so the layout effect can move focus.
+      queueMicrotask(() => {
+        if (row?.isConnected && focused.current?.row === row) focused.current = null;
+      });
+    },
+  };
+}
