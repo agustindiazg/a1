@@ -76,6 +76,7 @@ test("migrates a database created with the previous schema, keeping users, sessi
         guest: false,
         email: null,
         defaultCompleted: "section",
+        startView: "last",
       });
       const state = (await c<Snapshot>("GET", "/api/state")).body;
       assert.deepEqual(state.lists[0]!.members.map((m) => m.username), ["guest_0ld0ld00", "oldie"]);

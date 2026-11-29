@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { Input } from "@ui-sdk/react/input";
 import {
@@ -20,6 +20,7 @@ import {
   UsersIcon,
   type LucideIcon,
 } from "lucide-react";
+import { ListGlyph } from "@/components/ListGlyph";
 import { setLocale, t, useLocale } from "@/lib/i18n";
 import { actions, prefsOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -30,6 +31,10 @@ type PaletteItem = {
   label: string;
   meta?: string;
   icon: LucideIcon;
+  /** Replaces `icon`: a list's emoji or tinted icon. Decorative, like `icon`. */
+  glyph?: ReactNode;
+  /** Decorative prefix for `meta`, e.g. the task's list emoji. */
+  metaGlyph?: ReactNode;
   dim?: boolean;
   run: () => void;
 };
@@ -95,6 +100,7 @@ export function CommandPalette() {
           label: l.name,
           meta: archived ? "Archived" : l.members.length > 1 ? `${l.members.length} members` : undefined,
           icon: archived ? ArchiveIcon : l.members.length > 1 ? UsersIcon : ListTodoIcon,
+          glyph: archived ? undefined : <ListGlyph list={l} />,
           dim: archived,
           run: () => actions.selectList(l.id),
         });
@@ -108,12 +114,13 @@ export function CommandPalette() {
         .sort((a, b) => Number(a.done) - Number(b.done) || b.updatedAt - a.updatedAt)
         .slice(0, 12);
       for (const t of taskMatches) {
-        const listName = lists.get(t.listId)?.name;
+        const parent = lists.get(t.listId);
         out.push({
           id: `task:${t.id}`,
           group: "Tasks",
           label: t.title,
-          meta: listName,
+          meta: parent?.name,
+          metaGlyph: parent && (parent.icon || parent.color) ? <ListGlyph list={parent} size="sm" fallback={null} /> : undefined,
           icon: t.done ? CheckCircle2Icon : CircleIcon,
           dim: t.done,
           run: () => actions.jumpToTask(t.id),
@@ -268,11 +275,16 @@ export function CommandPalette() {
                       item.dim && "text-muted-foreground",
                     )}
                   >
-                    <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                    {item.glyph ?? <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
                     <span className={cn("min-w-0 flex-1 truncate", item.group === "Tasks" && item.dim && "line-through")}>
                       {item.label}
                     </span>
-                    {item.meta && <span className="shrink-0 text-xs text-muted-foreground">{item.meta}</span>}
+                    {item.meta && (
+                      <span className="flex max-w-[40%] shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                        {item.metaGlyph}
+                        <span className="truncate">{item.meta}</span>
+                      </span>
+                    )}
                   </button>
                 </div>
               );

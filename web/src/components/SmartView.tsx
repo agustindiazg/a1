@@ -1,5 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
+import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
+import { Select, SelectContent, SelectItem, SelectItemIndicator, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import {
   createMenuController,
   Menu,
@@ -14,6 +16,8 @@ import {
 import {
   CalendarDaysIcon,
   CalendarIcon,
+  CheckIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   FileTextIcon,
   FolderInputIcon,
@@ -29,10 +33,12 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { toast } from "@/components/ui/toaster";
 import { DueDateDialog } from "@/components/DueDateDialog";
+import { ListGlyph } from "@/components/ListGlyph";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, formatDayHeading, todayIso } from "@/lib/dates";
+import { t, useLocale } from "@/lib/i18n";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -40,6 +46,7 @@ import type { Task } from "../../../shared/types.ts";
 
 export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | "assigned"; onOpenLists: () => void }) {
   const { lists, tasks, user, flashing, settling, density, status, pendingOps } = useStore();
+  const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
   const compact = density === "compact";
   const [draft, setDraft] = useState("");
@@ -160,7 +167,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
         onStartEditNotes={() => setEditingNotesId(t.id)}
         onStopEditNotes={() => setEditingNotesId((cur) => (cur === t.id ? null : cur))}
         onOpenDueDate={() => setDueDateTaskId(t.id)}
-        listBadge={parent ? { id: parent.id, name: parent.name } : undefined}
+        listBadge={parent}
       />
     );
   };
@@ -235,21 +242,31 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
             )}
           </div>
           {allLists.length > 1 && (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <label htmlFor="today-target-list">Add to:</label>
-              <select
-                id="today-target-list"
-                value={defaultList.id}
-                onChange={(e) => setTargetListId(Number(e.currentTarget.value))}
-                className="rounded border bg-background px-2 py-0.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            <Field className="flex flex-row items-center gap-2 text-xs text-muted-foreground">
+              <FieldLabel className="text-xs font-normal text-muted-foreground">{t("smart.addTo", locale)}</FieldLabel>
+              <Select
+                items={allLists.map((l) => ({ value: String(l.id), label: l.name }))}
+                value={String(defaultList.id)}
+                onValueChange={(value) => value && setTargetListId(Number(value))}
               >
-                {allLists.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+                <SelectTrigger className="inline-flex h-7 max-w-56 items-center justify-start gap-1.5 rounded-md border bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring">
+                  <ListGlyph list={defaultList} size="sm" />
+                  <SelectValue className="min-w-0 flex-1 truncate text-left" />
+                  <ChevronDownIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                </SelectTrigger>
+                <SelectContent collisionPadding={8}>
+                  {allLists.map((l) => (
+                    <SelectItem key={l.id} value={String(l.id)} className="gap-2">
+                      <ListGlyph list={l} size="sm" />
+                      <span className="truncate">{l.name}</span>
+                      <SelectItemIndicator className="ml-auto">
+                        <CheckIcon aria-hidden="true" className="size-3.5" />
+                      </SelectItemIndicator>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
           )}
         </form>
       )}
@@ -429,6 +446,9 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
                     <MenuSubContent collisionPadding={8}>
                       {otherLists.map((target) => (
                         <MenuItem key={target.id} value={`move:${target.id}`}>
+                          <MenuItemIcon>
+                            <ListGlyph list={target} />
+                          </MenuItemIcon>
                           {target.name}
                         </MenuItem>
                       ))}

@@ -23,6 +23,7 @@ import {
   LogOutIcon,
   PencilIcon,
   RotateCcwIcon,
+  Settings2Icon,
   Trash2Icon,
   UserPlusIcon,
 } from "lucide-react";
@@ -70,6 +71,12 @@ export function ListMenuItems({ list }: { list: List }) {
           <PencilIcon />
         </MenuItemIcon>
         {t("list.rename", locale)}
+      </MenuItem>
+      <MenuItem value="settings">
+        <MenuItemIcon>
+          <Settings2Icon />
+        </MenuItemIcon>
+        {t("list.settings", locale)}
       </MenuItem>
       <MenuItem value="copy-markdown">
         <MenuItemIcon>
@@ -188,7 +195,7 @@ function focusCurrentHeading(): void {
 // Callers must not return this promise to a Menu: the menu would stay open (pending) behind the confirm dialog.
 export async function runListAction(list: List | undefined, value: string): Promise<void> {
   if (!list) return;
-  if (value === "share" || value === "rename" || value === "transfer-leave") {
+  if (value === "share" || value === "rename" || value === "settings" || value === "transfer-leave") {
     actions.openDialog(value, list.id);
     return;
   }

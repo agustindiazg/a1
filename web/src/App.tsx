@@ -9,6 +9,7 @@ import { ListView } from "@/components/ListView";
 import { NameDialog } from "@/components/NameDialog";
 // Loaded on first visit: the photo cropper and the settings sections are heavy and rarely used.
 const SettingsView = lazy(() => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView })));
+const ListSettingsDialog = lazy(() => import("@/components/ListSettingsDialog").then((m) => ({ default: m.ListSettingsDialog })));
 import { ShareDialog } from "@/components/ShareDialog";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { Sidebar } from "@/components/Sidebar";
@@ -117,7 +118,7 @@ export function App() {
   );
 }
 
-/** The share and rename dialogs, opened for any list by `actions.openDialog()`. */
+/** The share, rename, settings and transfer dialogs, opened for any list by `actions.openDialog()`. */
 function ListDialogs() {
   const { dialog, lists } = useStore();
   // Keep showing the last dialog's list while it animates closed.
@@ -138,6 +139,10 @@ function ListDialogs() {
   };
   return shown.kind === "share" ? (
     <ShareDialog key={list.id} list={list} open={open} onOpenChange={onOpenChange} onClosed={onClosed} />
+  ) : shown.kind === "settings" ? (
+    <Suspense fallback={null}>
+      <ListSettingsDialog key={list.id} list={list} open={open} onOpenChange={onOpenChange} onClosed={onClosed} />
+    </Suspense>
   ) : shown.kind === "transfer-leave" ? (
     <TransferOwnerDialog key={list.id} list={list} open={open} onOpenChange={onOpenChange} onClosed={onClosed} />
   ) : (

@@ -22,7 +22,13 @@ export type Me = Profile & {
   email: string | null;
   /** Default completed-tasks display mode across all lists (overridable per list in ListPrefs). */
   defaultCompleted: CompletedMode;
+  /** What to open when the app starts (on any device). */
+  startView: StartView;
 };
+
+/** "last" = the list or view you had open last on this device (today's behavior). */
+export const START_VIEWS = ["last", "today", "upcoming", "assigned"] as const;
+export type StartView = (typeof START_VIEWS)[number];
 
 // ---------- account rules (server validates; client mirrors them for instant feedback) ----------
 
@@ -67,6 +73,7 @@ export type MeUpdate = {
   displayName?: string | null;
   email?: string | null;
   defaultCompleted?: CompletedMode;
+  startView?: StartView;
 };
 export type PasswordChange = { currentPassword: string; newPassword: string };
 export type GuestUpgrade = { username: string; password: string; email?: string | null };
@@ -133,9 +140,49 @@ export type SessionInfo = {
   lastUsedAt: number;
 };
 
+// ---------- list settings (Phase 3) ----------
+
+/**
+ * Shared list settings, the same for every member.
+ *
+ * PATCH /api/lists/:id   ListUpdate → List   (every field optional; omitted = unchanged)
+ *   - name, icon, color: any member (as renaming is today).
+ *   - invitePolicy: the owner only (403 for others).
+ *   400 on invalid values. Members get the usual `list` event.
+ * POST /api/lists/:id/members: when invitePolicy is "owner", only the owner may invite (403).
+ *   Invite links are created/reset/revoked by the owner only; reading the current link
+ *   (GET /api/lists/:id/invite) follows invitePolicy, since passing it on is inviting.
+ *   Switching invitePolicy to "owner" replaces the current link with a new one, so copies
+ *   members saw before stop working.
+ * icon: exactly one RGI emoji (trimmed); a text-style symbol like ☺ is stored with U+FE0F.
+ *
+ * Permissions live in one server function, can(user, list, action). Every member has a role in
+ * list_members.role ("member" for now; the owner is lists.owner_id). Future roles (e.g. editor,
+ * viewer) change that function, not each route.
+ */
+export const LIST_COLORS = ["gray", "red", "orange", "yellow", "green", "blue", "purple", "pink"] as const;
+export type ListColor = (typeof LIST_COLORS)[number];
+export const INVITE_POLICIES = ["members", "owner"] as const;
+export type InvitePolicy = (typeof INVITE_POLICIES)[number];
+/** An icon is ONE emoji (one grapheme, at most 16 UTF-16 units), kept apart from the name. */
+export const LIST_ICON_MAX_UNITS = 16;
+
+export type ListUpdate = {
+  name?: string;
+  icon?: string | null;
+  color?: ListColor | null;
+  invitePolicy?: InvitePolicy;
+};
+
 export type List = {
   id: number;
   name: string;
+  /** One emoji, or null. Shown before the name; never part of it. */
+  icon: string | null;
+  /** A named color from LIST_COLORS (the client maps it to a theme-aware swatch), or null. */
+  color: ListColor | null;
+  /** Who can invite people by username. */
+  invitePolicy: InvitePolicy;
   ownerId: number;
   position: number;
   members: Member[];

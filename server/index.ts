@@ -8,12 +8,12 @@ import { promisify } from "node:util";
 import { db, tx, one, all, type ApiTokenRow, type ListPrefsRow, type ListRow, type TaskRow, type UserRow } from "./db.ts";
 import { getVapidPublicKey, notifyListPush } from "./push.ts";
 import {
-  AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_LIST_PREFS, DISPLAY_NAME_MAX, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX, PASSWORD_MIN,
-  TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
+  AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_LIST_PREFS, DISPLAY_NAME_MAX, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX, INVITE_POLICIES,
+  LIST_COLORS, LIST_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
 } from "../shared/types.ts";
 import type {
-  AccountExport, ApiToken, CompletedMode, DeletionPreview, InvitePreview, List, ListPrefs, Me, Profile, ServerEventName, ServerEvents,
-  SessionInfo, Snapshot, Task, TokenScope, UserSearchResponse, UserSearchResult,
+  AccountExport, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, List, ListColor, ListPrefs, Me, Profile,
+  ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Task, TokenScope, UserSearchResponse, UserSearchResult,
 } from "../shared/types.ts";
 
 const scrypt = promisify(scryptCb) as (password: BinaryLike, salt: BinaryLike, keylen: number) => Promise<Buffer>;
@@ -239,7 +239,7 @@ const q = {
     ORDER BY COALESCE(last_used_at, created_at) DESC, id DESC`),
   sessionById: db.prepare("SELECT token FROM sessions WHERE id = ? AND user_id = ?"),
   otherSessionTokens: db.prepare("SELECT token FROM sessions WHERE user_id = ? AND token != ?"),
-  me: db.prepare(`SELECT ${PROFILE_COLS}, u.is_guest, u.email, u.default_completed FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id = ?`),
+  me: db.prepare(`SELECT ${PROFILE_COLS}, u.is_guest, u.email, u.default_completed, u.start_view FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id = ?`),
   userById: db.prepare("SELECT * FROM users WHERE id = ?"),
   sharesList: db.prepare(`
     SELECT 1 FROM list_members a JOIN list_members b ON b.list_id = a.list_id
@@ -254,7 +254,7 @@ const q = {
   deleteAvatar: db.prepare("DELETE FROM avatars WHERE user_id = ?"),
   // Single-query bulk snapshot helpers (no N+1 per list).
   stateLists: db.prepare(`
-    SELECT l.id, l.name, l.owner_id, l.created_at, m.position, m.last_seen_at
+    SELECT l.*, m.position, m.last_seen_at
     FROM lists l JOIN list_members m ON m.list_id = l.id
     WHERE m.user_id = ?
     ORDER BY m.position ASC, l.created_at ASC`),
@@ -281,6 +281,9 @@ const q = {
     WHERE m.list_id = ? ORDER BY u.username`),
   memberIds: db.prepare("SELECT user_id FROM list_members WHERE list_id = ?"),
   isMember: db.prepare("SELECT 1 FROM list_members WHERE list_id = ? AND user_id = ?"),
+  listAccess: db.prepare(`
+    SELECT m.role, l.owner_id, l.invite_policy FROM list_members m JOIN lists l ON l.id = m.list_id
+    WHERE m.list_id = ? AND m.user_id = ?`),
   tasksForList: db.prepare("SELECT * FROM tasks WHERE list_id = ? AND deleted_at IS NULL ORDER BY position DESC, created_at DESC"),
   task: db.prepare("SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL"),
   taskAny: db.prepare("SELECT * FROM tasks WHERE id = ?"),
@@ -391,9 +394,9 @@ function toProfile(r: ProfileRow): Profile {
 }
 
 function getMe(userId: number): Me {
-  const r = one<ProfileRow & { is_guest: 0 | 1; email: string | null; default_completed: CompletedMode }>(q.me, userId);
+  const r = one<ProfileRow & { is_guest: 0 | 1; email: string | null; default_completed: CompletedMode; start_view: StartView }>(q.me, userId);
   if (!r) throw new HttpError(401, "Not signed in");
-  return { ...toProfile(r), guest: r.is_guest === 1, email: r.email, defaultCompleted: r.default_completed };
+  return { ...toProfile(r), guest: r.is_guest === 1, email: r.email, defaultCompleted: r.default_completed, startView: r.start_view };
 }
 
 /** Everything in Me except the private fields, i.e. what peers may see. */
@@ -409,12 +412,20 @@ function toTask(t: TaskRow): Task {
   };
 }
 
+/** The one place a list row becomes a `List` (snapshot, events, export, responses). */
+function toList(l: ListRow, position: number, members: Profile[]): List {
+  return {
+    id: l.id, name: l.name, icon: l.icon, color: l.color, invitePolicy: l.invite_policy,
+    ownerId: l.owner_id, position, members,
+  };
+}
+
 function getList(id: number, forUserId?: number): List {
   const l = one<ListRow>(q.list, id);
   if (!l) throw new HttpError(404, "List not found");
   const members = all<ProfileRow>(q.members, id).map(toProfile);
   const posRow = forUserId === undefined ? undefined : one<{ position: number }>(q.listPosition, id, forUserId);
-  return { id: l.id, name: l.name, ownerId: l.owner_id, position: posRow?.position ?? l.created_at, members };
+  return toList(l, posRow?.position ?? l.created_at, members);
 }
 
 function nextListPosition(userId: number): number {
@@ -441,8 +452,87 @@ function memberIds(listId: number): number[] {
   return all<{ user_id: number }>(q.memberIds, listId).map((r) => r.user_id);
 }
 
-function requireMember(listId: number, user: SessionUser): void {
-  if (!q.isMember.get(listId, user.id)) throw new HttpError(404, "List not found");
+// ---------- list permissions: every list-related authorization decision goes through can() ----------
+
+/** Everything a user may do to a list. Routes ask for one of these instead of checking roles themselves. */
+type ListAction =
+  | "view" // see the list, its tasks and its invite link; per-user state (prefs, seen); leave it
+  | "edit-tasks" // add, edit, move, delete, restore tasks
+  | "edit-settings" // rename, icon, color
+  | "invite" // add people by username (POST /members); depends on the list's invitePolicy
+  | "manage-invite-links" // create, rotate or disable the invite link
+  | "remove-member" // remove someone other than yourself
+  | "transfer-ownership"
+  | "delete-list"
+  | "set-invite-policy";
+
+/**
+ * A member's effective role. "owner" comes from lists.owner_id (never stored in list_members.role);
+ * everyone else has their stored list_members.role, which is "member" for everyone today.
+ *
+ * Adding a role (say "viewer"): write it to list_members.role, add it to StoredRole, and give it a
+ * line in each action of ROLE_ALLOWS below (e.g. viewer: view only). Routes don't change. A role this
+ * server doesn't know (a newer version wrote it) gets UNKNOWN_ROLE: view only, never more.
+ */
+type StoredRole = "member";
+type ListRole = "owner" | StoredRole;
+const STORED_ROLES: readonly string[] = ["member"] satisfies readonly StoredRole[];
+
+type ListAccess = { role: ListRole | "unknown"; ownerId: number; invitePolicy: InvitePolicy };
+
+const ROLE_ALLOWS: Record<ListAction, (a: ListAccess) => boolean> = {
+  "view": () => true,
+  "edit-tasks": (a) => a.role === "owner" || a.role === "member",
+  "edit-settings": (a) => a.role === "owner" || a.role === "member",
+  "invite": (a) => a.role === "owner" || (a.role === "member" && a.invitePolicy === "members"),
+  "manage-invite-links": (a) => a.role === "owner",
+  "remove-member": (a) => a.role === "owner",
+  "transfer-ownership": (a) => a.role === "owner",
+  "delete-list": (a) => a.role === "owner",
+  "set-invite-policy": (a) => a.role === "owner",
+};
+
+/** What a member who lacks the right is told (403). The owner-only ones keep their pre-Phase-3 wording. */
+const DENIED: Record<ListAction, string> = {
+  "view": "You can't view this list",
+  "edit-tasks": "You can't edit tasks in this list",
+  "edit-settings": "You can't change this list's settings",
+  "invite": "Only the owner can invite people to this list",
+  "manage-invite-links": "Only the owner can manage invite links",
+  "remove-member": "Only the owner can remove other members",
+  "transfer-ownership": "Only the owner can transfer ownership",
+  "delete-list": "Only the owner can delete this list",
+  "set-invite-policy": "Only the owner can change who can invite",
+};
+
+/** The user's access to a list, or null if they aren't a member (or the list doesn't exist). */
+function listAccess(userId: number, listId: number): ListAccess | null {
+  const row = one<{ role: string; owner_id: number; invite_policy: InvitePolicy }>(q.listAccess, listId, userId);
+  if (!row) return null;
+  const role: ListAccess["role"] = row.owner_id === userId ? "owner" : STORED_ROLES.includes(row.role) ? (row.role as StoredRole) : "unknown";
+  return { role, ownerId: row.owner_id, invitePolicy: row.invite_policy };
+}
+
+function can(user: { id: number }, listId: number, action: ListAction): boolean {
+  const access = listAccess(user.id, listId);
+  return access !== null && ROLE_ALLOWS[action](access);
+}
+
+/** Non-members get 404 (a list you're not in doesn't exist for you); members lacking the right get 403. */
+function requireCan(user: { id: number }, listId: number, action: ListAction): ListAccess {
+  const access = listAccess(user.id, listId);
+  if (!access) throw new HttpError(404, "List not found");
+  if (!ROLE_ALLOWS[action](access)) throw new HttpError(403, DENIED[action]);
+  return access;
+}
+
+/** For a field that needs more than the route's own scope (the router checks that one). */
+function requireScope(user: SessionUser, scope: TokenScope): void {
+  if (user.via === "token" && !user.scopes.has(scope)) {
+    throw new HttpError(403, `Missing required scope: ${scope}`, {
+      "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${scope}"`,
+    });
+  }
 }
 
 function addListMember(listId: number, userId: number): void {
@@ -747,6 +837,41 @@ function parseAssignee(value: unknown, listId: number): number | null {
   return uid;
 }
 
+// ---------- list settings validation (rules in shared/types.ts) ----------
+
+
+/** One emoji (a single grapheme with an emoji in it), or null to clear. */
+// Exactly one emoji from Unicode's RGI list (flags, keycaps, skin tones, standard ZWJ sequences).
+// Built with `new RegExp` because the `v` flag is newer than the TypeScript target.
+const SINGLE_EMOJI = new RegExp("^\\p{RGI_Emoji}$", "v");
+
+/** The icon to store, or a 400. Text-style symbols (☺, ©) get the emoji variation selector added. */
+function parseIcon(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string") throw new HttpError(400, "icon must be a string or null");
+  const icon = value.trim();
+  if (icon.length === 0) throw new HttpError(400, "Icon can't be empty (send null to remove it)");
+  if (icon.length > LIST_ICON_MAX_UNITS) throw new HttpError(400, "Icon is too long");
+  if (SINGLE_EMOJI.test(icon)) return icon;
+  if (SINGLE_EMOJI.test(icon + "\uFE0F")) return icon + "\uFE0F";
+  throw new HttpError(400, "Icon must be a single emoji");
+}
+
+function parseColor(value: unknown): ListColor | null {
+  if (value === null) return null;
+  if (!(LIST_COLORS as readonly unknown[]).includes(value)) {
+    throw new HttpError(400, `color must be one of: ${LIST_COLORS.join(", ")}, or null`);
+  }
+  return value as ListColor;
+}
+
+function parseInvitePolicy(value: unknown): InvitePolicy {
+  if (!(INVITE_POLICIES as readonly unknown[]).includes(value)) {
+    throw new HttpError(400, `invitePolicy must be one of: ${INVITE_POLICIES.join(", ")}`);
+  }
+  return value as InvitePolicy;
+}
+
 // ---------- routes ----------
 
 export type Route = { method: string; pattern: string; regex: RegExp; handler: Handler; auth: boolean; scope?: TokenScope };
@@ -852,13 +977,7 @@ route("GET", "/api/state", (_req, res, { user }) => {
     membersByList.set(m.list_id, arr);
     users[m.id] = profile;
   }
-  const lists: List[] = listRows.map((l) => ({
-    id: l.id,
-    name: l.name,
-    ownerId: l.owner_id,
-    position: l.position,
-    members: membersByList.get(l.id) ?? [],
-  }));
+  const lists: List[] = listRows.map((l) => toList(l, l.position, membersByList.get(l.id) ?? []));
   const tasks = all<TaskRow>(q.stateTasks, user.id).map(toTask);
   // Resolve historical usernames (e.g. former members referenced by createdBy/completedBy/assignedTo).
   const missingIds = new Set<number>();
@@ -925,6 +1044,13 @@ route("PATCH", "/api/me", async (req, res, { user }) => {
     }
     sets.push("default_completed = ?");
     values.push(body.defaultCompleted as CompletedMode);
+  }
+  if (body.startView !== undefined) {
+    if (!(START_VIEWS as readonly unknown[]).includes(body.startView)) {
+      throw new HttpError(400, `startView must be one of: ${START_VIEWS.join(", ")}`);
+    }
+    sets.push("start_view = ?");
+    values.push(body.startView as StartView);
   }
   if (sets.length > 0) {
     uniqueWrite(() => db.prepare(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`).run(...values, user.id));
@@ -1234,11 +1360,7 @@ route("GET", "/api/me/export", (_req, res, { user }) => {
     exportedAt: now.toISOString(),
     account: { ...getMe(user.id), createdAt: row.created_at },
     lists: all<ListRow & { position: number }>(q.stateLists, user.id).map((l) => ({
-      id: l.id,
-      name: l.name,
-      ownerId: l.owner_id,
-      position: l.position,
-      members: all<ProfileRow>(q.members, l.id).map(toProfile),
+      ...toList(l, l.position, all<ProfileRow>(q.members, l.id).map(toProfile)),
       myPrefs: prefsOf(user.id, l.id),
       tasks: tasksOf(l.id),
     })),
@@ -1316,7 +1438,7 @@ route("GET", "/api/users", (_req, res, { user, query }) => {
   const fragment = (query.get("q") ?? "").trim().replace(/^@/, "").slice(0, 32);
   // Optional: the list being shared. Only honored for lists you're in.
   const listId = Number(query.get("excludeList"));
-  const exclude = Number.isInteger(listId) && q.isMember.get(listId, user.id) ? listId : -1;
+  const exclude = Number.isInteger(listId) && can(user, listId, "view") ? listId : -1;
   type Row = ProfileRow & { sharedLists: number };
   const rows = fragment
     ? all<Row>(q.searchUsers, user.id, `%${escapeLike(fragment)}%`, `${escapeLike(fragment)}%`, fragment)
@@ -1355,20 +1477,52 @@ route("PATCH", "/api/lists/order", async (req, res, { user }) => {
   json(res, 200, { ok: true });
 }, { scope: "lists:write" });
 
+// ListUpdate: every field optional. Permissions first, then every value is validated, then one write.
 route("PATCH", "/api/lists/:id", async (req, res, { user, params }) => {
   const id = Number(params.id);
-  requireMember(id, user);
-  const name = text((await readJson(req)).name, "Name", 100);
-  db.prepare("UPDATE lists SET name = ? WHERE id = ?").run(name, id);
-  const list = getList(id);
-  broadcast(id, "list", { list });
+  const body = await readJson(req);
+  const styled = body.name !== undefined || body.icon !== undefined || body.color !== undefined;
+  requireCan(user, id, styled ? "edit-settings" : "view");
+  if (body.invitePolicy !== undefined) {
+    requireScope(user, "sharing");
+    requireCan(user, id, "set-invite-policy");
+  }
+  const sets: string[] = [];
+  const values: (string | null)[] = [];
+  if (body.name !== undefined) {
+    sets.push("name = ?");
+    values.push(text(body.name, "Name", 100));
+  }
+  if (body.icon !== undefined) {
+    sets.push("icon = ?");
+    values.push(parseIcon(body.icon));
+  }
+  if (body.color !== undefined) {
+    sets.push("color = ?");
+    values.push(parseColor(body.color));
+  }
+  let rotateInvite = false;
+  if (body.invitePolicy !== undefined) {
+    const policy = parseInvitePolicy(body.invitePolicy);
+    sets.push("invite_policy = ?");
+    values.push(policy);
+    // Members could read the link until now; a new one makes the old copies stop working.
+    rotateInvite = policy === "owner" && getList(id).invitePolicy !== "owner";
+  }
+  if (sets.length > 0) {
+    tx(() => {
+      db.prepare(`UPDATE lists SET ${sets.join(", ")} WHERE id = ?`).run(...values, id);
+      if (rotateInvite && one(q.inviteForList, id)) q.upsertInvite.run(id, randomBytes(18).toString("base64url"), user.id, Date.now());
+    });
+  }
+  const list = getList(id, user.id);
+  if (sets.length > 0) broadcast(id, "list", { list: getList(id) });
   json(res, 200, list);
 }, { scope: "lists:write" });
 
 route("DELETE", "/api/lists/:id", (_req, res, { user, params }) => {
   const id = Number(params.id);
-  requireMember(id, user);
-  if (getList(id).ownerId !== user.id) throw new HttpError(403, "Only the owner can delete this list");
+  requireCan(user, id, "delete-list");
   const members = memberIds(id);
   db.prepare("DELETE FROM lists WHERE id = ?").run(id);
   sendTo(members, "list-removed", { listId: id });
@@ -1377,7 +1531,7 @@ route("DELETE", "/api/lists/:id", (_req, res, { user, params }) => {
 
 route("POST", "/api/lists/:id/members", async (req, res, { user, params }) => {
   const id = Number(params.id);
-  requireMember(id, user);
+  requireCan(user, id, "invite");
   // Prefer `userId`: usernames can change, so a name picked from search a moment ago could
   // belong to someone else by now. `username` stays for typed names and API clients.
   const body = await readJson(req);
@@ -1401,15 +1555,15 @@ route("POST", "/api/lists/:id/members", async (req, res, { user, params }) => {
 
 route("GET", "/api/lists/:id/invite", (_req, res, { user, params }) => {
   const id = Number(params.id);
-  requireMember(id, user);
+  // Seeing the link is inviting: with invitePolicy "owner", members can't read it to pass it on.
+  requireCan(user, id, "invite");
   const row = one<{ token: string }>(q.inviteForList, id);
   json(res, 200, { token: row?.token ?? null });
 }, { scope: "sharing" });
 
 route("POST", "/api/lists/:id/invite", (_req, res, { user, params }) => {
   const id = Number(params.id);
-  requireMember(id, user);
-  if (getList(id).ownerId !== user.id) throw new HttpError(403, "Only the owner can manage invite links");
+  requireCan(user, id, "manage-invite-links");
   const token = randomBytes(18).toString("base64url");
   q.upsertInvite.run(id, token, user.id, Date.now());
   json(res, 200, { token });
@@ -1417,8 +1571,7 @@ route("POST", "/api/lists/:id/invite", (_req, res, { user, params }) => {
 
 route("DELETE", "/api/lists/:id/invite", (_req, res, { user, params }) => {
   const id = Number(params.id);
-  requireMember(id, user);
-  if (getList(id).ownerId !== user.id) throw new HttpError(403, "Only the owner can manage invite links");
+  requireCan(user, id, "manage-invite-links");
   q.deleteInvite.run(id);
   json(res, 204);
 }, { scope: "sharing" });
@@ -1457,9 +1610,7 @@ route("POST", "/api/invites/:token/join", (_req, res, { user, params }) => {
 
 route("PATCH", "/api/lists/:id/owner", async (req, res, { user, params }) => {
   const id = Number(params.id);
-  requireMember(id, user);
-  const current = getList(id);
-  if (current.ownerId !== user.id) throw new HttpError(403, "Only the owner can transfer ownership");
+  requireCan(user, id, "transfer-ownership");
   const nextOwnerId = Number((await readJson(req)).userId);
   if (!Number.isInteger(nextOwnerId) || nextOwnerId === user.id || !q.isMember.get(id, nextOwnerId)) {
     throw new HttpError(400, "New owner must be another member of this list");
@@ -1473,11 +1624,11 @@ route("PATCH", "/api/lists/:id/owner", async (req, res, { user, params }) => {
 route("DELETE", "/api/lists/:id/members/:userId", (_req, res, { user, params, query }) => {
   const id = Number(params.id);
   const target = Number(params.userId);
-  requireMember(id, user);
-  const { ownerId } = getList(id);
+  const { ownerId } = requireCan(user, id, "view");
   const transferParam = query.get("transferTo");
   if (target === ownerId) {
-    if (user.id !== ownerId || !transferParam) {
+    // Only the owner can leave, and only by handing the list on (400 otherwise, as before).
+    if (!transferParam || !can(user, id, "transfer-ownership")) {
       throw new HttpError(400, "The owner can't leave their own list without transferring ownership");
     }
     const nextOwnerId = Number(transferParam);
@@ -1493,7 +1644,7 @@ route("DELETE", "/api/lists/:id/members/:userId", (_req, res, { user, params, qu
     if (cleared.length > 0) broadcast(id, "tasks-batch", { listId: id, tasks: cleared });
     return json(res, 204);
   }
-  if (target !== user.id && ownerId !== user.id) throw new HttpError(403, "Only the owner can remove other members");
+  if (target !== user.id) requireCan(user, id, "remove-member");
   const clearedTasks = tx(() => removeMember(id, target));
   sendTo([target], "list-removed", { listId: id });
   broadcast(id, "list", { list: getList(id) });
@@ -1503,7 +1654,7 @@ route("DELETE", "/api/lists/:id/members/:userId", (_req, res, { user, params, qu
 
 route("POST", "/api/lists/:id/seen", (_req, res, { user, params }) => {
   const listId = Number(params.id);
-  requireMember(listId, user);
+  requireCan(user, listId, "view");
   const lastSeenAt = Date.now();
   q.markSeen.run(lastSeenAt, listId, user.id);
   sendTo([user.id], "list-seen", { listId, lastSeenAt });
@@ -1512,7 +1663,7 @@ route("POST", "/api/lists/:id/seen", (_req, res, { user, params }) => {
 
 route("PATCH", "/api/lists/:id/prefs", async (req, res, { user, params }) => {
   const listId = Number(params.id);
-  requireMember(listId, user);
+  requireCan(user, listId, "view");
   const body = await readJson(req);
   const current = prefsOf(user.id, listId);
   let changed = false;
@@ -1561,7 +1712,7 @@ route("PATCH", "/api/lists/:id/prefs", async (req, res, { user, params }) => {
 
 route("POST", "/api/lists/:id/tasks", async (req, res, { user, params }) => {
   const listId = Number(params.id);
-  requireMember(listId, user);
+  requireCan(user, listId, "edit-tasks");
   const body = await readJson(req);
   const clientOpId = typeof body.clientOpId === "string" && body.clientOpId.trim() ? body.clientOpId.trim().slice(0, 64) : null;
   if (clientOpId) {
@@ -1595,7 +1746,7 @@ route("POST", "/api/lists/:id/tasks", async (req, res, { user, params }) => {
 
 route("POST", "/api/lists/:id/tasks/bulk", async (req, res, { user, params }) => {
   const listId = Number(params.id);
-  requireMember(listId, user);
+  requireCan(user, listId, "edit-tasks");
   const body = await readJson(req);
   if (!Array.isArray(body.titles) || body.titles.length === 0) throw new HttpError(400, "At least one title is required");
   if (body.titles.length > 50) throw new HttpError(400, "At most 50 tasks can be added at once");
@@ -1618,7 +1769,7 @@ route("POST", "/api/lists/:id/tasks/bulk", async (req, res, { user, params }) =>
 
 route("DELETE", "/api/lists/:id/tasks", (_req, res, { user, params, query }) => {
   const listId = Number(params.id);
-  requireMember(listId, user);
+  requireCan(user, listId, "edit-tasks");
   if (query.get("done") !== "1") throw new HttpError(400, "Only done=1 bulk deletion is supported");
   const now = Date.now();
   const taskIds = tx(() => {
@@ -1638,7 +1789,7 @@ route("DELETE", "/api/lists/:id/tasks", (_req, res, { user, params, query }) => 
 
 route("POST", "/api/lists/:id/uncheck-all", (_req, res, { user, params }) => {
   const listId = Number(params.id);
-  requireMember(listId, user);
+  requireCan(user, listId, "edit-tasks");
   const now = Date.now();
   const tasks = tx(() => {
     const ids = all<{ id: number }>(
@@ -1656,7 +1807,7 @@ route("POST", "/api/lists/:id/uncheck-all", (_req, res, { user, params }) => {
 
 route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
   const existing = getTask(Number(params.id));
-  requireMember(existing.list_id, user);
+  requireCan(user, existing.list_id, "edit-tasks");
   const body = await readJson(req);
   const title = body.title === undefined ? existing.title : text(body.title, "Title");
   const done = body.done === undefined ? existing.done === 1 : body.done === true;
@@ -1667,7 +1818,7 @@ route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
   if (body.listId !== undefined) {
     const parsed = Number(body.listId);
     if (!Number.isInteger(parsed)) throw new HttpError(400, "Invalid listId");
-    requireMember(parsed, user);
+    requireCan(user, parsed, "edit-tasks");
     nextListId = parsed;
   }
   let assignedTo: number | null;
@@ -1713,7 +1864,7 @@ route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
 
 route("DELETE", "/api/tasks/:id", (_req, res, { user, params }) => {
   const existing = getTask(Number(params.id));
-  requireMember(existing.list_id, user);
+  requireCan(user, existing.list_id, "edit-tasks");
   const now = Date.now();
   db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?").run(now, now, existing.id);
   broadcast(existing.list_id, "task-removed", { taskId: existing.id, listId: existing.list_id });
@@ -1723,7 +1874,7 @@ route("DELETE", "/api/tasks/:id", (_req, res, { user, params }) => {
 route("POST", "/api/tasks/:id/restore", (_req, res, { user, params }) => {
   const existing = one<TaskRow>(q.taskAny, Number(params.id));
   if (!existing) throw new HttpError(404, "Task not found");
-  requireMember(existing.list_id, user);
+  requireCan(user, existing.list_id, "edit-tasks");
   if (existing.deleted_at === null) throw new HttpError(409, "Task is not deleted");
   const now = Date.now();
   db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?").run(now, existing.id);

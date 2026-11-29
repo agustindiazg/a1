@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { TOKEN_SCOPES, type CompletedMode } from "../shared/types.ts";
+import { TOKEN_SCOPES, type CompletedMode, type InvitePolicy, type ListColor, type StartView } from "../shared/types.ts";
 
 const file = process.env.DATABASE_PATH ?? "data/todo.db";
 if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
@@ -285,6 +285,29 @@ if (!hasColumn("sessions", "id")) {
 }
 db.exec("CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id)");
 
+// ---------- list settings (Phase 3) ----------
+
+// lists.icon / color / invite_policy: shared list settings (validated in server/index.ts against
+// shared/types.ts, so new colors or policies don't need a table rebuild).
+if (!hasColumn("lists", "icon")) {
+  db.exec("ALTER TABLE lists ADD COLUMN icon TEXT");
+}
+if (!hasColumn("lists", "color")) {
+  db.exec("ALTER TABLE lists ADD COLUMN color TEXT");
+}
+if (!hasColumn("lists", "invite_policy")) {
+  db.exec("ALTER TABLE lists ADD COLUMN invite_policy TEXT NOT NULL DEFAULT 'members'");
+}
+// list_members.role: the member's role in the list ("member" for everyone today; the owner is
+// lists.owner_id, not a role). Read by can() in server/index.ts.
+if (!hasColumn("list_members", "role")) {
+  db.exec("ALTER TABLE list_members ADD COLUMN role TEXT NOT NULL DEFAULT 'member'");
+}
+// users.start_view: what the app opens on start (one of START_VIEWS).
+if (!hasColumn("users", "start_view")) {
+  db.exec("ALTER TABLE users ADD COLUMN start_view TEXT NOT NULL DEFAULT 'last'");
+}
+
 // ---------- row types (snake_case, as stored) ----------
 
 export type UserRow = {
@@ -297,8 +320,17 @@ export type UserRow = {
   email: string | null;
   password_changed_at: number | null;
   default_completed: CompletedMode;
+  start_view: StartView;
 };
-export type ListRow = { id: number; name: string; owner_id: number; created_at: number };
+export type ListRow = {
+  id: number;
+  name: string;
+  icon: string | null;
+  color: ListColor | null;
+  invite_policy: InvitePolicy;
+  owner_id: number;
+  created_at: number;
+};
 export type ListPrefsRow = {
   user_id: number;
   list_id: number;

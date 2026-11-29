@@ -20,7 +20,6 @@ import {
   CalendarDaysIcon,
   CalendarIcon,
   GripVerticalIcon,
-  ListTodoIcon,
   LogOutIcon,
   MoreHorizontalIcon,
   PanelLeftCloseIcon,
@@ -32,6 +31,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { ListGlyph } from "@/components/ListGlyph";
 import { ListMenuItems, runListAction } from "@/components/ListMenu";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { NameDialog } from "@/components/NameDialog";
@@ -406,6 +406,7 @@ function ListRow({
   onMoveByKey,
   onSelect,
 }: ListRowProps) {
+  const locale = useLocale();
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
     if (!canReorder || !onMoveByKey || !event.altKey) return;
     if (event.key === "ArrowUp") {
@@ -452,12 +453,15 @@ function ListRow({
           active && "bg-muted font-medium",
         )}
       >
-        {list.members.length > 1 ? (
-          <UsersIcon className="size-4 shrink-0 text-muted-foreground" aria-label="Shared" />
-        ) : (
-          <ListTodoIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <ListGlyph list={list} />
+        <span className="min-w-0 flex-1 truncate">
+          {list.name}
+          {list.members.length > 1 && <span className="sr-only">{t("sidebar.sharedSuffix", locale)}</span>}
+        </span>
+        {/* With an emoji in the generic icon's place, still show that the list is shared. */}
+        {list.icon && list.members.length > 1 && (
+          <UsersIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
         )}
-        <span className="flex-1 truncate">{list.name}</span>
         {unread && <span aria-label="New activity" className="size-1.5 shrink-0 rounded-full bg-primary" />}
         {count > 0 && (
           <span

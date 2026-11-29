@@ -15,11 +15,14 @@ import {
 import { Input } from "@ui-sdk/react/input";
 import { PasswordInput, PasswordInputControl, PasswordInputToggle } from "@ui-sdk/react/password-input";
 import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { Select, SelectContent, SelectItem, SelectItemIndicator, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import {
   ArrowLeftIcon,
   BellIcon,
   CameraIcon,
+  CheckIcon,
+  ChevronDownIcon,
   CircleHelpIcon,
   DownloadIcon,
   KeyRoundIcon,
@@ -68,6 +71,7 @@ import {
   type CompletedMode,
   type Me,
   type SessionInfo,
+  type StartView,
 } from "../../../shared/types.ts";
 
 const sectionIcons: Record<SettingsSection, LucideIcon> = {
@@ -1283,6 +1287,12 @@ const languages: { value: Locale; label: string }[] = [
   { value: "en", label: "English" },
   { value: "es", label: "Español" },
 ];
+const startViews: { value: StartView; key: I18nKey }[] = [
+  { value: "last", key: "start.last" },
+  { value: "today", key: "nav.today" },
+  { value: "upcoming", key: "nav.upcoming" },
+  { value: "assigned", key: "nav.assigned" },
+];
 const completedOptions: { value: CompletedMode; key: I18nKey }[] = [
   { value: "section", key: "completed.sectionShort" },
   { value: "inline", key: "completed.inlineShort" },
@@ -1325,6 +1335,28 @@ function PreferencesSection() {
             </SegmentedControlItem>
           ))}
         </SegmentedControl>
+      </PreferenceRow>
+      <PreferenceRow label={t("prefs.startView", locale)} hint={t("prefs.startViewHint", locale)}>
+        <Select
+          items={startViews.map(({ value, key }) => ({ value, label: t(key, locale) }))}
+          value={user?.startView ?? "last"}
+          onValueChange={(v) => v && void actions.setStartView(v as StartView)}
+        >
+          <SelectTrigger className={buttonVariants({ variant: "outline", className: "h-9 w-full justify-between font-normal sm:w-48" })}>
+            <SelectValue />
+            <ChevronDownIcon aria-hidden="true" className="text-muted-foreground" />
+          </SelectTrigger>
+          <SelectContent collisionPadding={8}>
+            {startViews.map(({ value, key }) => (
+              <SelectItem key={value} value={value}>
+                {t(key, locale)}
+                <SelectItemIndicator className="ml-auto">
+                  <CheckIcon aria-hidden="true" className="size-4" />
+                </SelectItemIndicator>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </PreferenceRow>
       <PreferenceRow label={t("list.completedTasks", locale)} hint={t("prefs.completedHint", locale)}>
         <SegmentedControl

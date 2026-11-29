@@ -33,8 +33,10 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toaster";
 import { UserAvatar } from "@/components/ui/user-avatar";
-import { t, useLocale } from "@/lib/i18n";
-import { actions, displayName, useStore } from "@/lib/store";
+import { ListGlyph } from "@/components/ListGlyph";
+import { ApiRequestError } from "@/lib/api";
+import { t, tf, useLocale } from "@/lib/i18n";
+import { actions, displayName, profileOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type { List, Member, UserSearchResult } from "../../../shared/types.ts";
 
@@ -52,7 +54,15 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
   const { user, onlineUsers } = useStore();
+  const locale = useLocale();
   const isOwner = list.ownerId === user?.id;
+  /** "Only me" lists: only the owner invites by username. The server checks too (403). */
+  const canInvite = isOwner || list.invitePolicy !== "owner";
+  // Losing the right to invite (live policy change) also hides any link loaded before.
+  useEffect(() => {
+    if (!canInvite) setInviteToken(null);
+  }, [canInvite]);
+  const owner = profileOf(list.ownerId);
   const helpId = useId();
 
   const search = useCallback(
@@ -83,7 +93,8 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
       actions
         .getInvite(list.id)
         .then((token) => isOpen.current && setInviteToken(token))
-        .catch(() => {});
+        // 403: the owner switched to "Only me"; don't keep showing a link from before.
+        .catch(() => isOpen.current && setInviteToken(null));
     }
     wasOpen.current = open;
   }, [open, reload, list.id]);
@@ -190,6 +201,8 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
     } catch (err) {
       if (!isOpen.current) return;
       // A server error carries a useful message; a network failure ("Failed to fetch") doesn't.
+      // 403: the owner switched the list to "Only me" a moment ago.
+      if (err instanceof ApiRequestError && err.status === 403) return setError(t("share.inviteForbidden"));
       const fromServer = err instanceof Error && !(err instanceof TypeError) && err.message;
       setError(fromServer || `Couldn't invite ${displayName(person.user)}. Try again.`);
     } finally {
@@ -251,10 +264,27 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
       {/* Opened from a menu counts as opened by code, which would focus the input and raise a phone's keyboard. */}
       <DialogContent initialFocus={matchMedia("(pointer: coarse)").matches ? "content" : undefined}>
         <div className="flex flex-col gap-1.5">
-          <DialogTitle className="text-lg font-semibold">Share "{list.name}"</DialogTitle>
+          <DialogTitle className="flex min-w-0 items-center gap-2 text-lg font-semibold">
+            {(list.icon || list.color) && <ListGlyph list={list} fallback={null} className="text-base" />}
+            <span className="truncate">{tf("share.title", { name: list.name }, locale)}</span>
+          </DialogTitle>
           <DialogDescription className="text-muted-foreground">Everyone here sees changes to this list live.</DialogDescription>
         </div>
 
+        {!canInvite ? (
+          <div className="flex flex-col gap-1.5">
+            <h3 className="text-sm font-medium">{t("share.invitePeople", locale)}</h3>
+            <div role="note" className="flex flex-col gap-0.5 rounded-lg border border-dashed px-3 py-2.5">
+              <p className="text-sm">{tf("share.onlyOwner", { name: owner ? `@${owner.username}` : t("common.deletedUser", locale) }, locale)}</p>
+              <p className="text-xs text-muted-foreground">{t("share.onlyOwnerHint", locale)}</p>
+            </div>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+          </div>
+        ) : (
         <Combobox
           items={items}
           filter={false}
@@ -335,8 +365,9 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
             </ComboboxList>
           </ComboboxContent>
         </Combobox>
+        )}
 
-        {(inviteUrl || isOwner) && (
+        {canInvite && (inviteUrl || isOwner) && (
           <section className="flex flex-col gap-2" aria-labelledby={`${helpId}-link`}>
             <h3 id={`${helpId}-link`} className="text-sm font-medium">
               Invite link

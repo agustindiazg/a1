@@ -3,13 +3,14 @@ import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Input } from "@ui-sdk/react/input";
 import { type createMenuController, MenuTrigger } from "@ui-sdk/react/menu";
 import { CalendarIcon, FileTextIcon, GripVerticalIcon, MoreHorizontalIcon, Trash2Icon } from "lucide-react";
+import { ListGlyph } from "@/components/ListGlyph";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { formatDueDate } from "@/lib/dates";
 import { t, tf } from "@/lib/i18n";
 import { actions, displayName, displayNameOf, getState, profileOf } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import type { Task } from "../../../shared/types.ts";
+import type { List, Task } from "../../../shared/types.ts";
 
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
 
@@ -48,7 +49,7 @@ type Props = {
   onStopEditNotes?: () => void;
   onOpenDueDate?: () => void;
   onAssigneeClick?: (userId: number) => void;
-  listBadge?: { id: number; name: string };
+  listBadge?: List;
   draggable?: boolean;
   dragState?: "dragging" | "drop-before" | "drop-after" | null;
   onDragHandlePointerDown?: (event: PointerEvent<HTMLButtonElement>) => void;
@@ -334,9 +335,10 @@ export function TaskItem({
                   type="button"
                   tabIndex={-1}
                   onClick={() => actions.selectList(listBadge.id)}
-                  className="truncate rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] font-medium text-muted-foreground hover:text-foreground"
+                  className="inline-flex min-w-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] font-medium text-muted-foreground hover:text-foreground"
                 >
-                  {listBadge.name}
+                  {(listBadge.icon || listBadge.color) && <ListGlyph list={listBadge} size="sm" fallback={null} />}
+                  <span className="truncate">{listBadge.name}</span>
                 </button>
               )}
               {meta && <span>{meta}</span>}

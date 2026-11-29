@@ -14,6 +14,16 @@
   --ui-ring: light-dark(oklch(0.556 0 0), oklch(0.708 0 0));
   --success: light-dark(oklch(0.627 0.17 149), oklch(0.723 0.19 150));
   --warning: light-dark(oklch(0.666 0.157 58), oklch(0.769 0.165 70));
+  /* List colors (LIST_COLORS in shared/types.ts): a dot or an icon tint, at least 3:1 against the
+     page and the sidebar in both themes. Light uses ~700 shades, dark ~400 (Tailwind's palette). */
+  --list-gray: light-dark(#4b5563, #9ca3af);
+  --list-red: light-dark(#dc2626, #f87171);
+  --list-orange: light-dark(#c2410c, #fb923c);
+  --list-yellow: light-dark(#a16207, #facc15);
+  --list-green: light-dark(#15803d, #4ade80);
+  --list-blue: light-dark(#2563eb, #60a5fa);
+  --list-purple: light-dark(#9333ea, #c084fc);
+  --list-pink: light-dark(#db2777, #f472b6);
 }
 
 /* Theme chosen in the account menu (lib/appearance.ts). The build rewrites light-dark() into

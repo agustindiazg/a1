@@ -5,7 +5,8 @@
 import { useSyncExternalStore } from "react";
 import { t } from "./i18n";
 import { toast } from "@/components/ui/toaster";
-import { api, setUnauthorizedHandler, UnauthorizedError } from "./api";
+import { api, ApiRequestError, setUnauthorizedHandler, UnauthorizedError } from "./api";
+import { normalizeList } from "./list-style";
 import { applyTheme, DENSITY_KEY, savedDensity, savedTheme, THEME_KEY, type Density, type Theme } from "./appearance";
 import {
   clearOfflineData,
@@ -39,12 +40,15 @@ import {
   type InvitePreview,
   type List,
   type ListPrefs,
+  type ListUpdate,
   type Me,
   type MeUpdate,
   type PasswordChange,
   type Profile,
   type SessionInfo,
   type ServerEventName,
+  START_VIEWS,
+  type StartView,
   type ServerEvents,
   type Snapshot,
   type Task,
@@ -54,7 +58,7 @@ import {
 
 export type ConnectionStatus = "connecting" | "live" | "offline";
 
-export type ListDialog = { kind: "share" | "rename" | "transfer-leave"; listId: number };
+export type ListDialog = { kind: "share" | "rename" | "settings" | "transfer-leave"; listId: number };
 
 export type ActiveView = "list" | "today" | "upcoming" | "assigned" | "settings" | "join";
 
@@ -96,6 +100,11 @@ export type State = {
 
 const initialRoute = parseRoute();
 if (initialRoute.kind === "join") setPendingInvite(initialRoute.token);
+/**
+ * Opened at "/" with no explicit route: the first snapshot that knows the user's start view picks
+ * what to show. Cleared once applied, or as soon as the user navigates somewhere themselves.
+ */
+let startViewPending = initialRoute.kind === "default";
 
 let state: State = {
   phase: "loading",
@@ -280,8 +289,26 @@ function applyProfile(s: State, profile: Profile): Partial<State> {
   };
 }
 
-function applyMe(me: Me): void {
+/** The signed-in user from the server or an older offline cache (which lacks newer fields). */
+function normalizeMe(me: Me): Me {
+  return {
+    ...me,
+    displayName: me.displayName ?? null,
+    avatarVersion: me.avatarVersion ?? null,
+    email: me.email ?? null,
+    startView: (START_VIEWS as readonly string[]).includes(me.startView) ? me.startView : "last",
+  };
+}
+
+function applyMe(raw: Me): void {
+  const me = normalizeMe(raw);
   set((s) => ({ ...applyProfile(s, me), user: me }));
+}
+
+/** Puts a list from the server into the map, keeping this user's own sidebar position. */
+function withList(lists: ReadonlyMap<number, List>, list: List): Map<number, List> {
+  const clean = normalizeList(list);
+  return withEntry(lists, clean.id, { ...clean, position: lists.get(clean.id)?.position ?? clean.position });
 }
 
 export function prefsOf(listId: number): ListPrefs {
@@ -363,9 +390,22 @@ async function flushOutbox(): Promise<boolean> {
 
 let events: EventSource | null = null;
 
-function applySnapshot(snap: Snapshot, { syncUrl = true } = {}): void {
-  const lists = sortedListMap(snap.lists.map((l) => ({ ...l, members: l.members.map((m) => toProfile(m.id, m)) })));
+/** The start view a cached snapshot applied, so the server's snapshot can correct it. */
+let startViewFromCache: StartView | null = null;
+
+function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {}): void {
+  const lists = sortedListMap(snap.lists.map((l) => normalizeList({ ...l, members: l.members.map((m) => toProfile(m.id, m)) })));
   const route = parseRoute();
+  // An older cache has no startView: wait for the server's snapshot to decide.
+  const rawStart = (snap.user as Partial<Me>).startView;
+  const startView: StartView | null =
+    startViewPending && route.kind === "default" && rawStart && (START_VIEWS as readonly string[]).includes(rawStart) ? rawStart : null;
+  // A cached snapshot can be stale (the preference may have changed on another device): show its
+  // choice right away, but let the server's snapshot decide, unless the user navigated meanwhile.
+  if (startView && fromCache) startViewFromCache = startView;
+  if (startView && !fromCache) startViewPending = false;
+  // The server says "last" but the cache had jumped to another view: go back to the last list.
+  const undoCachedStart = !fromCache && startView === "last" && startViewFromCache !== null && startViewFromCache !== "last";
   set((s) => {
     // Keep any offline-created optimistic tasks (negative ids) until outbox finishes flushing.
     const tasks = new Map(snap.tasks.map((t) => [t.id, t]));
@@ -374,7 +414,11 @@ function applySnapshot(snap: Snapshot, { syncUrl = true } = {}): void {
     const preferred = route.kind === "list" && lists.has(route.listId) ? route.listId : s.currentListId;
     const nextCurrent = preferred !== null && lists.has(preferred) ? preferred : firstListId(lists);
     const nextView: ActiveView =
-      route.kind === "join"
+      startView && startView !== "last"
+        ? startView
+        : undoCachedStart
+        ? "list"
+        : route.kind === "join"
         ? "join"
         : route.kind === "settings"
           ? "settings"
@@ -387,12 +431,7 @@ function applySnapshot(snap: Snapshot, { syncUrl = true } = {}): void {
     );
     for (const l of lists.values()) for (const m of l.members) users.set(m.id, m);
     // A cached snapshot from before profiles existed lacks these fields.
-    const user: Me = {
-      ...snap.user,
-      displayName: snap.user.displayName ?? null,
-      avatarVersion: snap.user.avatarVersion ?? null,
-      email: snap.user.email ?? null,
-    };
+    const user = normalizeMe(snap.user);
     users.set(user.id, { id: user.id, username: user.username, displayName: user.displayName, avatarVersion: user.avatarVersion });
     const lastSeen = new Map<number, number>(Object.entries(snap.lastSeen ?? {}).map(([id, ts]) => [Number(id), ts]));
     return {
@@ -528,11 +567,9 @@ function connect(): void {
       for (const t of tasks ?? []) nextTasks.set(t.id, t);
       const nextUsers = new Map(s.users);
       for (const m of list.members) nextUsers.set(m.id, m);
-      // Preserve our local per-user position if we already have the list.
-      const existing = s.lists.get(list.id);
-      const merged = existing ? { ...list, position: existing.position } : list;
       return {
-        lists: withEntry(s.lists, list.id, merged),
+        // Keeps our local per-user position if we already have the list.
+        lists: withList(s.lists, list),
         tasks: nextTasks,
         users: nextUsers,
         currentListId: s.currentListId ?? list.id,
@@ -648,6 +685,17 @@ function nextLocalTaskPosition(listId: number): number {
   return Math.max(max + 1024, Date.now());
 }
 
+/** A translated message for a rejected list update. */
+/** A translated message for a failed list update; the 403 wording depends on what was changed. */
+export function listUpdateError(err: unknown, patch?: ListUpdate): string {
+  if (err instanceof ApiRequestError) {
+    if (err.status === 403) return patch?.invitePolicy !== undefined ? t("listSettings.errForbidden") : t("listSettings.errNoPermission");
+    if (err.status === 404) return t("listSettings.errGone");
+    if (err.status === 400) return t("listSettings.errInvalid");
+  }
+  return t("common.saveError");
+}
+
 function fail(err: unknown): void {
   toast.error(err instanceof Error ? err.message : "Something went wrong");
 }
@@ -673,7 +721,7 @@ export const actions = {
   async boot(): Promise<void> {
     const [cached, queued] = await Promise.all([loadCachedSnapshot(), listOutbox()]);
     if (cached) {
-      applySnapshot(cached, { syncUrl: false });
+      applySnapshot(cached, { syncUrl: false, fromCache: true });
       set({ pendingOps: queued.length, status: navigator.onLine ? "connecting" : "offline" });
     }
     if (!navigator.onLine) {
@@ -716,12 +764,14 @@ export const actions = {
   },
 
   selectList(id: number): void {
+    startViewPending = false;
     set({ view: "list", currentListId: id, joinToken: null });
     syncRouteUrl({ kind: "list", listId: id });
     void actions.markListSeen(id);
   },
 
   selectView(view: "today" | "upcoming" | "assigned"): void {
+    startViewPending = false;
     set({ view, joinToken: null });
     syncRouteUrl({ kind: view });
   },
@@ -736,6 +786,7 @@ export const actions = {
 
   /** Opens Settings, scrolled to `section` if given. */
   openSettings(section: SettingsSection | null = null): void {
+    startViewPending = false;
     set({ view: "settings", settingsSection: section, joinToken: null, commandOpen: false });
     syncRouteUrl({ kind: "settings", section });
   },
@@ -763,6 +814,21 @@ export const actions = {
     set({ user: optimistic });
     try {
       const saved = await api<Me>("PATCH", "/api/me", { defaultCompleted });
+      if (state.user === optimistic) applyMe(saved);
+    } catch {
+      if (state.user === optimistic) set({ user: prev });
+      toast.error(t("list.prefsError"));
+    }
+  },
+
+  /** What opens when the app starts at "/" (optimistic, synced to all devices). */
+  async setStartView(startView: StartView): Promise<void> {
+    const prev = state.user;
+    if (!prev || prev.startView === startView) return;
+    const optimistic: Me = { ...prev, startView };
+    set({ user: optimistic });
+    try {
+      const saved = await api<Me>("PATCH", "/api/me", { startView });
       if (state.user === optimistic) applyMe(saved);
     } catch {
       if (state.user === optimistic) set({ user: prev });
@@ -1121,14 +1187,43 @@ export const actions = {
   },
 
   async createList(name: string): Promise<void> {
-    const list = await api<List>("POST", "/api/lists", { name });
+    const list = normalizeList(await api<List>("POST", "/api/lists", { name }));
     set((s) => ({ lists: withEntry(s.lists, list.id, list), view: "list", currentListId: list.id, joinToken: null }));
     syncRouteUrl({ kind: "list", listId: list.id });
   },
 
   async renameList(id: number, name: string): Promise<void> {
-    const list = await api<List>("PATCH", `/api/lists/${id}`, { name });
-    set((s) => ({ lists: withEntry(s.lists, id, { ...list, position: s.lists.get(id)?.position ?? list.position }) }));
+    await actions.updateList(id, { name }, { toast: false });
+  },
+
+  /**
+   * Shared list settings (name, icon, color, who can invite), optimistic for everyone's view.
+   * A network failure queues it for later; a rejection (400/403) rolls back, toasts unless
+   * `toast: false`, and rethrows so a form can show it inline.
+   */
+  async updateList(listId: number, patch: ListUpdate, { toast: notify = true }: { toast?: boolean } = {}): Promise<void> {
+    const prev = state.lists.get(listId);
+    if (!prev) return;
+    const optimistic: List = { ...prev, ...patch };
+    set((s) => ({ lists: withEntry(s.lists, listId, optimistic) }));
+    const path = `/api/lists/${listId}`;
+    if (!navigator.onLine) {
+      await queueOfflineOp({ method: "PATCH", path, body: patch });
+      return;
+    }
+    try {
+      const saved = await api<List>("PATCH", path, patch);
+      // A live event or a newer edit may already be here; only replace our own optimistic copy.
+      if (state.lists.get(listId) === optimistic) set((s) => ({ lists: withList(s.lists, saved) }));
+    } catch (err) {
+      if (isNetworkError(err)) {
+        await queueOfflineOp({ method: "PATCH", path, body: patch });
+        return;
+      }
+      if (state.lists.get(listId) === optimistic) set((s) => ({ lists: withEntry(s.lists, listId, prev) }));
+      if (notify) toast.error(listUpdateError(err, patch));
+      throw err;
+    }
   },
 
   async reorderLists(listIds: number[]): Promise<void> {
@@ -1157,7 +1252,7 @@ export const actions = {
 
   async transferOwnership(listId: number, userId: number): Promise<void> {
     const list = await api<List>("PATCH", `/api/lists/${listId}/owner`, { userId });
-    set((s) => ({ lists: withEntry(s.lists, list.id, { ...list, position: s.lists.get(listId)?.position ?? list.position }) }));
+    set((s) => ({ lists: withList(s.lists, list) }));
   },
 
   async leaveListAsOwner(listId: number, transferToUserId: number): Promise<void> {
@@ -1206,7 +1301,7 @@ export const actions = {
   /** By user id: usernames can change, so a name picked a moment ago might belong to someone else now. */
   async addMember(listId: number, userId: number): Promise<void> {
     const list = await api<List>("POST", `/api/lists/${listId}/members`, { userId });
-    set((s) => ({ lists: withEntry(s.lists, list.id, { ...list, position: s.lists.get(listId)?.position ?? list.position }) }));
+    set((s) => ({ lists: withList(s.lists, list) }));
   },
 
   async removeMember(listId: number, userId: number): Promise<void> {

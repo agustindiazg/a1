@@ -48,6 +48,7 @@ import { toast } from "@/components/ui/toaster";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { DueDateDialog } from "@/components/DueDateDialog";
+import { ListGlyph } from "@/components/ListGlyph";
 import { ListMenuItems, runListAction } from "@/components/ListMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { TaskItem } from "@/components/TaskItem";
@@ -375,8 +376,9 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
           </Button>
         )}
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h1 tabIndex={-1} data-list-heading className="truncate text-2xl font-semibold tracking-tight outline-none">
-            {list.name}
+          <h1 tabIndex={-1} data-list-heading className="flex min-w-0 items-center gap-2 text-2xl font-semibold tracking-tight outline-none">
+            {(list.icon || list.color) && <ListGlyph list={list} size="lg" fallback={null} />}
+            <span className="truncate">{list.name}</span>
           </h1>
           {(status !== "live" || pendingOps > 0) && (
             <div className="flex md:hidden">
@@ -703,6 +705,9 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
                     <MenuSubContent collisionPadding={8}>
                       {otherLists.map((target) => (
                         <MenuItem key={target.id} value={`move:${target.id}`}>
+                          <MenuItemIcon>
+                            <ListGlyph list={target} />
+                          </MenuItemIcon>
                           {target.name}
                         </MenuItem>
                       ))}

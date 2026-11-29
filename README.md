@@ -19,6 +19,10 @@ Mark a task done on your phone, and it updates right away on your laptop and for
 - Signing out of a guest account asks for confirmation, because the account can't be signed into again. Its first option is "Save account".
 - **Saving a guest account** (`POST /api/me/upgrade`, Settings › Account) sets a username, password and optional email on the same user row and clears `is_guest`, so its lists, tasks and shares stay.
 
+### List settings
+
+"List settings" (list menu) has two groups. **For everyone:** name, one emoji icon and a color (both stored apart from the name), and who can invite (the owner picks "Any member" or "Only me"; switching to "Only me" replaces the invite link so old copies stop working). **Just for me:** how completed tasks show, mute, archive, push. On the server every list permission goes through one function, `can(user, list, action)`, with a per-member `role` column ready for future roles. Settings › Preferences also has "Open on start" (last list, Today, Upcoming or Assigned to me).
+
 ### Accounts and settings
 
 `/settings` has Profile (photo, display name, username), Account (email, password), Devices (signed-in sessions), Notifications, API tokens, Preferences (theme, density, language, default completed-tasks mode) and a Danger zone: export your data as JSON, or delete the account (shared lists you own pass to their longest-standing member; the confirmation shows exactly what will happen). Guests inactive for 30 days are deleted automatically.
@@ -112,7 +116,6 @@ To scale out, move to Postgres and replace `sendTo()` in `server/index.ts` with 
 
 ## Not done yet
 
-- **List settings (account plan, Phase 3):** icon and color per list, who can invite, role structure, more account defaults. In progress.
 - **Email (Phase 4):** verification and password recovery via Resend. Until then, a forgotten password can't be recovered.
 - **Merging a guest into an existing account** (shown as "Coming soon").
 - Not yet checked on a real phone: bottom sheets and touch gestures were only tested in headless Chrome.
