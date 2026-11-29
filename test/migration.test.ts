@@ -102,7 +102,13 @@ test("migrates a database created with the previous schema, keeping users, sessi
       assert.equal(tokens[0]!.expiresAt, null);
       const legacyHeaders = { Authorization: `Bearer ${legacySecret}`, "Content-Type": "application/json" };
       assert.equal((await fetch(`${srv.base}/api/state`, { headers: legacyHeaders })).status, 200);
-      assert.equal((await fetch(`${srv.base}/api/lists/1/tasks`, { method: "POST", headers: legacyHeaders, body: JSON.stringify({ title: "Via legacy token" }) })).status, 201);
+      const legacyTaskRes = await fetch(`${srv.base}/api/lists/1/tasks`, {
+        method: "POST",
+        headers: legacyHeaders,
+        body: JSON.stringify({ title: "Via legacy token" }),
+      });
+      assert.equal(legacyTaskRes.status, 201);
+      assert.equal(((await legacyTaskRes.json()) as { createdVia: string | null }).createdVia, "Legacy CLI");
       assert.equal((await fetch(`${srv.base}/api/tokens`, { method: "POST", headers: legacyHeaders, body: JSON.stringify({ name: "mint" }) })).status, 403);
       assert.equal((await fetch(`${srv.base}/api/me/sessions`, { method: "DELETE", headers: legacyHeaders })).status, 403);
 
@@ -121,6 +127,7 @@ test("migrates a database created with the previous schema, keeping users, sessi
     for (const col of ["display_name", "email", "password_changed_at", "default_completed"]) assert.ok(columns(db, "users").includes(col), col);
     for (const col of ["user_agent", "last_used_at"]) assert.ok(columns(db, "sessions").includes(col), col);
     for (const col of ["scopes", "expires_at"]) assert.ok(columns(db, "api_tokens").includes(col), col);
+    for (const col of ["created_via_token_id", "created_via_name"]) assert.ok(columns(db, "tasks").includes(col), col);
     assert.deepEqual(columns(db, "avatars"), ["user_id", "image", "mime", "version"]);
     // Email uniqueness is enforced by the database too, case-insensitively.
     assert.throws(() => db.prepare("UPDATE users SET email = 'OLD@example.com' WHERE id = 2").run(), /UNIQUE/);

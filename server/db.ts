@@ -308,6 +308,17 @@ if (!hasColumn("users", "start_view")) {
   db.exec("ALTER TABLE users ADD COLUMN start_view TEXT NOT NULL DEFAULT 'last'");
 }
 
+// ---------- MCP / API token attribution (Phase 2) ----------
+
+// tasks.created_via_token_id & created_via_name: records which API token created a task (e.g. "Claude").
+// Storing the name snapshot keeps attribution visible even after a token is rotated; account deletion clears both.
+if (!hasColumn("tasks", "created_via_token_id")) {
+  db.exec("ALTER TABLE tasks ADD COLUMN created_via_token_id INTEGER REFERENCES api_tokens(id) ON DELETE SET NULL");
+}
+if (!hasColumn("tasks", "created_via_name")) {
+  db.exec("ALTER TABLE tasks ADD COLUMN created_via_name TEXT");
+}
+
 // ---------- row types (snake_case, as stored) ----------
 
 export type UserRow = {
@@ -368,6 +379,8 @@ export type TaskRow = {
   notes: string | null;
   created_by: number | null;
   completed_by: number | null;
+  created_via_token_id: number | null;
+  created_via_name: string | null;
   created_at: number;
   updated_at: number;
   deleted_at: number | null;

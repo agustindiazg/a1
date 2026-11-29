@@ -199,6 +199,8 @@ export type Task = {
   notes: string | null;
   createdBy: number | null;
   completedBy: number | null;
+  /** Name of the API token that created this task (e.g. "Claude"), or null if created in the app. */
+  createdVia: string | null;
   createdAt: number;
   updatedAt: number;
 };

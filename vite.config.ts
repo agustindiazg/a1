@@ -11,7 +11,10 @@ export default defineConfig({
   },
   build: { outDir: "../dist", emptyOutDir: true },
   server: {
-    // The API (and its live event stream) runs on the Node server.
-    proxy: { "/api": "http://localhost:3000" },
+    // The API (and its live event stream) and MCP endpoint run on the Node server.
+    proxy: {
+      "/api": "http://localhost:3000",
+      "/mcp": "http://localhost:3000",
+    },
   },
 });

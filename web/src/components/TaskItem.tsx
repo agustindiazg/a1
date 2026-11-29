@@ -7,7 +7,7 @@ import { ListGlyph } from "@/components/ListGlyph";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { formatDueDate } from "@/lib/dates";
-import { t, tf } from "@/lib/i18n";
+import { t, tf, useLocale } from "@/lib/i18n";
 import { actions, displayName, displayNameOf, getState, profileOf } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type { List, Task } from "../../../shared/types.ts";
@@ -77,6 +77,7 @@ export function TaskItem({
   onDragHandlePointerDown,
   onMoveByKey,
 }: Props) {
+  const locale = useLocale();
   const ref = useRef<HTMLLIElement>(null);
   const [notesOpen, setNotesOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState(task.notes ?? "");
@@ -202,18 +203,30 @@ export function TaskItem({
     }
   }
 
-  // Who did it: shown in shared lists, and anywhere it was someone else (e.g. a list passed on from an
-  // account that was deleted). A null actor, or one we no longer know, is a deleted account.
+  // Who did it: shown in shared lists, when created via an API/MCP token (e.g. "Added by Claude"),
+  // and anywhere it was someone else (e.g. a list passed on from a deleted account).
   const me = getState().user?.id;
   const actor = task.done ? task.completedBy : task.createdBy;
-  const meta =
-    !shared && actor === me
-      ? null
-      : task.done
-        ? tf("people.doneBy", { name: displayNameOf(task.completedBy) })
-        : !compact
-          ? tf("people.addedBy", { name: displayNameOf(task.createdBy) })
-          : null;
+  let meta: ReactNode = null;
+  if (task.done) {
+    if (shared || actor !== me) {
+      meta = tf("people.doneBy", { name: displayNameOf(task.completedBy) }, locale);
+    }
+  } else if (task.createdVia) {
+    meta =
+      !shared || task.createdBy === me ? (
+        <>
+          {t("people.addedViaPrefix", locale)} <em className="italic">{task.createdVia}</em>
+        </>
+      ) : (
+        <>
+          {tf("people.addedBy", { name: displayNameOf(task.createdBy) }, locale)} {t("people.viaPrefix", locale)}{" "}
+          <em className="italic">{task.createdVia}</em>
+        </>
+      );
+  } else if ((shared || actor !== me) && !compact) {
+    meta = tf("people.addedBy", { name: displayNameOf(task.createdBy) }, locale);
+  }
 
   const due =
     task.dueDate && !task.done

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual, type BinaryLike } from "node:crypto";
 import { promisify } from "node:util";
 import { db, tx, one, all, type ApiTokenRow, type ListPrefsRow, type ListRow, type TaskRow, type UserRow } from "./db.ts";
+import { dispatchMcpRequest, type McpListSummary, type McpPerson, type McpPrincipal, type McpService, type McpTask } from "./mcp.ts";
 import { getVapidPublicKey, notifyListPush } from "./push.ts";
 import {
   AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_LIST_PREFS, DISPLAY_NAME_MAX, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX, INVITE_POLICIES,
@@ -28,8 +29,8 @@ const SESSION_TOUCH_MS = 60_000;
  * - `via: "token"`: personal API token; only allowed on routes declaring a `scope` included in `scopes`.
  */
 type SessionUser =
-  | { id: number; username: string; guest: boolean; via: "session"; token: string; scopes: null; tokenId: null; renewed?: boolean }
-  | { id: number; username: string; guest: boolean; via: "token"; token: ""; scopes: ReadonlySet<TokenScope>; tokenId: number };
+  | { id: number; username: string; guest: boolean; via: "session"; token: string; scopes: null; tokenId: null; tokenName: null; tokenExpiresAt: null; renewed?: boolean }
+  | { id: number; username: string; guest: boolean; via: "token"; token: ""; scopes: ReadonlySet<TokenScope>; tokenId: number; tokenName: string; tokenExpiresAt: number | null };
 type Ctx = { user: SessionUser; params: Record<string, string>; query: URLSearchParams };
 type Handler = (req: IncomingMessage, res: ServerResponse, ctx: Ctx) => unknown;
 
@@ -169,6 +170,38 @@ function parseTokenExpiry(value: unknown, now: number): number | null {
   return now + value * 86_400_000;
 }
 
+function currentTokenUser(req: IncomingMessage): Extract<SessionUser, { via: "token" }> | null {
+  const authHeader = req.headers.authorization;
+  const bearer = typeof authHeader === "string" ? /^Bearer\s+(.+)$/i.exec(authHeader) : null;
+  if (!bearer) return null;
+  const raw = bearer[1]!.trim();
+  if (!raw) return null;
+  const row = one<{
+    token_id: number;
+    token_name: string;
+    scopes: string;
+    expires_at: number | null;
+    id: number;
+    username: string;
+    is_guest: 0 | 1;
+  }>(q.tokenUser, sha256Hex(raw));
+  if (!row) return null;
+  const now = Date.now();
+  if (row.expires_at !== null && row.expires_at <= now) return null;
+  q.touchToken.run(now, row.token_id);
+  return {
+    id: row.id,
+    username: row.username,
+    guest: row.is_guest === 1,
+    via: "token",
+    token: "",
+    scopes: new Set(parseStoredScopes(row.scopes)),
+    tokenId: row.token_id,
+    tokenName: row.token_name,
+    tokenExpiresAt: row.expires_at,
+  };
+}
+
 function currentUser(req: IncomingMessage): SessionUser | null {
   const token = parseCookies(req.headers.cookie).sid;
   if (token) {
@@ -186,34 +219,22 @@ function currentUser(req: IncomingMessage): SessionUser | null {
         // At most one write per session per minute; the cookie's lifetime is renewed with it.
         const renewed = now - (row.last_used_at ?? 0) > SESSION_TOUCH_MS;
         if (renewed) q.touchSession.run(now, token);
-        return { id: row.id, username: row.username, guest: row.is_guest === 1, via: "session", token, scopes: null, tokenId: null, renewed };
+        return {
+          id: row.id,
+          username: row.username,
+          guest: row.is_guest === 1,
+          via: "session",
+          token,
+          scopes: null,
+          tokenId: null,
+          tokenName: null,
+          tokenExpiresAt: null,
+          renewed,
+        };
       }
     }
   }
-  const authHeader = req.headers.authorization;
-  const bearer = typeof authHeader === "string" ? /^Bearer\s+(.+)$/i.exec(authHeader) : null;
-  if (bearer) {
-    const raw = bearer[1]!.trim();
-    if (!raw) return null;
-    const row = one<{ token_id: number; scopes: string; expires_at: number | null; id: number; username: string; is_guest: 0 | 1 }>(
-      q.tokenUser,
-      sha256Hex(raw),
-    );
-    if (!row) return null;
-    const now = Date.now();
-    if (row.expires_at !== null && row.expires_at <= now) return null;
-    q.touchToken.run(now, row.token_id);
-    return {
-      id: row.id,
-      username: row.username,
-      guest: row.is_guest === 1,
-      via: "token",
-      token: "",
-      scopes: new Set(parseStoredScopes(row.scopes)),
-      tokenId: row.token_id,
-    };
-  }
-  return null;
+  return currentTokenUser(req);
 }
 
 // ---------- data access ----------
@@ -228,7 +249,7 @@ const q = {
     SELECT u.id, u.username, u.is_guest, s.created_at, s.last_used_at
     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`),
   tokenUser: db.prepare(`
-    SELECT t.id AS token_id, t.scopes, t.expires_at, u.id, u.username, u.is_guest
+    SELECT t.id AS token_id, t.name AS token_name, t.scopes, t.expires_at, u.id, u.username, u.is_guest
     FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?`),
   touchToken: db.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?"),
   touchSession: db.prepare("UPDATE sessions SET last_used_at = ? WHERE token = ?"),
@@ -408,7 +429,9 @@ function toTask(t: TaskRow): Task {
   return {
     id: t.id, listId: t.list_id, title: t.title, done: t.done === 1, position: t.position, dueDate: t.due_date,
     assignedTo: t.assigned_to, notes: t.notes,
-    createdBy: t.created_by, completedBy: t.completed_by, createdAt: t.created_at, updatedAt: t.updated_at,
+    createdBy: t.created_by, completedBy: t.completed_by,
+    createdVia: t.created_via_name ?? null,
+    createdAt: t.created_at, updatedAt: t.updated_at,
   };
 }
 
@@ -564,10 +587,12 @@ function removeMember(listId: number, userId: number): Task[] {
   return ids.map((tid) => toTask(getTask(tid)));
 }
 
-function createList(userId: number, name: string): number {
+function createList(userId: number, name: string, icon: string | null = null, color: ListColor | null = null): number {
   return tx(() => {
     const now = Date.now();
-    const { lastInsertRowid } = db.prepare("INSERT INTO lists (name, owner_id, created_at) VALUES (?, ?, ?)").run(name, userId, now);
+    const { lastInsertRowid } = db
+      .prepare("INSERT INTO lists (name, icon, color, owner_id, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(name, icon, color, userId, now);
     const id = Number(lastInsertRowid);
     q.addMember.run(id, userId, now, nextListPosition(userId), now);
     return id;
@@ -1198,10 +1223,12 @@ const qLife = {
   // created/completed/assigned "by" the user become null (the client shows "Deleted user").
   forgetInTasks: db.prepare(`
     UPDATE tasks SET
-      created_by   = CASE WHEN created_by   = ?1 THEN NULL ELSE created_by END,
-      completed_by = CASE WHEN completed_by = ?1 THEN NULL ELSE completed_by END,
-      assigned_to  = CASE WHEN assigned_to  = ?1 THEN NULL ELSE assigned_to END,
-      updated_at   = CASE WHEN deleted_at IS NULL THEN ?2 ELSE updated_at END
+      created_by           = CASE WHEN created_by   = ?1 THEN NULL ELSE created_by END,
+      created_via_token_id = CASE WHEN created_by   = ?1 THEN NULL ELSE created_via_token_id END,
+      created_via_name     = CASE WHEN created_by   = ?1 THEN NULL ELSE created_via_name END,
+      completed_by         = CASE WHEN completed_by = ?1 THEN NULL ELSE completed_by END,
+      assigned_to          = CASE WHEN assigned_to  = ?1 THEN NULL ELSE assigned_to END,
+      updated_at           = CASE WHEN deleted_at IS NULL THEN ?2 ELSE updated_at END
     WHERE ?1 IN (created_by, completed_by, assigned_to)`),
   deleteList: db.prepare("DELETE FROM lists WHERE id = ?"),
   // A link the deleted user handed out shouldn't keep admitting people to a list someone else now owns.
@@ -1726,12 +1753,16 @@ route("POST", "/api/lists/:id/tasks", async (req, res, { user, params }) => {
   const dueDate = body.dueDate === undefined ? null : parseDueDate(body.dueDate);
   const assignedTo = body.assignedTo === undefined ? null : parseAssignee(body.assignedTo, listId);
   const notes = body.notes === undefined ? null : parseNotes(body.notes);
+  const viaTokenId = user.via === "token" ? user.tokenId : null;
+  const viaTokenName = user.via === "token" ? user.tokenName : null;
   const now = Date.now();
   const task = tx(() => {
     const position = nextTaskPosition(listId);
     const { lastInsertRowid } = db
-      .prepare("INSERT INTO tasks (list_id, title, position, due_date, assigned_to, notes, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(listId, title, position, dueDate, assignedTo, notes, user.id, now, now);
+      .prepare(
+        "INSERT INTO tasks (list_id, title, position, due_date, assigned_to, notes, created_by, created_via_token_id, created_via_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(listId, title, position, dueDate, assignedTo, notes, user.id, viaTokenId, viaTokenName, now, now);
     const id = Number(lastInsertRowid);
     if (clientOpId) q.insertIdempotency.run(clientOpId, user.id, id, now);
     return toTask(getTask(id));
@@ -1751,15 +1782,19 @@ route("POST", "/api/lists/:id/tasks/bulk", async (req, res, { user, params }) =>
   if (!Array.isArray(body.titles) || body.titles.length === 0) throw new HttpError(400, "At least one title is required");
   if (body.titles.length > 50) throw new HttpError(400, "At most 50 tasks can be added at once");
   const titles = body.titles.map((raw) => text(raw, "Title"));
+  const viaTokenId = user.via === "token" ? user.tokenId : null;
+  const viaTokenName = user.via === "token" ? user.tokenName : null;
   const base = Date.now();
-  const insert = db.prepare("INSERT INTO tasks (list_id, title, position, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)");
+  const insert = db.prepare(
+    "INSERT INTO tasks (list_id, title, position, created_by, created_via_token_id, created_via_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  );
   const tasks = tx(() => {
     const basePos = nextTaskPosition(listId);
     return titles.map((title, i) => {
       // Preserve pasted top-to-bottom order under position DESC / createdAt DESC sorting.
       const ts = base + (titles.length - 1 - i);
       const pos = basePos + (titles.length - 1 - i) * 1024;
-      const { lastInsertRowid } = insert.run(listId, title, pos, user.id, ts, ts);
+      const { lastInsertRowid } = insert.run(listId, title, pos, user.id, viaTokenId, viaTokenName, ts, ts);
       return toTask(getTask(Number(lastInsertRowid)));
     });
   });
@@ -1883,6 +1918,367 @@ route("POST", "/api/tasks/:id/restore", (_req, res, { user, params }) => {
   json(res, 200, task);
 }, { scope: "tasks:write" });
 
+// ---------- MCP endpoint (/mcp) ----------
+
+const MCP_WRITE_LIMIT_PER_MIN = Math.max(1, Number(process.env.MCP_WRITE_LIMIT_PER_MIN ?? 60) || 60);
+
+function toMcpPerson(p: Profile): McpPerson {
+  return { id: p.id, username: p.username, displayName: p.displayName };
+}
+
+function resolvePeopleMap(userIds: Iterable<number>): Map<number, McpPerson> {
+  const unique = [...new Set(userIds)];
+  const map = new Map<number, McpPerson>();
+  if (unique.length === 0) return map;
+  const placeholders = unique.map(() => "?").join(",");
+  for (const row of all<ProfileRow>(
+    db.prepare(`SELECT ${PROFILE_COLS} FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id IN (${placeholders})`),
+    ...unique,
+  )) {
+    map.set(row.id, toMcpPerson(toProfile(row)));
+  }
+  return map;
+}
+
+function toMcpTasks(rows: TaskRow[], listNames: Map<number, string>): McpTask[] {
+  const ids = new Set<number>();
+  for (const r of rows) {
+    if (r.created_by !== null) ids.add(r.created_by);
+    if (r.completed_by !== null) ids.add(r.completed_by);
+    if (r.assigned_to !== null) ids.add(r.assigned_to);
+  }
+  const people = resolvePeopleMap(ids);
+  return rows.map((r) => ({
+    id: r.id,
+    listId: r.list_id,
+    listName: listNames.get(r.list_id) ?? "",
+    title: r.title,
+    done: r.done === 1,
+    dueDate: r.due_date,
+    notes: r.notes,
+    createdBy: r.created_by !== null ? (people.get(r.created_by) ?? null) : null,
+    completedBy: r.completed_by !== null ? (people.get(r.completed_by) ?? null) : null,
+    assignedTo: r.assigned_to !== null ? (people.get(r.assigned_to) ?? null) : null,
+    createdVia: r.created_via_name ?? null,
+    createdAt: new Date(r.created_at).toISOString(),
+    updatedAt: new Date(r.updated_at).toISOString(),
+  }));
+}
+
+function buildMcpListSummary(userId: number, listId: number): McpListSummary {
+  const list = getList(listId, userId);
+  const access = listAccess(userId, listId);
+  const pref = prefsOf(userId, listId);
+  const counts = one<{ open_count: number; completed_count: number }>(
+    db.prepare(
+      "SELECT SUM(CASE WHEN done = 0 THEN 1 ELSE 0 END) AS open_count, SUM(CASE WHEN done = 1 THEN 1 ELSE 0 END) AS completed_count FROM tasks WHERE list_id = ? AND deleted_at IS NULL",
+    ),
+    listId,
+  );
+  return {
+    id: list.id,
+    name: list.name,
+    icon: list.icon,
+    color: list.color,
+    role: access?.role ?? "unknown",
+    archived: Boolean(pref.archived),
+    openCount: counts?.open_count ?? 0,
+    completedCount: counts?.completed_count ?? 0,
+    members: list.members.map(toMcpPerson),
+  };
+}
+
+function parseMcpAssignee(value: unknown, listId: number): number | null {
+  if (value === null || value === "") return null;
+  if (typeof value === "number") return parseAssignee(value, listId);
+  if (typeof value === "string") {
+    const cleaned = value.trim().replace(/^@/, "");
+    if (!cleaned) return null;
+    if (/^\d+$/.test(cleaned)) {
+      const asNum = Number(cleaned);
+      if (q.isMember.get(listId, asNum)) return asNum;
+    }
+    const found = one<UserRow>(q.userByName, cleaned);
+    if (found && q.isMember.get(listId, found.id)) return found.id;
+    throw new HttpError(400, "Assignee must be a member of this list");
+  }
+  throw new HttpError(400, "assignedTo must be a member user id, username, or null");
+}
+
+const mcpService: McpService = {
+  checkWriteRateLimit(tokenId) {
+    checkRateLimit(`mcp:write:token:${tokenId}`, MCP_WRITE_LIMIT_PER_MIN, 60_000);
+  },
+
+  whoami(user) {
+    const me = getMe(user.id);
+    return {
+      user: { id: me.id, username: me.username, displayName: me.displayName, guest: me.guest },
+      token: {
+        id: user.tokenId,
+        name: user.tokenName,
+        scopes: TOKEN_SCOPES.filter((s) => user.scopes.has(s)),
+        expiresAt: user.tokenExpiresAt !== null ? new Date(user.tokenExpiresAt).toISOString() : null,
+      },
+    };
+  },
+
+  listLists(user, { includeArchived }) {
+    const listRows = all<ListRow & { position: number; last_seen_at: number }>(q.stateLists, user.id);
+    const prefsByList = new Map(all<ListPrefsRow>(q.prefsForUser, user.id).map((p) => [p.list_id, formatPrefs(p)]));
+    const membersByList = new Map<number, McpPerson[]>();
+    for (const m of all<ProfileRow & { list_id: number }>(q.stateMembers, user.id)) {
+      const arr = membersByList.get(m.list_id) ?? [];
+      arr.push(toMcpPerson(toProfile(m)));
+      membersByList.set(m.list_id, arr);
+    }
+    const countsByList = new Map<number, { open: number; done: number }>();
+    for (const row of all<{ list_id: number; open_count: number; done_count: number }>(
+      db.prepare(`
+        SELECT t.list_id,
+          SUM(CASE WHEN t.done = 0 THEN 1 ELSE 0 END) AS open_count,
+          SUM(CASE WHEN t.done = 1 THEN 1 ELSE 0 END) AS done_count
+        FROM tasks t
+        JOIN list_members m ON m.list_id = t.list_id
+        WHERE m.user_id = ? AND t.deleted_at IS NULL
+        GROUP BY t.list_id`),
+      user.id,
+    )) {
+      countsByList.set(row.list_id, { open: row.open_count ?? 0, done: row.done_count ?? 0 });
+    }
+    const out: McpListSummary[] = [];
+    for (const l of listRows) {
+      const archived = Boolean(prefsByList.get(l.id)?.archived);
+      if (!includeArchived && archived) continue;
+      const access = listAccess(user.id, l.id);
+      const counts = countsByList.get(l.id);
+      out.push({
+        id: l.id,
+        name: l.name,
+        icon: l.icon,
+        color: l.color,
+        role: access?.role ?? "unknown",
+        archived,
+        openCount: counts?.open ?? 0,
+        completedCount: counts?.done ?? 0,
+        members: membersByList.get(l.id) ?? [],
+      });
+    }
+    return out;
+  },
+
+  getTasks(user, opts) {
+    const today = opts.today === undefined ? new Date().toISOString().slice(0, 10) : parseDueDate(opts.today)!;
+    const listNames = new Map<number, string>();
+    const archivedIds = new Set(
+      all<ListPrefsRow>(q.prefsForUser, user.id)
+        .filter((p) => p.archived === 1)
+        .map((p) => p.list_id),
+    );
+    let rows: TaskRow[];
+    if (opts.listId !== undefined) {
+      requireCan(user, opts.listId, "view");
+      const l = one<ListRow>(q.list, opts.listId)!;
+      listNames.set(l.id, l.name);
+      rows = all<TaskRow>(q.tasksForList, opts.listId);
+    } else {
+      for (const l of all<ListRow>(q.stateLists, user.id)) listNames.set(l.id, l.name);
+      rows = all<TaskRow>(q.stateTasks, user.id);
+      if (!opts.includeArchived) rows = rows.filter((r) => !archivedIds.has(r.list_id));
+    }
+
+    const filtered = rows.filter((r) => {
+      if (opts.status === "open" && r.done === 1) return false;
+      if (opts.status === "done" && r.done === 0) return false;
+      if (opts.overdue && (r.done === 1 || r.due_date === null || r.due_date >= today)) return false;
+      if (opts.dueToday && r.due_date !== today) return false;
+      if (opts.assignedToMe && r.assigned_to !== user.id) return false;
+      return true;
+    });
+    const slice = filtered.slice(0, opts.limit);
+    return {
+      tasks: toMcpTasks(slice, listNames),
+      total: filtered.length,
+      truncated: filtered.length > opts.limit,
+    };
+  },
+
+  searchTasks(user, opts) {
+    const listNames = new Map<number, string>();
+    const archivedIds = new Set(
+      all<ListPrefsRow>(q.prefsForUser, user.id)
+        .filter((p) => p.archived === 1)
+        .map((p) => p.list_id),
+    );
+    let rows: TaskRow[];
+    if (opts.listId !== undefined) {
+      requireCan(user, opts.listId, "view");
+      const l = one<ListRow>(q.list, opts.listId)!;
+      listNames.set(l.id, l.name);
+      rows = all<TaskRow>(q.tasksForList, opts.listId);
+    } else {
+      for (const l of all<ListRow>(q.stateLists, user.id)) listNames.set(l.id, l.name);
+      rows = all<TaskRow>(q.stateTasks, user.id);
+      if (!opts.includeArchived) rows = rows.filter((r) => !archivedIds.has(r.list_id));
+    }
+
+    const needle = opts.query.toLowerCase();
+    const filtered = rows.filter((r) => {
+      if (opts.status === "open" && r.done === 1) return false;
+      if (opts.status === "done" && r.done === 0) return false;
+      return r.title.toLowerCase().includes(needle) || (r.notes !== null && r.notes.toLowerCase().includes(needle));
+    });
+    const slice = filtered.slice(0, opts.limit);
+    return {
+      query: opts.query,
+      tasks: toMcpTasks(slice, listNames),
+      total: filtered.length,
+      truncated: filtered.length > opts.limit,
+    };
+  },
+
+  addTasks(user, { listId, tasks: rawTasks }) {
+    requireCan(user, listId, "edit-tasks");
+    const parsed = rawTasks.map((item) => ({
+      title: text(item.title, "Title"),
+      dueDate: item.dueDate === undefined ? null : parseDueDate(item.dueDate),
+      notes: item.notes === undefined ? null : parseNotes(item.notes),
+      assignedTo: item.assignedTo === undefined ? null : parseMcpAssignee(item.assignedTo, listId),
+    }));
+    const base = Date.now();
+    const insert = db.prepare(
+      "INSERT INTO tasks (list_id, title, position, due_date, assigned_to, notes, created_by, created_via_token_id, created_via_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    const createdRows = tx(() => {
+      const basePos = nextTaskPosition(listId);
+      return parsed.map((item, i) => {
+        const ts = base + (parsed.length - 1 - i);
+        const pos = basePos + (parsed.length - 1 - i) * 1024;
+        const { lastInsertRowid } = insert.run(
+          listId,
+          item.title,
+          pos,
+          item.dueDate,
+          item.assignedTo,
+          item.notes,
+          user.id,
+          user.tokenId,
+          user.tokenName,
+          ts,
+          ts,
+        );
+        return getTask(Number(lastInsertRowid));
+      });
+    });
+    const wireTasks = createdRows.map(toTask);
+    if (wireTasks.length === 1) {
+      broadcast(listId, "task", { task: wireTasks[0]! });
+    } else {
+      broadcast(listId, "tasks-batch", { listId, tasks: wireTasks });
+    }
+    const listRow = one<ListRow>(q.list, listId);
+    if (listRow && wireTasks.length === 1) {
+      notifyListPush(listId, user.id, { action: "added to", listName: listRow.name, body: wireTasks[0]!.title });
+    }
+    return toMcpTasks(createdRows, new Map([[listId, listRow?.name ?? ""]]));
+  },
+
+  updateTask(user, input) {
+    const existing = getTask(input.taskId);
+    requireCan(user, existing.list_id, "edit-tasks");
+    const title = input.title === undefined ? existing.title : text(input.title, "Title");
+    const done = input.done === undefined ? existing.done === 1 : input.done === true;
+    const completedBy = done ? (existing.done ? existing.completed_by : user.id) : null;
+    const dueDate = input.dueDate === undefined ? existing.due_date : parseDueDate(input.dueDate);
+    const notes = input.notes === undefined ? existing.notes : parseNotes(input.notes);
+    let nextListId = existing.list_id;
+    if (input.listId !== undefined) {
+      const parsed = Number(input.listId);
+      if (!Number.isInteger(parsed) || parsed < 1) throw new HttpError(400, "Invalid listId");
+      requireCan(user, parsed, "edit-tasks");
+      nextListId = parsed;
+    }
+    let assignedTo: number | null;
+    if (input.assignedTo !== undefined) {
+      assignedTo = parseMcpAssignee(input.assignedTo, nextListId);
+    } else if (nextListId !== existing.list_id && existing.assigned_to !== null && !q.isMember.get(nextListId, existing.assigned_to)) {
+      assignedTo = null;
+    } else {
+      assignedTo = existing.assigned_to;
+    }
+    const position = nextListId !== existing.list_id ? nextTaskPosition(nextListId) : existing.position;
+    const now = Date.now();
+    db.prepare(
+      "UPDATE tasks SET list_id = ?, title = ?, done = ?, position = ?, due_date = ?, assigned_to = ?, notes = ?, completed_by = ?, updated_at = ? WHERE id = ?",
+    ).run(nextListId, title, done ? 1 : 0, position, dueDate, assignedTo, notes, completedBy, now, existing.id);
+    const updatedRow = getTask(existing.id);
+    const task = toTask(updatedRow);
+    if (nextListId !== existing.list_id) {
+      const oldMembers = memberIds(existing.list_id);
+      const newMembers = memberIds(nextListId);
+      const newSet = new Set(newMembers);
+      const removedFor = oldMembers.filter((uid) => !newSet.has(uid));
+      if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: task.id, listId: existing.list_id });
+      sendTo(newMembers, "task", { task });
+    } else {
+      broadcast(task.listId, "task", { task });
+    }
+    const listRow = one<ListRow>(q.list, task.listId);
+    if (!existing.done && task.done && listRow) {
+      notifyListPush(task.listId, user.id, { action: "completed in", listName: listRow.name, body: task.title });
+    }
+    return toMcpTasks([updatedRow], new Map([[task.listId, listRow?.name ?? ""]]))[0]!;
+  },
+
+  deleteTask(user, taskId) {
+    const existing = getTask(taskId);
+    requireCan(user, existing.list_id, "edit-tasks");
+    const now = Date.now();
+    db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?").run(now, now, existing.id);
+    broadcast(existing.list_id, "task-removed", { taskId: existing.id, listId: existing.list_id });
+    return {
+      deleted: true,
+      taskId: existing.id,
+      listId: existing.list_id,
+      title: existing.title,
+      undo: { tool: "restore_task", arguments: { taskId: existing.id } },
+      restoreHint: `Soft-deleted. Call restore_task with taskId ${existing.id} within 24 hours to undo.`,
+    };
+  },
+
+  restoreTask(user, taskId) {
+    const existing = one<TaskRow>(q.taskAny, taskId);
+    if (!existing) throw new HttpError(404, "Task not found");
+    requireCan(user, existing.list_id, "edit-tasks");
+    if (existing.deleted_at === null) throw new HttpError(409, "Task is not deleted");
+    const now = Date.now();
+    db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?").run(now, existing.id);
+    const restoredRow = getTask(existing.id);
+    const task = toTask(restoredRow);
+    broadcast(task.listId, "task", { task });
+    const listRow = one<ListRow>(q.list, task.listId);
+    return toMcpTasks([restoredRow], new Map([[task.listId, listRow?.name ?? ""]]))[0]!;
+  },
+
+  createList(user, input) {
+    const name = text(input.name, "Name", 100);
+    const icon = input.icon === undefined ? null : parseIcon(input.icon);
+    const color = input.color === undefined ? null : parseColor(input.color);
+    const id = createList(user.id, name, icon, color);
+    const list = getList(id, user.id);
+    broadcast(list.id, "list", { list, tasks: [] });
+    return buildMcpListSummary(user.id, list.id);
+  },
+
+  renameList(user, { listId, name: rawName }) {
+    requireCan(user, listId, "edit-settings");
+    const name = text(rawName, "Name", 100);
+    db.prepare("UPDATE lists SET name = ? WHERE id = ?").run(name, listId);
+    broadcast(listId, "list", { list: getList(listId) });
+    return buildMcpListSummary(user.id, listId);
+  },
+};
+
 // ---------- static files (the built web app in dist/) ----------
 
 const MIME: Record<string, string> = {
@@ -1914,6 +2310,10 @@ async function serveStatic(res: ServerResponse, pathname: string): Promise<void>
 const server = createServer(async (req, res) => {
   const { pathname, searchParams } = new URL(req.url ?? "/", "http://x");
   try {
+    if (pathname === "/mcp") {
+      const principal: McpPrincipal | null = currentTokenUser(req);
+      return await dispatchMcpRequest(req, res, principal, mcpService);
+    }
     if (!pathname.startsWith("/api/")) return await serveStatic(res, pathname);
     for (const r of routes) {
       const match = r.method === req.method ? r.regex.exec(pathname) : null;

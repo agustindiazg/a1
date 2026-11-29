@@ -116,6 +116,22 @@ export function ApiTokensSection() {
     ? `curl -H "Authorization: Bearer ${createdSecret}" ${location.origin}/api/state`
     : "";
 
+  const mcpSnippet = createdSecret
+    ? JSON.stringify(
+        {
+          mcpServers: {
+            "a1-todo": {
+              type: "http",
+              url: `${location.origin}/mcp`,
+              headers: { Authorization: `Bearer ${createdSecret}` },
+            },
+          },
+        },
+        null,
+        2,
+      )
+    : "";
+
   const formatDate = (ts: number) =>
     new Date(ts).toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
 
@@ -192,13 +208,22 @@ export function ApiTokensSection() {
               <CopyIcon />
             </Button>
           </div>
-          <button
-            type="button"
-            onClick={() => void copy(curlSnippet, t("tokens.curlCopied"))}
-            className="self-start rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
-          >
-            {t("tokens.copyCurl", locale)}
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void copy(mcpSnippet, t("tokens.mcpCopied"))}
+              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
+            >
+              {t("tokens.copyMcp", locale)}
+            </button>
+            <button
+              type="button"
+              onClick={() => void copy(curlSnippet, t("tokens.curlCopied"))}
+              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
+            >
+              {t("tokens.copyCurl", locale)}
+            </button>
+          </div>
         </div>
       )}
 

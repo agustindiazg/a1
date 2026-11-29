@@ -982,6 +982,7 @@ export const actions = {
       notes,
       createdBy: state.user?.id ?? null,
       completedBy: null,
+      createdVia: null,
       createdAt: now,
       updatedAt: now,
     };
