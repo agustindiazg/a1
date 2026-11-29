@@ -64,7 +64,7 @@ export function ListsHomeView() {
   }, [tasks, lists, lastSeen, view, currentListId, user]);
 
   return (
-    <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-1 pb-6 md:gap-6 md:px-10 md:py-10">
+    <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-10">
       {/* Sticky iOS 26 top bar */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
         <div className="flex items-center">

@@ -207,7 +207,7 @@ export function SettingsView() {
   );
 
   return (
-    <div className="task-view mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 pt-1 pb-10 md:gap-6 md:px-8 md:py-10">
+    <div className="task-view mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 pt-0 pb-10 md:gap-6 md:px-8 md:py-10">
       {/* Mobile: sticky floating Liquid Glass < Lists back pill */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
         <button
