@@ -31,6 +31,7 @@ import {
   MonitorIcon,
   MoonIcon,
   PanelLeftOpenIcon,
+  RefreshCwIcon,
   RotateCwIcon,
   ShieldIcon,
   SlidersHorizontalIcon,
@@ -55,6 +56,7 @@ import { ApiRequestError } from "@/lib/api";
 import type { Density, Theme } from "@/lib/appearance";
 import { setLocale, t, tf, useLocale, type I18nKey, type Locale } from "@/lib/i18n";
 import { disablePushSubscription, ensurePushSubscription, getPushStatus, type PushStatus } from "@/lib/push";
+import { applyPwaUpdate, checkForPwaUpdate, usePwaUpdate } from "@/lib/pwa-update";
 import { SETTINGS_SECTIONS, type SettingsSection } from "@/lib/router";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { actions, useStore } from "@/lib/store";
@@ -1473,6 +1475,14 @@ function PreferenceRow({ label, hint, children }: { label: string; hint?: string
 
 function HelpSection() {
   const locale = useLocale();
+  const { buildId, available, checking, applying } = usePwaUpdate();
+
+  async function onCheckUpdates() {
+    const result = await checkForPwaUpdate({ force: true });
+    if (result === "up-to-date") toast.info(t("update.upToDate", locale));
+    else if (result === "error") toast.error(t("update.checkError", locale));
+  }
+
   return (
     <ul className="flex flex-col divide-y rounded-lg border">
       <li className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1491,6 +1501,36 @@ function HelpSection() {
           {t("help.viewShortcuts", locale)}
           <kbd className="ml-1 rounded border bg-muted px-1 py-0.5 font-mono text-[0.625rem] text-muted-foreground">?</kbd>
         </Button>
+      </li>
+      <li className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-sm font-medium">{t("update.versionLabel", locale)}</span>
+          <span className="text-xs text-muted-foreground">{tf("update.versionHint", { id: buildId }, locale)}</span>
+        </div>
+        {available ? (
+          <Button
+            type="button"
+            size="sm"
+            disabled={applying}
+            onClick={() => void applyPwaUpdate()}
+            className="shrink-0 self-start sm:self-auto"
+          >
+            <RefreshCwIcon aria-hidden="true" className={applying ? "animate-spin" : undefined} />
+            {applying ? t("update.updating", locale) : t("update.now", locale)}
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={checking}
+            onClick={() => void onCheckUpdates()}
+            className="shrink-0 self-start sm:self-auto"
+          >
+            <RefreshCwIcon aria-hidden="true" className={checking ? "animate-spin" : undefined} />
+            {checking ? t("update.checking", locale) : t("update.check", locale)}
+          </Button>
+        )}
       </li>
     </ul>
   );

@@ -1,11 +1,17 @@
 // App-shell service worker: makes the app installable, load offline, and handle Web Push notifications.
-// API calls always go to the network (live data must never come from cache).
-const CACHE = "a1-shell-v3";
+// API calls and update metadata always go to the network (never served from cache).
+const CACHE = "a1-shell-__BUILD_ID__";
 // Vite's hashed /assets/* files are cached as they load (see fetch below).
 const SHELL = ["/", "/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener("message", (e) => {
+  if (e.data && e.data.type === "SKIP_WAITING") {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener("activate", (e) => {
@@ -18,7 +24,16 @@ self.addEventListener("activate", (e) => {
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
+  if (
+    e.request.method !== "GET" ||
+    url.origin !== location.origin ||
+    url.pathname.startsWith("/api/") ||
+    url.pathname === "/mcp" ||
+    url.pathname === "/version.json" ||
+    url.pathname === "/sw.js"
+  ) {
+    return;
+  }
   // Network first so deploys show up immediately; fall back to cache offline.
   e.respondWith(
     fetch(e.request)

@@ -28,6 +28,7 @@ import {
   type SettingsSection,
 } from "./router";
 import { ensurePushSubscription, showLocalNotification } from "./push";
+import { checkForPwaUpdate } from "./pwa-update";
 import { storageGet, storageSet } from "./storage";
 import { classifyNavTransition, runNavTransition } from "./view-transition";
 import {
@@ -501,6 +502,8 @@ function removeList(listId: number): void {
   }
 }
 
+let hasConnectedStream = false;
+
 function connect(): void {
   if (!navigator.onLine) {
     set({ status: "offline" });
@@ -515,8 +518,14 @@ function connect(): void {
   source.onopen = () => {
     set({ status: "live" });
     void flushOutbox().then(() => loadSnapshot().catch(() => {}));
+    if (hasConnectedStream) {
+      // A reconnected SSE stream often means a new deploy just rolled out.
+      void checkForPwaUpdate({ force: true });
+    }
+    hasConnectedStream = true;
   };
   source.onerror = () => {
+    hasConnectedStream = true;
     set({ status: navigator.onLine ? "connecting" : "offline" });
     // A dead session makes EventSource give up; find out whether to sign in or retry.
     if (source.readyState === EventSource.CLOSED) {
@@ -610,6 +619,7 @@ function connect(): void {
 function signedOut(): void {
   events?.close();
   events = null;
+  hasConnectedStream = false;
   // The next person to sign in on this device starts at the lists, not on this account's screen.
   storageSet("listId", "");
   if (location.pathname.startsWith("/settings")) syncRouteUrl({ kind: "default" }, { replace: true });
