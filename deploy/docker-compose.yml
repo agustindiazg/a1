@@ -10,7 +10,7 @@ services:
   app:
     image: a1-todo:latest
     restart: unless-stopped
-    env_file: { path: .env, required: false }
+    env_file: [{ path: .env, required: false }]
     environment:
       NODE_ENV: production
       DATABASE_PATH: /data/todo.db
@@ -25,7 +25,7 @@ services:
     restart: unless-stopped
     depends_on: [app]
     ports: ["80:80", "443:443", "443:443/udp"]
-    env_file: { path: .env, required: false }
+    env_file: [{ path: .env, required: false }]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
