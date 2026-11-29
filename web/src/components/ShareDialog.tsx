@@ -308,9 +308,12 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
                 maxLength={33}
                 aria-describedby={helpId}
                 onClick={() => openPopup(true)}
-                className="h-10 rounded-xl pl-9 text-base sm:h-9 sm:rounded-md sm:text-sm"
+                className="h-11 rounded-xl border-0 bg-[var(--app-sheet-card)] pl-9 text-base shadow-none md:h-9 md:rounded-md md:border md:bg-background md:text-sm"
               />
-              <ComboboxTrigger aria-label={es ? "Mostrar personas" : "Show people"}>
+              <ComboboxTrigger
+                aria-label={es ? "Mostrar personas" : "Show people"}
+                className="ios-row-menu-btn"
+              >
                 <ChevronDownIcon aria-hidden="true" />
               </ComboboxTrigger>
             </div>
@@ -372,18 +375,18 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
             {es ? "Enlace de invitación" : "Invite link"}
           </h3>
           {inviteUrl ? (
-            <div className="flex flex-col gap-2.5 rounded-2xl border bg-[var(--app-surface)] p-3 md:rounded-lg md:bg-muted/30 md:p-2.5">
+            <div className="ios-grouped-card flex flex-col gap-2.5 p-3.5 md:rounded-lg md:border md:bg-muted/30 md:p-2.5">
               <div className="flex items-center gap-2">
                 <Link2Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{inviteUrl}</span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <Button type="button" size="sm" variant="outline" className="h-8 rounded-full md:rounded-md" onClick={() => void copyInviteLink()}>
+                <Button type="button" size="sm" variant="secondary" className="h-8 rounded-full md:rounded-md" onClick={() => void copyInviteLink()}>
                   <CopyIcon />
                   {es ? "Copiar enlace" : "Copy link"}
                 </Button>
                 {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
-                  <Button type="button" size="sm" variant="outline" className="h-8 rounded-full md:rounded-md" onClick={() => void nativeShareInvite()}>
+                  <Button type="button" size="sm" variant="secondary" className="h-8 rounded-full md:rounded-md" onClick={() => void nativeShareInvite()}>
                     <Share2Icon />
                     {t("list.share", locale)}
                   </Button>
@@ -417,11 +420,11 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
               </div>
             </div>
           ) : (
-            <div className="flex items-center justify-between gap-2 rounded-2xl border border-dashed px-3.5 py-3 md:rounded-lg md:px-3 md:py-2.5">
-              <p className="text-xs text-muted-foreground">
+            <div className="ios-grouped-card flex items-center justify-between gap-3 px-4 py-3.5 md:rounded-lg md:border md:border-dashed md:bg-transparent md:px-3 md:py-2.5">
+              <p className="text-[13px] leading-snug text-muted-foreground md:text-xs">
                 {es ? "Cualquiera con el enlace puede sumarse a esta lista." : "Anyone with the link can join this list."}
               </p>
-              <Button type="button" size="sm" variant="outline" className="shrink-0 rounded-full md:rounded-md" disabled={inviteBusy} onClick={() => void createOrResetInvite()}>
+              <Button type="button" size="sm" variant="secondary" className="shrink-0 rounded-full px-3.5 md:rounded-md" disabled={inviteBusy} onClick={() => void createOrResetInvite()}>
                 <Link2Icon />
                 {es ? "Crear enlace" : "Create link"}
               </Button>
@@ -496,24 +499,24 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
         <DrawerBackdrop className="bg-black/35" />
         {/* Opened from a menu or button: don't auto-focus the search input and pop the keyboard immediately. */}
         <DrawerContent initialFocus="content" className="ios-sheet ios-modal-sheet">
-          <div className="flex flex-col items-center pt-2 pb-1">
+          <div className="flex flex-col items-center pt-2.5 pb-1.5">
             <DrawerHandle aria-label={tf("share.title", { name: list.name }, locale)} />
           </div>
-          <div className="flex items-start justify-between gap-3 px-5 pt-1 pb-2">
+          <div className="flex items-start justify-between gap-3 px-5 pt-1 pb-3">
             <div className="min-w-0 flex-1">
-              <DrawerTitle className="flex min-w-0 items-center gap-2 text-[20px] font-bold tracking-[-0.025em]">
+              <DrawerTitle className="flex min-w-0 items-center gap-2 text-[20px] leading-snug font-bold tracking-[-0.02em]">
                 {(list.icon || list.color) && <ListGlyph list={list} fallback={null} className="text-base" />}
                 <span className="truncate">{tf("share.title", { name: list.name }, locale)}</span>
               </DrawerTitle>
-              <DrawerDescription className="mt-0.5 text-[13px] text-muted-foreground">
+              <DrawerDescription className="mt-1 text-[13px] leading-snug text-muted-foreground">
                 {es ? "Todos acá ven los cambios de esta lista en vivo." : "Everyone here sees changes to this list live."}
               </DrawerDescription>
             </div>
-            <DrawerClose className="shrink-0 px-1 py-1 text-[16px] font-semibold text-[var(--app-tint)] active:opacity-60">
-              {t("lists.done", locale)}
+            <DrawerClose className="ios-sheet-close" aria-label={t("lists.done", locale)}>
+              <XIcon aria-hidden="true" />
             </DrawerClose>
           </div>
-          <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-y-contain px-5 pt-2 pb-6">
+          <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-6">
             {body}
           </div>
         </DrawerContent>

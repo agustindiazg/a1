@@ -532,7 +532,7 @@ export function TaskItem({
               controller={menu}
               payload={task}
               aria-label={`Options for "${task.title}"`}
-              className="inline-flex size-8 items-center justify-center rounded-full text-muted-foreground/55 transition-colors hover:bg-muted hover:text-foreground active:bg-muted data-open:opacity-100 pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100"
+              className="ios-row-menu-btn inline-flex size-8 items-center justify-center rounded-full text-muted-foreground/55 transition-colors hover:bg-muted hover:text-foreground active:bg-muted data-open:opacity-100 pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100"
             >
               <MoreHorizontalIcon className="size-4" />
             </MenuTrigger>

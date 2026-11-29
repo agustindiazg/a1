@@ -203,14 +203,14 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
       >
         <DrawerBackdrop className="bg-black/35" />
         <DrawerContent initialFocus="content" className="ios-sheet ios-modal-sheet">
-          <div className="flex flex-col items-center pt-2 pb-1">
+          <div className="flex flex-col items-center pt-2.5 pb-1.5">
             <DrawerHandle aria-label={t("common.cancel", locale)} />
           </div>
-          <div className="flex flex-col gap-1 px-5 pt-1 pb-2">
-            <DrawerTitle className="text-[20px] font-bold tracking-[-0.02em]">{t("danger.deleteTitle", locale)}</DrawerTitle>
-            <DrawerDescription className="text-[13px] text-muted-foreground">{t("danger.deleteIntro", locale)}</DrawerDescription>
+          <div className="flex flex-col gap-1 px-5 pt-1 pb-3">
+            <DrawerTitle className="text-[20px] leading-snug font-bold tracking-[-0.02em]">{t("danger.deleteTitle", locale)}</DrawerTitle>
+            <DrawerDescription className="mt-1 text-[13px] leading-snug text-muted-foreground">{t("danger.deleteIntro", locale)}</DrawerDescription>
           </div>
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-y-contain px-5 pt-2 pb-5">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-6">
             {formBody}
           </div>
         </DrawerContent>

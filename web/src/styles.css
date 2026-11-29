@@ -213,6 +213,87 @@
   color: var(--app-accent-foreground);
 }
 
+/* Clean borderless trigger resets so ui-sdk's default button chrome never boxes icon/text triggers */
+.ios-row-menu-btn {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+}
+
+/* Native iOS 26 circular sheet close button (×) — replaces boxy outlined Done/Cancel buttons */
+.ios-sheet-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  box-shadow: none;
+  background: light-dark(rgba(120, 120, 128, 0.14), rgba(120, 120, 128, 0.3));
+  color: light-dark(rgba(60, 60, 67, 0.72), rgba(235, 235, 245, 0.78));
+  flex-shrink: 0;
+  touch-action: manipulation;
+  transition: transform 150ms cubic-bezier(0.32, 0.72, 0, 1), opacity 140ms ease;
+}
+.ios-sheet-close:active {
+  transform: scale(0.9);
+  opacity: 0.75;
+}
+.ios-sheet-close svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.35;
+}
+
+/* Native iOS 26 circular primary confirm button (✓) for sheet headers */
+.ios-sheet-confirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--app-tint);
+  color: #ffffff;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  transition: transform 150ms cubic-bezier(0.32, 0.72, 0, 1), opacity 140ms ease;
+}
+.ios-sheet-confirm:active:not(:disabled) {
+  transform: scale(0.9);
+}
+.ios-sheet-confirm:disabled {
+  opacity: 0.3;
+}
+.ios-sheet-confirm svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 2.6;
+}
+
+/* Native iOS drawer grabber pill (web.css leaves drawer-handle unstyled) */
+[data-slot="drawer-handle"] {
+  display: block;
+  width: 36px;
+  height: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: light-dark(rgba(60, 60, 67, 0.26), rgba(235, 235, 245, 0.3));
+  flex-shrink: 0;
+  cursor: grab;
+}
+
+/* Reset web.css's negative top margin on drawer descriptions */
+[data-slot="drawer-description"] {
+  margin: 0;
+}
+
 /* Genuine iOS swipe-reveal row layers */
 .task-row-swipe-track {
   position: relative;
@@ -275,6 +356,8 @@
     --app-canvas: light-dark(#f2f2f7, #000000);
     --app-surface: light-dark(#ffffff, #1c1c1e);
     --app-surface-elevated: light-dark(#ffffff, #2c2c2e);
+    --app-sheet-bg: light-dark(#f2f2f7, #1c1c1e);
+    --app-sheet-card: light-dark(#ffffff, #2c2c2e);
     --app-separator: light-dark(rgba(60, 60, 67, 0.14), rgba(84, 84, 88, 0.55));
     --app-edge-fade: light-dark(rgba(242, 242, 247, 0.92), rgba(0, 0, 0, 0.92));
     --app-edge-fade-mid: light-dark(rgba(242, 242, 247, 0.5), rgba(0, 0, 0, 0.5));
@@ -346,20 +429,21 @@
     top: 0;
     z-index: 20;
     margin-inline: -16px;
-    padding: 8px 16px 8px;
-    background: linear-gradient(to bottom, var(--app-edge-fade) 0%, var(--app-edge-fade-mid) 70%, transparent 100%);
+    padding: 8px 16px 6px;
+    background: linear-gradient(to bottom, var(--app-edge-fade) 0%, var(--app-edge-fade-mid) 72%, transparent 100%);
   }
 
-  /* Floating Liquid Glass back pill (< Listas) */
+  /* Floating Liquid Glass back pill (< Listas) — 40px symmetric iOS 26 height */
   .ios-glass-pill {
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    height: 36px;
-    padding: 0 13px 0 8px;
+    height: 40px;
+    padding: 0 15px 0 9px;
     border-radius: 9999px;
     font-size: 15px;
     font-weight: 500;
+    letter-spacing: -0.01em;
     color: var(--color-foreground);
     touch-action: manipulation;
     user-select: none;
@@ -370,12 +454,12 @@
     transform: scale(0.95);
   }
 
-  /* Floating Liquid Glass grouped action pill (Share + ⋯) */
+  /* Floating Liquid Glass grouped action pill (Share + ⋯) — matches 40px height cleanly */
   .ios-glass-cluster {
     display: inline-flex;
     align-items: center;
-    height: 36px;
-    padding: 2px;
+    height: 40px;
+    padding: 3px 4px;
     gap: 2px;
     border-radius: 9999px;
   }
@@ -384,21 +468,31 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 34px;
-    height: 32px;
+    width: 38px;
+    height: 34px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
     border-radius: 9999px;
     color: var(--color-foreground);
     touch-action: manipulation;
     transition: background-color 140ms ease, transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
   }
-  .ios-glass-icon-btn:active {
+  @media (hover: hover) {
+    .ios-glass-icon-btn:hover {
+      background: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.08));
+    }
+  }
+  .ios-glass-icon-btn:active,
+  .ios-glass-icon-btn[data-open] {
     transform: scale(0.92);
-    background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.12));
+    background: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.14));
   }
   .ios-glass-icon-btn svg {
-    width: 18px;
-    height: 18px;
-    stroke-width: 1.85;
+    width: 19px;
+    height: 19px;
+    stroke-width: 1.8;
   }
 
   .ios-glass-circle-btn {
@@ -516,6 +610,7 @@
     justify-content: center;
     width: 58px;
     height: 58px;
+    padding: 0;
     border-radius: 9999px;
     color: var(--app-tint);
     touch-action: manipulation;
@@ -539,38 +634,43 @@
     stroke-width: 2.25;
   }
 
-  /* Native flush bottom iOS Drawers (no floating center modals on mobile) */
+  /* Native flush bottom iOS Drawers: elevated surface (#1c1c1e dark / #f2f2f7 light) with uniform spacing */
   .ios-sheet {
     display: flex;
     flex-direction: column;
     gap: 0;
     width: 100%;
     max-width: none;
+    margin: 0;
     padding: 0;
     padding-bottom: env(safe-area-inset-bottom);
     border: 0;
-    border-top: 0.5px solid var(--glass-border);
+    border-top: 0.5px solid light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.12));
     border-radius: 26px 26px 0 0;
-    background: var(--app-canvas);
-    box-shadow: 0 -8px 32px var(--glass-shadow-far);
-    overflow: hidden;
+    background: var(--app-sheet-bg);
+    box-shadow: 0 -10px 36px var(--glass-shadow-far);
+  }
+
+  /* Inside any elevated iOS drawer, grouped cards step up one elevation level (#2c2c2e dark / #ffffff light) */
+  .ios-sheet .ios-grouped-card,
+  .ios-sheet .ios-smart-tile {
+    background: var(--app-sheet-card);
   }
 
   .ios-lists-sheet {
-    height: 88dvh;
-    max-height: calc(100dvh - env(safe-area-inset-top) - 10px);
+    height: 86dvh;
+    max-height: calc(100dvh - env(safe-area-inset-top) - 12px);
   }
 
   .ios-modal-sheet {
-    max-height: calc(100dvh - env(safe-area-inset-top) - 16px);
+    height: auto;
+    max-height: calc(100dvh - env(safe-area-inset-top) - 24px);
   }
 
   .ios-capture-sheet {
-    background: var(--app-surface);
+    background: var(--app-sheet-bg);
+    min-height: 54dvh;
     max-height: calc(100dvh - env(safe-area-inset-top) - 16px);
-    padding: 8px 18px max(16px, env(safe-area-inset-bottom));
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
   }
 
   .ios-capture-input {

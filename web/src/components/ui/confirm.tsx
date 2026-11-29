@@ -69,10 +69,10 @@ export function ConfirmDialog() {
       <Drawer side="bottom" open={open} onOpenChange={(next) => !next && settle(false)}>
         <DrawerBackdrop className="bg-black/35" />
         <DrawerContent className="ios-sheet ios-modal-sheet">
-          <div className="flex flex-col items-center pt-2 pb-1">
+          <div className="flex flex-col items-center pt-2.5 pb-1.5">
             <DrawerHandle aria-label={t("common.cancel", locale)} />
           </div>
-          <div className="flex flex-col gap-4 px-5 pt-2 pb-5">
+          <div className="flex flex-col gap-4 px-5 pt-2 pb-6">
             <div className="flex flex-col gap-1.5 text-center">
               <DrawerTitle className="text-[18px] font-semibold tracking-tight">{payload?.title}</DrawerTitle>
               <DrawerDescription className="text-[14px] leading-relaxed text-muted-foreground">

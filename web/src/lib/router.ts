@@ -13,6 +13,7 @@ export const SETTINGS_SECTIONS = [
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export type RouteTarget =
+  | { kind: "lists" }
   | { kind: "list"; listId: number }
   | { kind: "today" }
   | { kind: "upcoming" }
@@ -31,6 +32,7 @@ function isSection(value: string | undefined): value is SettingsSection {
 }
 
 export function parseRoute(pathname = location.pathname): RouteTarget {
+  if (pathname === "/lists" || pathname === "/lists/") return { kind: "lists" };
   if (pathname === "/today" || pathname === "/today/") return { kind: "today" };
   if (pathname === "/upcoming" || pathname === "/upcoming/") return { kind: "upcoming" };
   if (pathname === "/assigned" || pathname === "/assigned/") return { kind: "assigned" };
@@ -46,6 +48,8 @@ export function parseRoute(pathname = location.pathname): RouteTarget {
 
 export function routeToPath(target: RouteTarget): string {
   switch (target.kind) {
+    case "lists":
+      return "/lists";
     case "list":
       return `/lists/${target.listId}`;
     case "today":

@@ -1,25 +1,26 @@
 import { useRef, useState, type FormEvent } from "react";
-import { Drawer, DrawerBackdrop, DrawerContent, DrawerHandle, DrawerTitle, DrawerTrigger } from "@ui-sdk/react/drawer";
-import { ArrowUpIcon, CalendarIcon, ChevronDownIcon, FileTextIcon, PlusIcon, XIcon } from "lucide-react";
+import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle, DrawerTrigger } from "@ui-sdk/react/drawer";
+import { CalendarIcon, CheckIcon, ChevronRightIcon, PlusIcon, UserCheckIcon, XIcon } from "lucide-react";
 import { ListGlyph } from "@/components/ListGlyph";
 import { addDaysIso, formatDueDate, todayIso } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
 import { storageGet, storageSet } from "@/lib/storage";
-import { actions, prefsOf, useStore } from "@/lib/store";
+import { actions, displayName, prefsOf, useStore } from "@/lib/store";
 
 /**
- * Floating iOS-style circular `+` capture button + compact keyboard-friendly bottom sheet.
+ * Floating iOS 26 circular `+` capture orb + spacious Apple Reminders-style New Task drawer.
  * Mounted per account (`key={user.id}`) so drafts never cross account boundaries.
  */
 export function MobileCapture({ userId }: { userId: number }) {
   const { lists, currentListId, view } = useStore();
   const locale = useLocale();
+  const es = locale === "es";
   const key = `capture:${userId}`;
   const [title, setTitle] = useState(() => storageGet(key) ?? "");
   const [notes, setNotes] = useState("");
-  const [notesVisible, setNotesVisible] = useState(false);
   const [listId, setListId] = useState<number | null>(null);
   const [date, setDate] = useState("");
+  const [assigneeId, setAssigneeId] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -27,6 +28,9 @@ export function MobileCapture({ userId }: { userId: number }) {
 
   const available = [...lists.values()].filter((l) => !prefsOf(l.id).archived);
   const selected = available.find((l) => l.id === listId) ?? available.find((l) => l.id === currentListId) ?? available[0];
+  const isShared = (selected?.members.length ?? 0) > 1;
+  const effectiveAssignee =
+    isShared && assigneeId !== null && selected?.members.some((m) => m.id === assigneeId) ? assigneeId : null;
 
   const today = todayIso();
   const tomorrow = addDaysIso(1);
@@ -38,7 +42,7 @@ export function MobileCapture({ userId }: { userId: number }) {
       setListId(selected?.id ?? null);
       setDate(view === "today" ? todayIso() : "");
       setNotes("");
-      setNotesVisible(false);
+      setAssigneeId(null);
       setError("");
     }
     setOpen(next);
@@ -54,11 +58,12 @@ export function MobileCapture({ userId }: { userId: number }) {
       const ok = await actions.addTask(selected.id, title.trim(), {
         dueDate: date || null,
         notes: notes.trim() || null,
+        assignedTo: effectiveAssignee,
       });
       if (ok) {
         setTitle("");
         setNotes("");
-        setNotesVisible(false);
+        setAssigneeId(null);
         storageSet(key, "");
         setOpen(false);
       } else {
@@ -72,6 +77,8 @@ export function MobileCapture({ userId }: { userId: number }) {
     }
   }
 
+  const canSubmit = !pending && Boolean(title.trim()) && Boolean(selected);
+
   return (
     <Drawer side="bottom" open={open} onOpenChange={changeOpen}>
       <DrawerTrigger
@@ -84,13 +91,34 @@ export function MobileCapture({ userId }: { userId: number }) {
 
       <DrawerBackdrop className="bg-black/35" />
       <DrawerContent className="ios-sheet ios-capture-sheet">
-        <div className="flex justify-center pb-1">
+        <div className="flex flex-col items-center pt-2.5 pb-1.5">
           <DrawerHandle aria-label={t("task.new", locale)} />
         </div>
-        <DrawerTitle className="sr-only">{t("task.new", locale)}</DrawerTitle>
 
-        <form onSubmit={submit} className="flex flex-col gap-3">
-          <div>
+        {/* Native iOS Reminders-style sheet header: × close | Title | ✓ primary confirm */}
+        <div className="flex items-center justify-between gap-3 px-5 pt-1 pb-3">
+          <DrawerClose className="ios-sheet-close" disabled={pending} aria-label={t("common.cancel", locale)}>
+            <XIcon aria-hidden="true" />
+          </DrawerClose>
+          <DrawerTitle className="text-[17px] font-semibold tracking-[-0.015em]">{t("task.new", locale)}</DrawerTitle>
+          <button
+            type="submit"
+            form="mobile-capture-form"
+            disabled={!canSubmit}
+            aria-label={t("capture.add", locale)}
+            className="ios-sheet-confirm"
+          >
+            <CheckIcon aria-hidden="true" />
+          </button>
+        </div>
+
+        <form
+          id="mobile-capture-form"
+          onSubmit={submit}
+          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-6"
+        >
+          {/* Grouped Title + Notes card (Apple Reminders style) */}
+          <div className="ios-grouped-card flex flex-col">
             <input
               autoFocus
               required
@@ -100,106 +128,45 @@ export function MobileCapture({ userId }: { userId: number }) {
               enterKeyHint="done"
               aria-label={t("task.new", locale)}
               placeholder={t("capture.placeholder", locale)}
-              className="ios-capture-input"
+              className="w-full border-0 bg-transparent px-4 py-3.5 text-[17px] leading-snug font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
               onChange={(e) => {
                 setTitle(e.target.value);
                 storageSet(key, e.target.value);
               }}
             />
-            {notesVisible && (
-              <textarea
-                rows={2}
-                maxLength={4000}
-                value={notes}
-                disabled={pending}
-                aria-label={t("task.note", locale)}
-                placeholder={t("task.notePlaceholder", locale)}
-                className="ios-capture-notes"
-                onChange={(e) => setNotes(e.target.value)}
-              />
-            )}
+            <div className="ml-4 h-[0.5px] bg-[var(--app-separator)]" />
+            <textarea
+              rows={3}
+              maxLength={4000}
+              value={notes}
+              disabled={pending}
+              aria-label={t("task.note", locale)}
+              placeholder={t("task.notePlaceholder", locale)}
+              className="w-full resize-none border-0 bg-transparent px-4 py-3 text-[15px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
+              onChange={(e) => setNotes(e.target.value)}
+            />
           </div>
 
-          {/* Quick-pick iOS chips row: date + custom picker + note toggle */}
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className="ios-chip"
-              data-active={date === today}
-              disabled={pending}
-              onClick={() => setDate((cur) => (cur === today ? "" : today))}
-            >
-              <CalendarIcon aria-hidden="true" className="size-3.5" />
-              <span>{t("task.dueToday", locale)}</span>
-            </button>
-
-            <button
-              type="button"
-              className="ios-chip"
-              data-active={date === tomorrow}
-              disabled={pending}
-              onClick={() => setDate((cur) => (cur === tomorrow ? "" : tomorrow))}
-            >
-              <span>{t("task.dueTomorrow", locale)}</span>
-            </button>
-
-            <label className="ios-chip cursor-pointer" data-active={isCustomDate}>
-              <CalendarIcon aria-hidden="true" className="size-3.5" />
-              <span>{isCustomDate ? formatDueDate(date, locale).label : t("task.duePick", locale)}</span>
-              <input
-                type="date"
-                value={date}
-                disabled={pending}
-                aria-label={t("task.dueDate", locale)}
-                onChange={(e) => setDate(e.target.value)}
-                className="absolute inset-0 cursor-pointer opacity-0"
-              />
-            </label>
-
-            {date && (
-              <button
-                type="button"
-                aria-label={t("task.dueClear", locale)}
-                disabled={pending}
-                onClick={() => setDate("")}
-                className="inline-flex size-8 items-center justify-center rounded-full text-muted-foreground active:bg-muted"
-              >
-                <XIcon aria-hidden="true" className="size-3.5" />
-              </button>
-            )}
-
-            {!notesVisible && (
-              <button
-                type="button"
-                className="ios-chip"
-                disabled={pending}
-                onClick={() => setNotesVisible(true)}
-              >
-                <FileTextIcon aria-hidden="true" className="size-3.5" />
-                <span>{t("task.note", locale)}</span>
-              </button>
-            )}
-          </div>
-
-          {error && (
-            <p role="alert" className="text-[13px] text-destructive">
-              {error}
-            </p>
-          )}
-
-          {/* Compact footer bar: native list selector pill on left, iOS blue send pill on right */}
-          <div className="flex items-center justify-between gap-3 border-t border-[var(--app-separator)] pt-3">
+          {/* Grouped Details card: List, Date, and Assignee (if shared) */}
+          <div className="ios-grouped-card flex flex-col">
+            {/* List selector row */}
             {selected && (
-              <label className="ios-chip max-w-[60%] cursor-pointer">
-                <ListGlyph list={selected} size="sm" />
-                <span className="truncate text-foreground">{selected.name}</span>
-                {available.length > 1 && <ChevronDownIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-65" />}
+              <label className="relative flex min-h-[50px] cursor-pointer items-center justify-between gap-3 px-4 py-2.5">
+                <span className="text-[15px] text-muted-foreground">{es ? "Lista" : "List"}</span>
+                <span className="flex min-w-0 items-center gap-2 text-[15px] font-medium text-foreground">
+                  <ListGlyph list={selected} size="sm" />
+                  <span className="truncate">{selected.name}</span>
+                  {available.length > 1 && <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/50" />}
+                </span>
                 {available.length > 1 && (
                   <select
                     aria-label={t("nav.lists", locale)}
                     value={selected.id}
                     disabled={pending}
-                    onChange={(e) => setListId(Number(e.target.value))}
+                    onChange={(e) => {
+                      setListId(Number(e.target.value));
+                      setAssigneeId(null);
+                    }}
                     className="absolute inset-0 cursor-pointer opacity-0"
                   >
                     {available.map((l) => (
@@ -212,15 +179,111 @@ export function MobileCapture({ userId }: { userId: number }) {
               </label>
             )}
 
-            <button
-              type="submit"
-              disabled={pending || !title.trim() || !selected}
-              className="ios-send-btn ml-auto"
-            >
-              <span>{pending ? t("capture.saving", locale) : t("capture.add", locale)}</span>
-              {!pending && <ArrowUpIcon aria-hidden="true" className="size-4 stroke-[2.5]" />}
-            </button>
+            <div className="ml-4 h-[0.5px] bg-[var(--app-separator)]" />
+
+            {/* Due date row with one-tap pills + native calendar picker */}
+            <div className="flex flex-col gap-2.5 px-4 py-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-[15px] text-muted-foreground">
+                  <CalendarIcon aria-hidden="true" className="size-4" />
+                  {t("task.dueDate", locale)}
+                </span>
+                {date && (
+                  <button
+                    type="button"
+                    disabled={pending}
+                    onClick={() => setDate("")}
+                    className="text-[13px] font-medium text-[var(--app-tint)] active:opacity-60"
+                  >
+                    {t("task.clear", locale)}
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="ios-chip"
+                  data-active={date === today}
+                  disabled={pending}
+                  onClick={() => setDate((cur) => (cur === today ? "" : today))}
+                >
+                  <span>{t("task.dueToday", locale)}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ios-chip"
+                  data-active={date === tomorrow}
+                  disabled={pending}
+                  onClick={() => setDate((cur) => (cur === tomorrow ? "" : tomorrow))}
+                >
+                  <span>{t("task.dueTomorrow", locale)}</span>
+                </button>
+                <label className="ios-chip cursor-pointer" data-active={isCustomDate}>
+                  <span>{isCustomDate ? formatDueDate(date, locale).label : t("task.duePick", locale)}</span>
+                  <input
+                    type="date"
+                    value={date}
+                    disabled={pending}
+                    aria-label={t("task.dueDate", locale)}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="absolute inset-0 cursor-pointer opacity-0"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* Assignee selector row for shared lists */}
+            {isShared && selected && (
+              <>
+                <div className="ml-4 h-[0.5px] bg-[var(--app-separator)]" />
+                <label className="relative flex min-h-[50px] cursor-pointer items-center justify-between gap-3 px-4 py-2.5">
+                  <span className="inline-flex items-center gap-2 text-[15px] text-muted-foreground">
+                    <UserCheckIcon aria-hidden="true" className="size-4" />
+                    {t("task.assignTo", locale)}
+                  </span>
+                  <span className="flex min-w-0 items-center gap-1.5 text-[15px] font-medium text-foreground">
+                    <span className="truncate">
+                      {effectiveAssignee !== null
+                        ? displayName(selected.members.find((m) => m.id === effectiveAssignee)!)
+                        : es
+                          ? "Sin asignar"
+                          : "Unassigned"}
+                    </span>
+                    <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/50" />
+                  </span>
+                  <select
+                    aria-label={t("task.assignTo", locale)}
+                    value={effectiveAssignee ?? ""}
+                    disabled={pending}
+                    onChange={(e) => setAssigneeId(e.target.value ? Number(e.target.value) : null)}
+                    className="absolute inset-0 cursor-pointer opacity-0"
+                  >
+                    <option value="">{es ? "Sin asignar" : "Unassigned"}</option>
+                    {selected.members.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {displayName(m)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
           </div>
+
+          {error && (
+            <p role="alert" className="px-1 text-[13px] text-destructive">
+              {error}
+            </p>
+          )}
+
+          {/* Full-width primary action button */}
+          <button
+            type="submit"
+            disabled={!canSubmit}
+            className="mt-auto h-12 w-full rounded-2xl bg-[var(--app-tint)] text-[16px] font-semibold text-white transition-opacity active:opacity-80 disabled:opacity-35"
+          >
+            {pending ? t("capture.saving", locale) : t("capture.add", locale)}
+          </button>
         </form>
       </DrawerContent>
     </Drawer>

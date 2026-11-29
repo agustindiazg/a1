@@ -29,6 +29,7 @@ import {
   CalendarIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  EllipsisIcon,
   FileTextIcon,
   FolderInputIcon,
   MoreHorizontalIcon,
@@ -36,6 +37,7 @@ import {
   PencilIcon,
   PlusIcon,
   RotateCcwIcon,
+  ShareIcon,
   Trash2Icon,
   UserCheckIcon,
   UserPlusIcon,
@@ -366,8 +368,8 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   const dueDateTask = dueDateTaskId !== null ? (tasks.get(dueDateTaskId) ?? null) : null;
 
   const memberAvatars = shared && (
-    <div className="flex items-center -space-x-1" role="group" aria-label="Filter by member">
-      {list.members.slice(0, 4).map((m, i) => {
+    <div className="flex items-center -space-x-1.5" role="group" aria-label="Filter by member">
+      {list.members.slice(0, 5).map((m) => {
         const selected = activeFilter === m.id;
         const online = m.id !== user?.id && onlineUsers.has(m.id);
         const name = displayName(m);
@@ -381,8 +383,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
             title={`${name} (@${m.username})${online ? ` · ${t("people.online", locale)}` : ""}`}
             onClick={() => setAssigneeFilter((cur) => (cur === m.id ? null : m.id))}
             className={cn(
-              "relative rounded-full transition-transform outline-none hover:z-10 hover:scale-105 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring",
-              i >= 2 && "hidden sm:inline-flex",
+              "relative rounded-full transition-transform outline-none hover:z-10 hover:scale-105 active:scale-95 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring",
               selected && "z-10",
             )}
           >
@@ -391,7 +392,11 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
               size="sm"
               className={cn(
                 "ring-2",
-                selected ? "ring-[var(--app-tint)]" : activeFilter !== null ? "opacity-50 ring-[var(--app-canvas)] md:ring-background" : "ring-[var(--app-canvas)] md:ring-background",
+                selected
+                  ? "ring-[var(--app-tint)]"
+                  : activeFilter !== null
+                    ? "opacity-45 ring-[var(--app-canvas)] md:ring-background"
+                    : "ring-[var(--app-canvas)] md:ring-background",
               )}
             />
             {online && (
@@ -403,24 +408,14 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
           </button>
         );
       })}
-      {list.members.length > 2 && (
+      {list.members.length > 5 && (
         <button
           type="button"
           onClick={() => actions.openDialog("share", list.id)}
-          className="inline-flex size-7 items-center justify-center rounded-full bg-muted text-[0.625rem] font-medium text-muted-foreground ring-2 ring-[var(--app-canvas)] sm:hidden"
+          className="inline-flex size-6 items-center justify-center rounded-full bg-muted text-[0.6875rem] font-medium text-muted-foreground ring-2 ring-[var(--app-canvas)] md:ring-background"
           aria-label={`${list.members.length} members`}
         >
-          +{list.members.length - 2}
-        </button>
-      )}
-      {list.members.length > 4 && (
-        <button
-          type="button"
-          onClick={() => actions.openDialog("share", list.id)}
-          className="hidden size-7 items-center justify-center rounded-full bg-muted text-[0.625rem] font-medium text-muted-foreground ring-2 ring-background sm:inline-flex"
-          aria-label={`${list.members.length} members`}
-        >
-          +{list.members.length - 4}
+          +{list.members.length - 5}
         </button>
       )}
     </div>
@@ -428,42 +423,38 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
 
   return (
     <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-1 pb-6 md:gap-6 md:px-10 md:py-10">
-      {/* Mobile iOS 26 sticky floating Liquid Glass top bar: floats over scrolling tasks */}
-      <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
+      {/* Mobile iOS 26 sticky floating Liquid Glass top bar: clean navigation on left, Share + Options capsule on right */}
+      <div className="ios-mobile-topbar flex items-center justify-between gap-3 md:hidden">
         <button
           type="button"
           onClick={onOpenLists}
           className="ios-glass-pill liquid-glass"
         >
-          <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.2]" />
+          <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
           <span>{t("nav.lists", locale)}</span>
         </button>
 
-        <div className="flex items-center gap-2">
-          {memberAvatars}
-          <div className="ios-glass-cluster liquid-glass">
-            <button
-              type="button"
-              className="ios-glass-icon-btn"
-              aria-label={t("list.share", locale)}
-              onClick={() => actions.openDialog("share", list.id)}
-            >
-              <UserPlusIcon aria-hidden="true" />
-            </button>
-            <Menu presentation="auto" onAction={(value) => void runListAction(list, value)}>
-              <MenuTrigger aria-label="List options" className="ios-glass-icon-btn">
-                <MoreHorizontalIcon aria-hidden="true" />
-              </MenuTrigger>
-              <MenuContent align="end" collisionPadding={8}>
-                <ListMenuItems list={list} />
-              </MenuContent>
-            </Menu>
-          </div>
+        <div className="ios-glass-cluster liquid-glass">
+          <button
+            type="button"
+            className="ios-glass-icon-btn"
+            aria-label={t("list.share", locale)}
+            onClick={() => actions.openDialog("share", list.id)}
+          >
+            <ShareIcon aria-hidden="true" />
+          </button>
+          <Menu presentation="auto" onAction={(value) => void runListAction(list, value)}>
+            <MenuTrigger aria-label="List options" className="ios-glass-icon-btn">
+              <EllipsisIcon aria-hidden="true" />
+            </MenuTrigger>
+            <MenuContent align="end" collisionPadding={8}>
+              <ListMenuItems list={list} />
+            </MenuContent>
+          </Menu>
         </div>
       </div>
 
-      <header className="flex flex-col gap-1.5">
-
+      <header className="flex flex-col gap-2">
         {/* Title + desktop actions row */}
         <div className="flex items-center gap-2.5">
           {sidebarCollapsed && (
@@ -479,26 +470,17 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
               <PanelLeftOpenIcon />
             </Button>
           )}
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <h1
-              tabIndex={-1}
-              data-list-heading
-              className="flex min-w-0 items-center gap-2.5 text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
-            >
-              {(list.icon || list.color) && <ListGlyph list={list} size="lg" fallback={null} />}
-              <span className="truncate">{list.name}</span>
-            </h1>
-            {sharedSubtitle && <p className="text-[13px] text-muted-foreground">{sharedSubtitle}</p>}
-            {(status !== "live" || pendingOps > 0) && (
-              <div className="flex pt-0.5 md:hidden">
-                <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-0" />
-              </div>
-            )}
-          </div>
+          <h1
+            tabIndex={-1}
+            data-list-heading
+            className="flex min-w-0 flex-1 items-center gap-2.5 text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+          >
+            {(list.icon || list.color) && <ListGlyph list={list} size="lg" fallback={null} />}
+            <span className="truncate">{list.name}</span>
+          </h1>
 
           {/* Desktop-only header controls */}
           <div className="hidden items-center gap-2 md:flex">
-            {memberAvatars}
             <Button variant="outline" size="sm" onClick={() => actions.openDialog("share", list.id)}>
               <UserPlusIcon />
               <span>{t("list.share", locale)}</span>
@@ -513,6 +495,29 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
             </Menu>
           </div>
         </div>
+
+        {/* Members & shared subtitle cleanly placed underneath the title */}
+        {shared && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            {memberAvatars}
+            {sharedSubtitle && (
+              <button
+                type="button"
+                onClick={() => actions.openDialog("share", list.id)}
+                className="inline-flex items-center gap-0.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground active:opacity-60"
+              >
+                <span>{sharedSubtitle}</span>
+                <ChevronRightIcon aria-hidden="true" className="size-3.5 opacity-60 md:hidden" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {(status !== "live" || pendingOps > 0) && (
+          <div className="flex md:hidden">
+            <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-0" />
+          </div>
+        )}
       </header>
 
       {activeFilter !== null && (

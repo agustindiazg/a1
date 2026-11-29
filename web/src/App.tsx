@@ -1,14 +1,13 @@
 import { CalendarIcon, ListIcon, SearchIcon } from "lucide-react";
 import { t, useLocale } from "@/lib/i18n";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Drawer, DrawerBackdrop, DrawerContent } from "@ui-sdk/react/drawer";
 import { ConfirmDialog } from "@/components/ui/confirm";
 import { Toaster } from "@/components/ui/toaster";
 import { AuthScreen } from "@/components/AuthScreen";
 import { CommandPalette } from "@/components/CommandPalette";
 import { JoinScreen } from "@/components/JoinScreen";
+import { ListsHomeView } from "@/components/ListsHomeView";
 import { MobileCapture } from "@/components/MobileCapture";
-import { MobileListsSheet } from "@/components/MobileListsSheet";
 import { ListView } from "@/components/ListView";
 import { NameDialog } from "@/components/NameDialog";
 // Loaded on first visit: the photo cropper and the settings sections are heavy and rarely used.
@@ -35,7 +34,6 @@ function isEditableElement(el: Element | null): boolean {
 
 export function App() {
   const { phase, lists, view, currentListId, joinToken, user } = useStore();
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const locale = useLocale();
   const isMobile = useIsMobile();
 
@@ -47,7 +45,11 @@ export function App() {
     "mod+k",
     () => {
       if (getState().phase !== "ready") return;
-      actions.setCommandOpen(!getState().commandOpen);
+      if (matchMedia("(max-width: 767px)").matches) {
+        actions.selectView("search");
+      } else {
+        actions.setCommandOpen(!getState().commandOpen);
+      }
     },
     { description: "Open command palette" },
   );
@@ -82,6 +84,7 @@ export function App() {
 
   const list = currentListId === null ? undefined : lists.get(currentListId);
   const showMobileCapture = Boolean(user) && view !== "settings" && view !== "join";
+  const inListsStack = view === "lists" || view === "list" || view === "upcoming" || view === "assigned";
 
   return (
     <>
@@ -94,14 +97,6 @@ export function App() {
           {/* Desktop: fixed sidebar */}
           <DesktopSidebar />
 
-          {/* Mobile: native bottom Drawer for Lists, Smart Views & Account */}
-          <Drawer side="bottom" open={drawerOpen} onOpenChange={setDrawerOpen}>
-            <DrawerBackdrop className="bg-black/35" />
-            <DrawerContent className="ios-sheet ios-lists-sheet">
-              <MobileListsSheet onNavigate={() => setDrawerOpen(false)} />
-            </DrawerContent>
-          </Drawer>
-
           <main className="app-main relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain">
             {view === "join" && joinToken ? (
               <JoinScreen token={joinToken} />
@@ -109,39 +104,28 @@ export function App() {
               <Suspense fallback={<LoadingView />}>
                 <SettingsView />
               </Suspense>
+            ) : view === "lists" ? (
+              <ListsHomeView />
             ) : view === "search" ? (
               <SearchView />
             ) : view === "today" || view === "upcoming" || view === "assigned" ? (
-              <SmartView mode={view} onOpenLists={() => setDrawerOpen(true)} />
+              <SmartView mode={view} onOpenLists={() => actions.selectView("lists")} />
             ) : list ? (
-              <ListView key={list.id} list={list} onOpenLists={() => setDrawerOpen(true)} />
+              <ListView key={list.id} list={list} onOpenLists={() => actions.selectView("lists")} />
             ) : (
-              <p className="p-10 text-center text-sm text-muted-foreground">{t("task.empty", locale)}</p>
+              <ListsHomeView />
             )}
           </main>
 
-          {/* Mobile: subtle edge veil + Floating Liquid Glass Dock (Tab Capsule + Detached + Orb) */}
+          {/* Mobile: subtle edge veil + Floating Liquid Glass Dock (Lists · Today · Search + Detached + Orb) */}
           <div aria-hidden="true" className="mobile-glass-dock-backdrop md:hidden" />
           <div className="mobile-glass-dock md:hidden">
             <nav className="mobile-glass-tabs liquid-glass" aria-label={t("nav.mobile", locale)}>
               <button
                 type="button"
                 className="mobile-glass-tab"
-                aria-current={view === "today" && !drawerOpen ? "page" : undefined}
-                onClick={() => {
-                  setDrawerOpen(false);
-                  actions.selectView("today");
-                }}
-              >
-                <CalendarIcon aria-hidden="true" />
-                <span>{t("nav.today", locale)}</span>
-              </button>
-              <button
-                type="button"
-                className="mobile-glass-tab"
-                aria-current={(view === "list" || view === "upcoming" || view === "assigned") && !drawerOpen ? "page" : undefined}
-                aria-expanded={drawerOpen}
-                onClick={() => setDrawerOpen(true)}
+                aria-current={inListsStack ? "page" : undefined}
+                onClick={() => actions.selectView("lists")}
               >
                 <ListIcon aria-hidden="true" />
                 <span>{t("nav.lists", locale)}</span>
@@ -149,11 +133,17 @@ export function App() {
               <button
                 type="button"
                 className="mobile-glass-tab"
-                aria-current={view === "search" && !drawerOpen ? "page" : undefined}
-                onClick={() => {
-                  setDrawerOpen(false);
-                  actions.selectView("search");
-                }}
+                aria-current={view === "today" ? "page" : undefined}
+                onClick={() => actions.selectView("today")}
+              >
+                <CalendarIcon aria-hidden="true" />
+                <span>{t("nav.today", locale)}</span>
+              </button>
+              <button
+                type="button"
+                className="mobile-glass-tab"
+                aria-current={view === "search" ? "page" : undefined}
+                onClick={() => actions.selectView("search")}
               >
                 <SearchIcon aria-hidden="true" />
                 <span>{t("nav.searchShort", locale)}</span>

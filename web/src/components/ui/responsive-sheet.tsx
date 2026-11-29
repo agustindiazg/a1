@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerDescription, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
+import { XIcon } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { t, useLocale } from "@/lib/i18n";
 import { useIsMobile } from "@/lib/media";
@@ -70,21 +71,21 @@ export function ResponsiveSheet({
           finalFocus={finalFocus}
           className={cn("ios-sheet ios-modal-sheet", drawerClassName)}
         >
-          <div className="flex flex-col items-center pt-2 pb-1">
+          <div className="flex flex-col items-center pt-2.5 pb-1.5">
             <DrawerHandle aria-label={handleLabel ?? doneLabel} />
           </div>
-          <div className="flex items-start justify-between gap-3 px-5 pt-1 pb-2">
+          <div className="flex items-start justify-between gap-3 px-5 pt-1 pb-3">
             <div className="min-w-0 flex-1">
               <DrawerTitle className="text-[20px] leading-snug font-bold tracking-[-0.02em]">{title}</DrawerTitle>
-              {description && <DrawerDescription className="mt-0.5 text-[13px] text-muted-foreground">{description}</DrawerDescription>}
+              {description && <DrawerDescription className="mt-1 text-[13px] leading-snug text-muted-foreground">{description}</DrawerDescription>}
             </div>
             {dismissible && (
-              <DrawerClose className="shrink-0 px-1 py-1 text-[16px] font-semibold text-[var(--app-tint)] active:opacity-60">
-                {doneLabel}
+              <DrawerClose className="ios-sheet-close" aria-label={doneLabel}>
+                <XIcon aria-hidden="true" />
               </DrawerClose>
             )}
           </div>
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-y-contain px-5 pt-2 pb-5">
+          <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-6">
             {children}
             {showFooterOnMobile && footer}
           </div>

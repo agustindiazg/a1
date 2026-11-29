@@ -60,7 +60,7 @@ export type ConnectionStatus = "connecting" | "live" | "offline";
 
 export type ListDialog = { kind: "share" | "rename" | "settings" | "transfer-leave"; listId: number };
 
-export type ActiveView = "list" | "today" | "upcoming" | "assigned" | "search" | "settings" | "join";
+export type ActiveView = "lists" | "list" | "today" | "upcoming" | "assigned" | "search" | "settings" | "join";
 
 /** A task the local user just checked: shown in place ("hold"), then animating out ("leave"). */
 export type Settling = "hold" | "leave";
@@ -116,6 +116,7 @@ let state: State = {
   lastSeen: new Map(),
   onlineUsers: new Set(),
   view:
+    initialRoute.kind === "lists" ||
     initialRoute.kind === "today" ||
     initialRoute.kind === "upcoming" ||
     initialRoute.kind === "assigned" ||
@@ -219,9 +220,11 @@ function reorderListMap(lists: ReadonlyMap<number, List>, orderedIds: number[]):
 }
 
 function currentRouteTarget(s: State): RouteTarget {
+  if (s.view === "lists") return { kind: "lists" };
   if (s.view === "today") return { kind: "today" };
   if (s.view === "upcoming") return { kind: "upcoming" };
   if (s.view === "assigned") return { kind: "assigned" };
+  if (s.view === "search") return { kind: "search" };
   if (s.view === "settings") return { kind: "settings", section: s.settingsSection };
   if (s.view === "join" && s.joinToken) return { kind: "join", token: s.joinToken };
   if (s.currentListId !== null) return { kind: "list", listId: s.currentListId };
@@ -414,18 +417,25 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
 
     const preferred = route.kind === "list" && lists.has(route.listId) ? route.listId : s.currentListId;
     const nextCurrent = preferred !== null && lists.has(preferred) ? preferred : firstListId(lists);
+    const isPhone = typeof matchMedia === "function" && matchMedia("(max-width: 767px)").matches;
+    const defaultView: ActiveView = isPhone && route.kind === "default" ? "lists" : "list";
     const nextView: ActiveView =
       startView && startView !== "last"
         ? startView
         : undoCachedStart
-        ? "list"
-        : route.kind === "join"
-        ? "join"
-        : route.kind === "settings"
-          ? "settings"
-          : s.view === "today" || s.view === "upcoming" || s.view === "assigned" || s.view === "settings"
-            ? s.view
-            : "list";
+          ? defaultView
+          : route.kind === "join"
+            ? "join"
+            : route.kind === "settings"
+              ? "settings"
+              : s.view === "lists" ||
+                  s.view === "today" ||
+                  s.view === "upcoming" ||
+                  s.view === "assigned" ||
+                  s.view === "search" ||
+                  s.view === "settings"
+                ? s.view
+                : defaultView;
     // JSON object keys arrive as strings.
     const users = new Map<number, Profile>(
       Object.entries((snap.users ?? {}) as Record<string, Profile | string>).map(([id, p]) => [Number(id), toProfile(Number(id), p)]),
@@ -627,7 +637,13 @@ setUnauthorizedHandler(signedOut);
 addEventListener("popstate", () => {
   if (state.phase !== "ready") return;
   const target = parseRoute();
-  if (target.kind === "today" || target.kind === "upcoming" || target.kind === "assigned" || target.kind === "search") {
+  if (
+    target.kind === "lists" ||
+    target.kind === "today" ||
+    target.kind === "upcoming" ||
+    target.kind === "assigned" ||
+    target.kind === "search"
+  ) {
     set({ view: target.kind, joinToken: null });
   } else if (target.kind === "settings") {
     set({ view: "settings", settingsSection: target.section, joinToken: null });
@@ -771,7 +787,7 @@ export const actions = {
     void actions.markListSeen(id);
   },
 
-  selectView(view: "today" | "upcoming" | "assigned" | "search"): void {
+  selectView(view: "lists" | "today" | "upcoming" | "assigned" | "search"): void {
     startViewPending = false;
     set({ view, joinToken: null });
     syncRouteUrl({ kind: view });
@@ -792,8 +808,12 @@ export const actions = {
     syncRouteUrl({ kind: "settings", section });
   },
 
-  /** Leaves Settings for the list you were on (the phone's back button). */
+  /** Leaves Settings for the list you were on (or Lists home on phones). */
   closeSettings(): void {
+    if (typeof matchMedia === "function" && matchMedia("(max-width: 767px)").matches) {
+      actions.selectView("lists");
+      return;
+    }
     const id = state.currentListId;
     if (id !== null && state.lists.has(id)) actions.selectList(id);
     else actions.selectView("today");
