@@ -43,7 +43,7 @@ export function MobileTopActions({ showNewList = true }: { showNewList?: boolean
         ) : (
           <button
             type="button"
-            className="ios-glass-circle-btn liquid-glass !size-[40px]"
+            className="ios-glass-circle-btn liquid-glass"
             aria-label={t("account.settings", locale)}
             onClick={() => actions.openSettings()}
           >
@@ -56,9 +56,9 @@ export function MobileTopActions({ showNewList = true }: { showNewList?: boolean
             type="button"
             onClick={() => setAccountOpen(true)}
             aria-label={displayName(user)}
-            className="liquid-glass relative inline-flex size-[40px] shrink-0 items-center justify-center rounded-full p-0.5 transition-transform active:scale-92"
+            className="liquid-glass relative inline-flex size-[44px] shrink-0 items-center justify-center rounded-full p-0.5 transition-transform active:scale-92"
           >
-            <UserAvatar user={user} size="md" className="size-[34px]" />
+            <UserAvatar user={user} size="lg" className="size-[36px] text-[13px]" />
             {user.guest && (
               <span
                 aria-hidden="true"

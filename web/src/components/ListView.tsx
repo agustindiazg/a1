@@ -422,7 +422,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   );
 
   return (
-    <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-1 pb-6 md:gap-6 md:px-10 md:py-10">
+    <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-10">
       {/* Mobile iOS 26 sticky floating Liquid Glass top bar: clean navigation on left, Share + Options capsule on right */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-3 md:hidden">
         <button

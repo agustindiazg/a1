@@ -184,7 +184,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
     mode === "today" ? t("nav.today", locale) : mode === "upcoming" ? t("nav.upcoming", locale) : t("nav.assigned", locale);
 
   return (
-    <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-1 pb-6 md:gap-6 md:px-10 md:py-10">
+    <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-10">
       {/* Mobile iOS 26 sticky top bar: same top actions as Lists Home (+ / Settings / Avatar) */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
         <div className="flex min-w-0 items-center gap-2">
