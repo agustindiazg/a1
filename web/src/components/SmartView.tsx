@@ -32,6 +32,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { DueDateDialog } from "@/components/DueDateDialog";
 import { ListGlyph } from "@/components/ListGlyph";
+import { MobileTopActions } from "@/components/MobileTopActions";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { TaskItem } from "@/components/TaskItem";
@@ -184,31 +185,33 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
 
   return (
     <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-1 pb-6 md:gap-6 md:px-10 md:py-10">
-      {/* Mobile iOS 26 sticky floating Liquid Glass top bar (only interactive controls get glass) */}
-      {mode !== "today" ? (
-        <div className="ios-mobile-topbar flex min-h-[42px] items-center justify-between gap-2 md:hidden">
-          <button
-            type="button"
-            onClick={onOpenLists}
-            className="ios-glass-pill liquid-glass"
-          >
-            <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.2]" />
-            <span>{t("nav.lists", locale)}</span>
-          </button>
-          {(status !== "live" || pendingOps > 0) && (
-            <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-auto" />
+      {/* Mobile iOS 26 sticky top bar: same top actions as Lists Home (+ / Settings / Avatar) */}
+      <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
+        <div className="flex min-w-0 items-center gap-2">
+          {mode !== "today" ? (
+            <button
+              type="button"
+              onClick={onOpenLists}
+              className="ios-glass-pill liquid-glass"
+            >
+              <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
+              <span>{t("nav.lists", locale)}</span>
+            </button>
+          ) : (
+            (status !== "live" || pendingOps > 0) && (
+              <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-0" />
+            )
           )}
         </div>
-      ) : (
-        <div className="flex items-center justify-between gap-2 pt-3 md:hidden">
-          <span className="text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">{todaySubtitle}</span>
-          {(status !== "live" || pendingOps > 0) && (
-            <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-auto" />
-          )}
-        </div>
-      )}
+        <MobileTopActions />
+      </div>
 
       <header className="flex flex-col gap-1">
+        {mode === "today" && (
+          <span className="text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:hidden">
+            {todaySubtitle}
+          </span>
+        )}
 
         {/* Title row */}
         <div className="flex items-center gap-2">

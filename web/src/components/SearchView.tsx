@@ -8,6 +8,7 @@ import {
   CircleIcon,
   LanguagesIcon,
   ListTodoIcon,
+  LogOutIcon,
   MonitorIcon,
   MoonIcon,
   Rows3Icon,
@@ -15,13 +16,16 @@ import {
   SettingsIcon,
   SunIcon,
   UserCheckIcon,
+  UserRoundIcon,
   UsersIcon,
   XIcon,
   type LucideIcon,
 } from "lucide-react";
 import { ListGlyph } from "@/components/ListGlyph";
+import { MobileTopActions } from "@/components/MobileTopActions";
+import { ConnectionBadge } from "@/components/Sidebar";
 import { setLocale, t, useLocale } from "@/lib/i18n";
-import { actions, prefsOf, useStore } from "@/lib/store";
+import { actions, displayName, prefsOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 type SearchResult = {
@@ -38,7 +42,7 @@ type SearchResult = {
 
 /** Full-page Search view (primary Search experience on mobile so Search is never a modal). */
 export function SearchView() {
-  const { lists, tasks, theme, density } = useStore();
+  const { lists, tasks, theme, density, user, status, pendingOps } = useStore();
   const locale = useLocale();
   const es = locale === "es";
   const [query, setQuery] = useState("");
@@ -163,14 +167,36 @@ export function SearchView() {
         run: () => setLocale(es ? "en" : "es"),
       },
       {
+        id: "act:profile",
+        group: "actions",
+        label: user ? `${t("settings.profile", locale)} · ${displayName(user)}` : t("settings.profile", locale),
+        meta: user ? (user.guest ? t("guest.label", locale) : `@${user.username}`) : undefined,
+        icon: UserRoundIcon,
+        run: () => actions.openSettings("profile"),
+      },
+      {
         id: "act:settings",
         group: "actions",
         label: t("settings.title", locale),
         icon: SettingsIcon,
         run: () => actions.openSettings(),
       },
+      ...(user
+        ? [
+            {
+              id: "act:signout",
+              group: "actions" as const,
+              label: t("account.signOut", locale),
+              icon: LogOutIcon,
+              run: () => {
+                if (user.guest) actions.openSettings("account");
+                else void actions.signOut();
+              },
+            },
+          ]
+        : []),
     ];
-    const actionResults = actionCandidates.filter((a) => matches(a.label));
+    const actionResults = actionCandidates.filter((a) => matches(`${a.label} ${a.meta ?? ""} profile perfil logout salir`));
 
     const groups: { key: SearchResult["group"]; title: string; items: SearchResult[] }[] = [];
     if (taskResults.length) groups.push({ key: "tasks", title: t("search.groupTasks", locale), items: taskResults });
@@ -178,10 +204,20 @@ export function SearchView() {
     if (viewResults.length) groups.push({ key: "views", title: t("search.groupViews", locale), items: viewResults });
     if (actionResults.length) groups.push({ key: "actions", title: t("search.groupActions", locale), items: actionResults });
     return groups;
-  }, [query, lists, tasks, hasSharedList, theme, density, locale, es]);
+  }, [query, lists, tasks, hasSharedList, theme, density, locale, es, user]);
 
   return (
-    <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-4 pb-6 md:gap-6 md:px-10 md:py-10">
+    <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-1 pb-6 md:gap-6 md:px-10 md:py-10">
+      {/* Sticky iOS 26 top bar: consistent Settings + User Avatar (Profile & Sign out) */}
+      <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
+        <div className="flex items-center">
+          {(status !== "live" || pendingOps > 0) && (
+            <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-0" />
+          )}
+        </div>
+        <MobileTopActions />
+      </div>
+
       <header className="flex flex-col gap-3">
         <h1
           tabIndex={-1}

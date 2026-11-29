@@ -358,6 +358,7 @@
     --app-surface-elevated: light-dark(#ffffff, #2c2c2e);
     --app-sheet-bg: light-dark(#f2f2f7, #1c1c1e);
     --app-sheet-card: light-dark(#ffffff, #2c2c2e);
+    --app-sheet-pill: light-dark(#e8e8ed, #3a3a3c);
     --app-separator: light-dark(rgba(60, 60, 67, 0.14), rgba(84, 84, 88, 0.55));
     --app-edge-fade: light-dark(rgba(242, 242, 247, 0.92), rgba(0, 0, 0, 0.92));
     --app-edge-fade-mid: light-dark(rgba(242, 242, 247, 0.5), rgba(0, 0, 0, 0.5));
@@ -634,6 +635,36 @@
     stroke-width: 2.25;
   }
 
+  /* Unify ui-sdk presentation="sheet" menus/selects/comboboxes with .ios-sheet */
+  [data-slot="menu-content"][data-presentation="sheet"],
+  [data-slot="menu-sub-content"][data-presentation="sheet"],
+  [data-slot="select-content"][data-presentation="sheet"],
+  [data-slot="combobox-content"][data-presentation="sheet"] {
+    background: var(--app-sheet-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 0;
+    border-top: 0.5px solid light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.12));
+    border-radius: 26px 26px 0 0;
+    padding: 24px 14px max(18px, env(safe-area-inset-bottom));
+    box-shadow: 0 -10px 36px var(--glass-shadow-far);
+  }
+  [data-slot="menu-content"][data-presentation="sheet"]::before,
+  [data-slot="menu-sub-content"][data-presentation="sheet"]::before,
+  [data-slot="select-content"][data-presentation="sheet"]::before,
+  [data-slot="combobox-content"][data-presentation="sheet"]::before {
+    content: "";
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 36px;
+    height: 5px;
+    border-radius: 9999px;
+    background: light-dark(rgba(60, 60, 67, 0.26), rgba(235, 235, 245, 0.3));
+    pointer-events: none;
+  }
+
   /* Native flush bottom iOS Drawers: elevated surface (#1c1c1e dark / #f2f2f7 light) with uniform spacing */
   .ios-sheet {
     display: flex;
@@ -707,12 +738,12 @@
     align-items: center;
     gap: 6px;
     min-height: 34px;
-    padding: 0 12px;
+    padding: 0 13px;
     border-radius: 9999px;
-    font-size: 13px;
+    font-size: 13.5px;
     font-weight: 500;
-    color: var(--color-muted-foreground);
-    background: light-dark(#f2f2f7, #2c2c2e);
+    color: var(--color-foreground);
+    background: var(--app-sheet-pill);
     touch-action: manipulation;
     transition: background-color 140ms ease, color 140ms ease, transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
   }
@@ -720,8 +751,8 @@
     transform: scale(0.95);
   }
   .ios-chip[data-active="true"] {
-    color: var(--app-tint);
-    background: var(--app-accent-soft);
+    color: #ffffff;
+    background: var(--app-tint);
   }
 
   .ios-send-btn {

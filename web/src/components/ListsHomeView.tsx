@@ -1,39 +1,31 @@
 import { useMemo, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
-import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerDescription, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
 import { createMenuController, Menu, MenuContent, MenuTrigger } from "@ui-sdk/react/menu";
 import {
   ArchiveIcon,
   CalendarDaysIcon,
   CalendarIcon,
   ChevronRightIcon,
-  LogOutIcon,
   MoreHorizontalIcon,
-  PlusIcon,
-  SettingsIcon,
   UserCheckIcon,
   UsersIcon,
 } from "lucide-react";
 import { ListGlyph } from "@/components/ListGlyph";
 import { ListMenuItems, runListAction } from "@/components/ListMenu";
-import { NameDialog } from "@/components/NameDialog";
+import { MobileTopActions } from "@/components/MobileTopActions";
 import { ConnectionBadge } from "@/components/Sidebar";
-import { buttonVariants } from "@/components/ui/button";
-import { UserAvatar } from "@/components/ui/user-avatar";
 import { isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
-import { t, tf, useLocale } from "@/lib/i18n";
+import { t, useLocale } from "@/lib/i18n";
 import { listColorVar } from "@/lib/list-style";
-import { actions, displayName, prefsOf, useStore } from "@/lib/store";
+import { actions, prefsOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type { List } from "../../../shared/types.ts";
 
-/** Full-page iOS Reminders-style Home view: smart tiles, grouped lists, archived, and account/settings. */
+/** Full-page iOS Reminders-style Home view: smart tiles, grouped lists, and archived lists. */
 export function ListsHomeView() {
   const { lists, tasks, prefs, lastSeen, view, currentListId, user, status, pendingOps } = useStore();
   const locale = useLocale();
-  const [creating, setCreating] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
-  const [guestSignOutOpen, setGuestSignOutOpen] = useState(false);
   const [listMenu] = useState(() => createMenuController<List>());
 
   const { activeLists, archivedLists, hasSharedList } = useMemo(() => {
@@ -71,37 +63,16 @@ export function ListsHomeView() {
     return { openCounts: counts, todayCount: today, upcomingCount: upcoming, assignedCount: assigned, unreadLists: unread };
   }, [tasks, lists, lastSeen, view, currentListId, user]);
 
-  function openSettings(section: "account" | null = null) {
-    actions.openSettings(section);
-  }
-
   return (
     <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-1 pb-6 md:gap-6 md:px-10 md:py-10">
-      {/* Sticky iOS 26 top bar: connection badge (only if offline/syncing) + floating Liquid Glass + New List orb */}
+      {/* Sticky iOS 26 top bar */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
         <div className="flex items-center">
           {(status !== "live" || pendingOps > 0) && (
             <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-0" />
           )}
         </div>
-        <div className="ios-glass-cluster liquid-glass">
-          <button
-            type="button"
-            className="ios-glass-icon-btn"
-            aria-label={t("nav.newList", locale)}
-            onClick={() => setCreating(true)}
-          >
-            <PlusIcon aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="ios-glass-icon-btn"
-            aria-label={t("account.settings", locale)}
-            onClick={() => openSettings()}
-          >
-            <SettingsIcon aria-hidden="true" />
-          </button>
-        </div>
+        <MobileTopActions />
       </div>
 
       <header className="flex items-center justify-between gap-2">
@@ -208,54 +179,6 @@ export function ListsHomeView() {
         </Collapsible>
       )}
 
-      {/* Account & Settings grouped card */}
-      {user && (
-        <section className="pt-1">
-          <div className="ios-grouped-card">
-            <div className="ios-grouped-row flex items-center gap-3 px-3.5 py-3">
-              <UserAvatar user={user} size="md" />
-              <div className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-[15px] font-semibold">{displayName(user)}</span>
-                {user.guest ? (
-                  <span className="truncate text-[13px] text-muted-foreground">
-                    {t("guest.label", locale)} ·{" "}
-                    <button
-                      type="button"
-                      aria-label={t("guest.saveItLabel", locale)}
-                      onClick={() => openSettings("account")}
-                      className="font-medium text-[var(--app-tint)]"
-                    >
-                      {t("guest.saveIt", locale)}
-                    </button>
-                  </span>
-                ) : (
-                  <span className="truncate text-[13px] text-muted-foreground">@{user.username}</span>
-                )}
-              </div>
-              <button
-                type="button"
-                aria-label={t("account.signOut", locale)}
-                onClick={() => (user.guest ? setGuestSignOutOpen(true) : void actions.signOut())}
-                className="inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted"
-              >
-                <LogOutIcon aria-hidden="true" className="size-4.5" />
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => openSettings()}
-              className="ios-grouped-row flex w-full items-center gap-3 px-3.5 py-3 text-left active:bg-muted/60"
-            >
-              <span className="inline-flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                <SettingsIcon aria-hidden="true" className="size-4" />
-              </span>
-              <span className="flex-1 text-[16px]">{t("account.settings", locale)}</span>
-              <ChevronRightIcon aria-hidden="true" className="size-4 text-muted-foreground/45" />
-            </button>
-          </div>
-        </section>
-      )}
-
       <Menu
         controller={listMenu}
         presentation="auto"
@@ -268,60 +191,6 @@ export function ListsHomeView() {
           }}
         </MenuContent>
       </Menu>
-
-      <NameDialog
-        open={creating}
-        onOpenChange={setCreating}
-        title={t("nav.newList", locale)}
-        submitLabel={t("nav.createList", locale)}
-        onSubmit={async (name) => {
-          await actions.createList(name);
-        }}
-      />
-
-      {user && (
-        <Drawer side="bottom" open={guestSignOutOpen} onOpenChange={setGuestSignOutOpen}>
-          <DrawerBackdrop className="bg-black/35" />
-          <DrawerContent className="ios-sheet ios-modal-sheet">
-            <div className="flex flex-col items-center pt-2.5 pb-1.5">
-              <DrawerHandle aria-label={t("common.cancel", locale)} />
-            </div>
-            <div className="flex flex-col gap-4 px-5 pt-2 pb-6">
-              <div className="flex flex-col gap-1.5 text-center">
-                <DrawerTitle className="text-[18px] font-semibold tracking-tight">{t("guest.signOutTitle", locale)}</DrawerTitle>
-                <DrawerDescription className="text-[14px] leading-relaxed text-muted-foreground">
-                  {tf("guest.signOutBody", { name: `@${user.username}` }, locale)}
-                </DrawerDescription>
-              </div>
-              <div className="flex flex-col gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGuestSignOutOpen(false);
-                    openSettings("account");
-                  }}
-                  className={buttonVariants({ variant: "default", className: "h-12 w-full rounded-2xl text-[16px] font-semibold" })}
-                >
-                  {t("guest.saveAccount", locale)}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGuestSignOutOpen(false);
-                    void actions.signOut();
-                  }}
-                  className={buttonVariants({ variant: "destructive", className: "h-12 w-full rounded-2xl text-[16px] font-semibold" })}
-                >
-                  {t("guest.signOutAnyway", locale)}
-                </button>
-                <DrawerClose className={buttonVariants({ variant: "secondary", className: "h-12 w-full rounded-2xl text-[16px] font-medium" })}>
-                  {t("common.cancel", locale)}
-                </DrawerClose>
-              </div>
-            </div>
-          </DrawerContent>
-        </Drawer>
-      )}
     </div>
   );
 }
