@@ -440,3 +440,28 @@ test("QA: a photo is only served to its owner and people who share a list with t
   await owner.c("POST", `/api/lists/${owner.listId}/members`, { userId: friend.id });
   assert.equal((await friend.c.fetch(path)).status, 200);
 });
+
+test("temporary password: session-only, own account, replaces prior credential and is single-use", async () => {
+  const alice = await signup("temporary_alice");
+  const other = await login("temporary_alice");
+  const bob = await signup("temporary_bob");
+  const anon = client(BASE);
+  assert.equal((await anon("POST", "/api/me/temporary-password")).status, 401);
+  const g = await guest();
+  assert.equal((await g.c("POST", "/api/me/temporary-password")).status, 400);
+  const first = await alice.c<{ password: string; expiresAt: number }>("POST", "/api/me/temporary-password");
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("cache-control"), "no-store");
+  assert.ok(first.body.expiresAt > Date.now());
+  const second = await alice.c<{ password: string }>("POST", "/api/me/temporary-password");
+  const change = (password: string) => ({ currentPassword: password, newPassword: "replacement123" });
+  assert.equal((await alice.c("POST", "/api/me/password", change(first.body.password))).status, 401);
+  assert.equal((await bob.c("POST", "/api/me/password", change(second.body.password))).status, 401);
+  assert.equal((await other.c("POST", "/api/me/password", change(second.body.password))).status, 401);
+  assert.equal((await login("temporary_alice", second.body.password)).status, 401);
+  assert.equal((await alice.c("POST", "/api/me/password", change(second.body.password))).status, 200);
+  assert.equal((await other.c("GET", "/api/me")).status, 401);
+  assert.equal((await alice.c("POST", "/api/me/password", change(second.body.password))).status, 401);
+  assert.equal((await login("temporary_alice", "replacement123")).status, 200);
+  assert.equal((await login("temporary_alice")).status, 401);
+});

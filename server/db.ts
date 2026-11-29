@@ -406,3 +406,11 @@ export function tx<T>(fn: () => T): T {
     throw err;
   }
 }
+
+// Short-lived recovery credentials are scoped to the session that requested them.
+db.exec(`CREATE TABLE IF NOT EXISTS temporary_passwords (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  session_token TEXT NOT NULL REFERENCES sessions(token) ON DELETE CASCADE,
+  password_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+)`);

@@ -110,6 +110,7 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "DELETE /api/me/avatar": "session-only",
   "GET /api/users/:id/avatar": "session-only",
   "POST /api/me/password": "session-only",
+  "POST /api/me/temporary-password": "session-only",
   "POST /api/me/upgrade": "session-only",
   "GET /api/me/sessions": "session-only",
   "DELETE /api/me/sessions/:id": "session-only",
@@ -206,6 +207,8 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
         return { path: "/api/me", body: { displayName: "Nope" } };
       case "PUT /api/me/avatar":
         return { path: "/api/me/avatar", body: {} };
+      case "POST /api/me/temporary-password":
+        return { path: "/api/me/temporary-password", body: {} };
       case "POST /api/me/password":
         return { path: "/api/me/password", body: { currentPassword: PW, newPassword: "newpassword1" } };
       case "POST /api/me/upgrade":

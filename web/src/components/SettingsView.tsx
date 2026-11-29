@@ -52,7 +52,7 @@ import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toaster";
 import { UserAvatar } from "@/components/ui/user-avatar";
-import { ApiRequestError } from "@/lib/api";
+import { api, ApiRequestError } from "@/lib/api";
 import type { Density, Theme } from "@/lib/appearance";
 import { setLocale, t, tf, useLocale, type I18nKey, type Locale } from "@/lib/i18n";
 import { disablePushSubscription, ensurePushSubscription, getPushStatus, type PushStatus } from "@/lib/push";
@@ -850,6 +850,7 @@ function PasswordForm({ onChanged }: { onChanged: () => void }) {
   const { user } = useStore();
   const locale = useLocale();
   const headingId = useId();
+  const [temporaryNotice, setTemporaryNotice] = useState("");
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [nextTouched, setNextTouched] = useState(false);
@@ -860,6 +861,25 @@ function PasswordForm({ onChanged }: { onChanged: () => void }) {
   const currentInput = useRef<HTMLInputElement>(null);
   const nextInput = useRef<HTMLInputElement>(null);
   const tooShort = nextTouched && next.length > 0 && next.length < PASSWORD_MIN;
+
+  async function recoverPassword() {
+    setSaving(true);
+    setFormError("");
+    setWrong(null);
+    setStatus("");
+    try {
+      const result = await api<{ password: string; expiresAt: number }>("POST", "/api/me/temporary-password");
+      setCurrent(result.password);
+      setTemporaryNotice(locale === "es"
+        ? "Contraseña temporal cargada. Elegí una nueva antes de una hora. Solo sirve una vez, en esta sesión, para cambiar tu contraseña."
+        : "Temporary password filled in. Choose a new one within one hour. It works once, in this session, to change your password.");
+      nextInput.current?.focus();
+    } catch (err) {
+      setFormError(messageOf(err, t("common.saveError")));
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -879,6 +899,7 @@ function PasswordForm({ onChanged }: { onChanged: () => void }) {
     setStatus("");
     try {
       const revoked = await actions.changePassword({ currentPassword: current, newPassword: next });
+      setTemporaryNotice("");
       setCurrent("");
       setNext("");
       setNextTouched(false);
@@ -926,6 +947,12 @@ function PasswordForm({ onChanged }: { onChanged: () => void }) {
           </FieldError>
         )}
       </Field>
+      <div className="flex flex-col items-start gap-2">
+        <Button type="button" variant="ghost" disabled={saving} onClick={recoverPassword}>
+          {locale === "es" ? "Olvidé mi contraseña: generar temporal" : "Forgot password: generate temporary password"}
+        </Button>
+        {temporaryNotice && <p role="status" className="text-sm text-muted-foreground">{temporaryNotice}</p>}
+      </div>
       <Field name="newPassword" invalid={tooShort ? true : undefined}>
         <FieldLabel className="text-sm font-medium">{t("account.newPassword", locale)}</FieldLabel>
         <PasswordInput

@@ -1131,6 +1131,18 @@ route("GET", "/api/users/:id/avatar", (_req, res, { user, params }) => {
   res.end(row.image);
 });
 
+route("POST", "/api/me/temporary-password", (req, res, { user }) => {
+  checkRateLimit(`temporary-password:${user.id}`, 5, 15 * 60_000);
+  if (user.guest) throw new HttpError(400, "Create an account first");
+  const password = randomBytes(18).toString("base64url");
+  const expiresAt = Date.now() + 60 * 60_000;
+  db.prepare(`INSERT INTO temporary_passwords (user_id, session_token, password_hash, expires_at)
+    VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET
+    session_token = excluded.session_token, password_hash = excluded.password_hash, expires_at = excluded.expires_at`)
+    .run(user.id, user.token, sha256Hex(password), expiresAt);
+  json(res, 200, { password, expiresAt }, { "Cache-Control": "no-store" });
+});
+
 route("POST", "/api/me/password", async (req, res, { user }) => {
   checkRateLimit(`password:user:${user.id}`, 10, 5 * 60_000);
   checkRateLimit(`password-day:user:${user.id}`, 50, 24 * 60 * 60_000);
@@ -1138,11 +1150,24 @@ route("POST", "/api/me/password", async (req, res, { user }) => {
   const row = one<UserRow>(q.userById, user.id)!;
   if (row.is_guest) throw new HttpError(400, "Guests don't have a password yet: create an account instead");
   const newPassword = parsePassword(body.newPassword, "New password");
-  if (typeof body.currentPassword !== "string" || !(await verifyPassword(body.currentPassword, row.password_hash))) {
-    throw new HttpError(401, "Current password is wrong");
+  const temporary = one<{ password_hash: string; expires_at: number }>(
+    db.prepare("SELECT password_hash, expires_at FROM temporary_passwords WHERE user_id = ? AND session_token = ?"), user.id, user.token);
+  const usesTemporary = typeof body.currentPassword === "string" && temporary !== undefined && temporary !== null
+    && temporary.expires_at > Date.now() && sha256Hex(body.currentPassword) === temporary.password_hash;
+  if (typeof body.currentPassword !== "string" || (!usesTemporary && !(await verifyPassword(body.currentPassword, row.password_hash)))) {
+    throw new HttpError(401, "Current password is wrong or temporary password expired");
   }
+  if (newPassword === body.currentPassword) throw new HttpError(400, "Choose a different new password");
   const hash = await hashPassword(newPassword);
   const revoked = tx(() => {
+    // Revalidate after asynchronous hashing: concurrent changes must not reuse a credential.
+    if (one<UserRow>(q.userById, user.id)?.password_hash !== row.password_hash) throw new HttpError(409, "Password changed. Try again");
+    if (usesTemporary) {
+      const consumed = db.prepare("DELETE FROM temporary_passwords WHERE user_id = ? AND session_token = ? AND password_hash = ? AND expires_at > ?")
+        .run(user.id, user.token, temporary!.password_hash, Date.now());
+      if (!consumed.changes) throw new HttpError(401, "Temporary password expired or already used");
+    }
+    db.prepare("DELETE FROM temporary_passwords WHERE user_id = ?").run(user.id);
     db.prepare("UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ?").run(hash, Date.now(), user.id);
     const tokens = all<{ token: string }>(q.otherSessionTokens, user.id, user.token).map((r) => r.token);
     db.prepare("DELETE FROM sessions WHERE user_id = ? AND token != ?").run(user.id, user.token);
