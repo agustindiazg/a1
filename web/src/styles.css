@@ -33,14 +33,14 @@
   --app-separator: light-dark(rgba(60, 60, 67, 0.12), rgba(84, 84, 88, 0.48));
 
   /* Restrained optical Liquid Glass tokens — calibrated to native iOS 26 glass */
-  --glass-bg: light-dark(rgba(255, 255, 255, 0.72), rgba(44, 44, 48, 0.64));
+  --glass-bg: light-dark(rgba(255, 255, 255, 0.74), rgba(28, 28, 32, 0.72));
   --glass-sheet-bg: light-dark(rgba(247, 247, 250, 0.94), rgba(28, 28, 30, 0.94));
-  --glass-lens-bg: light-dark(rgba(0, 0, 0, 0.065), rgba(255, 255, 255, 0.15));
-  --glass-rim: light-dark(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.28));
-  --glass-rim-bot: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.1));
-  --glass-border: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.16));
-  --glass-shadow-far: light-dark(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.5));
-  --glass-shadow-near: light-dark(rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0.3));
+  --glass-lens-bg: light-dark(rgba(0, 0, 0, 0.065), rgba(255, 255, 255, 0.13));
+  --glass-rim: light-dark(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.34));
+  --glass-rim-bot: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.16));
+  --glass-border: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.18));
+  --glass-shadow-far: light-dark(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.52));
+  --glass-shadow-near: light-dark(rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0.32));
 
   --success: light-dark(#34c759, #30d158);
   --warning: light-dark(#ff9500, #ff9f0a);
@@ -574,17 +574,17 @@
     background: linear-gradient(to top, var(--app-edge-fade) 0%, var(--app-edge-fade-mid) 48%, transparent 100%);
   }
 
-  /* Floating iOS 26 Dock: calibrated to native UITabBar (~21px above physical bottom on Face ID iPhones, 62px tall) */
+  /* Floating iOS 26 Dock: pixel-calibrated to native UITabBar (62pt tall, 21pt bottom gap, 22pt side insets) */
   .mobile-glass-dock {
     position: fixed;
-    left: max(20px, env(safe-area-inset-left));
-    right: max(20px, env(safe-area-inset-right));
+    left: max(22px, env(safe-area-inset-left));
+    right: max(22px, env(safe-area-inset-right));
     bottom: max(12px, calc(env(safe-area-inset-bottom) - 13px));
     z-index: 35;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 12px;
+    gap: 10px;
     pointer-events: none;
     touch-action: none;
   }
@@ -592,7 +592,7 @@
   .mobile-glass-tabs {
     pointer-events: auto;
     flex: 1;
-    max-width: 320px;
+    max-width: 360px;
     height: 62px;
     padding: 4px;
     border-radius: 9999px;
@@ -608,38 +608,37 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
+    gap: 1px;
     border-radius: 9999px;
     color: var(--color-foreground);
-    opacity: 0.85;
-    font-size: 11px;
-    font-weight: 500;
+    opacity: 1;
+    font-size: 10.5px;
+    line-height: 1.15;
+    font-weight: 600;
     letter-spacing: 0.005em;
     touch-action: manipulation;
     user-select: none;
     -webkit-user-select: none;
     transition:
-      opacity 160ms ease,
       color 160ms ease,
       background-color 180ms ease,
       transform 180ms cubic-bezier(0.32, 0.72, 0, 1);
   }
   .mobile-glass-tab svg {
-    width: 23px;
-    height: 23px;
-    stroke-width: 1.85;
+    width: 26px;
+    height: 26px;
+    stroke-width: 2.1;
   }
 
   .mobile-glass-tab[aria-current],
   .mobile-glass-tab[aria-expanded="true"] {
-    opacity: 1;
     color: var(--app-tint);
     font-weight: 600;
     background: var(--glass-lens-bg);
   }
   .mobile-glass-tab[aria-current] svg,
   .mobile-glass-tab[aria-expanded="true"] svg {
-    stroke-width: 2.1;
+    stroke-width: 2.3;
   }
   .mobile-glass-tab:active {
     transform: scale(0.94);
@@ -677,9 +676,9 @@
     outline-offset: 3px;
   }
   .mobile-glass-fab svg {
-    width: 26px;
-    height: 26px;
-    stroke-width: 2.3;
+    width: 28px;
+    height: 28px;
+    stroke-width: 2.35;
   }
 
   /* Prevent dimmed sheet backdrops from dragging the locked viewport */
@@ -901,6 +900,165 @@
   .ios-search-field input::placeholder {
     color: var(--color-muted-foreground);
   }
+
+  /* ==========================================================================
+     Native iOS Page Transitions (View Transitions API + fallback keyframes)
+     Scoped to active transitions so fixed bars never get containing-block side
+     effects during normal scrolling.
+     ========================================================================== */
+  html[data-nav-transition] .app-main {
+    view-transition-name: page-content;
+  }
+  html[data-nav-transition] .ios-mobile-topbar {
+    view-transition-name: mobile-topbar;
+  }
+  html[data-nav-transition] .mobile-glass-dock-backdrop {
+    view-transition-name: mobile-dock-backdrop;
+  }
+  html[data-nav-transition] .mobile-glass-dock {
+    view-transition-name: mobile-dock;
+  }
+
+  html[data-nav-fallback="push"] .task-view {
+    animation: ios-push-in 300ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+  html[data-nav-fallback="pop"] .task-view {
+    animation: ios-pop-in 280ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+  html[data-nav-fallback="tab"] .task-view {
+    animation: ios-tab-in 150ms ease-out both;
+  }
+}
+
+@keyframes ios-push-in {
+  from {
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ios-push-out {
+  from {
+    transform: translate3d(0, 0, 0);
+    filter: brightness(1);
+  }
+  to {
+    transform: translate3d(-24%, 0, 0);
+    filter: brightness(0.84);
+  }
+}
+
+@keyframes ios-pop-out {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes ios-pop-in {
+  from {
+    transform: translate3d(-24%, 0, 0);
+    filter: brightness(0.84);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+    filter: brightness(1);
+  }
+}
+
+@keyframes ios-tab-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes ios-tab-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+html[data-nav-transition]::view-transition-old(root),
+html[data-nav-transition]::view-transition-new(root) {
+  animation: none;
+}
+
+html[data-nav-transition]::view-transition-group(page-content) {
+  z-index: 10;
+  overflow: clip;
+  animation: none;
+}
+
+html[data-nav-transition]::view-transition-group(mobile-dock-backdrop) {
+  z-index: 25;
+  animation: none;
+}
+html[data-nav-transition]::view-transition-old(mobile-dock-backdrop),
+html[data-nav-transition]::view-transition-new(mobile-dock-backdrop) {
+  animation: none;
+}
+
+html[data-nav-transition]::view-transition-group(mobile-topbar) {
+  z-index: 30;
+  animation: none;
+}
+html[data-nav-transition]::view-transition-old(mobile-topbar),
+html[data-nav-transition]::view-transition-new(mobile-topbar) {
+  animation-duration: 180ms;
+  animation-timing-function: ease-out;
+}
+
+html[data-nav-transition]::view-transition-group(mobile-dock) {
+  z-index: 35;
+  animation: none;
+}
+html[data-nav-transition]::view-transition-old(mobile-dock),
+html[data-nav-transition]::view-transition-new(mobile-dock) {
+  animation-duration: 180ms;
+  animation-timing-function: ease-out;
+}
+
+html[data-nav-transition]::view-transition-old(page-content),
+html[data-nav-transition]::view-transition-new(page-content) {
+  mix-blend-mode: normal;
+  background: var(--app-canvas);
+}
+
+html[data-nav-transition="push"]::view-transition-old(page-content) {
+  z-index: 1;
+  animation: ios-push-out 340ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+html[data-nav-transition="push"]::view-transition-new(page-content) {
+  z-index: 2;
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.28);
+  animation: ios-push-in 340ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+html[data-nav-transition="pop"]::view-transition-old(page-content) {
+  z-index: 2;
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.28);
+  animation: ios-pop-out 320ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+html[data-nav-transition="pop"]::view-transition-new(page-content) {
+  z-index: 1;
+  animation: ios-pop-in 320ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+html[data-nav-transition="tab"]::view-transition-old(page-content) {
+  animation: ios-tab-out 140ms ease-out both;
+}
+html[data-nav-transition="tab"]::view-transition-new(page-content) {
+  animation: ios-tab-in 160ms ease-out both;
 }
 
 /* Standalone PWA extra polish */

@@ -29,6 +29,7 @@ import {
 } from "./router";
 import { ensurePushSubscription, showLocalNotification } from "./push";
 import { storageGet, storageSet } from "./storage";
+import { classifyNavTransition, runNavTransition } from "./view-transition";
 import {
   DEFAULT_COMPLETED_MODE,
   DEFAULT_LIST_PREFS,
@@ -634,9 +635,18 @@ function signedOut(): void {
 setUnauthorizedHandler(signedOut);
 
 // Keep browser back/forward navigation synced with the active view/list.
-addEventListener("popstate", () => {
+addEventListener("popstate", (event) => {
   if (state.phase !== "ready") return;
   const target = parseRoute();
+  const hasUAVisualTransition = Boolean((event as PopStateEvent & { hasUAVisualTransition?: boolean }).hasUAVisualTransition);
+  const commit = (nextView: ActiveView, nextListId: number | null, apply: () => void) => {
+    if (hasUAVisualTransition) {
+      apply();
+      return;
+    }
+    const kind = classifyNavTransition(state.view, state.currentListId, nextView, nextListId);
+    runNavTransition(kind, apply);
+  };
   if (
     target.kind === "lists" ||
     target.kind === "today" ||
@@ -644,13 +654,13 @@ addEventListener("popstate", () => {
     target.kind === "assigned" ||
     target.kind === "search"
   ) {
-    set({ view: target.kind, joinToken: null });
+    commit(target.kind, state.currentListId, () => set({ view: target.kind, joinToken: null }));
   } else if (target.kind === "settings") {
-    set({ view: "settings", settingsSection: target.section, joinToken: null });
+    commit("settings", state.currentListId, () => set({ view: "settings", settingsSection: target.section, joinToken: null }));
   } else if (target.kind === "join") {
-    set({ view: "join", joinToken: target.token });
+    commit("join", state.currentListId, () => set({ view: "join", joinToken: target.token }));
   } else if (target.kind === "list" && state.lists.has(target.listId)) {
-    set({ view: "list", currentListId: target.listId, joinToken: null });
+    commit("list", target.listId, () => set({ view: "list", currentListId: target.listId, joinToken: null }));
   }
 });
 
@@ -782,14 +792,20 @@ export const actions = {
 
   selectList(id: number): void {
     startViewPending = false;
-    set({ view: "list", currentListId: id, joinToken: null });
+    const kind = classifyNavTransition(state.view, state.currentListId, "list", id);
+    runNavTransition(kind, () => {
+      set({ view: "list", currentListId: id, joinToken: null });
+    });
     syncRouteUrl({ kind: "list", listId: id });
     void actions.markListSeen(id);
   },
 
   selectView(view: "lists" | "today" | "upcoming" | "assigned" | "search"): void {
     startViewPending = false;
-    set({ view, joinToken: null });
+    const kind = classifyNavTransition(state.view, state.currentListId, view, state.currentListId);
+    runNavTransition(kind, () => {
+      set({ view, joinToken: null });
+    });
     syncRouteUrl({ kind: view });
   },
 
@@ -804,7 +820,10 @@ export const actions = {
   /** Opens Settings, scrolled to `section` if given. */
   openSettings(section: SettingsSection | null = null): void {
     startViewPending = false;
-    set({ view: "settings", settingsSection: section, joinToken: null, commandOpen: false });
+    const kind = classifyNavTransition(state.view, state.currentListId, "settings", state.currentListId);
+    runNavTransition(kind, () => {
+      set({ view: "settings", settingsSection: section, joinToken: null, commandOpen: false });
+    });
     syncRouteUrl({ kind: "settings", section });
   },
 
