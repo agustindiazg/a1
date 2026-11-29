@@ -37,6 +37,8 @@ export function useLocale(): Locale {
 
 const dict = {
   en: {
+    "nav.mobile": "Main navigation",
+    "status.loading": "Loading your space…",
     "status.live": "Live",
     "status.connecting": "Reconnecting…",
     "status.offline": "Offline",
@@ -351,6 +353,8 @@ const dict = {
     "people.online": "Online",
   },
   es: {
+    "nav.mobile": "Navegación principal",
+    "status.loading": "Cargando tu espacio…",
     "status.live": "En vivo",
     "status.connecting": "Reconectando…",
     "status.offline": "Sin conexión",

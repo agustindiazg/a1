@@ -179,7 +179,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
   const heading = mode === "today" ? "Today" : mode === "upcoming" ? "Upcoming" : "Assigned to me";
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-6 sm:px-6 sm:py-10">
+    <div className="task-view mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 py-6 sm:px-8 sm:py-10">
       <header className="flex items-center gap-2">
         <Button variant="ghost" size="icon" className="-ml-2 md:hidden" aria-label="Show lists" onClick={onOpenLists}>
           <MenuIcon />

@@ -79,6 +79,15 @@ export function TaskItem({
 }: Props) {
   const locale = useLocale();
   const ref = useRef<HTMLLIElement>(null);
+  const [swipeAction, setSwipeAction] = useState<"complete" | "date" | null>(null);
+  const [swipeOffset, setSwipeOffset] = useState(0);
+  const swipe = useRef<{ x: number; y: number; horizontal: boolean } | null>(null);
+  const suppressTap = useRef(false);
+  useEffect(() => {
+    const close = () => { setSwipeAction(null); setSwipeOffset(0); swipe.current = null; };
+    window.addEventListener("a1:task-swipe", close);
+    return () => window.removeEventListener("a1:task-swipe", close);
+  }, []);
   const [notesOpen, setNotesOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState(task.notes ?? "");
 
@@ -251,6 +260,36 @@ export function TaskItem({
       tabIndex={0}
       data-task-id={task.id}
       onKeyDown={onRowKeyDown}
+      onTouchStart={e => {
+        suppressTap.current = false;
+        swipe.current = null;
+        if (editing || editingNotes || e.touches.length !== 1) return;
+        const target = e.target as HTMLElement;
+        if (target.closest('input, textarea, select, a, [data-slot="checkbox"], .touch-none, .swipe-actions')) return;
+        const touch = e.touches[0]!;
+        if (touch.clientX < 24 || touch.clientX > window.innerWidth - 24) return;
+        window.dispatchEvent(new Event("a1:task-swipe"));
+        suppressTap.current = false;
+        swipe.current = { x: touch.clientX, y: touch.clientY, horizontal: false };
+      }}
+      onTouchMove={e => {
+        const start = swipe.current;
+        if (!start) return;
+        if (e.touches.length !== 1) { swipe.current = null; setSwipeOffset(0); return; }
+        const dx = e.touches[0]!.clientX - start.x;
+        const dy = e.touches[0]!.clientY - start.y;
+        if (!start.horizontal && Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) { swipe.current = null; return; }
+        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5) start.horizontal = true;
+        if (start.horizontal) { suppressTap.current = true; setSwipeOffset(Math.max(-64, Math.min(64, dx))); }
+      }}
+      onTouchEnd={() => {
+        if (swipe.current?.horizontal && Math.abs(swipeOffset) >= 40) setSwipeAction(swipeOffset > 0 ? "complete" : onOpenDueDate ? "date" : null);
+        swipe.current = null;
+        setSwipeOffset(0);
+      }}
+      onTouchCancel={() => { swipe.current = null; setSwipeOffset(0); setSwipeAction(null); }}
+      onClickCapture={e => { if (suppressTap.current) { e.preventDefault(); e.stopPropagation(); suppressTap.current = false; } }}
+      style={{ touchAction: "pan-y pinch-zoom" }}
       className={cn(
         "group relative flex flex-col overflow-hidden px-4 transition-colors duration-500 outline-none focus-visible:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         compact ? "py-2 pointer-coarse:min-h-11" : "py-3",
@@ -261,7 +300,7 @@ export function TaskItem({
         dragState === "drop-after" && "shadow-[inset_0_-2px_0_0_var(--color-primary)]",
       )}
     >
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3" style={{ transform: swipeOffset ? `translateX(${swipeOffset}px)` : undefined }}>
         {draggable && (
           <button
             type="button"
@@ -403,6 +442,14 @@ export function TaskItem({
         </div>
       </div>
 
+      {swipeAction && <div className="swipe-actions flex items-center justify-end gap-2 pt-3">
+        <Button variant="outline" onClick={() => setSwipeAction(null)}>{locale === "es" ? "Cancelar" : "Cancel"}</Button>
+        <Button onClick={() => {
+          setSwipeAction(null);
+          if (swipeAction === "date") onOpenDueDate?.();
+          else actions.checkTask(task.id, !task.done);
+        }}>{swipeAction === "date" ? (locale === "es" ? "Cambiar fecha" : "Change date") : task.done ? (locale === "es" ? "Reabrir" : "Reopen") : (locale === "es" ? "Completar" : "Complete")}</Button>
+      </div>}
       {(notesOpen || editingNotes) && (
         <div className={cn("mt-2", draggable ? "pl-14" : "pl-8")}>
           {editingNotes ? (

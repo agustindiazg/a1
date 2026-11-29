@@ -289,14 +289,14 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
       setDropIndicator(hit);
     };
 
-    const onEnd = () => {
+    const onEnd = (event: PointerEvent) => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onEnd);
       window.removeEventListener("pointercancel", onEnd);
       const drop = dropIndicatorRef.current;
       setDraggingId(null);
       setDropIndicator(null);
-      if (!drop) return;
+      if (event.type === "pointercancel" || !drop) return;
       const rest = sourceList.filter((t) => t.id !== task.id);
       const idx = rest.findIndex((t) => t.id === drop.id);
       if (idx < 0) return;
@@ -357,7 +357,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   const dueDateTask = dueDateTaskId !== null ? (tasks.get(dueDateTaskId) ?? null) : null;
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-6 sm:px-6 sm:py-10">
+    <div className="task-view mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 py-6 sm:px-8 sm:py-10">
       <header className="flex items-center gap-2">
         <Button variant="ghost" size="icon" className="-ml-2 md:hidden" aria-label="Show lists" onClick={onOpenLists}>
           <MenuIcon />
