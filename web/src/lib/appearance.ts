@@ -19,6 +19,7 @@ export function savedDensity(): Density {
 }
 
 const themeColor = { light: "#ffffff", dark: "#0a0a0a" } as const;
+const installedThemeColor = { light: "#f2f2f7", dark: "#000000" } as const;
 
 /**
  * `color-scheme` switches native controls and scrollbars. `data-theme` switches the tokens:
@@ -36,7 +37,9 @@ export function applyTheme(theme: Theme): void {
   else root.dataset.theme = theme;
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
     const scheme = meta.media.includes("dark") ? "dark" : "light";
-    meta.content = themeColor[theme === "system" ? scheme : theme];
+    const colors = root.dataset.displayMode === "standalone" && matchMedia("(max-width: 767px)").matches
+      ? installedThemeColor : themeColor;
+    meta.content = colors[theme === "system" ? scheme : theme];
   }
   void getComputedStyle(root).color; // apply the new colors while transitions are off
   requestAnimationFrame(() => freeze.remove());

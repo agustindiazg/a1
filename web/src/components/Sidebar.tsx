@@ -155,14 +155,14 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
       setDropList(hit);
     };
 
-    const onEnd = () => {
+    const onEnd = (event: PointerEvent) => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onEnd);
       window.removeEventListener("pointercancel", onEnd);
       const drop = dropListRef.current;
       setDraggingListId(null);
       setDropList(null);
-      if (!drop) return;
+      if (event.type === "pointercancel" || !drop) return;
       const ids = activeLists.map((l) => l.id).filter((id) => id !== list.id);
       const idx = ids.indexOf(drop.id);
       if (idx < 0) return;

@@ -1,10 +1,14 @@
+import { CalendarIcon, ListIcon, SearchIcon } from "lucide-react";
+import { useInstalledPhone } from "@/lib/installed";
+import { t, useLocale } from "@/lib/i18n";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle } from "@ui-sdk/react/drawer";
+import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle, DrawerClose, DrawerHandle } from "@ui-sdk/react/drawer";
 import { ConfirmDialog } from "@/components/ui/confirm";
 import { Toaster } from "@/components/ui/toaster";
 import { AuthScreen } from "@/components/AuthScreen";
 import { CommandPalette } from "@/components/CommandPalette";
 import { JoinScreen } from "@/components/JoinScreen";
+import { MobileCapture } from "@/components/MobileCapture";
 import { ListView } from "@/components/ListView";
 import { NameDialog } from "@/components/NameDialog";
 // Loaded on first visit: the photo cropper and the settings sections are heavy and rarely used.
@@ -28,8 +32,10 @@ function isEditableElement(el: Element | null): boolean {
 }
 
 export function App() {
-  const { phase, lists, view, currentListId, joinToken } = useStore();
+  const { phase, lists, view, currentListId, joinToken, user } = useStore();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const locale = useLocale();
+  const installedPhone = useInstalledPhone();
 
   useEffect(() => {
     void actions.boot();
@@ -76,27 +82,31 @@ export function App() {
 
   return (
     <>
-      {phase === "loading" ? null : phase === "signed-out" ? (
+      {phase === "loading" ? <LoadingView /> : phase === "signed-out" ? (
         <AuthScreen />
       ) : (
-        <div className="relative flex h-full overflow-hidden">
+        <div className="app-shell relative flex h-full flex-col overflow-hidden md:flex-row">
           {/* Desktop: fixed sidebar */}
           <DesktopSidebar />
 
           {/* Mobile: the same sidebar as a swipeable drawer */}
-          <Drawer side="left" open={drawerOpen} onOpenChange={setDrawerOpen}>
+          <Drawer side={installedPhone ? "bottom" : "left"} open={drawerOpen} onOpenChange={setDrawerOpen}>
             <DrawerBackdrop className="bg-black/40" />
-            <DrawerContent className="h-full w-72 max-w-[85vw] gap-0 rounded-r-xl p-0">
-              <DrawerTitle className="sr-only">Lists</DrawerTitle>
+            <DrawerContent className={installedPhone ? "installed-list-sheet" : "h-full w-72 max-w-[85vw] gap-0 rounded-r-xl p-0"}>
+              {installedPhone && <div className="installed-sheet-header">
+                <DrawerHandle aria-label={t("nav.lists", locale)} />
+                <DrawerClose className="app-button" aria-label={locale === "es" ? "Cerrar listas" : "Close lists"}>{locale === "es" ? "Listo" : "Done"}</DrawerClose>
+              </div>}
+              <DrawerTitle className="sr-only">{t("nav.lists", locale)}</DrawerTitle>
               <Sidebar onNavigate={() => setDrawerOpen(false)} />
             </DrawerContent>
           </Drawer>
 
-          <main className="relative min-w-0 flex-1 overflow-y-auto overscroll-y-contain pb-[env(safe-area-inset-bottom)]">
+          <main className="app-main relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain">
             {view === "join" && joinToken ? (
               <JoinScreen token={joinToken} />
             ) : view === "settings" ? (
-              <Suspense fallback={null}>
+              <Suspense fallback={<LoadingView />}>
                 <SettingsView />
               </Suspense>
             ) : view === "today" || view === "upcoming" || view === "assigned" ? (
@@ -107,6 +117,18 @@ export function App() {
               <p className="p-10 text-center text-sm text-muted-foreground">Create a list to get started.</p>
             )}
           </main>
+          {user && <div className="mobile-capture-bar md:hidden"><MobileCapture key={user.id} userId={user.id} /></div>}
+          <nav className="mobile-navigation md:hidden" aria-label={t("nav.mobile", locale)}>
+            <button type="button" aria-current={view === "today" ? "page" : undefined} onClick={() => actions.selectView("today")}>
+              <CalendarIcon aria-hidden="true" /><span>{t("nav.today", locale)}</span>
+            </button>
+            <button type="button" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(true)}>
+              <ListIcon aria-hidden="true" /><span>{t("nav.lists", locale)}</span>
+            </button>
+            <button type="button" onClick={() => actions.setCommandOpen(true)}>
+              <SearchIcon aria-hidden="true" /><span>{t("nav.search", locale)}</span>
+            </button>
+          </nav>
         </div>
       )}
       <ListDialogs />
@@ -181,5 +203,18 @@ function DesktopSidebar() {
         <Sidebar collapsible />
       </div>
     </aside>
+  );
+}
+
+/** Stable, quiet placeholder shared by boot and deferred page loading. */
+function LoadingView() {
+  const locale = useLocale();
+  return (
+    <div className="loading-view" role="status" aria-label={t("status.loading", locale)}>
+      <span>{t("status.loading", locale)}</span>
+      <div aria-hidden="true" className="loading-line" />
+      <div aria-hidden="true" className="loading-line" />
+      <div aria-hidden="true" className="loading-line" />
+    </div>
   );
 }

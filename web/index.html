@@ -13,16 +13,26 @@
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icon.svg" />
     <script>
+      // Set before paint so Home Screen launches never flash the browser layout.
+      document.documentElement.dataset.displayMode =
+        matchMedia("(display-mode: standalone)").matches || navigator.standalone ? "standalone" : "browser";
+      matchMedia("(display-mode: standalone)").addEventListener("change", function (event) {
+        document.documentElement.dataset.displayMode = event.matches || navigator.standalone ? "standalone" : "browser";
+      });
       // Apply the saved theme before first paint (same rules as applyTheme() in src/lib/appearance.ts).
       (function () {
         var t = null;
         try { t = localStorage.getItem("theme"); } catch (e) {}
+        var installed = document.documentElement.dataset.displayMode === "standalone" && matchMedia("(max-width: 767px)").matches;
+        if (installed) document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
+          m.content = m.media.indexOf("dark") >= 0 ? "#000000" : "#f2f2f7";
+        });
         if (t !== "light" && t !== "dark") return;
         var root = document.documentElement;
         root.style.colorScheme = t;
         root.dataset.theme = t;
         document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
-          m.content = t === "dark" ? "#0a0a0a" : "#ffffff";
+          m.content = t === "dark" ? (installed ? "#000000" : "#0a0a0a") : (installed ? "#f2f2f7" : "#ffffff");
         });
       })();
     </script>
