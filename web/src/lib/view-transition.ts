@@ -3,7 +3,7 @@ import type { ActiveView } from "./store";
 
 export type NavTransitionKind = "push" | "pop" | "tab" | "none";
 
-const ROOT_TABS = new Set<ActiveView>(["lists", "today", "search"]);
+const ROOT_TABS = new Set<ActiveView>(["lists", "today", "search", "profile"]);
 
 function isMobileViewport(): boolean {
   return typeof matchMedia === "function" && matchMedia("(max-width: 767px)").matches;

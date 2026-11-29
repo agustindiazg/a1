@@ -1,6 +1,6 @@
-import { useRef, useState, type FormEvent } from "react";
-import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle, DrawerTrigger } from "@ui-sdk/react/drawer";
-import { CalendarIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, PlusIcon, UserCheckIcon, XIcon } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
+import { CalendarIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, UserCheckIcon, XIcon } from "lucide-react";
 import { ListGlyph } from "@/components/ListGlyph";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { addDaysIso, formatDueDate, todayIso } from "@/lib/dates";
@@ -13,12 +13,12 @@ import { cn } from "@/lib/utils";
 type CaptureStep = "form" | "list" | "assignee";
 
 /**
- * Floating iOS 26 circular `+` capture orb + native Apple Reminders-style New Task drawer.
+ * Global native Apple Reminders-style New Task bottom drawer, opened from the top-right `+` button.
  * Uses in-sheet drill-down for List & Assignee selection (never broken native <select> popups).
  * Mounted per account (`key={user.id}`) so drafts never cross account boundaries.
  */
 export function MobileCapture({ userId }: { userId: number }) {
-  const { lists, currentListId, view } = useStore();
+  const { lists, currentListId, view, captureOpen } = useStore();
   const locale = useLocale();
   const es = locale === "es";
   const key = `capture:${userId}`;
@@ -29,7 +29,6 @@ export function MobileCapture({ userId }: { userId: number }) {
   const [showCustomDate, setShowCustomDate] = useState(false);
   const [assigneeId, setAssigneeId] = useState<number | null>(null);
   const [step, setStep] = useState<CaptureStep>("form");
-  const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const sending = useRef(false);
@@ -49,19 +48,22 @@ export function MobileCapture({ userId }: { userId: number }) {
   const tomorrow = addDaysIso(1);
   const isCustomDate = Boolean(date && date !== today && date !== tomorrow);
 
+  useEffect(() => {
+    if (!captureOpen) return;
+    // Always start on the currently viewed list instead of a stale previous selection.
+    setListId(defaultList?.id ?? null);
+    setDate(view === "today" ? todayIso() : "");
+    setShowCustomDate(false);
+    setNotes("");
+    setAssigneeId(null);
+    setStep("form");
+    setError("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [captureOpen]);
+
   function changeOpen(next: boolean) {
     if (sending.current) return;
-    if (next) {
-      // Always start on the currently viewed list instead of a stale previous selection.
-      setListId(defaultList?.id ?? null);
-      setDate(view === "today" ? todayIso() : "");
-      setShowCustomDate(false);
-      setNotes("");
-      setAssigneeId(null);
-      setStep("form");
-      setError("");
-    }
-    setOpen(next);
+    actions.setCaptureOpen(next);
   }
 
   async function submit(event: FormEvent) {
@@ -81,7 +83,7 @@ export function MobileCapture({ userId }: { userId: number }) {
         setNotes("");
         setAssigneeId(null);
         storageSet(key, "");
-        setOpen(false);
+        actions.setCaptureOpen(false);
       } else {
         setError(t("capture.errSave", locale));
       }
@@ -96,15 +98,7 @@ export function MobileCapture({ userId }: { userId: number }) {
   const canSubmit = !pending && Boolean(title.trim()) && Boolean(selected);
 
   return (
-    <Drawer side="bottom" open={open} onOpenChange={changeOpen}>
-      <DrawerTrigger
-        className="mobile-glass-fab liquid-glass"
-        disabled={!available.length}
-        aria-label={t("task.new", locale)}
-      >
-        <PlusIcon aria-hidden="true" />
-      </DrawerTrigger>
-
+    <Drawer side="bottom" open={captureOpen} onOpenChange={changeOpen}>
       <DrawerBackdrop className="bg-black/35" />
       <DrawerContent className="ios-sheet ios-capture-sheet">
         <div className="flex flex-col items-center pt-2.5 pb-1.5">

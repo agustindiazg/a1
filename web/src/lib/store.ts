@@ -62,7 +62,7 @@ export type ConnectionStatus = "connecting" | "live" | "offline";
 
 export type ListDialog = { kind: "share" | "rename" | "settings" | "transfer-leave"; listId: number };
 
-export type ActiveView = "lists" | "list" | "today" | "upcoming" | "assigned" | "search" | "settings" | "join";
+export type ActiveView = "lists" | "list" | "today" | "upcoming" | "assigned" | "search" | "profile" | "settings" | "join";
 
 /** A task the local user just checked: shown in place ("hold"), then animating out ("leave"). */
 export type Settling = "hold" | "leave";
@@ -96,6 +96,7 @@ export type State = {
   dialog: ListDialog | null;
   commandOpen: boolean;
   shortcutsOpen: boolean;
+  captureOpen: boolean;
   theme: Theme;
   density: Density;
 };
@@ -123,6 +124,7 @@ let state: State = {
     initialRoute.kind === "upcoming" ||
     initialRoute.kind === "assigned" ||
     initialRoute.kind === "search" ||
+    initialRoute.kind === "profile" ||
     initialRoute.kind === "settings" ||
     initialRoute.kind === "join"
       ? initialRoute.kind
@@ -137,6 +139,7 @@ let state: State = {
   dialog: null,
   commandOpen: false,
   shortcutsOpen: false,
+  captureOpen: false,
   theme: savedTheme(),
   density: savedDensity(),
 };
@@ -227,6 +230,7 @@ function currentRouteTarget(s: State): RouteTarget {
   if (s.view === "upcoming") return { kind: "upcoming" };
   if (s.view === "assigned") return { kind: "assigned" };
   if (s.view === "search") return { kind: "search" };
+  if (s.view === "profile") return { kind: "profile" };
   if (s.view === "settings") return { kind: "settings", section: s.settingsSection };
   if (s.view === "join" && s.joinToken) return { kind: "join", token: s.joinToken };
   if (s.currentListId !== null) return { kind: "list", listId: s.currentListId };
@@ -637,6 +641,7 @@ function signedOut(): void {
     pendingOps: 0,
     commandOpen: false,
     shortcutsOpen: false,
+    captureOpen: false,
     view: "list",
     settingsSection: null,
     currentListId: null,
@@ -662,7 +667,8 @@ addEventListener("popstate", (event) => {
     target.kind === "today" ||
     target.kind === "upcoming" ||
     target.kind === "assigned" ||
-    target.kind === "search"
+    target.kind === "search" ||
+    target.kind === "profile"
   ) {
     commit(target.kind, state.currentListId, () => set({ view: target.kind, joinToken: null }));
   } else if (target.kind === "settings") {
@@ -810,7 +816,7 @@ export const actions = {
     void actions.markListSeen(id);
   },
 
-  selectView(view: "lists" | "today" | "upcoming" | "assigned" | "search"): void {
+  selectView(view: "lists" | "today" | "upcoming" | "assigned" | "search" | "profile"): void {
     startViewPending = false;
     const kind = classifyNavTransition(state.view, state.currentListId, view, state.currentListId);
     runNavTransition(kind, () => {
@@ -827,6 +833,10 @@ export const actions = {
     set({ shortcutsOpen });
   },
 
+  setCaptureOpen(captureOpen: boolean): void {
+    set({ captureOpen });
+  },
+
   /** Opens Settings, scrolled to `section` if given. */
   openSettings(section: SettingsSection | null = null): void {
     startViewPending = false;
@@ -837,10 +847,10 @@ export const actions = {
     syncRouteUrl({ kind: "settings", section });
   },
 
-  /** Leaves Settings for the list you were on (or Lists home on phones). */
+  /** Leaves Settings for Profile on phones (where Settings lives), or the active list on desktop. */
   closeSettings(): void {
     if (typeof matchMedia === "function" && matchMedia("(max-width: 767px)").matches) {
-      actions.selectView("lists");
+      actions.selectView("profile");
       return;
     }
     const id = state.currentListId;
