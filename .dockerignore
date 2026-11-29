@@ -2,3 +2,7 @@ data
 dist
 .git
 node_modules
+.github
+deploy
+design
+.env

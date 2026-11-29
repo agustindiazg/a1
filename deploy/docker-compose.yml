@@ -1,0 +1,37 @@
+# Production stack on the droplet: the app behind Caddy (HTTPS on A1_DOMAIN, plain HTTP by IP).
+# Lives in /srv/a1 on the server; the SQLite database is /srv/a1/data/todo.db.
+name: a1
+
+x-logging: &logging
+  driver: local
+  options: { max-size: 10m, max-file: "3" }
+
+services:
+  app:
+    image: a1-todo:latest
+    restart: unless-stopped
+    env_file: { path: .env, required: false }
+    environment:
+      NODE_ENV: production
+      DATABASE_PATH: /data/todo.db
+      # Caddy is the only proxy in front: trust its X-Forwarded-For / X-Forwarded-Proto.
+      TRUST_PROXY: "1"
+    volumes:
+      - /srv/a1/data:/data
+    logging: *logging
+
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    env_file: { path: .env, required: false }
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *logging
+
+volumes:
+  caddy_data:
+  caddy_config:
