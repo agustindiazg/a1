@@ -10,8 +10,9 @@ import { ListsHomeView } from "@/components/ListsHomeView";
 import { MobileCapture } from "@/components/MobileCapture";
 import { ListView } from "@/components/ListView";
 import { NameDialog } from "@/components/NameDialog";
-// Loaded on first visit: the photo cropper and the settings sections are heavy and rarely used.
-const SettingsView = lazy(() => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView })));
+// Loaded on first visit (and warmed up when idle so mobile push transitions never flash a fallback).
+const loadSettingsView = () => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView }));
+const SettingsView = lazy(loadSettingsView);
 const ListSettingsDialog = lazy(() => import("@/components/ListSettingsDialog").then((m) => ({ default: m.ListSettingsDialog })));
 import { ShareDialog } from "@/components/ShareDialog";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
@@ -41,6 +42,15 @@ export function App() {
   useEffect(() => {
     void actions.boot();
   }, []);
+
+  // Preload Settings chunk once idle on mobile so pushing into Settings animates instantaneously.
+  useEffect(() => {
+    if (phase !== "ready" || !isMobile) return;
+    const timer = setTimeout(() => {
+      void loadSettingsView();
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [phase, isMobile]);
 
   useEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0;
