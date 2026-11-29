@@ -5,9 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>A1 Todo</title>
     <meta name="description" content="Shared todo lists that update live on every device." />
-    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="A1 Todo" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -23,16 +24,18 @@
       (function () {
         var t = null;
         try { t = localStorage.getItem("theme"); } catch (e) {}
-        var installed = document.documentElement.dataset.displayMode === "standalone" && matchMedia("(max-width: 767px)").matches;
-        if (installed) document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
-          m.content = m.media.indexOf("dark") >= 0 ? "#000000" : "#f2f2f7";
+        var mobile = matchMedia("(max-width: 767px)").matches;
+        var lightBg = mobile ? "#f2f2f7" : "#ffffff";
+        var darkBg = mobile ? "#000000" : "#161719";
+        document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
+          m.content = m.media.indexOf("dark") >= 0 ? darkBg : lightBg;
         });
         if (t !== "light" && t !== "dark") return;
         var root = document.documentElement;
         root.style.colorScheme = t;
         root.dataset.theme = t;
         document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
-          m.content = t === "dark" ? (installed ? "#000000" : "#0a0a0a") : (installed ? "#f2f2f7" : "#ffffff");
+          m.content = t === "dark" ? darkBg : lightBg;
         });
       })();
     </script>

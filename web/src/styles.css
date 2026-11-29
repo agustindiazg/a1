@@ -2,33 +2,59 @@
 @layer ui-sdk;
 
 @import "tailwindcss";
-/* ui-sdk's default look for every component, themed below with shadcn's tokens. */
+/* ui-sdk's default look for every component, themed below with A1's tokens. */
 @import "@ui-sdk/core/web.css" layer(components);
 
-/* shadcn "neutral" theme, mapped onto ui-sdk's --ui-* tokens. */
+/* A1 palette: calm Linear/Things neutrals on desktop + authentic iOS system neutrals & optical Liquid Glass on mobile. */
 :root {
   --ui-radius: 0.625rem;
   --ui-font-size: 0.875rem;
-  --ui-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  /* Opaque so focus rings keep 3:1 contrast against the page (WCAG 1.4.11). */
-  --ui-ring: light-dark(oklch(0.556 0 0), oklch(0.708 0 0));
-  --success: light-dark(oklch(0.627 0.17 149), oklch(0.723 0.19 150));
-  --warning: light-dark(oklch(0.666 0.157 58), oklch(0.769 0.165 70));
-  /* List colors (LIST_COLORS in shared/types.ts): a dot or an icon tint, at least 3:1 against the
-     page and the sidebar in both themes. Light uses ~700 shades, dark ~400 (Tailwind's palette). */
-  --list-gray: light-dark(#4b5563, #9ca3af);
-  --list-red: light-dark(#dc2626, #f87171);
-  --list-orange: light-dark(#c2410c, #fb923c);
-  --list-yellow: light-dark(#a16207, #facc15);
-  --list-green: light-dark(#15803d, #4ade80);
-  --list-blue: light-dark(#2563eb, #60a5fa);
-  --list-purple: light-dark(#9333ea, #c084fc);
-  --list-pink: light-dark(#db2777, #f472b6);
+  --ui-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", Inter, system-ui, "Segoe UI", sans-serif;
+
+  /* Core semantic surfaces & ink (desktop defaults) */
+  --ui-background: light-dark(#ffffff, #161719);
+  --ui-foreground: light-dark(#1c1d19, #f2f2f7);
+  --ui-muted: light-dark(#f0f0ec, #242529);
+  --ui-muted-foreground: light-dark(#6c6d66, #8e8e93);
+  --ui-border: light-dark(rgba(28, 29, 25, 0.09), rgba(255, 255, 255, 0.1));
+  --ui-input: light-dark(rgba(28, 29, 25, 0.14), rgba(255, 255, 255, 0.15));
+  --ui-primary: light-dark(#1f211d, #f2f2f7);
+  --ui-primary-foreground: light-dark(#ffffff, #161719);
+  --ui-destructive: light-dark(#ff3b30, #ff453a);
+  --ui-ring: light-dark(#007aff, #0a84ff);
+
+  /* Layered app surfaces */
+  --app-canvas: light-dark(#f6f6f3, #111214);
+  --app-surface: light-dark(#ffffff, #1c1c1e);
+  --app-surface-elevated: light-dark(#ffffff, #2c2c2e);
+  --app-tint: light-dark(#007aff, #0a84ff);
+  --app-accent-soft: light-dark(rgba(0, 122, 255, 0.1), rgba(10, 132, 255, 0.16));
+  --app-accent-foreground: light-dark(#0062cc, #64b0ff);
+  --app-separator: light-dark(rgba(60, 60, 67, 0.12), rgba(84, 84, 88, 0.48));
+
+  /* Restrained optical Liquid Glass tokens — clear, neutral, zero gimmicky gradients */
+  --glass-bg: light-dark(rgba(255, 255, 255, 0.72), rgba(40, 40, 44, 0.72));
+  --glass-sheet-bg: light-dark(rgba(247, 247, 250, 0.94), rgba(28, 28, 30, 0.94));
+  --glass-lens-bg: light-dark(rgba(0, 0, 0, 0.065), rgba(255, 255, 255, 0.13));
+  --glass-rim: light-dark(rgba(255, 255, 255, 0.88), rgba(255, 255, 255, 0.18));
+  --glass-border: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.12));
+  --glass-shadow-far: light-dark(rgba(0, 0, 0, 0.09), rgba(0, 0, 0, 0.45));
+  --glass-shadow-near: light-dark(rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0.28));
+
+  --success: light-dark(#34c759, #30d158);
+  --warning: light-dark(#ff9500, #ff9f0a);
+
+  /* List colors (LIST_COLORS in shared/types.ts): Apple system calibrated shades */
+  --list-gray: light-dark(#636366, #98989d);
+  --list-red: light-dark(#ff3b30, #ff453a);
+  --list-orange: light-dark(#ff9500, #ff9f0a);
+  --list-yellow: light-dark(#cc8e00, #ffd60a);
+  --list-green: light-dark(#28a745, #30d158);
+  --list-blue: light-dark(#007aff, #0a84ff);
+  --list-purple: light-dark(#af52de, #bf5af2);
+  --list-pink: light-dark(#ff2d55, #ff375f);
 }
 
-/* Theme chosen in the account menu (lib/appearance.ts). The build rewrites light-dark() into
-   variables keyed on prefers-color-scheme; for a color-scheme declared here it also sets those
-   variables, which an inline style.colorScheme wouldn't. */
 :root[data-theme="light"] {
   color-scheme: light;
 }
@@ -36,7 +62,6 @@
   color-scheme: dark;
 }
 
-/* Expose the tokens to Tailwind: bg-background, text-muted-foreground, border-border... */
 @theme inline {
   --color-background: var(--ui-background);
   --color-foreground: var(--ui-foreground);
@@ -71,138 +96,676 @@
     color: var(--color-foreground);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     -webkit-tap-highlight-color: transparent;
   }
 }
 
-/* Keep ui-sdk's visually-hidden absolute inputs contained by their controls so they never expand document scroll height. */
+/* Keep ui-sdk's visually-hidden absolute inputs contained by their controls. */
 [data-slot="switch"],
 [data-slot="file-input"] {
   position: relative;
 }
 
-/* Toasts: keep them clear of the home indicator in an installed PWA. */
 [data-slot="toast-region"] {
   margin-bottom: env(safe-area-inset-bottom);
 }
 
-/* Navigation participates in layout rather than covering the task list. */
-.app-shell { height: 100dvh; }
-.app-main { padding-bottom: max(20px, env(safe-area-inset-bottom)); }
-.mobile-navigation {
-  flex-shrink: 0;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  padding: 8px max(20px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
-  background: var(--color-background);
-  border-top: 1px solid var(--color-border);
-}
-.mobile-navigation button {
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 4px; min-height: 52px; border-radius: 8px;
-  color: var(--color-muted-foreground); font-size: 14px;
-  touch-action: manipulation;
-}
-.mobile-navigation svg { width: 20px; height: 20px; }
-.mobile-navigation button[aria-current], .mobile-navigation button[aria-expanded="true"] {
-  color: var(--color-foreground); background: var(--color-muted);
-}
-.mobile-navigation button:focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
-.loading-view { width: min(100%, 768px); margin: 0 auto; padding: 40px 24px; color: var(--color-muted-foreground); }
-.loading-line { margin-top: 24px; height: 40px; background: var(--color-muted); border-radius: 8px; }
-.loading-line:last-child { width: 70%; }
-.task-view > header { padding-top: env(safe-area-inset-top); }
-.task-view [data-slot="card"] { box-shadow: none; }
-@media (min-width: 768px) {
-  .mobile-navigation { display: none; }
-}
-@media (pointer: coarse) {
-  .app-button { min-height: 44px; min-width: 44px; touch-action: manipulation; }
-  .mobile-navigation button:active, .app-button:active:not(:disabled) { background-color: var(--color-muted); color: var(--color-foreground); }
-  input, textarea, select { font-size: max(16px, 1em); }
-  [data-task-id] { min-height: 60px; }
-  [data-task-id] > div > div > button { font-size: 16px; line-height: 1.5; }
-}
-@media (max-width: 767px) {
-  /* Keep capture's embedded actions clear of its input on touch screens. */
-  .task-view form:has(input[name="title"]) { min-height: 48px; }
-  .task-view input[name="title"] { min-height: 48px; }
-  body:has(.mobile-navigation) [data-slot="toast-region"] {
-    margin-bottom: calc(76px + env(safe-area-inset-bottom));
-  }
+/* Clean frosted menus on desktop & mobile */
+[data-slot="menu-content"],
+[data-slot="menu-sub-content"],
+[data-slot="select-content"] {
+  background: var(--glass-sheet-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 0.5px solid var(--glass-border);
+  box-shadow:
+    inset 0 0.5px 0 var(--glass-rim),
+    0 10px 30px var(--glass-shadow-far),
+    0 2px 6px var(--glass-shadow-near);
+  border-radius: 14px;
 }
 
-/* Home Screen phone presentation. Keep desktop and browser layouts independent. */
+/* Authentic, restrained optical Liquid Glass material (navigation chrome only) */
+.liquid-glass {
+  position: relative;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 0.5px solid var(--glass-border);
+  box-shadow:
+    inset 0 0.5px 0 var(--glass-rim),
+    0 4px 20px var(--glass-shadow-far),
+    0 1px 2px var(--glass-shadow-near);
+}
+
+/* App shell */
+.app-shell {
+  height: 100dvh;
+  background: var(--color-background);
+}
+
+.app-sidebar {
+  background: var(--app-canvas);
+}
+
+.app-main {
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+}
+
+/* Quiet loading placeholder */
+.loading-view {
+  width: min(100%, 720px);
+  margin: 0 auto;
+  padding: max(48px, env(safe-area-inset-top)) 20px 32px;
+  color: var(--color-muted-foreground);
+}
+.loading-title {
+  width: 140px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--color-muted);
+}
+.loading-card {
+  margin-top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--app-separator);
+}
+.loading-line {
+  height: 52px;
+  background: var(--app-surface);
+}
+
+/* Desktop task list: open, calm rows with subtle hairline dividers (Linear / Things feel) */
+.task-list-group {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.task-list-ul > li {
+  position: relative;
+}
+
+.task-list-ul > li + li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--app-separator);
+  pointer-events: none;
+}
+
+/* Desktop sidebar active pill */
+.sidebar-nav-active {
+  background: var(--app-accent-soft);
+  color: var(--app-accent-foreground);
+  font-weight: 500;
+}
+.sidebar-nav-active svg {
+  color: var(--app-accent-foreground);
+}
+
+/* Genuine iOS swipe-reveal row layers */
+.task-row-swipe-track {
+  position: relative;
+  overflow: hidden;
+}
+
+.task-row-swipe-bg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.task-row-swipe-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 92px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #ffffff;
+  pointer-events: auto;
+  touch-action: manipulation;
+  transition: opacity 150ms ease;
+}
+.task-row-swipe-btn svg {
+  width: 18px;
+  height: 18px;
+}
+.task-row-swipe-complete {
+  background: var(--success);
+}
+.task-row-swipe-date {
+  background: var(--app-tint);
+}
+
+.task-row-foreground {
+  position: relative;
+  z-index: 1;
+  background: var(--color-background);
+  will-change: transform;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 300ms ease;
+}
+.task-row-foreground[data-swiping="true"] {
+  transition: none;
+}
+
+/* ============================================================================
+   iOS Native Mobile Presentation (< 768px)
+   Clean Apple system neutrals (#f2f2f7 / #000000), crisp inset grouped lists,
+   floating Liquid Glass navigation chrome, and bottom drawers only (no modals).
+   ============================================================================ */
 @media (max-width: 767px) {
-  :root[data-display-mode="standalone"] {
-    --app-grouped: light-dark(#f2f2f7, #000000);
+  :root {
+    --app-canvas: light-dark(#f2f2f7, #000000);
     --app-surface: light-dark(#ffffff, #1c1c1e);
-    --app-tint: light-dark(#0062cc, #64aaff);
-    --ui-font-sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --app-surface-elevated: light-dark(#ffffff, #2c2c2e);
+    --app-separator: light-dark(rgba(60, 60, 67, 0.14), rgba(84, 84, 88, 0.55));
+    --app-edge-fade: light-dark(rgba(242, 242, 247, 0.92), rgba(0, 0, 0, 0.92));
+    --app-edge-fade-mid: light-dark(rgba(242, 242, 247, 0.5), rgba(0, 0, 0, 0.5));
   }
-  [data-display-mode="standalone"] body,
-  [data-display-mode="standalone"] .app-main { background: var(--app-grouped); }
-  [data-display-mode="standalone"] .app-shell {
-    padding-top: env(safe-area-inset-top);
+
+  body,
+  .app-shell,
+  .app-main {
+    background: var(--app-canvas);
+  }
+
+  .app-shell {
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
-    background: var(--app-grouped);
   }
-  [data-display-mode="standalone"] .task-view { gap: 24px; padding-top: 20px; }
-  [data-display-mode="standalone"] .task-view > header { padding-top: 0; align-items: center; }
-  [data-display-mode="standalone"] .task-view h1 {
-    font-size: 34px; line-height: 1.15; letter-spacing: -.035em; font-weight: 700;
+
+  .app-main {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: calc(110px + env(safe-area-inset-bottom));
   }
-  [data-display-mode="standalone"] .task-view [data-slot="card"] {
-    background: var(--app-surface); border: 0; border-radius: 16px; overflow: hidden;
+
+  /* Crisp native iOS inset grouped cards (clean solid surface, zero gimmicky shadows) */
+  .task-list-group {
+    background: var(--app-surface);
+    border: 0;
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow: none;
   }
-  [data-display-mode="standalone"] [data-task-id] { padding-block: 16px; }
-  [data-display-mode="standalone"] [data-task-id] [data-slot="checkbox"] { border-radius: 50%; }
-  [data-display-mode="standalone"] .task-view input[name="title"] {
-    background: var(--app-surface); border: 0; border-radius: 12px; box-shadow: none;
+
+  /* Signature iOS inset hairline dividers aligned to task title */
+  .task-list-ul > li + li::before {
+    left: 52px;
+    height: 0.5px;
+    background: var(--app-separator);
   }
-  [data-display-mode="standalone"] .mobile-navigation {
-    background: var(--app-surface); gap: 12px; padding-top: 8px;
-    border-top: .5px solid var(--color-border);
+
+  .task-row-foreground {
+    background: var(--app-surface);
   }
-  [data-display-mode="standalone"] .mobile-navigation button {
-    border-radius: 20px; min-height: 52px;
-    transition: background-color 150ms, transform 150ms;
+
+  /* Circular iOS checkboxes */
+  [data-task-id] [data-slot="checkbox"] {
+    width: 22px;
+    height: 22px;
+    border-radius: 9999px;
+    border-width: 1.5px;
+    border-color: light-dark(rgba(60, 60, 67, 0.3), rgba(235, 235, 245, 0.3));
+    transition: background-color 140ms ease, border-color 140ms ease, transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
   }
-  [data-display-mode="standalone"] .mobile-navigation button[aria-current],
-  [data-display-mode="standalone"] .mobile-navigation button[aria-expanded="true"] {
-    color: var(--app-tint); background: color-mix(in srgb, var(--app-tint) 10%, var(--app-surface));
+  [data-task-id] [data-slot="checkbox"][data-checked],
+  [data-task-id] [data-slot="checkbox"][aria-checked="true"] {
+    background: var(--app-tint);
+    border-color: var(--app-tint);
+    color: #ffffff;
   }
-  [data-display-mode="standalone"] .mobile-navigation button:active { transform: scale(.96); }
-  [data-display-mode="standalone"] .mobile-navigation svg { width: 23px; height: 23px; stroke-width: 1.8; }
-  .installed-list-sheet {
-    display: flex; flex-direction: column; gap: 0; padding: 0;
-    width: 100%; max-width: none; height: 85dvh;
-    max-height: calc(100dvh - env(safe-area-inset-top) - 16px);
-    border-radius: 20px 20px 0 0; background: var(--app-surface);
+  [data-task-id] [data-slot="checkbox"]:active {
+    transform: scale(0.9);
+  }
+
+  /* Keep toasts floating cleanly above the dock */
+  body:has(.mobile-glass-dock) [data-slot="toast-region"] {
+    margin-bottom: calc(84px + env(safe-area-inset-bottom));
+  }
+
+  /* Sticky iOS top bar: floating glass pills over subtle edge fade */
+  .ios-mobile-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    margin-inline: -16px;
+    padding: 8px 16px 8px;
+    background: linear-gradient(to bottom, var(--app-edge-fade) 0%, var(--app-edge-fade-mid) 70%, transparent 100%);
+  }
+
+  /* Floating Liquid Glass back pill (< Listas) */
+  .ios-glass-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 36px;
+    padding: 0 13px 0 8px;
+    border-radius: 9999px;
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--color-foreground);
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: transform 180ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .ios-glass-pill:active {
+    transform: scale(0.95);
+  }
+
+  /* Floating Liquid Glass grouped action pill (Share + ⋯) */
+  .ios-glass-cluster {
+    display: inline-flex;
+    align-items: center;
+    height: 36px;
+    padding: 2px;
+    gap: 2px;
+    border-radius: 9999px;
+  }
+
+  .ios-glass-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 32px;
+    border-radius: 9999px;
+    color: var(--color-foreground);
+    touch-action: manipulation;
+    transition: background-color 140ms ease, transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .ios-glass-icon-btn:active {
+    transform: scale(0.92);
+    background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.12));
+  }
+  .ios-glass-icon-btn svg {
+    width: 18px;
+    height: 18px;
+    stroke-width: 1.85;
+  }
+
+  .ios-glass-circle-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 9999px;
+    color: var(--color-foreground);
+    touch-action: manipulation;
+    transition: transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .ios-glass-circle-btn:active {
+    transform: scale(0.93);
+  }
+  .ios-glass-circle-btn svg {
+    width: 18px;
+    height: 18px;
+    stroke-width: 2;
+  }
+
+  /* Soft bottom edge veil behind floating dock */
+  .mobile-glass-dock-backdrop {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(88px + env(safe-area-inset-bottom));
+    z-index: 25;
+    pointer-events: none;
+    background: linear-gradient(to top, var(--app-edge-fade) 0%, var(--app-edge-fade-mid) 50%, transparent 100%);
+  }
+
+  /* Floating iOS 26 Dock: Liquid Glass Tab Capsule + Matching Detached + Orb */
+  .mobile-glass-dock {
+    position: fixed;
+    left: max(16px, env(safe-area-inset-left));
+    right: max(16px, env(safe-area-inset-right));
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    z-index: 35;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    pointer-events: none;
+  }
+
+  .mobile-glass-tabs {
+    pointer-events: auto;
+    flex: 1;
+    max-width: 296px;
+    height: 58px;
+    padding: 4px;
+    border-radius: 9999px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    align-items: stretch;
+    gap: 2px;
+  }
+
+  .mobile-glass-tab {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    border-radius: 9999px;
+    color: var(--color-foreground);
+    opacity: 0.62;
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    transition:
+      opacity 160ms ease,
+      color 160ms ease,
+      background-color 180ms ease,
+      transform 180ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .mobile-glass-tab svg {
+    width: 21px;
+    height: 21px;
+    stroke-width: 1.8;
+  }
+
+  .mobile-glass-tab[aria-current],
+  .mobile-glass-tab[aria-expanded="true"] {
+    opacity: 1;
+    color: var(--app-tint);
+    font-weight: 600;
+    background: var(--glass-lens-bg);
+  }
+  .mobile-glass-tab[aria-current] svg,
+  .mobile-glass-tab[aria-expanded="true"] svg {
+    stroke-width: 2.1;
+  }
+  .mobile-glass-tab:active {
+    transform: scale(0.94);
+  }
+  .mobile-glass-tab:focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+
+  /* Detached neutral Liquid Glass circular + orb (authentic iOS 26 dock companion) */
+  .mobile-glass-fab {
+    pointer-events: auto;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 58px;
+    height: 58px;
+    border-radius: 9999px;
+    color: var(--app-tint);
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: transform 180ms cubic-bezier(0.32, 0.72, 0, 1), opacity 140ms ease;
+  }
+  .mobile-glass-fab:active {
+    transform: scale(0.92);
+  }
+  .mobile-glass-fab:disabled {
+    opacity: 0.4;
+  }
+  .mobile-glass-fab:focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 3px;
+  }
+  .mobile-glass-fab svg {
+    width: 25px;
+    height: 25px;
+    stroke-width: 2.25;
+  }
+
+  /* Native flush bottom iOS Drawers (no floating center modals on mobile) */
+  .ios-sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    width: 100%;
+    max-width: none;
+    padding: 0;
     padding-bottom: env(safe-area-inset-bottom);
+    border: 0;
+    border-top: 0.5px solid var(--glass-border);
+    border-radius: 26px 26px 0 0;
+    background: var(--app-canvas);
+    box-shadow: 0 -8px 32px var(--glass-shadow-far);
+    overflow: hidden;
   }
-  .installed-list-sheet > .flex { min-height: 0; flex: 1; height: auto; padding-top: 8px; }
-  .installed-sheet-header { position: relative; display: flex; justify-content: flex-end; padding: 8px 16px 0; }
-  .installed-sheet-header [data-slot="drawer-handle"] { position: absolute; top: 8px; left: calc(50% - 18px); }
-  .installed-sheet-header button { color: var(--app-tint); font-size: 17px; padding: 8px 12px; }
-  @media (prefers-reduced-motion: reduce) {
-    [data-display-mode="standalone"] .mobile-navigation button { transition: none; }
-    [data-display-mode="standalone"] .mobile-navigation button:active { transform: none; }
+
+  .ios-lists-sheet {
+    height: 88dvh;
+    max-height: calc(100dvh - env(safe-area-inset-top) - 10px);
+  }
+
+  .ios-modal-sheet {
+    max-height: calc(100dvh - env(safe-area-inset-top) - 16px);
+  }
+
+  .ios-capture-sheet {
+    background: var(--app-surface);
+    max-height: calc(100dvh - env(safe-area-inset-top) - 16px);
+    padding: 8px 18px max(16px, env(safe-area-inset-bottom));
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+
+  .ios-capture-input {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--color-foreground);
+    font-size: 18px;
+    font-weight: 500;
+    line-height: 1.35;
+    padding: 8px 0 4px;
+    outline: none;
+  }
+  .ios-capture-input::placeholder {
+    color: var(--color-muted-foreground);
+    font-weight: 400;
+  }
+
+  .ios-capture-notes {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--color-muted-foreground);
+    font-size: 15px;
+    line-height: 1.45;
+    padding: 4px 0 6px;
+    resize: none;
+    outline: none;
+  }
+
+  .ios-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 0 12px;
+    border-radius: 9999px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--color-muted-foreground);
+    background: light-dark(#f2f2f7, #2c2c2e);
+    touch-action: manipulation;
+    transition: background-color 140ms ease, color 140ms ease, transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .ios-chip:active {
+    transform: scale(0.95);
+  }
+  .ios-chip[data-active="true"] {
+    color: var(--app-tint);
+    background: var(--app-accent-soft);
+  }
+
+  .ios-send-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 36px;
+    height: 36px;
+    padding: 0 16px;
+    border-radius: 9999px;
+    background: var(--app-tint);
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 600;
+    touch-action: manipulation;
+    transition: transform 160ms cubic-bezier(0.32, 0.72, 0, 1), opacity 140ms ease;
+  }
+  .ios-send-btn:active:not(:disabled) {
+    transform: scale(0.94);
+  }
+  .ios-send-btn:disabled {
+    opacity: 0.35;
+  }
+
+  /* Clean iOS Reminders-style smart tiles */
+  .ios-smart-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 16px;
+    background: var(--app-surface);
+    text-align: left;
+    touch-action: manipulation;
+    transition: transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .ios-smart-tile:active {
+    transform: scale(0.97);
+  }
+  .ios-smart-tile[aria-current="page"] {
+    box-shadow: inset 0 0 0 1.5px var(--app-tint);
+  }
+
+  .ios-grouped-card {
+    background: var(--app-surface);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+
+  .ios-grouped-row {
+    position: relative;
+  }
+  .ios-grouped-row + .ios-grouped-row::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 56px;
+    right: 0;
+    height: 0.5px;
+    background: var(--app-separator);
+    pointer-events: none;
+  }
+
+  /* iOS Search field on dedicated Search page */
+  .ios-search-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 12px;
+    border-radius: 12px;
+    background: light-dark(rgba(118, 118, 128, 0.12), rgba(118, 118, 128, 0.24));
+  }
+  .ios-search-field input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-foreground);
+    font-size: 16px;
+    outline: none;
+  }
+  .ios-search-field input::placeholder {
+    color: var(--color-muted-foreground);
   }
 }
 
-.mobile-capture-bar { padding: 8px 20px; background: var(--color-background); }
-.mobile-capture-trigger { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 44px; border-radius: 12px; background: var(--color-primary); color: var(--color-primary-foreground); touch-action: manipulation; }
-.mobile-capture-trigger svg { width: 20px; height: 20px; }
-.mobile-capture-trigger:disabled { opacity: .5; }
-.mobile-capture-trigger:focus-visible { outline: 2px solid var(--color-ring); outline-offset: 3px; }
-.capture-sheet { gap: 16px; width: 100%; max-width: 560px; max-height: calc(100dvh - env(safe-area-inset-top) - 20px); overflow-y: auto; overscroll-behavior-y: contain; padding: 16px 20px max(20px, env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; }
-.capture-sheet input, .capture-sheet select { min-height: 48px; width: 100%; min-width: 0; padding: 12px; font-size: 16px; border-radius: 10px; background: var(--color-muted); }
-.capture-sheet input:focus-visible, .capture-sheet select:focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
-@media (max-width: 767px) {
-  [data-display-mode="standalone"] .mobile-capture-bar { background: var(--app-grouped); }
-  body:has(.mobile-capture-bar) [data-slot="toast-region"] { margin-bottom: calc(136px + env(safe-area-inset-bottom)); }
+/* Standalone PWA extra polish */
+[data-display-mode="standalone"] .mobile-glass-dock,
+[data-display-mode="standalone"] header {
+  user-select: none;
+  -webkit-user-select: none;
 }
-@media (min-width: 768px) { .mobile-capture-bar { display: none; } }
+
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: max(16px, 1em);
+  }
+}
+
+@media (min-width: 768px) {
+  .mobile-glass-dock,
+  .mobile-glass-dock-backdrop {
+    display: none;
+  }
+}
+
+/* Accessibility: respect reduced transparency & reduced motion */
+@media (prefers-reduced-transparency: reduce) {
+  .liquid-glass,
+  [data-slot="menu-content"],
+  [data-slot="menu-sub-content"],
+  [data-slot="select-content"] {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--app-surface-elevated);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-glass-tab,
+  .mobile-glass-fab,
+  .ios-glass-pill,
+  .ios-glass-icon-btn,
+  .ios-glass-circle-btn,
+  .ios-smart-tile,
+  .ios-chip,
+  .ios-send-btn,
+  .task-row-foreground,
+  [data-task-id] [data-slot="checkbox"] {
+    transition: none;
+  }
+  .mobile-glass-tab:active,
+  .mobile-glass-fab:active,
+  .ios-glass-pill:active,
+  .ios-glass-icon-btn:active,
+  .ios-glass-circle-btn:active,
+  .ios-smart-tile:active,
+  .ios-chip:active,
+  .ios-send-btn:active,
+  [data-task-id] [data-slot="checkbox"]:active {
+    transform: none;
+  }
+}

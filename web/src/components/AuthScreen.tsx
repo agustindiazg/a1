@@ -45,11 +45,11 @@ export function AuthScreen() {
   }
 
   return (
-    <main className="relative flex min-h-full items-center justify-center bg-muted/40 p-4">
-      <Card className="w-full max-w-sm">
+    <main className="relative flex min-h-full items-center justify-center bg-[var(--app-canvas)] p-4">
+      <Card className="w-full max-w-sm rounded-2xl border-border/60 bg-[var(--app-surface)] shadow-sm">
         <CardHeader className="items-center text-center">
           <img src="/icon.svg" alt="" className="mb-2 size-10" />
-          <CardTitle className="text-xl">{signup ? t("auth.createAccount", locale) : t("auth.welcome", locale)}</CardTitle>
+          <CardTitle className="text-xl tracking-tight">{signup ? t("auth.createAccount", locale) : t("auth.welcome", locale)}</CardTitle>
           <CardDescription>{t("auth.subtitle", locale)}</CardDescription>
         </CardHeader>
         <CardContent>
@@ -64,45 +64,45 @@ export function AuthScreen() {
           )}
           <form onSubmit={onSubmit} className="flex flex-col gap-4">
             <Field name="username">
-              <FieldLabel className="font-medium">Username</FieldLabel>
-              <Input required maxLength={32} autoComplete="username" autoCapitalize="none" spellCheck={false} className="h-9" />
+              <FieldLabel className="font-medium">{t("auth.username", locale)}</FieldLabel>
+              <Input required maxLength={32} autoComplete="username" autoCapitalize="none" spellCheck={false} className="h-10 md:h-9" />
             </Field>
             <Field>
-              <FieldLabel className="font-medium">Password</FieldLabel>
+              <FieldLabel className="font-medium">{t("auth.password", locale)}</FieldLabel>
               <PasswordInput name="password" required autoComplete={signup ? "new-password" : "current-password"}>
-                <PasswordInputControl minLength={8} className="h-9" />
+                <PasswordInputControl minLength={8} className="h-10 md:h-9" />
                 <PasswordInputToggle aria-label={t("password.show", locale)} />
               </PasswordInput>
-              {signup && <FieldDescription className="text-muted-foreground">At least 8 characters.</FieldDescription>}
+              {signup && <FieldDescription className="text-muted-foreground">{locale === "es" ? "Al menos 8 caracteres." : "At least 8 characters."}</FieldDescription>}
             </Field>
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}
               </p>
             )}
-            <Button type="submit" disabled={pending} focusableWhenDisabled className="w-full">
-              {signup ? "Create account" : "Sign in"}
+            <Button type="submit" disabled={pending} focusableWhenDisabled className="h-10 w-full rounded-xl md:h-9 md:rounded-md">
+              {signup ? t("auth.createAccountBtn", locale) : t("auth.signIn", locale)}
             </Button>
           </form>
           <div className="my-4 flex items-center gap-3 text-xs text-muted-foreground uppercase">
             <span className="h-px flex-1 bg-border" />
-            or
+            {locale === "es" ? "o" : "or"}
             <span className="h-px flex-1 bg-border" />
           </div>
           <Button
             variant="outline"
-            className="w-full"
+            className="h-10 w-full rounded-xl md:h-9 md:rounded-md"
             pendingAnnouncement="Creating guest account"
             onClick={() =>
               actions.signInAsGuest().catch((err: unknown) => setError(err instanceof Error ? err.message : "Something went wrong"))
             }
           >
             <UserRoundIcon />
-            Try it as a guest
+            {t("auth.tryGuest", locale)}
           </Button>
-          <p className="mt-1.5 text-center text-xs text-muted-foreground">No account needed. You get a random guest username.</p>
+          <p className="mt-1.5 text-center text-xs text-muted-foreground">{t("auth.guestNote", locale)}</p>
           <p className="mt-4 text-center text-sm text-muted-foreground">
-            {signup ? "Already have an account?" : "New here?"}{" "}
+            {signup ? (locale === "es" ? "¿Ya tenés una cuenta?" : "Already have an account?") : locale === "es" ? "¿Primera vez acá?" : "New here?"}{" "}
             <button
               type="button"
               className="font-medium text-foreground underline underline-offset-4"
@@ -111,7 +111,7 @@ export function AuthScreen() {
                 setError("");
               }}
             >
-              {signup ? "Sign in" : "Create an account"}
+              {signup ? t("auth.signIn", locale) : t("auth.createAccountBtn", locale)}
             </button>
           </p>
         </CardContent>

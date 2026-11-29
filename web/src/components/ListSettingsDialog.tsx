@@ -1,5 +1,4 @@
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { Popover, PopoverClose, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover";
@@ -9,6 +8,7 @@ import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { BanIcon, CheckIcon, ChevronDownIcon, SmilePlusIcon, XIcon } from "lucide-react";
 import { completedModes, runListAction } from "@/components/ListMenu";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { toast } from "@/components/ui/toaster";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { LIST_EMOJIS, listColorKey, listColorVar, parseListIcon } from "@/lib/list-style";
@@ -67,9 +67,9 @@ export function ListSettingsDialog({ list, open, onOpenChange, onClosed }: Props
   const ownerName = owner ? `@${owner.username}` : t("common.deletedUser", locale);
 
   return (
-    <Dialog
+    <ResponsiveSheet
       open={open}
-      onOpenChangeComplete={(next) => !next && onClosed?.()}
+      onClosed={onClosed}
       onOpenChange={(next) => {
         if (!next && name.trim() && name.trim() !== list.name) void save({ name: name.trim() });
         onOpenChange(next);
@@ -79,13 +79,12 @@ export function ListSettingsDialog({ list, open, onOpenChange, onClosed }: Props
           setNameError("");
         }
       }}
+      title={t("listSettings.title", locale)}
+      description={tf("listSettings.desc", { name: list.name }, locale)}
+      closeLabel={t("listSettings.done", locale)}
+      initialFocus={matchMedia("(pointer: coarse)").matches ? "content" : undefined}
+      dialogClassName="gap-5"
     >
-      <DialogBackdrop />
-      <DialogContent initialFocus={matchMedia("(pointer: coarse)").matches ? "content" : undefined} className="gap-5">
-        <div className="flex flex-col gap-1.5">
-          <DialogTitle className="text-lg font-semibold">{t("listSettings.title", locale)}</DialogTitle>
-          <DialogDescription className="text-muted-foreground">{tf("listSettings.desc", { name: list.name }, locale)}</DialogDescription>
-        </div>
 
         <Group id={`${ids}-everyone`} title={t("listSettings.forEveryone", locale)} hint={t("listSettings.forEveryoneHint", locale)}>
           <Field name="name" invalid={nameError ? true : undefined} className="flex flex-col gap-1.5">
@@ -171,11 +170,7 @@ export function ListSettingsDialog({ list, open, onOpenChange, onClosed }: Props
           </div>
         </Group>
 
-        <div className="flex justify-end">
-          <DialogClose className={buttonVariants({ variant: "outline" })}>{t("listSettings.done", locale)}</DialogClose>
-        </div>
-      </DialogContent>
-    </Dialog>
+      </ResponsiveSheet>
   );
 }
 

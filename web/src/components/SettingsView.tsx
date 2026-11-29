@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@ui-sdk/react/field";
 import { FileInput, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { cropImage } from "@ui-sdk/react/image";
@@ -46,6 +45,7 @@ import { ApiTokensSection } from "@/components/ApiTokensSection";
 import { DeleteAccountDialog } from "@/components/DeleteAccountDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toaster";
 import { UserAvatar } from "@/components/ui/user-avatar";
@@ -595,77 +595,78 @@ function CropDialog({
   }
 
   return (
-    <Dialog
+    <ResponsiveSheet
       open={file !== null}
+      dismissible={!saving}
       onOpenChange={(open) => !open && !saving && onClose()}
-      onOpenChangeComplete={(open) => !open && setShown(null)}
+      onClosed={() => setShown(null)}
+      title={t("cropper.title", locale)}
+      description={t("cropper.desc", locale)}
+      closeLabel={t("common.cancel", locale)}
+      dialogClassName="max-w-sm"
+      finalFocus={finalFocus}
+      footer={null}
     >
-      <DialogBackdrop />
-      <DialogContent className="max-w-sm" finalFocus={finalFocus}>
-        <div className="flex flex-col gap-1.5">
-          <DialogTitle className="text-lg font-semibold">{t("cropper.title", locale)}</DialogTitle>
-          <DialogDescription className="text-sm text-muted-foreground">{t("cropper.desc", locale)}</DialogDescription>
-        </div>
-        {url && (
-          <ImageCropper
-            key={url}
-            aria-label={t("cropper.label", locale)}
-            src={url}
-            mode="frame"
-            aspectRatio={1}
-            shape="circle"
-            maxZoom={4}
-            crop={crop}
-            onCropChange={(next) => setCrop(next)}
-            className="mx-auto max-w-72"
-          >
-            {({ error: loadError }) => (
-              <>
-                <ImageCropperViewport className="rounded-lg">
-                  <ImageCropperImage alt={t("cropper.alt", locale)} />
-                  <ImageCropperSelection aria-label={t("cropper.label", locale)} />
-                </ImageCropperViewport>
-                {loadError ? (
-                  <p role="alert" className="text-sm text-destructive">
-                    {t("cropper.loadError", locale)}
-                  </p>
-                ) : (
-                  <div className="flex items-center gap-3">
-                    <label className="flex flex-1 items-center gap-2 text-sm text-muted-foreground">
-                      <span>{t("cropper.zoom", locale)}</span>
-                      <ImageCropperZoom aria-label={t("cropper.zoom", locale)} className="min-w-0 flex-1 accent-primary" />
-                    </label>
-                    <ImageCropperRotate className={buttonVariants({ variant: "outline", size: "sm", className: "inline-flex shrink-0 flex-row items-center gap-1.5" })}>
-                      <RotateCwIcon aria-hidden="true" />
-                      {t("cropper.rotate", locale)}
-                    </ImageCropperRotate>
-                  </div>
-                )}
-              </>
-            )}
-          </ImageCropper>
-        )}
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <DialogClose className={buttonVariants({ variant: "outline" })} disabled={saving}>
-            {t("common.cancel", locale)}
-          </DialogClose>
-          <Button
-            type="button"
-            disabled={!crop || saving}
-            focusableWhenDisabled
-            pendingAnnouncement={t("common.loading", locale)}
-            onClick={() => void save()}
-          >
-            {t("cropper.save", locale)}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+      {url && (
+        <ImageCropper
+          key={url}
+          aria-label={t("cropper.label", locale)}
+          src={url}
+          mode="frame"
+          aspectRatio={1}
+          shape="circle"
+          maxZoom={4}
+          crop={crop}
+          onCropChange={(next) => setCrop(next)}
+          className="mx-auto max-w-72"
+        >
+          {({ error: loadError }) => (
+            <>
+              <ImageCropperViewport className="rounded-lg">
+                <ImageCropperImage alt={t("cropper.alt", locale)} />
+                <ImageCropperSelection aria-label={t("cropper.label", locale)} />
+              </ImageCropperViewport>
+              {loadError ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {t("cropper.loadError", locale)}
+                </p>
+              ) : (
+                <div className="flex items-center gap-3">
+                  <label className="flex flex-1 items-center gap-2 text-sm text-muted-foreground">
+                    <span>{t("cropper.zoom", locale)}</span>
+                    <ImageCropperZoom aria-label={t("cropper.zoom", locale)} className="min-w-0 flex-1 accent-primary" />
+                  </label>
+                  <ImageCropperRotate className={buttonVariants({ variant: "outline", size: "sm", className: "inline-flex shrink-0 flex-row items-center gap-1.5" })}>
+                    <RotateCwIcon aria-hidden="true" />
+                    {t("cropper.rotate", locale)}
+                  </ImageCropperRotate>
+                </div>
+              )}
+            </>
+          )}
+        </ImageCropper>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <Button type="button" variant="outline" disabled={saving} className="hidden sm:inline-flex" onClick={onClose}>
+          {t("common.cancel", locale)}
+        </Button>
+        <Button
+          type="button"
+          disabled={!crop || saving}
+          focusableWhenDisabled
+          pendingAnnouncement={t("common.loading", locale)}
+          className="h-11 rounded-xl md:h-9 md:rounded-md"
+          onClick={() => void save()}
+        >
+          {t("cropper.save", locale)}
+        </Button>
+      </div>
+    </ResponsiveSheet>
   );
 }
 

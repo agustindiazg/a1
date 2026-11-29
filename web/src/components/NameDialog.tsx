@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from "react";
-import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
+import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
+import { t, useLocale } from "@/lib/i18n";
 
 type Props = {
   open: boolean;
@@ -15,8 +16,9 @@ type Props = {
   onClosed?: () => void;
 };
 
-/** A small dialog that asks for one name: new list, rename list. */
+/** A small dialog/drawer that asks for one name: new list, rename list. */
 export function NameDialog({ open, onOpenChange, title, submitLabel, initialValue = "", onSubmit, onClosed }: Props) {
+  const locale = useLocale();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -36,29 +38,43 @@ export function NameDialog({ open, onOpenChange, title, submitLabel, initialValu
   }
 
   return (
-    <Dialog open={open} onOpenChangeComplete={(next) => !next && onClosed?.()} onOpenChange={(next) => (onOpenChange(next), setError(""))}>
-      <DialogBackdrop />
-      <DialogContent>
-        <DialogTitle className="text-lg font-semibold">{title}</DialogTitle>
-        {/* key resets the field each time the dialog opens */}
-        <form key={String(open)} onSubmit={submit} className="flex flex-col gap-4">
-          <Field name="name">
-            <FieldLabel className="sr-only">Name</FieldLabel>
-            <Input defaultValue={initialValue} required maxLength={100} autoComplete="off" className="h-9" />
-          </Field>
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <DialogClose className={buttonVariants({ variant: "outline" })}>Cancel</DialogClose>
-            <Button type="submit" disabled={pending} focusableWhenDisabled>
-              {submitLabel}
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <ResponsiveSheet
+      open={open}
+      onClosed={onClosed}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        setError("");
+      }}
+      title={title}
+      closeLabel={t("common.cancel", locale)}
+      footer={null}
+    >
+      {/* key resets the field each time the dialog opens */}
+      <form key={String(open)} onSubmit={submit} className="flex flex-col gap-4">
+        <Field name="name">
+          <FieldLabel className="sr-only">{t("listSettings.name", locale)}</FieldLabel>
+          <Input
+            defaultValue={initialValue}
+            required
+            maxLength={100}
+            autoComplete="off"
+            className="h-11 rounded-xl bg-[var(--app-surface)] text-base md:h-9 md:rounded-md md:bg-background md:text-sm"
+          />
+        </Field>
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button type="button" variant="outline" className="hidden sm:inline-flex" onClick={() => onOpenChange(false)}>
+            {t("common.cancel", locale)}
+          </Button>
+          <Button type="submit" disabled={pending} focusableWhenDisabled className="h-11 rounded-xl md:h-9 md:rounded-md">
+            {submitLabel}
+          </Button>
+        </div>
+      </form>
+    </ResponsiveSheet>
   );
 }

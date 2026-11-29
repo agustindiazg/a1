@@ -60,7 +60,7 @@ export type ConnectionStatus = "connecting" | "live" | "offline";
 
 export type ListDialog = { kind: "share" | "rename" | "settings" | "transfer-leave"; listId: number };
 
-export type ActiveView = "list" | "today" | "upcoming" | "assigned" | "settings" | "join";
+export type ActiveView = "list" | "today" | "upcoming" | "assigned" | "search" | "settings" | "join";
 
 /** A task the local user just checked: shown in place ("hold"), then animating out ("leave"). */
 export type Settling = "hold" | "leave";
@@ -119,6 +119,7 @@ let state: State = {
     initialRoute.kind === "today" ||
     initialRoute.kind === "upcoming" ||
     initialRoute.kind === "assigned" ||
+    initialRoute.kind === "search" ||
     initialRoute.kind === "settings" ||
     initialRoute.kind === "join"
       ? initialRoute.kind
@@ -626,7 +627,7 @@ setUnauthorizedHandler(signedOut);
 addEventListener("popstate", () => {
   if (state.phase !== "ready") return;
   const target = parseRoute();
-  if (target.kind === "today" || target.kind === "upcoming" || target.kind === "assigned") {
+  if (target.kind === "today" || target.kind === "upcoming" || target.kind === "assigned" || target.kind === "search") {
     set({ view: target.kind, joinToken: null });
   } else if (target.kind === "settings") {
     set({ view: "settings", settingsSection: target.section, joinToken: null });
@@ -770,7 +771,7 @@ export const actions = {
     void actions.markListSeen(id);
   },
 
-  selectView(view: "today" | "upcoming" | "assigned"): void {
+  selectView(view: "today" | "upcoming" | "assigned" | "search"): void {
     startViewPending = false;
     set({ view, joinToken: null });
     syncRouteUrl({ kind: view });
