@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
-import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
+import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { UserAvatar } from "@/components/ui/user-avatar";
+import { t, useLocale } from "@/lib/i18n";
 import { actions, displayName, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type { List } from "../../../shared/types.ts";
@@ -11,6 +12,7 @@ type Props = { list: List; open: boolean; onOpenChange: (open: boolean) => void;
 /** Lets a list owner pick a new owner before leaving a shared list. */
 export function TransferOwnerDialog({ list, open, onOpenChange, onClosed }: Props) {
   const { user } = useStore();
+  const locale = useLocale();
   const candidates = list.members.filter((m) => m.id !== user?.id);
   const [selected, setSelected] = useState<number | null>(() => candidates[0]?.id ?? null);
   const [pending, setPending] = useState(false);
@@ -35,9 +37,9 @@ export function TransferOwnerDialog({ list, open, onOpenChange, onClosed }: Prop
   }
 
   return (
-    <Dialog
+    <ResponsiveSheet
       open={open}
-      onOpenChangeComplete={(next) => !next && onClosed?.()}
+      onClosed={onClosed}
       onOpenChange={(next) => {
         onOpenChange(next);
         if (!next) {
@@ -45,64 +47,70 @@ export function TransferOwnerDialog({ list, open, onOpenChange, onClosed }: Prop
           setPending(false);
         }
       }}
+      title={locale === "es" ? `¿Salir de “${list.name}”?` : `Leave "${list.name}"?`}
+      description={
+        locale === "es"
+          ? "Elegí quién quedará como dueño de esta lista. Vas a perder el acceso hasta que vuelvan a compartirla con vos."
+          : "Choose who will own this list after you leave. You'll lose access until someone shares it with you again."
+      }
+      closeLabel={t("common.cancel", locale)}
+      footer={null}
     >
-      <DialogBackdrop />
-      <DialogContent>
-        <div className="flex flex-col gap-1.5">
-          <DialogTitle className="text-lg font-semibold">Leave "{list.name}"?</DialogTitle>
-          <DialogDescription className="text-muted-foreground">
-            Choose who will own this list after you leave. You'll lose access until someone shares it with you again.
-          </DialogDescription>
+      <form onSubmit={onSubmit} className="flex flex-col gap-4">
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-1 text-sm font-medium">{locale === "es" ? "Nuevo dueño" : "New owner"}</legend>
+          <ul className="ios-grouped-card flex flex-col divide-y md:rounded-lg md:border md:bg-transparent">
+            {candidates.map((m) => {
+              const checked = effectiveSelected === m.id;
+              return (
+                <li key={m.id}>
+                  <label
+                    className={cn(
+                      "flex cursor-pointer items-center gap-3 px-3.5 py-3 text-sm transition-colors hover:bg-muted/60 md:px-3 md:py-2.5",
+                      checked && "bg-muted/70",
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="newOwner"
+                      value={m.id}
+                      checked={checked}
+                      onChange={() => setSelected(m.id)}
+                      className="size-4 accent-primary"
+                    />
+                    <UserAvatar user={m} size="sm" />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate font-medium">{displayName(m)}</span>
+                      <span className="truncate text-xs text-muted-foreground">@{m.username}</span>
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        </fieldset>
+
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button type="button" variant="outline" className="hidden sm:inline-flex" onClick={() => onOpenChange(false)}>
+            {t("common.cancel", locale)}
+          </Button>
+          <Button
+            type="submit"
+            variant="destructive"
+            disabled={pending || effectiveSelected === null}
+            focusableWhenDisabled
+            className="h-11 rounded-xl md:h-9 md:rounded-md"
+          >
+            {locale === "es" ? "Transferir y salir" : "Transfer & leave"}
+          </Button>
         </div>
-
-        <form onSubmit={onSubmit} className="flex flex-col gap-4">
-          <fieldset className="flex flex-col gap-2">
-            <legend className="mb-1 text-sm font-medium">New owner</legend>
-            <ul className="flex flex-col divide-y rounded-lg border">
-              {candidates.map((m) => {
-                const checked = effectiveSelected === m.id;
-                return (
-                  <li key={m.id}>
-                    <label
-                      className={cn(
-                        "flex cursor-pointer items-center gap-3 px-3 py-2.5 text-sm transition-colors hover:bg-muted/60",
-                        checked && "bg-muted/70",
-                      )}
-                    >
-                      <input
-                        type="radio"
-                        name="newOwner"
-                        value={m.id}
-                        checked={checked}
-                        onChange={() => setSelected(m.id)}
-                        className="size-4 accent-primary"
-                      />
-                      <UserAvatar user={m} size="sm" />
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate font-medium">{displayName(m)}</span>
-                        <span className="truncate text-xs text-muted-foreground">@{m.username}</span>
-                      </span>
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
-          </fieldset>
-
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <DialogClose className={buttonVariants({ variant: "outline" })}>Cancel</DialogClose>
-            <Button type="submit" variant="destructive" disabled={pending || effectiveSelected === null} focusableWhenDisabled>
-              Transfer &amp; leave
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+      </form>
+    </ResponsiveSheet>
   );
 }

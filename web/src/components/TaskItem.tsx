@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, typ
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Input } from "@ui-sdk/react/input";
 import { type createMenuController, MenuTrigger } from "@ui-sdk/react/menu";
-import { CalendarIcon, FileTextIcon, GripVerticalIcon, MoreHorizontalIcon, Trash2Icon } from "lucide-react";
+import { CalendarIcon, CheckIcon, FileTextIcon, GripVerticalIcon, MoreHorizontalIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { ListGlyph } from "@/components/ListGlyph";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { formatDueDate } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import type { List, Task } from "../../../shared/types.ts";
 
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
+const SWIPE_WIDTH = 92;
 
 /** Render plain text with clickable https:// links (no innerHTML / XSS). */
 function renderLinkedText(text: string): ReactNode[] {
@@ -79,15 +80,26 @@ export function TaskItem({
 }: Props) {
   const locale = useLocale();
   const ref = useRef<HTMLLIElement>(null);
+
+  // Genuine iOS swipe-reveal state: positive offset reveals Complete on left, negative reveals Date on right.
   const [swipeAction, setSwipeAction] = useState<"complete" | "date" | null>(null);
   const [swipeOffset, setSwipeOffset] = useState(0);
-  const swipe = useRef<{ x: number; y: number; horizontal: boolean } | null>(null);
+  const [isSwiping, setIsSwiping] = useState(false);
+  const swipe = useRef<{ x: number; y: number; startOffset: number; horizontal: boolean } | null>(null);
   const suppressTap = useRef(false);
+
   useEffect(() => {
-    const close = () => { setSwipeAction(null); setSwipeOffset(0); swipe.current = null; };
+    const close = (event: Event) => {
+      if ((event as CustomEvent<number>).detail === task.id) return;
+      setSwipeAction(null);
+      setSwipeOffset(0);
+      setIsSwiping(false);
+      swipe.current = null;
+    };
     window.addEventListener("a1:task-swipe", close);
     return () => window.removeEventListener("a1:task-swipe", close);
-  }, []);
+  }, [task.id]);
+
   const [notesOpen, setNotesOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState(task.notes ?? "");
 
@@ -104,12 +116,19 @@ export function TaskItem({
     const animation = el.animate(
       [
         { height: `${el.offsetHeight}px`, opacity: 1 },
-        { height: "0px", opacity: 0, paddingBlock: "0px" },
+        { height: "0px", opacity: 0 },
       ],
       { duration: 200, easing: "ease-out", fill: "forwards" },
     );
     return () => animation.cancel();
   }, [leaving]);
+
+  function closeSwipe() {
+    setSwipeAction(null);
+    setSwipeOffset(0);
+    setIsSwiping(false);
+    swipe.current = null;
+  }
 
   function focusRow() {
     requestAnimationFrame(() => ref.current?.focus());
@@ -144,6 +163,10 @@ export function TaskItem({
   }
 
   function onTitleClick() {
+    if (swipeAction) {
+      closeSwipe();
+      return;
+    }
     // On touch devices, tapping the title checks off the task (no accidental keyboard);
     // editing lives in the ⋯ menu. On desktop, clicking the title edits inline.
     if (matchMedia("(pointer: coarse)").matches) {
@@ -239,9 +262,9 @@ export function TaskItem({
 
   const due =
     task.dueDate && !task.done
-      ? formatDueDate(task.dueDate)
+      ? formatDueDate(task.dueDate, locale)
       : task.dueDate
-        ? { label: formatDueDate(task.dueDate).label, tone: "normal" as const }
+        ? { label: formatDueDate(task.dueDate, locale).label, tone: "normal" as const }
         : null;
 
   // Assigned to an id we no longer know: that account was deleted.
@@ -249,10 +272,20 @@ export function TaskItem({
   const assigneeGone = task.assignedTo !== null && !assigneeKnown;
   const assignee = shared ? assigneeKnown : undefined;
   const assigneeLabel = assignee
-    ? tf("people.assignedTo", { name: displayName(assignee) })
+    ? tf("people.assignedTo", { name: displayName(assignee) }, locale)
     : assigneeGone
-      ? tf("people.assignedTo", { name: t("common.deletedUser") })
+      ? tf("people.assignedTo", { name: t("common.deletedUser", locale) }, locale)
       : "";
+
+  const currentTranslate = isSwiping
+    ? swipeOffset
+    : swipeAction === "complete"
+      ? SWIPE_WIDTH
+      : swipeAction === "date"
+        ? -SWIPE_WIDTH
+        : 0;
+
+  const showSwipeLayer = isSwiping || swipeAction !== null;
 
   return (
     <li
@@ -260,244 +293,311 @@ export function TaskItem({
       tabIndex={0}
       data-task-id={task.id}
       onKeyDown={onRowKeyDown}
-      onTouchStart={e => {
+      onTouchStart={(e) => {
         suppressTap.current = false;
         swipe.current = null;
         if (editing || editingNotes || e.touches.length !== 1) return;
         const target = e.target as HTMLElement;
-        if (target.closest('input, textarea, select, a, [data-slot="checkbox"], .touch-none, .swipe-actions')) return;
+        if (target.closest('input, textarea, select, a, [data-slot="checkbox"], .touch-none, .task-row-swipe-btn')) return;
         const touch = e.touches[0]!;
         if (touch.clientX < 24 || touch.clientX > window.innerWidth - 24) return;
-        window.dispatchEvent(new Event("a1:task-swipe"));
-        suppressTap.current = false;
-        swipe.current = { x: touch.clientX, y: touch.clientY, horizontal: false };
+        window.dispatchEvent(new CustomEvent("a1:task-swipe", { detail: task.id }));
+        const base = swipeAction === "complete" ? SWIPE_WIDTH : swipeAction === "date" ? -SWIPE_WIDTH : 0;
+        swipe.current = { x: touch.clientX, y: touch.clientY, startOffset: base, horizontal: false };
       }}
-      onTouchMove={e => {
+      onTouchMove={(e) => {
         const start = swipe.current;
         if (!start) return;
-        if (e.touches.length !== 1) { swipe.current = null; setSwipeOffset(0); return; }
+        if (e.touches.length !== 1) {
+          swipe.current = null;
+          setIsSwiping(false);
+          setSwipeOffset(0);
+          return;
+        }
         const dx = e.touches[0]!.clientX - start.x;
         const dy = e.touches[0]!.clientY - start.y;
-        if (!start.horizontal && Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) { swipe.current = null; return; }
-        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5) start.horizontal = true;
-        if (start.horizontal) { suppressTap.current = true; setSwipeOffset(Math.max(-64, Math.min(64, dx))); }
+        if (!start.horizontal && Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) {
+          swipe.current = null;
+          return;
+        }
+        if (!start.horizontal && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+          start.horizontal = true;
+          setIsSwiping(true);
+        }
+        if (start.horizontal) {
+          suppressTap.current = true;
+          const minOffset = onOpenDueDate ? -(SWIPE_WIDTH + 14) : 0;
+          const maxOffset = SWIPE_WIDTH + 14;
+          const next = Math.max(minOffset, Math.min(maxOffset, start.startOffset + dx));
+          setSwipeOffset(next);
+        }
       }}
       onTouchEnd={() => {
-        if (swipe.current?.horizontal && Math.abs(swipeOffset) >= 40) setSwipeAction(swipeOffset > 0 ? "complete" : onOpenDueDate ? "date" : null);
+        const active = swipe.current;
         swipe.current = null;
+        setIsSwiping(false);
+        if (!active?.horizontal) return;
+        if (swipeOffset >= 44) {
+          setSwipeAction("complete");
+        } else if (swipeOffset <= -44 && onOpenDueDate) {
+          setSwipeAction("date");
+        } else {
+          setSwipeAction(null);
+        }
         setSwipeOffset(0);
       }}
-      onTouchCancel={() => { swipe.current = null; setSwipeOffset(0); setSwipeAction(null); }}
-      onClickCapture={e => { if (suppressTap.current) { e.preventDefault(); e.stopPropagation(); suppressTap.current = false; } }}
+      onTouchCancel={() => {
+        closeSwipe();
+      }}
+      onClickCapture={(e) => {
+        if (suppressTap.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          suppressTap.current = false;
+        }
+      }}
       style={{ touchAction: "pan-y pinch-zoom" }}
       className={cn(
-        "group relative flex flex-col overflow-hidden px-4 transition-colors duration-500 outline-none focus-visible:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        compact ? "py-2 pointer-coarse:min-h-11" : "py-3",
-        draggable && "pl-2",
-        flashing && "bg-muted duration-0",
-        dragState === "dragging" && "bg-muted/70 opacity-60",
-        dragState === "drop-before" && "shadow-[inset_0_2px_0_0_var(--color-primary)]",
-        dragState === "drop-after" && "shadow-[inset_0_-2px_0_0_var(--color-primary)]",
+        "task-row-swipe-track group relative flex flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        dragState === "dragging" && "opacity-60",
+        dragState === "drop-before" && "shadow-[inset_0_2px_0_0_var(--app-tint)]",
+        dragState === "drop-after" && "shadow-[inset_0_-2px_0_0_var(--app-tint)]",
       )}
     >
-      <div className="flex items-center gap-3" style={{ transform: swipeOffset ? `translateX(${swipeOffset}px)` : undefined }}>
-        {draggable && (
+      {/* iOS swipe-reveal actions behind the row */}
+      {showSwipeLayer && (
+        <div className="task-row-swipe-bg" aria-hidden={!swipeAction}>
           <button
             type="button"
-            tabIndex={-1}
-            aria-label={`Reorder "${task.title}"`}
-            title="Drag to reorder (or Alt+↑/↓)"
-            onPointerDown={onDragHandlePointerDown}
-            className="flex size-6 shrink-0 touch-none cursor-grab items-center justify-center rounded text-muted-foreground/60 opacity-60 transition-opacity hover:text-foreground active:cursor-grabbing pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100"
+            tabIndex={swipeAction === "complete" ? 0 : -1}
+            className="task-row-swipe-btn task-row-swipe-complete"
+            style={{ opacity: currentTranslate > 8 ? 1 : 0 }}
+            onClick={() => {
+              closeSwipe();
+              actions.checkTask(task.id, !task.done);
+            }}
           >
-            <GripVerticalIcon className="size-4" />
+            {task.done ? <RotateCcwIcon aria-hidden="true" /> : <CheckIcon aria-hidden="true" />}
+            <span>{task.done ? t("task.reopen", locale) : t("task.complete", locale)}</span>
           </button>
-        )}
 
-        <div className="-m-2.5 flex items-center justify-center p-2.5 pointer-fine:m-0 pointer-fine:p-0">
-          <Checkbox
-            checked={task.done}
-            onCheckedChange={(checked) => actions.checkTask(task.id, checked === true)}
-            aria-label={task.title}
-            className="size-5 rounded-[0.3rem]"
-          >
-            <CheckboxIndicator />
-          </Checkbox>
-        </div>
-
-        <div className="min-w-0 flex-1">
-          {editing ? (
-            <Input
-              autoFocus
-              defaultValue={task.title}
-              aria-label="Task title"
-              maxLength={500}
-              className="h-8 w-full text-base sm:text-sm"
-              onBlur={(e) => save(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") save(e.currentTarget.value);
-                if (e.key === "Escape") cancelEdit();
+          {onOpenDueDate && (
+            <button
+              type="button"
+              tabIndex={swipeAction === "date" ? 0 : -1}
+              className="task-row-swipe-btn task-row-swipe-date ml-auto"
+              style={{ opacity: currentTranslate < -8 ? 1 : 0 }}
+              onClick={() => {
+                closeSwipe();
+                onOpenDueDate();
               }}
-            />
-          ) : (
-            <button
-              type="button"
-              tabIndex={-1}
-              title="Edit"
-              onClick={onTitleClick}
-              className={cn(
-                "block w-full text-left text-sm break-words pointer-fine:cursor-text",
-                task.done && "text-muted-foreground line-through",
-              )}
             >
-              {task.title}
+              <CalendarIcon aria-hidden="true" />
+              <span>{t("task.dueDate", locale)}</span>
             </button>
           )}
-          {!editing && (meta || due || listBadge || task.notes) && (
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground">
-              {due && (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onClick={onOpenDueDate}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-sm hover:underline",
-                    due.tone === "overdue" && "font-medium text-destructive",
-                    due.tone === "today" && "font-medium text-foreground",
-                  )}
-                >
-                  <CalendarIcon aria-hidden="true" className="size-3" />
-                  {due.label}
-                </button>
-              )}
-              {task.notes && (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  aria-expanded={notesOpen}
-                  onClick={() => setNotesOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-sm hover:text-foreground hover:underline"
-                >
-                  <FileTextIcon aria-hidden="true" className="size-3" />
-                  {notesOpen ? "Hide note" : "Note"}
-                </button>
-              )}
-              {listBadge && (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onClick={() => actions.selectList(listBadge.id)}
-                  className="inline-flex min-w-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] font-medium text-muted-foreground hover:text-foreground"
-                >
-                  {(listBadge.icon || listBadge.color) && <ListGlyph list={listBadge} size="sm" fallback={null} />}
-                  <span className="truncate">{listBadge.name}</span>
-                </button>
-              )}
-              {meta && <span>{meta}</span>}
-            </div>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {assignee && (
-            <button
-              type="button"
-              tabIndex={-1}
-              title={assigneeLabel}
-              aria-label={assigneeLabel}
-              onClick={() => onAssigneeClick?.(assignee.id)}
-              className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <UserAvatar user={assignee} size="xs" className="ring-1 ring-border" />
-            </button>
-          )}
-          {assigneeGone && (
-            <span role="img" title={assigneeLabel} aria-label={assigneeLabel} className="rounded-full">
-              <UserAvatar user={undefined} size="xs" className="opacity-60 ring-1 ring-border" />
-            </span>
-          )}
-          <MenuTrigger
-            controller={menu}
-            payload={task}
-            aria-label={`Options for "${task.title}"`}
-            className={buttonVariants({
-              variant: "ghost",
-              size: "icon-sm",
-              className:
-                "text-muted-foreground opacity-80 data-open:opacity-100 pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100",
-            })}
-          >
-            <MoreHorizontalIcon />
-          </MenuTrigger>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            tabIndex={-1}
-            aria-label={`Delete "${task.title}"`}
-            onClick={() => void actions.deleteTask(task.id)}
-            className="hidden text-muted-foreground opacity-0 hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100 pointer-fine:inline-flex"
-          >
-            <Trash2Icon />
-          </Button>
-        </div>
-      </div>
-
-      {swipeAction && <div className="swipe-actions flex items-center justify-end gap-2 pt-3">
-        <Button variant="outline" onClick={() => setSwipeAction(null)}>{locale === "es" ? "Cancelar" : "Cancel"}</Button>
-        <Button onClick={() => {
-          setSwipeAction(null);
-          if (swipeAction === "date") onOpenDueDate?.();
-          else actions.checkTask(task.id, !task.done);
-        }}>{swipeAction === "date" ? (locale === "es" ? "Cambiar fecha" : "Change date") : task.done ? (locale === "es" ? "Reabrir" : "Reopen") : (locale === "es" ? "Completar" : "Complete")}</Button>
-      </div>}
-      {(notesOpen || editingNotes) && (
-        <div className={cn("mt-2", draggable ? "pl-14" : "pl-8")}>
-          {editingNotes ? (
-            <div className="flex flex-col gap-2">
-              <textarea
-                autoFocus
-                rows={3}
-                maxLength={4000}
-                value={noteDraft}
-                onChange={(e) => setNoteDraft(e.currentTarget.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    cancelNotes();
-                  } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault();
-                    saveNotes();
-                  }
-                }}
-                placeholder="Add notes, details, or links…"
-                aria-label="Task notes"
-                className="w-full resize-y rounded-md border bg-background px-2.5 py-2 text-xs leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              />
-              <div className="flex items-center justify-end gap-1.5">
-                <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={cancelNotes}>
-                  Cancel
-                </Button>
-                <Button type="button" size="sm" className="h-7 px-2.5 text-xs" onClick={saveNotes}>
-                  Save note
-                </Button>
-              </div>
-            </div>
-          ) : task.notes ? (
-            <div className="rounded-md border bg-muted/30 px-2.5 py-2 text-xs leading-relaxed text-muted-foreground">
-              <p className="whitespace-pre-wrap break-words">{renderLinkedText(task.notes)}</p>
-              <div className="mt-1.5 flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => onStartEditNotes?.()}
-                  className="text-[0.6875rem] font-medium text-foreground underline-offset-2 hover:underline"
-                >
-                  Edit note
-                </button>
-              </div>
-            </div>
-          ) : null}
         </div>
       )}
+
+      {/* Foreground task row */}
+      <div
+        data-swiping={isSwiping || undefined}
+        style={{
+          transform: currentTranslate ? `translate3d(${currentTranslate}px, 0, 0)` : undefined,
+        }}
+        className={cn(
+          "task-row-foreground flex flex-col px-4 md:rounded-lg md:px-2 md:hover:bg-muted/40",
+          compact ? "py-2.5 md:py-2" : "py-3.5 md:py-3",
+          draggable && "md:pl-1",
+          flashing && "bg-[var(--app-accent-soft)] duration-0",
+        )}
+      >
+        <div className="flex items-start gap-3">
+          {draggable && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={`Reorder "${task.title}"`}
+              title="Drag to reorder (or Alt+↑/↓)"
+              onPointerDown={onDragHandlePointerDown}
+              className="mt-0.5 hidden size-5 shrink-0 touch-none cursor-grab items-center justify-center rounded text-muted-foreground/50 opacity-0 transition-opacity hover:text-foreground active:cursor-grabbing pointer-fine:flex pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100"
+            >
+              <GripVerticalIcon className="size-4" />
+            </button>
+          )}
+
+          <div className="-m-2 mt-[-6px] flex shrink-0 items-center justify-center p-2 md:m-0 md:mt-[2px] md:p-0">
+            <Checkbox
+              checked={task.done}
+              onCheckedChange={(checked) => actions.checkTask(task.id, checked === true)}
+              aria-label={task.title}
+              className="size-5 rounded-full md:size-[18px] md:rounded-[5px]"
+            >
+              <CheckboxIndicator />
+            </Checkbox>
+          </div>
+
+          <div className="min-w-0 flex-1">
+            {editing ? (
+              <Input
+                autoFocus
+                defaultValue={task.title}
+                aria-label="Task title"
+                maxLength={500}
+                className="h-8 w-full text-base md:text-sm"
+                onBlur={(e) => save(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") save(e.currentTarget.value);
+                  if (e.key === "Escape") cancelEdit();
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                tabIndex={-1}
+                title={t("task.edit", locale)}
+                onClick={onTitleClick}
+                className={cn(
+                  "block w-full text-left text-[16px] leading-[1.35] font-[450] break-words md:text-[14.5px] md:leading-[1.45] md:font-normal pointer-fine:cursor-text",
+                  task.done && "text-muted-foreground line-through",
+                )}
+              >
+                {task.title}
+              </button>
+            )}
+            {!editing && (meta || due || listBadge || task.notes) && (
+              <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] leading-snug text-muted-foreground md:mt-0.5 md:text-[12px]">
+                {due && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={onOpenDueDate}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-sm hover:underline",
+                      due.tone === "overdue" && "font-medium text-destructive",
+                      due.tone === "today" && "font-medium text-[var(--app-tint)]",
+                    )}
+                  >
+                    <CalendarIcon aria-hidden="true" className="size-3.5 md:size-3" />
+                    {due.label}
+                  </button>
+                )}
+                {listBadge && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={() => actions.selectList(listBadge.id)}
+                    className="inline-flex min-w-0 items-center gap-1 text-muted-foreground hover:text-foreground"
+                  >
+                    {(listBadge.icon || listBadge.color) && <ListGlyph list={listBadge} size="sm" fallback={null} />}
+                    <span className="truncate">{listBadge.name}</span>
+                  </button>
+                )}
+                {task.notes && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-expanded={notesOpen}
+                    onClick={() => setNotesOpen((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-sm hover:text-foreground hover:underline"
+                  >
+                    <FileTextIcon aria-hidden="true" className="size-3.5 md:size-3" />
+                    {notesOpen ? t("task.hideNote", locale) : t("task.note", locale)}
+                  </button>
+                )}
+                {meta && <span>{meta}</span>}
+              </div>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {assignee && (
+              <button
+                type="button"
+                tabIndex={-1}
+                title={assigneeLabel}
+                aria-label={assigneeLabel}
+                onClick={() => onAssigneeClick?.(assignee.id)}
+                className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <UserAvatar user={assignee} size="xs" className="ring-1 ring-border" />
+              </button>
+            )}
+            {assigneeGone && (
+              <span role="img" title={assigneeLabel} aria-label={assigneeLabel} className="rounded-full">
+                <UserAvatar user={undefined} size="xs" className="opacity-60 ring-1 ring-border" />
+              </span>
+            )}
+            <MenuTrigger
+              controller={menu}
+              payload={task}
+              aria-label={`Options for "${task.title}"`}
+              className="ios-row-menu-btn inline-flex size-8 items-center justify-center rounded-full text-muted-foreground/55 transition-colors hover:bg-muted hover:text-foreground active:bg-muted data-open:opacity-100 pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100"
+            >
+              <MoreHorizontalIcon className="size-4" />
+            </MenuTrigger>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              tabIndex={-1}
+              aria-label={`Delete "${task.title}"`}
+              onClick={() => void actions.deleteTask(task.id)}
+              className="hidden size-7 text-muted-foreground opacity-0 hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100 pointer-fine:inline-flex"
+            >
+              <Trash2Icon className="size-3.5" />
+            </Button>
+          </div>
+        </div>
+
+        {(notesOpen || editingNotes) && (
+          <div className={cn("mt-2.5 pl-8.5", draggable && "md:pl-14")}>
+            {editingNotes ? (
+              <div className="flex flex-col gap-2">
+                <textarea
+                  autoFocus
+                  rows={3}
+                  maxLength={4000}
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      cancelNotes();
+                    } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault();
+                      saveNotes();
+                    }
+                  }}
+                  placeholder={t("task.notePlaceholder", locale)}
+                  aria-label={t("task.note", locale)}
+                  className="w-full resize-y rounded-lg border bg-background px-3 py-2 text-[14px] leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-xs"
+                />
+                <div className="flex items-center justify-end gap-1.5">
+                  <Button type="button" size="sm" variant="ghost" className="h-8 px-2.5 text-xs" onClick={cancelNotes}>
+                    {t("common.cancel", locale)}
+                  </Button>
+                  <Button type="button" size="sm" className="h-8 px-3 text-xs" onClick={saveNotes}>
+                    {t("task.saveNote", locale)}
+                  </Button>
+                </div>
+              </div>
+            ) : task.notes ? (
+              <div className="rounded-lg bg-muted/55 px-3 py-2 text-[13px] leading-relaxed text-muted-foreground md:text-xs">
+                <p className="whitespace-pre-wrap break-words">{renderLinkedText(task.notes)}</p>
+                <div className="mt-1.5 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => onStartEditNotes?.()}
+                    className="text-[12px] font-medium text-[var(--app-tint)] hover:underline"
+                  >
+                    {t("task.editNote", locale)}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        )}
+      </div>
     </li>
   );
 }

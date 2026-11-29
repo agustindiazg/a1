@@ -15,6 +15,7 @@ import {
   type ListData,
 } from "@ui-sdk/react/combobox";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
+import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerDescription, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -36,6 +37,7 @@ import { UserAvatar } from "@/components/ui/user-avatar";
 import { ListGlyph } from "@/components/ListGlyph";
 import { ApiRequestError } from "@/lib/api";
 import { t, tf, useLocale } from "@/lib/i18n";
+import { useIsMobile } from "@/lib/media";
 import { actions, displayName, profileOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type { List, Member, UserSearchResult } from "../../../shared/types.ts";
@@ -55,6 +57,8 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
   const { user, onlineUsers } = useStore();
   const locale = useLocale();
+  const isMobile = useIsMobile();
+  const es = locale === "es";
   const isOwner = list.ownerId === user?.id;
   /** "Only me" lists: only the owner invites by username. The server checks too (403). */
   const canInvite = isOwner || list.invitePolicy !== "owner";
@@ -247,44 +251,31 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
   const option = (p: Person) => <PersonOption key={p.value} person={p} pending={pending.has(p.user.id)} />;
   const pendingRows = [...pending].filter(([id]) => !list.members.some((m) => m.id === id));
 
-  return (
-    <Dialog
-      open={open}
-      onOpenChangeComplete={(next) => !next && onClosed?.()}
-      onOpenChange={(next) => {
-        onOpenChange(next);
-        if (!next) {
-          changeQuery("");
-          setError("");
-          setAnnouncement("");
-        }
-      }}
-    >
-      <DialogBackdrop />
-      {/* Opened from a menu counts as opened by code, which would focus the input and raise a phone's keyboard. */}
-      <DialogContent initialFocus={matchMedia("(pointer: coarse)").matches ? "content" : undefined}>
-        <div className="flex flex-col gap-1.5">
-          <DialogTitle className="flex min-w-0 items-center gap-2 text-lg font-semibold">
-            {(list.icon || list.color) && <ListGlyph list={list} fallback={null} className="text-base" />}
-            <span className="truncate">{tf("share.title", { name: list.name }, locale)}</span>
-          </DialogTitle>
-          <DialogDescription className="text-muted-foreground">Everyone here sees changes to this list live.</DialogDescription>
-        </div>
+  function handleOpenChange(next: boolean) {
+    onOpenChange(next);
+    if (!next) {
+      changeQuery("");
+      setError("");
+      setAnnouncement("");
+    }
+  }
 
-        {!canInvite ? (
-          <div className="flex flex-col gap-1.5">
-            <h3 className="text-sm font-medium">{t("share.invitePeople", locale)}</h3>
-            <div role="note" className="flex flex-col gap-0.5 rounded-lg border border-dashed px-3 py-2.5">
-              <p className="text-sm">{tf("share.onlyOwner", { name: owner ? `@${owner.username}` : t("common.deletedUser", locale) }, locale)}</p>
-              <p className="text-xs text-muted-foreground">{t("share.onlyOwnerHint", locale)}</p>
-            </div>
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
+  const body = (
+    <>
+      {!canInvite ? (
+        <div className="flex flex-col gap-1.5">
+          <h3 className="text-sm font-medium">{t("share.invitePeople", locale)}</h3>
+          <div role="note" className="flex flex-col gap-0.5 rounded-xl border border-dashed px-3 py-2.5">
+            <p className="text-sm">{tf("share.onlyOwner", { name: owner ? `@${owner.username}` : t("common.deletedUser", locale) }, locale)}</p>
+            <p className="text-xs text-muted-foreground">{t("share.onlyOwnerHint", locale)}</p>
           </div>
-        ) : (
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+        </div>
+      ) : (
         <Combobox
           items={items}
           filter={false}
@@ -303,28 +294,33 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
           presentation="auto"
         >
           <div className="flex flex-col gap-1.5">
-            <ComboboxLabel className="text-sm font-medium">Invite people</ComboboxLabel>
+            <ComboboxLabel className="text-sm font-medium">{t("share.invitePeople", locale)}</ComboboxLabel>
             <div ref={searchBox} className="relative">
               <SearchIcon
                 aria-hidden="true"
                 className="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-muted-foreground"
               />
               <ComboboxInput
-                placeholder="Search by username…"
+                placeholder={es ? "Buscar por usuario…" : "Search by username…"}
                 autoCapitalize="none"
                 autoComplete="off"
                 spellCheck={false}
                 maxLength={33}
                 aria-describedby={helpId}
                 onClick={() => openPopup(true)}
-                className="h-9 pl-9 text-base sm:text-sm"
+                className="h-11 rounded-xl border-0 bg-[var(--app-sheet-card)] pl-9 text-base shadow-none md:h-9 md:rounded-md md:border md:bg-background md:text-sm"
               />
-              <ComboboxTrigger aria-label="Show people">
+              <ComboboxTrigger
+                aria-label={es ? "Mostrar personas" : "Show people"}
+                className="ios-row-menu-btn"
+              >
                 <ChevronDownIcon aria-hidden="true" />
               </ComboboxTrigger>
             </div>
             <p id={helpId} className="text-xs text-muted-foreground">
-              Search your people, or type someone's exact username.
+              {es
+                ? "Buscá entre tus contactos o escribí el usuario exacto."
+                : "Search your people, or type someone's exact username."}
             </p>
             {error && (
               <p role="alert" className="text-sm text-destructive">
@@ -340,13 +336,19 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
             <ComboboxEmpty>
               {(s) =>
                 failed ? (
-                  "Couldn't search right now."
+                  es ? "No pudimos buscar ahora." : "Couldn't search right now."
                 ) : s.loading || !s.empty ? null : !clean(query) ? (
-                  "Search your people or type an exact username."
+                  es ? "Buscá entre tus contactos o escribí un usuario exacto." : "Search your people or type an exact username."
                 ) : (
                   <>
-                    <p className="text-foreground">No one matches “{clean(query)}”.</p>
-                    <p className="mt-1 text-xs">For people you haven't shared with yet, type their exact username.</p>
+                    <p className="text-foreground">
+                      {es ? `Nadie coincide con “${clean(query)}”.` : `No one matches “${clean(query)}”.`}
+                    </p>
+                    <p className="mt-1 text-xs">
+                      {es
+                        ? "Para personas con las que todavía no compartiste listas, escribí su usuario exacto."
+                        : "For people you haven't shared with yet, type their exact username."}
+                    </p>
                   </>
                 )
               }
@@ -357,7 +359,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
               ) : (
                 <ComboboxGroup>
                   <ComboboxGroupLabel className="px-2 pt-1.5 pb-1 text-[0.6875rem] font-medium tracking-wide text-muted-foreground uppercase">
-                    Your people
+                    {es ? "Tus contactos" : "Your people"}
                   </ComboboxGroupLabel>
                   {choices.map(option)}
                 </ComboboxGroup>
@@ -365,125 +367,186 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
             </ComboboxList>
           </ComboboxContent>
         </Combobox>
-        )}
+      )}
 
-        {canInvite && (inviteUrl || isOwner) && (
-          <section className="flex flex-col gap-2" aria-labelledby={`${helpId}-link`}>
-            <h3 id={`${helpId}-link`} className="text-sm font-medium">
-              Invite link
-            </h3>
-            {inviteUrl ? (
-              <div className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-2.5">
-                <div className="flex items-center gap-2">
-                  <Link2Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{inviteUrl}</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void copyInviteLink()}>
-                    <CopyIcon />
-                    Copy link
-                  </Button>
-                  {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
-                    <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void nativeShareInvite()}>
-                      <Share2Icon />
-                      Share
-                    </Button>
-                  )}
-                  {isOwner && (
-                    <>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-8 text-muted-foreground"
-                        disabled={inviteBusy}
-                        onClick={() => void createOrResetInvite()}
-                      >
-                        <RefreshCwIcon />
-                        Reset
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-8 text-muted-foreground hover:text-destructive"
-                        disabled={inviteBusy}
-                        onClick={() => void disableInvite()}
-                      >
-                        <Link2OffIcon />
-                        Disable
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-dashed px-3 py-2.5">
-                <p className="text-xs text-muted-foreground">Anyone with the link can join this list.</p>
-                <Button type="button" size="sm" variant="outline" disabled={inviteBusy} onClick={() => void createOrResetInvite()}>
-                  <Link2Icon />
-                  Create link
-                </Button>
-              </div>
-            )}
-          </section>
-        )}
-
-        <section className="flex flex-col gap-2" aria-labelledby={`${helpId}-access`}>
-          <h3 id={`${helpId}-access`} className="text-sm font-medium">
-            People with access · {list.members.length}
+      {canInvite && (inviteUrl || isOwner) && (
+        <section className="flex flex-col gap-2" aria-labelledby={`${helpId}-link`}>
+          <h3 id={`${helpId}-link`} className="text-sm font-medium">
+            {es ? "Enlace de invitación" : "Invite link"}
           </h3>
-          <ul className="flex flex-col divide-y rounded-lg border" aria-labelledby={`${helpId}-access`}>
-            {list.members.map((m) => (
-              <MemberRow
-                key={m.id}
-                member={m}
-                you={m.id === user?.id}
-                online={m.id !== user?.id && onlineUsers.has(m.id)}
-                fresh={fresh.has(m.id)}
-              >
-                {m.id === list.ownerId ? (
-                  <Badge variant="secondary">Owner</Badge>
-                ) : isOwner ? (
-                  <div className="flex items-center gap-0.5">
+          {inviteUrl ? (
+            <div className="ios-grouped-card flex flex-col gap-2.5 p-3.5 md:rounded-lg md:border md:bg-muted/30 md:p-2.5">
+              <div className="flex items-center gap-2">
+                <Link2Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{inviteUrl}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button type="button" size="sm" variant="secondary" className="h-8 rounded-full md:rounded-md" onClick={() => void copyInviteLink()}>
+                  <CopyIcon />
+                  {es ? "Copiar enlace" : "Copy link"}
+                </Button>
+                {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
+                  <Button type="button" size="sm" variant="secondary" className="h-8 rounded-full md:rounded-md" onClick={() => void nativeShareInvite()}>
+                    <Share2Icon />
+                    {t("list.share", locale)}
+                  </Button>
+                )}
+                {isOwner && (
+                  <>
                     <Button
+                      type="button"
+                      size="sm"
                       variant="ghost"
-                      size="icon-sm"
-                      title={`Make ${displayName(m)} the owner`}
-                      aria-label={`Make ${displayName(m)} the owner`}
-                      onClick={() => void makeOwner(m)}
+                      className="h-8 rounded-full text-muted-foreground md:rounded-md"
+                      disabled={inviteBusy}
+                      onClick={() => void createOrResetInvite()}
                     >
-                      <CrownIcon />
+                      <RefreshCwIcon />
+                      {es ? "Renovar" : "Reset"}
                     </Button>
                     <Button
+                      type="button"
+                      size="sm"
                       variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Remove ${displayName(m)}`}
-                      onClick={(event) => void removeMember(m, event.currentTarget)}
+                      className="h-8 rounded-full text-muted-foreground hover:text-destructive md:rounded-md"
+                      disabled={inviteBusy}
+                      onClick={() => void disableInvite()}
                     >
-                      <XIcon />
+                      <Link2OffIcon />
+                      {es ? "Desactivar" : "Disable"}
                     </Button>
-                  </div>
-                ) : null}
-              </MemberRow>
-            ))}
-            {pendingRows.map(([id, person]) => (
-              <MemberRow key={`pending-${id}`} member={person} you={false} fresh={false}>
-                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <Loader2Icon aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
-                  Inviting…
-                </span>
-              </MemberRow>
-            ))}
-          </ul>
+                  </>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="ios-grouped-card flex items-center justify-between gap-3 px-4 py-3.5 md:rounded-lg md:border md:border-dashed md:bg-transparent md:px-3 md:py-2.5">
+              <p className="text-[13px] leading-snug text-muted-foreground md:text-xs">
+                {es ? "Cualquiera con el enlace puede sumarse a esta lista." : "Anyone with the link can join this list."}
+              </p>
+              <Button type="button" size="sm" variant="secondary" className="shrink-0 rounded-full px-3.5 md:rounded-md" disabled={inviteBusy} onClick={() => void createOrResetInvite()}>
+                <Link2Icon />
+                {es ? "Crear enlace" : "Create link"}
+              </Button>
+            </div>
+          )}
         </section>
+      )}
 
-        <p className="sr-only" aria-live="polite">
-          {announcement}
-        </p>
+      <section className="flex flex-col gap-2" aria-labelledby={`${helpId}-access`}>
+        <h3 id={`${helpId}-access`} className="text-sm font-medium">
+          {es ? `Personas con acceso · ${list.members.length}` : `People with access · ${list.members.length}`}
+        </h3>
+        <ul className="ios-grouped-card flex flex-col divide-y md:rounded-lg md:border md:bg-transparent md:shadow-none" aria-labelledby={`${helpId}-access`}>
+          {list.members.map((m) => (
+            <MemberRow
+              key={m.id}
+              member={m}
+              you={m.id === user?.id}
+              online={m.id !== user?.id && onlineUsers.has(m.id)}
+              fresh={fresh.has(m.id)}
+            >
+              {m.id === list.ownerId ? (
+                <Badge variant="secondary">{es ? "Dueño" : "Owner"}</Badge>
+              ) : isOwner ? (
+                <div className="flex items-center gap-0.5">
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    title={`Make ${displayName(m)} the owner`}
+                    aria-label={`Make ${displayName(m)} the owner`}
+                    onClick={() => void makeOwner(m)}
+                  >
+                    <CrownIcon />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Remove ${displayName(m)}`}
+                    onClick={(event) => void removeMember(m, event.currentTarget)}
+                  >
+                    <XIcon />
+                  </Button>
+                </div>
+              ) : null}
+            </MemberRow>
+          ))}
+          {pendingRows.map(([id, person]) => (
+            <MemberRow key={`pending-${id}`} member={person} you={false} fresh={false}>
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Loader2Icon aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
+                {es ? "Invitando…" : "Inviting…"}
+              </span>
+            </MemberRow>
+          ))}
+        </ul>
+      </section>
+
+      <p className="sr-only" aria-live="polite">
+        {announcement}
+      </p>
+    </>
+  );
+
+  if (isMobile) {
+    return (
+      <Drawer
+        side="bottom"
+        open={open}
+        onOpenChangeComplete={(next) => !next && onClosed?.()}
+        onOpenChange={handleOpenChange}
+      >
+        <DrawerBackdrop className="bg-black/35" />
+        {/* Opened from a menu or button: don't auto-focus the search input and pop the keyboard immediately. */}
+        <DrawerContent initialFocus="content" className="ios-sheet ios-modal-sheet">
+          <div className="flex flex-col items-center pt-2.5 pb-1.5">
+            <DrawerHandle aria-label={tf("share.title", { name: list.name }, locale)} />
+          </div>
+          <div className="flex items-start justify-between gap-3 px-5 pt-1 pb-3">
+            <div className="min-w-0 flex-1">
+              <DrawerTitle className="flex min-w-0 items-center gap-2 text-[20px] leading-snug font-bold tracking-[-0.02em]">
+                {(list.icon || list.color) && <ListGlyph list={list} fallback={null} className="text-base" />}
+                <span className="truncate">{tf("share.title", { name: list.name }, locale)}</span>
+              </DrawerTitle>
+              <DrawerDescription className="mt-1 text-[13px] leading-snug text-muted-foreground">
+                {es ? "Todos acá ven los cambios de esta lista en vivo." : "Everyone here sees changes to this list live."}
+              </DrawerDescription>
+            </div>
+            <DrawerClose className="ios-sheet-close" aria-label={t("lists.done", locale)}>
+              <XIcon aria-hidden="true" />
+            </DrawerClose>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-6">
+            {body}
+          </div>
+        </DrawerContent>
+      </Drawer>
+    );
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChangeComplete={(next) => !next && onClosed?.()}
+      onOpenChange={handleOpenChange}
+    >
+      <DialogBackdrop />
+      {/* Opened from a menu counts as opened by code, which would focus the input and raise a phone's keyboard. */}
+      <DialogContent initialFocus={matchMedia("(pointer: coarse)").matches ? "content" : undefined}>
+        <div className="flex flex-col gap-1.5">
+          <DialogTitle className="flex min-w-0 items-center gap-2 text-lg font-semibold">
+            {(list.icon || list.color) && <ListGlyph list={list} fallback={null} className="text-base" />}
+            <span className="truncate">{tf("share.title", { name: list.name }, locale)}</span>
+          </DialogTitle>
+          <DialogDescription className="text-muted-foreground">
+            {es ? "Todos acá ven los cambios de esta lista en vivo." : "Everyone here sees changes to this list live."}
+          </DialogDescription>
+        </div>
+
+        {body}
 
         <div className="flex justify-end">
-          <DialogClose className={buttonVariants({ variant: "outline" })}>Done</DialogClose>
+          <DialogClose className={buttonVariants({ variant: "outline" })}>{t("lists.done", locale)}</DialogClose>
         </div>
       </DialogContent>
     </Dialog>

@@ -13,10 +13,12 @@ export const SETTINGS_SECTIONS = [
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export type RouteTarget =
+  | { kind: "lists" }
   | { kind: "list"; listId: number }
   | { kind: "today" }
   | { kind: "upcoming" }
   | { kind: "assigned" }
+  | { kind: "search" }
   | { kind: "settings"; section: SettingsSection | null }
   | { kind: "join"; token: string }
   | { kind: "default" };
@@ -30,9 +32,11 @@ function isSection(value: string | undefined): value is SettingsSection {
 }
 
 export function parseRoute(pathname = location.pathname): RouteTarget {
+  if (pathname === "/lists" || pathname === "/lists/") return { kind: "lists" };
   if (pathname === "/today" || pathname === "/today/") return { kind: "today" };
   if (pathname === "/upcoming" || pathname === "/upcoming/") return { kind: "upcoming" };
   if (pathname === "/assigned" || pathname === "/assigned/") return { kind: "assigned" };
+  if (pathname === "/search" || pathname === "/search/") return { kind: "search" };
   const settingsMatch = SETTINGS_PATH.exec(pathname);
   if (settingsMatch) return { kind: "settings", section: isSection(settingsMatch[1]) ? settingsMatch[1] : null };
   const joinMatch = JOIN_PATH.exec(pathname);
@@ -44,6 +48,8 @@ export function parseRoute(pathname = location.pathname): RouteTarget {
 
 export function routeToPath(target: RouteTarget): string {
   switch (target.kind) {
+    case "lists":
+      return "/lists";
     case "list":
       return `/lists/${target.listId}`;
     case "today":
@@ -52,6 +58,8 @@ export function routeToPath(target: RouteTarget): string {
       return "/upcoming";
     case "assigned":
       return "/assigned";
+    case "search":
+      return "/search";
     case "settings":
       return target.section ? `/settings/${target.section}` : "/settings";
     case "join":

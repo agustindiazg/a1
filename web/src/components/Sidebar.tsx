@@ -255,7 +255,7 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
           )}
         </div>
 
-        <div className="flex items-center justify-between px-2 pb-1 text-xs font-medium text-muted-foreground">
+        <div className="flex items-center justify-between px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase">
           {t("nav.lists", locale)}
           <Button variant="ghost" size="icon-sm" className="size-6" aria-label={t("nav.newList", locale)} onClick={() => setCreating(true)}>
             <PlusIcon />
@@ -295,7 +295,9 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
           <Collapsible open={archivedOpen} onOpenChange={setArchivedOpen} className="mt-3">
             <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground">
               <ArchiveIcon aria-hidden="true" className="size-3.5" />
-              <span>Archived ({archivedLists.length})</span>
+              <span>
+                {t("nav.archived", locale)} ({archivedLists.length})
+              </span>
             </CollapsibleTrigger>
             <CollapsiblePanel className="mt-0.5 flex flex-col gap-0.5">
               {archivedLists.map((l) => (
@@ -339,8 +341,8 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
       <NameDialog
         open={creating}
         onOpenChange={setCreating}
-        title="New list"
-        submitLabel="Create list"
+        title={t("nav.newList", locale)}
+        submitLabel={t("nav.createList", locale)}
         onSubmit={async (name) => {
           await actions.createList(name);
           onNavigate?.();
@@ -369,8 +371,8 @@ function SmartViewRow({
       aria-current={active ? "page" : undefined}
       onClick={onSelect}
       className={cn(
-        "flex h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm transition-colors outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring",
-        active && "bg-muted font-medium",
+        "flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13.5px] transition-colors outline-none hover:bg-muted/80 focus-visible:ring-[3px] focus-visible:ring-ring",
+        active ? "sidebar-nav-active hover:bg-[var(--app-accent-soft)]" : "text-muted-foreground hover:text-foreground",
       )}
     >
       <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -448,9 +450,9 @@ function ListRow({
         onClick={onSelect}
         onKeyDown={onKeyDown}
         className={cn(
-          "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 pr-9 text-left text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
+          "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 pr-9 text-left text-[13.5px] outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
           canReorder && "pointer-fine:group-hover:pl-6",
-          active && "bg-muted font-medium",
+          active ? "sidebar-nav-active" : "text-foreground/90",
         )}
       >
         <ListGlyph list={list} />

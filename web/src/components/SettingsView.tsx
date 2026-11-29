@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@ui-sdk/react/field";
 import { FileInput, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { cropImage } from "@ui-sdk/react/image";
@@ -18,16 +17,17 @@ import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } fro
 import { Select, SelectContent, SelectItem, SelectItemIndicator, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import {
-  ArrowLeftIcon,
   BellIcon,
   CameraIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
   CircleHelpIcon,
   DownloadIcon,
   KeyRoundIcon,
   KeyboardIcon,
   LaptopIcon,
+  LogOutIcon,
   MonitorIcon,
   MoonIcon,
   PanelLeftOpenIcon,
@@ -42,10 +42,12 @@ import {
   UserRoundIcon,
   type LucideIcon,
 } from "lucide-react";
+import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerDescription, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
 import { ApiTokensSection } from "@/components/ApiTokensSection";
 import { DeleteAccountDialog } from "@/components/DeleteAccountDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toaster";
 import { UserAvatar } from "@/components/ui/user-avatar";
@@ -154,13 +156,14 @@ function usernameProblem(value: string): string | null {
 
 // ---------- page ----------
 
-/** /settings: a full page on phones (with a back button to the lists), beside the sidebar on wider screens. */
+/** /settings: all sections visible on one scrollable page, with native iOS header & inset grouped cards on phones. */
 export function SettingsView() {
   const { user, settingsSection } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
   // Bumped after a password change so the Devices list reloads (other sessions were signed out).
   const [devicesVersion, setDevicesVersion] = useState(0);
+  const [guestSignOutOpen, setGuestSignOutOpen] = useState(false);
 
   useEffect(() => goToSection(settingsSection), [settingsSection]);
 
@@ -169,10 +172,10 @@ export function SettingsView() {
   const title = (section: SettingsSection): I18nKey =>
     section === "account" && user.guest ? "settings.saveAccount" : (`settings.${section}` as I18nKey);
 
-  // Rendered twice: a chip bar under the sticky header below lg, a sticky side column from lg (one is display:none).
+  // Desktop side navigation (lg+). On phones all sections stay cleanly scrollable without a cramped chip strip.
   const sectionNav = (className: string) => (
     <nav aria-label={t("settings.nav", locale)} className={className}>
-      <ul className="flex gap-1 overflow-x-auto [scrollbar-width:none] lg:flex-col lg:overflow-visible">
+      <ul className="flex flex-col gap-1">
         {SETTINGS_SECTIONS.map((section) => {
           const Icon = sectionIcons[section];
           const active = settingsSection === section;
@@ -188,8 +191,8 @@ export function SettingsView() {
                   goToSection(section);
                 }}
                 className={cn(
-                  "flex h-8 items-center gap-2 rounded-md px-2.5 text-sm whitespace-nowrap text-muted-foreground no-underline transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset",
-                  active && "bg-muted font-medium text-foreground",
+                  "flex h-8 items-center gap-2 rounded-lg px-2.5 text-sm whitespace-nowrap text-muted-foreground no-underline transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset",
+                  active && "sidebar-nav-active",
                   section === "danger" && "lg:mt-2",
                 )}
               >
@@ -204,37 +207,43 @@ export function SettingsView() {
   );
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 pb-10 sm:px-6 lg:pt-10">
-      {/* Below lg the title row (with the phone's back button) and the section chips stay at the top while scrolling. */}
-      <div
-        data-settings-bar
-        className="sticky top-0 z-10 -mx-4 flex flex-col gap-1 border-b bg-background/95 px-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:-mx-6 sm:px-6 md:pt-6 lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none"
-      >
-        <header className="flex items-center gap-2">
-          <Button variant="ghost" size="icon" className="-ml-2 md:hidden" aria-label={t("settings.back", locale)} onClick={actions.closeSettings}>
-            <ArrowLeftIcon />
-          </Button>
-          {sidebarCollapsed && (
-            <Button
-              variant="ghost"
-              size="icon"
-              data-sidebar-toggle="expand"
-              aria-label={t("sidebar.show")}
-              title={`${t("sidebar.show")} (⌘B)`}
-              onClick={toggleSidebarKeepingFocus}
-              className="-ml-2 hidden md:inline-flex"
-            >
-              <PanelLeftOpenIcon />
-            </Button>
-          )}
-          <h1 tabIndex={-1} data-settings-heading className="text-xl font-semibold tracking-tight outline-none lg:text-2xl">
-            {t("settings.title", locale)}
-          </h1>
-        </header>
-        {sectionNav("-mx-1 lg:hidden")}
+    <div className="task-view mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 pt-1 pb-10 md:gap-6 md:px-8 md:py-10">
+      {/* Mobile: sticky floating Liquid Glass < Lists back pill */}
+      <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
+        <button
+          type="button"
+          onClick={actions.closeSettings}
+          className="ios-glass-pill liquid-glass"
+        >
+          <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
+          <span>{t("nav.lists", locale)}</span>
+        </button>
       </div>
 
-      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:items-start lg:gap-8">
+      <header className="flex items-center gap-2">
+        {sidebarCollapsed && (
+          <Button
+            variant="ghost"
+            size="icon"
+            data-sidebar-toggle="expand"
+            aria-label={t("sidebar.show")}
+            title={`${t("sidebar.show")} (⌘B)`}
+            onClick={toggleSidebarKeepingFocus}
+            className="-ml-2 hidden md:inline-flex"
+          >
+            <PanelLeftOpenIcon />
+          </Button>
+        )}
+        <h1
+          tabIndex={-1}
+          data-settings-heading
+          className="text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+        >
+          {t("settings.title", locale)}
+        </h1>
+      </header>
+
+      <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:items-start lg:gap-8">
         {sectionNav("sticky top-10 hidden lg:block")}
 
         <div className="flex min-w-0 flex-col gap-6">
@@ -270,8 +279,62 @@ export function SettingsView() {
           <SettingsCard section="danger" title={t("settings.danger", locale)} description={t("danger.desc", locale)} danger>
             <DangerSection />
           </SettingsCard>
+
+          {/* Mobile Sign out row at the bottom of Settings */}
+          <div className="ios-grouped-card md:hidden">
+            <button
+              type="button"
+              onClick={() => (user.guest ? setGuestSignOutOpen(true) : void actions.signOut())}
+              className="flex min-h-[50px] w-full items-center justify-center gap-2 px-4 py-3 text-[16px] font-medium text-destructive active:bg-muted/50"
+            >
+              <LogOutIcon aria-hidden="true" className="size-4.5" />
+              <span>{t("account.signOut", locale)}</span>
+            </button>
+          </div>
         </div>
       </div>
+
+      <Drawer side="bottom" open={guestSignOutOpen} onOpenChange={setGuestSignOutOpen}>
+        <DrawerBackdrop className="bg-black/35" />
+        <DrawerContent className="ios-sheet ios-modal-sheet">
+          <div className="flex flex-col items-center pt-2.5 pb-1.5">
+            <DrawerHandle aria-label={t("common.cancel", locale)} />
+          </div>
+          <div className="flex flex-col gap-4 px-5 pt-2 pb-6">
+            <div className="flex flex-col gap-1.5 text-center">
+              <DrawerTitle className="text-[18px] font-semibold tracking-tight">{t("guest.signOutTitle", locale)}</DrawerTitle>
+              <DrawerDescription className="text-[14px] leading-relaxed text-muted-foreground">
+                {tf("guest.signOutBody", { name: `@${user.username}` }, locale)}
+              </DrawerDescription>
+            </div>
+            <div className="flex flex-col gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setGuestSignOutOpen(false);
+                  actions.openSettings("account");
+                }}
+                className={buttonVariants({ variant: "default", className: "h-12 w-full rounded-2xl text-[16px] font-semibold" })}
+              >
+                {t("guest.saveAccount", locale)}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setGuestSignOutOpen(false);
+                  void actions.signOut();
+                }}
+                className={buttonVariants({ variant: "destructive", className: "h-12 w-full rounded-2xl text-[16px] font-semibold" })}
+              >
+                {t("guest.signOutAnyway", locale)}
+              </button>
+              <DrawerClose className={buttonVariants({ variant: "secondary", className: "h-12 w-full rounded-2xl text-[16px] font-medium" })}>
+                {t("common.cancel", locale)}
+              </DrawerClose>
+            </div>
+          </div>
+        </DrawerContent>
+      </Drawer>
     </div>
   );
 }
@@ -291,19 +354,36 @@ function SettingsCard({
 }) {
   const headingId = useId();
   return (
-    <section
-      id={sectionId(section)}
-      aria-labelledby={headingId}
-      // Leave room for the sticky section bar on phones when scrolled to.
-      className={cn("rounded-xl border bg-background p-4 shadow-xs sm:p-6", danger && "border-destructive/40")}
-    >
-      <div className="mb-5 flex flex-col gap-1">
-        <h2 id={headingId} tabIndex={-1} className={cn("text-base font-semibold outline-none", danger && "text-destructive")}>
+    <section id={sectionId(section)} aria-labelledby={headingId} className="flex flex-col gap-2">
+      {/* Mobile: iOS inset grouped section header above the card; Desktop: header inside bordered card */}
+      <div className="flex flex-col gap-0.5 px-2 md:hidden">
+        <h2
+          id={headingId}
+          tabIndex={-1}
+          className={cn(
+            "text-[12px] font-semibold tracking-wide uppercase outline-none",
+            danger ? "text-destructive" : "text-muted-foreground",
+          )}
+        >
           {title}
         </h2>
-        <p className="text-sm text-muted-foreground">{description}</p>
+        <p className="text-[13px] leading-snug text-muted-foreground/85">{description}</p>
       </div>
-      {children}
+
+      <div
+        className={cn(
+          "ios-grouped-card p-4 md:rounded-xl md:border md:bg-background md:p-6 md:shadow-none",
+          danger && "md:border-destructive/40",
+        )}
+      >
+        <div className="mb-5 hidden flex-col gap-1 md:flex">
+          <h2 tabIndex={-1} className={cn("text-base font-semibold outline-none", danger && "text-destructive")}>
+            {title}
+          </h2>
+          <p className="text-sm text-muted-foreground">{description}</p>
+        </div>
+        {children}
+      </div>
     </section>
   );
 }
@@ -595,77 +675,78 @@ function CropDialog({
   }
 
   return (
-    <Dialog
+    <ResponsiveSheet
       open={file !== null}
+      dismissible={!saving}
       onOpenChange={(open) => !open && !saving && onClose()}
-      onOpenChangeComplete={(open) => !open && setShown(null)}
+      onClosed={() => setShown(null)}
+      title={t("cropper.title", locale)}
+      description={t("cropper.desc", locale)}
+      closeLabel={t("common.cancel", locale)}
+      dialogClassName="max-w-sm"
+      finalFocus={finalFocus}
+      footer={null}
     >
-      <DialogBackdrop />
-      <DialogContent className="max-w-sm" finalFocus={finalFocus}>
-        <div className="flex flex-col gap-1.5">
-          <DialogTitle className="text-lg font-semibold">{t("cropper.title", locale)}</DialogTitle>
-          <DialogDescription className="text-sm text-muted-foreground">{t("cropper.desc", locale)}</DialogDescription>
-        </div>
-        {url && (
-          <ImageCropper
-            key={url}
-            aria-label={t("cropper.label", locale)}
-            src={url}
-            mode="frame"
-            aspectRatio={1}
-            shape="circle"
-            maxZoom={4}
-            crop={crop}
-            onCropChange={(next) => setCrop(next)}
-            className="mx-auto max-w-72"
-          >
-            {({ error: loadError }) => (
-              <>
-                <ImageCropperViewport className="rounded-lg">
-                  <ImageCropperImage alt={t("cropper.alt", locale)} />
-                  <ImageCropperSelection aria-label={t("cropper.label", locale)} />
-                </ImageCropperViewport>
-                {loadError ? (
-                  <p role="alert" className="text-sm text-destructive">
-                    {t("cropper.loadError", locale)}
-                  </p>
-                ) : (
-                  <div className="flex items-center gap-3">
-                    <label className="flex flex-1 items-center gap-2 text-sm text-muted-foreground">
-                      <span>{t("cropper.zoom", locale)}</span>
-                      <ImageCropperZoom aria-label={t("cropper.zoom", locale)} className="min-w-0 flex-1 accent-primary" />
-                    </label>
-                    <ImageCropperRotate className={buttonVariants({ variant: "outline", size: "sm", className: "inline-flex shrink-0 flex-row items-center gap-1.5" })}>
-                      <RotateCwIcon aria-hidden="true" />
-                      {t("cropper.rotate", locale)}
-                    </ImageCropperRotate>
-                  </div>
-                )}
-              </>
-            )}
-          </ImageCropper>
-        )}
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <DialogClose className={buttonVariants({ variant: "outline" })} disabled={saving}>
-            {t("common.cancel", locale)}
-          </DialogClose>
-          <Button
-            type="button"
-            disabled={!crop || saving}
-            focusableWhenDisabled
-            pendingAnnouncement={t("common.loading", locale)}
-            onClick={() => void save()}
-          >
-            {t("cropper.save", locale)}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+      {url && (
+        <ImageCropper
+          key={url}
+          aria-label={t("cropper.label", locale)}
+          src={url}
+          mode="frame"
+          aspectRatio={1}
+          shape="circle"
+          maxZoom={4}
+          crop={crop}
+          onCropChange={(next) => setCrop(next)}
+          className="mx-auto max-w-72"
+        >
+          {({ error: loadError }) => (
+            <>
+              <ImageCropperViewport className="rounded-lg">
+                <ImageCropperImage alt={t("cropper.alt", locale)} />
+                <ImageCropperSelection aria-label={t("cropper.label", locale)} />
+              </ImageCropperViewport>
+              {loadError ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {t("cropper.loadError", locale)}
+                </p>
+              ) : (
+                <div className="flex items-center gap-3">
+                  <label className="flex flex-1 items-center gap-2 text-sm text-muted-foreground">
+                    <span>{t("cropper.zoom", locale)}</span>
+                    <ImageCropperZoom aria-label={t("cropper.zoom", locale)} className="min-w-0 flex-1 accent-primary" />
+                  </label>
+                  <ImageCropperRotate className={buttonVariants({ variant: "outline", size: "sm", className: "inline-flex shrink-0 flex-row items-center gap-1.5" })}>
+                    <RotateCwIcon aria-hidden="true" />
+                    {t("cropper.rotate", locale)}
+                  </ImageCropperRotate>
+                </div>
+              )}
+            </>
+          )}
+        </ImageCropper>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <Button type="button" variant="outline" disabled={saving} className="hidden sm:inline-flex" onClick={onClose}>
+          {t("common.cancel", locale)}
+        </Button>
+        <Button
+          type="button"
+          disabled={!crop || saving}
+          focusableWhenDisabled
+          pendingAnnouncement={t("common.loading", locale)}
+          className="h-11 rounded-xl md:h-9 md:rounded-md"
+          onClick={() => void save()}
+        >
+          {t("cropper.save", locale)}
+        </Button>
+      </div>
+    </ResponsiveSheet>
   );
 }
 

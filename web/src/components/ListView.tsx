@@ -27,22 +27,23 @@ import {
 } from "@ui-sdk/react/menu";
 import {
   CalendarIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
+  EllipsisIcon,
   FileTextIcon,
   FolderInputIcon,
-  MenuIcon,
   MoreHorizontalIcon,
   PanelLeftOpenIcon,
   PencilIcon,
   PlusIcon,
   RotateCcwIcon,
+  ShareIcon,
   Trash2Icon,
   UserCheckIcon,
   UserPlusIcon,
   XIcon,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toaster";
 import { UserAvatar } from "@/components/ui/user-avatar";
@@ -96,7 +97,7 @@ function parseMention(raw: string, members: Member[]): { title: string; assignee
 }
 
 function positionForInsert(orderedDesc: Task[], draggedId: number, insertIndex: number): number {
-  const rest = orderedDesc.filter((t) => t.id !== draggedId);
+  const rest = orderedDesc.filter((task) => task.id !== draggedId);
   if (rest.length === 0) return Date.now();
   if (insertIndex <= 0) return rest[0]!.position + 1024;
   if (insertIndex >= rest.length) return rest[rest.length - 1]!.position - 1024;
@@ -160,15 +161,15 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
 
   const { all, open, done } = useMemo(() => {
     const mine = [...tasks.values()].filter(
-      (t) => t.listId === list.id && (activeFilter === null || t.assignedTo === activeFilter),
+      (task) => task.listId === list.id && (activeFilter === null || task.assignedTo === activeFilter),
     );
     // A task the local user just checked stays with the open ones for a moment.
-    const isOpen = (t: Task) => !t.done || settling.has(t.id);
+    const isOpen = (task: Task) => !task.done || settling.has(task.id);
     const byPos = (a: Task, b: Task) => b.position - a.position || b.createdAt - a.createdAt;
     return {
       all: mine.toSorted(byPos),
       open: mine.filter(isOpen).sort(byPos),
-      done: mine.filter((t) => !isOpen(t)).sort((a, b) => b.updatedAt - a.updatedAt),
+      done: mine.filter((task) => !isOpen(task)).sort((a, b) => b.updatedAt - a.updatedAt),
     };
   }, [tasks, settling, list.id, activeFilter]);
 
@@ -180,8 +181,18 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   const completedMatch = useMemo(() => {
     const q = parsedMention.title.toLowerCase();
     if (!q) return null;
-    return done.find((t) => t.title.toLowerCase() === q) ?? null;
+    return done.find((task) => task.title.toLowerCase() === q) ?? null;
   }, [parsedMention.title, done]);
+
+  const sharedSubtitle = useMemo(() => {
+    if (!shared) return null;
+    const peers = list.members.filter((m) => m.id !== user?.id);
+    if (peers.length === 1) return tf("list.sharedWith", { names: displayName(peers[0]!) }, locale);
+    if (peers.length === 2) {
+      return tf("list.sharedWith", { names: `${displayName(peers[0]!)} & ${displayName(peers[1]!)}` }, locale);
+    }
+    return tf("list.membersCount", { n: list.members.length }, locale);
+  }, [shared, list.members, user?.id, locale]);
 
   // Tell screen readers when the mode changes (not on first render).
   const [announcement, setAnnouncement] = useState("");
@@ -297,8 +308,8 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
       setDraggingId(null);
       setDropIndicator(null);
       if (event.type === "pointercancel" || !drop) return;
-      const rest = sourceList.filter((t) => t.id !== task.id);
-      const idx = rest.findIndex((t) => t.id === drop.id);
+      const rest = sourceList.filter((item) => item.id !== task.id);
+      const idx = rest.findIndex((item) => item.id === drop.id);
       if (idx < 0) return;
       const insertIndex = drop.edge === "before" ? idx : idx + 1;
       const nextPos = positionForInsert(sourceList, task.id, insertIndex);
@@ -311,7 +322,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   }
 
   function moveTaskByKey(task: Task, direction: -1 | 1, sourceList: Task[]) {
-    const idx = sourceList.findIndex((t) => t.id === task.id);
+    const idx = sourceList.findIndex((item) => item.id === task.id);
     const nextIdx = idx + direction;
     if (idx < 0 || nextIdx < 0 || nextIdx >= sourceList.length) return;
     const nextPos = positionForInsert(sourceList, task.id, nextIdx);
@@ -319,162 +330,215 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
     setAnnouncement(`Moved "${task.title}" ${direction < 0 ? "up" : "down"}.`);
   }
 
-  const renderRow = (t: Task, reorderableList?: Task[]) => {
-    const canDrag = Boolean(reorderableList && reorderableList.length > 1 && !t.done && activeFilter === null);
+  const renderRow = (task: Task, reorderableList?: Task[]) => {
+    const canDrag = Boolean(reorderableList && reorderableList.length > 1 && !task.done && activeFilter === null);
     const dragState =
-      draggingId === t.id
+      draggingId === task.id
         ? "dragging"
-        : dropIndicator?.id === t.id
+        : dropIndicator?.id === task.id
           ? dropIndicator.edge === "before"
             ? "drop-before"
             : "drop-after"
           : null;
     return (
       <TaskItem
-        key={t.id}
-        task={t}
+        key={task.id}
+        task={task}
         shared={shared}
         compact={compact}
-        flashing={flashing.has(t.id)}
-        leaving={mode !== "inline" && settling.get(t.id) === "leave"}
+        flashing={flashing.has(task.id)}
+        leaving={mode !== "inline" && settling.get(task.id) === "leave"}
         menu={taskMenu}
-        editing={editingTaskId === t.id}
-        onStartEdit={() => setEditingTaskId(t.id)}
-        onStopEdit={() => setEditingTaskId((cur) => (cur === t.id ? null : cur))}
-        editingNotes={editingNotesId === t.id}
-        onStartEditNotes={() => setEditingNotesId(t.id)}
-        onStopEditNotes={() => setEditingNotesId((cur) => (cur === t.id ? null : cur))}
-        onOpenDueDate={() => setDueDateTaskId(t.id)}
+        editing={editingTaskId === task.id}
+        onStartEdit={() => setEditingTaskId(task.id)}
+        onStopEdit={() => setEditingTaskId((cur) => (cur === task.id ? null : cur))}
+        editingNotes={editingNotesId === task.id}
+        onStartEditNotes={() => setEditingNotesId(task.id)}
+        onStopEditNotes={() => setEditingNotesId((cur) => (cur === task.id ? null : cur))}
+        onOpenDueDate={() => setDueDateTaskId(task.id)}
         onAssigneeClick={(uid) => setAssigneeFilter((cur) => (cur === uid ? null : uid))}
         draggable={canDrag}
         dragState={dragState}
-        onDragHandlePointerDown={canDrag ? (e) => startTaskDrag(t, e, reorderableList!) : undefined}
-        onMoveByKey={canDrag ? (dir) => moveTaskByKey(t, dir, reorderableList!) : undefined}
+        onDragHandlePointerDown={canDrag ? (e) => startTaskDrag(task, e, reorderableList!) : undefined}
+        onMoveByKey={canDrag ? (dir) => moveTaskByKey(task, dir, reorderableList!) : undefined}
       />
     );
   };
 
   const dueDateTask = dueDateTaskId !== null ? (tasks.get(dueDateTaskId) ?? null) : null;
 
-  return (
-    <div className="task-view mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 py-6 sm:px-8 sm:py-10">
-      <header className="flex items-center gap-2">
-        <Button variant="ghost" size="icon" className="-ml-2 md:hidden" aria-label="Show lists" onClick={onOpenLists}>
-          <MenuIcon />
-        </Button>
-        {sidebarCollapsed && (
-          <Button
-            variant="ghost"
-            size="icon"
-            data-sidebar-toggle="expand"
-            aria-label="Show sidebar"
-            title="Show sidebar (⌘B)"
-            onClick={toggleSidebarKeepingFocus}
-            className="-ml-2 hidden md:inline-flex"
+  const memberAvatars = shared && (
+    <div className="flex items-center -space-x-1.5" role="group" aria-label="Filter by member">
+      {list.members.slice(0, 5).map((m) => {
+        const selected = activeFilter === m.id;
+        const online = m.id !== user?.id && onlineUsers.has(m.id);
+        const name = displayName(m);
+        const label = `${tf("people.filterBy", { name }, locale)}${online ? ` · ${t("people.online", locale)}` : ""}`;
+        return (
+          <button
+            key={m.id}
+            type="button"
+            aria-pressed={selected}
+            aria-label={label}
+            title={`${name} (@${m.username})${online ? ` · ${t("people.online", locale)}` : ""}`}
+            onClick={() => setAssigneeFilter((cur) => (cur === m.id ? null : m.id))}
+            className={cn(
+              "relative rounded-full transition-transform outline-none hover:z-10 hover:scale-105 active:scale-95 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring",
+              selected && "z-10",
+            )}
           >
-            <PanelLeftOpenIcon />
-          </Button>
-        )}
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h1 tabIndex={-1} data-list-heading className="flex min-w-0 items-center gap-2 text-2xl font-semibold tracking-tight outline-none">
+            <UserAvatar
+              user={m}
+              size="sm"
+              className={cn(
+                "ring-2",
+                selected
+                  ? "ring-[var(--app-tint)]"
+                  : activeFilter !== null
+                    ? "opacity-45 ring-[var(--app-canvas)] md:ring-background"
+                    : "ring-[var(--app-canvas)] md:ring-background",
+              )}
+            />
+            {online && (
+              <span
+                aria-hidden="true"
+                className="absolute right-0 bottom-0 size-2 rounded-full bg-success ring-2 ring-[var(--app-canvas)] md:ring-background"
+              />
+            )}
+          </button>
+        );
+      })}
+      {list.members.length > 5 && (
+        <button
+          type="button"
+          onClick={() => actions.openDialog("share", list.id)}
+          className="inline-flex size-6 items-center justify-center rounded-full bg-muted text-[0.6875rem] font-medium text-muted-foreground ring-2 ring-[var(--app-canvas)] md:ring-background"
+          aria-label={`${list.members.length} members`}
+        >
+          +{list.members.length - 5}
+        </button>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-1 pb-6 md:gap-6 md:px-10 md:py-10">
+      {/* Mobile iOS 26 sticky floating Liquid Glass top bar: clean navigation on left, Share + Options capsule on right */}
+      <div className="ios-mobile-topbar flex items-center justify-between gap-3 md:hidden">
+        <button
+          type="button"
+          onClick={onOpenLists}
+          className="ios-glass-pill liquid-glass"
+        >
+          <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
+          <span>{t("nav.lists", locale)}</span>
+        </button>
+
+        <div className="ios-glass-cluster liquid-glass">
+          <button
+            type="button"
+            className="ios-glass-icon-btn"
+            aria-label={t("list.share", locale)}
+            onClick={() => actions.openDialog("share", list.id)}
+          >
+            <ShareIcon aria-hidden="true" />
+          </button>
+          <Menu presentation="auto" onAction={(value) => void runListAction(list, value)}>
+            <MenuTrigger aria-label="List options" className="ios-glass-icon-btn">
+              <EllipsisIcon aria-hidden="true" />
+            </MenuTrigger>
+            <MenuContent align="end" collisionPadding={8}>
+              <ListMenuItems list={list} />
+            </MenuContent>
+          </Menu>
+        </div>
+      </div>
+
+      <header className="flex flex-col gap-2">
+        {/* Title + desktop actions row */}
+        <div className="flex items-center gap-2.5">
+          {sidebarCollapsed && (
+            <Button
+              variant="ghost"
+              size="icon"
+              data-sidebar-toggle="expand"
+              aria-label={t("sidebar.show", locale)}
+              title={`${t("sidebar.show", locale)} (⌘B)`}
+              onClick={toggleSidebarKeepingFocus}
+              className="-ml-2 hidden md:inline-flex"
+            >
+              <PanelLeftOpenIcon />
+            </Button>
+          )}
+          <h1
+            tabIndex={-1}
+            data-list-heading
+            className="flex min-w-0 flex-1 items-center gap-2.5 text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+          >
             {(list.icon || list.color) && <ListGlyph list={list} size="lg" fallback={null} />}
             <span className="truncate">{list.name}</span>
           </h1>
-          {(status !== "live" || pendingOps > 0) && (
-            <div className="flex md:hidden">
-              <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-0" />
-            </div>
-          )}
+
+          {/* Desktop-only header controls */}
+          <div className="hidden items-center gap-2 md:flex">
+            <Button variant="outline" size="sm" onClick={() => actions.openDialog("share", list.id)}>
+              <UserPlusIcon />
+              <span>{t("list.share", locale)}</span>
+            </Button>
+            <Menu presentation="auto" onAction={(value) => void runListAction(list, value)}>
+              <MenuTrigger aria-label="List options" className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
+                <MoreHorizontalIcon />
+              </MenuTrigger>
+              <MenuContent align="end" collisionPadding={8}>
+                <ListMenuItems list={list} />
+              </MenuContent>
+            </Menu>
+          </div>
         </div>
 
+        {/* Members & shared subtitle cleanly placed underneath the title */}
         {shared && (
-          <div className="flex items-center -space-x-1" role="group" aria-label="Filter by member">
-            {list.members.slice(0, 4).map((m, i) => {
-              const selected = activeFilter === m.id;
-              const online = m.id !== user?.id && onlineUsers.has(m.id);
-              const name = displayName(m);
-              const label = `${tf("people.filterBy", { name }, locale)}${online ? ` · ${t("people.online", locale)}` : ""}`;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  aria-pressed={selected}
-                  aria-label={label}
-                  title={`${name} (@${m.username})${online ? ` · ${t("people.online", locale)}` : ""}`}
-                  onClick={() => setAssigneeFilter((cur) => (cur === m.id ? null : m.id))}
-                  className={cn(
-                    "relative rounded-full transition-transform outline-none hover:z-10 hover:scale-105 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring",
-                    i >= 2 && "hidden sm:inline-flex",
-                    selected && "z-10",
-                  )}
-                >
-                  <UserAvatar
-                    user={m}
-                    size="sm"
-                    className={cn(
-                      "ring-2",
-                      selected ? "ring-primary" : activeFilter !== null ? "opacity-50 ring-background" : "ring-background",
-                    )}
-                  />
-                  {online && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute right-0 bottom-0 size-2 rounded-full bg-success ring-2 ring-background"
-                    />
-                  )}
-                </button>
-              );
-            })}
-            {list.members.length > 2 && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            {memberAvatars}
+            {sharedSubtitle && (
               <button
                 type="button"
                 onClick={() => actions.openDialog("share", list.id)}
-                className="inline-flex size-7 items-center justify-center rounded-full bg-muted text-[0.625rem] font-medium text-muted-foreground ring-2 ring-background sm:hidden"
-                aria-label={`${list.members.length} members`}
+                className="inline-flex items-center gap-0.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground active:opacity-60"
               >
-                +{list.members.length - 2}
-              </button>
-            )}
-            {list.members.length > 4 && (
-              <button
-                type="button"
-                onClick={() => actions.openDialog("share", list.id)}
-                className="hidden size-7 items-center justify-center rounded-full bg-muted text-[0.625rem] font-medium text-muted-foreground ring-2 ring-background sm:inline-flex"
-                aria-label={`${list.members.length} members`}
-              >
-                +{list.members.length - 4}
+                <span>{sharedSubtitle}</span>
+                <ChevronRightIcon aria-hidden="true" className="size-3.5 opacity-60 md:hidden" />
               </button>
             )}
           </div>
         )}
-        <Button variant="outline" size="sm" onClick={() => actions.openDialog("share", list.id)}>
-          <UserPlusIcon />
-          <span className="hidden sm:inline">{t("list.share", locale)}</span>
-        </Button>
-        <Menu presentation="auto" onAction={(value) => void runListAction(list, value)}>
-          <MenuTrigger aria-label="List options" className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
-            <MoreHorizontalIcon />
-          </MenuTrigger>
-          <MenuContent align="end" collisionPadding={8}>
-            <ListMenuItems list={list} />
-          </MenuContent>
-        </Menu>
+
+        {(status !== "live" || pendingOps > 0) && (
+          <div className="flex md:hidden">
+            <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-0" />
+          </div>
+        )}
       </header>
 
       {activeFilter !== null && (
-        <div className="-mt-2 flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-1.5 text-xs">
+        <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--app-surface)] px-3.5 py-2 text-xs md:rounded-lg md:border md:bg-muted/40">
           <span className="text-muted-foreground">
             {t("people.showingAssigned", locale)}{" "}
             <span className="font-medium text-foreground">{displayNameOf(activeFilter, t("common.deletedUser", locale))}</span>
           </span>
-          <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => setAssigneeFilter(null)}>
-            <XIcon className="size-3" />
-            Clear filter
-          </Button>
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 font-medium text-[var(--app-tint)]"
+            onClick={() => setAssigneeFilter(null)}
+          >
+            <XIcon className="size-3.5" />
+            {t("task.clearFilter", locale)}
+          </button>
         </div>
       )}
 
-      <div className="flex flex-col gap-2">
+      {/* Desktop-only inline composer (mobile uses the floating circular + button so capture is never duplicated) */}
+      <div className="hidden flex-col gap-2 md:flex">
         <form onSubmit={addTask} className="relative">
           <PlusIcon
             aria-hidden="true"
@@ -487,10 +551,13 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
             onChange={(e) => setDraft(e.currentTarget.value)}
             onPaste={onPaste}
             placeholder={shared ? t("task.addPlaceholderShared", locale) : t("task.addPlaceholder", locale)}
-            aria-label="New task"
+            aria-label={t("task.new", locale)}
             maxLength={500}
             autoComplete="off"
-            className={cn("h-11 w-full pl-9 pr-12 text-base shadow-xs sm:text-sm", draft.trim() && "pr-24")}
+            className={cn(
+              "h-10 w-full rounded-lg border-border/80 bg-[var(--app-canvas)] pl-9 pr-12 text-sm shadow-none transition-colors focus-visible:bg-background",
+              draft.trim() && "pr-24",
+            )}
           />
           <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1">
             <Menu
@@ -502,29 +569,29 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
               }}
             >
               <MenuTrigger
-                aria-label={draftDue ? `Due date: ${formatDueDate(draftDue).label}` : "Set due date for new task"}
+                aria-label={draftDue ? `${t("task.dueDate", locale)}: ${formatDueDate(draftDue, locale).label}` : t("task.dueDate", locale)}
                 className={buttonVariants({
                   variant: "ghost",
                   size: "icon-sm",
-                  className: cn("size-8", draftDue ? "text-foreground" : "text-muted-foreground"),
+                  className: cn("size-7", draftDue ? "text-[var(--app-tint)]" : "text-muted-foreground"),
                 })}
               >
                 <CalendarIcon />
               </MenuTrigger>
               <MenuContent align="end" collisionPadding={8}>
-                <MenuItem value="today">Today</MenuItem>
-                <MenuItem value="tomorrow">Tomorrow</MenuItem>
-                <MenuItem value="next-week">Next week</MenuItem>
+                <MenuItem value="today">{t("task.dueToday", locale)}</MenuItem>
+                <MenuItem value="tomorrow">{t("task.dueTomorrow", locale)}</MenuItem>
+                <MenuItem value="next-week">{t("task.dueNextWeek", locale)}</MenuItem>
                 {draftDue && (
                   <>
                     <MenuSeparator />
-                    <MenuItem value="clear">Clear date</MenuItem>
+                    <MenuItem value="clear">{t("task.dueClear", locale)}</MenuItem>
                   </>
                 )}
               </MenuContent>
             </Menu>
             {draft.trim() && (
-              <Button type="submit" size="sm" className="h-8 px-2.5 text-xs">
+              <Button type="submit" size="sm" className="h-7 px-2.5 text-xs">
                 {t("task.add", locale)}
               </Button>
             )}
@@ -536,10 +603,10 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
             {draftDue && (
               <span className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-foreground">
                 <CalendarIcon aria-hidden="true" className="size-3" />
-                Due {formatDueDate(draftDue).label}
+                {formatDueDate(draftDue, locale).label}
                 <button
                   type="button"
-                  aria-label="Clear due date"
+                  aria-label={t("task.dueClear", locale)}
                   onClick={() => setDraftDue(null)}
                   className="ml-0.5 rounded hover:text-destructive"
                 >
@@ -558,7 +625,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
 
         {completedMatch && (
           <div className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
-            <span className="truncate">“{completedMatch.title}” is already in Completed.</span>
+            <span className="truncate">{tf("task.alreadyCompleted", { title: completedMatch.title }, locale)}</span>
             <Button
               type="button"
               variant="ghost"
@@ -571,7 +638,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
               }}
             >
               <RotateCcwIcon className="size-3.5" />
-              Restore
+              {t("task.restore", locale)}
             </Button>
           </div>
         )}
@@ -579,32 +646,35 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
 
       <div className="flex flex-col gap-6" {...focusFix}>
         {all.length === 0 ? (
-          <p className="py-12 text-center text-sm text-muted-foreground">
-            {activeFilter !== null
-              ? tf("people.noneAssigned", { name: displayNameOf(activeFilter, t("common.deletedUser", locale)) }, locale)
-              : t("task.empty", locale)}
-          </p>
+          <div className="flex flex-col items-center gap-1 py-16 text-center">
+            <p className="text-[16px] font-medium text-foreground">
+              {activeFilter !== null
+                ? tf("people.noneAssigned", { name: displayNameOf(activeFilter, t("common.deletedUser", locale)) }, locale)
+                : t("task.empty", locale)}
+            </p>
+            {activeFilter === null && <p className="text-[14px] text-muted-foreground">{t("task.emptyHint", locale)}</p>}
+          </div>
         ) : mode === "inline" ? (
           <TaskCard listRef={openListRef} label="Tasks">
-            {all.map((t) => renderRow(t, all))}
+            {all.map((task) => renderRow(task, all))}
           </TaskCard>
         ) : (
           <>
             {open.length > 0 ? (
               <TaskCard listRef={openListRef} label="Open tasks">
-                {open.map((t) => renderRow(t, open))}
+                {open.map((task) => renderRow(task, open))}
               </TaskCard>
             ) : (
-              <p className="py-4 text-center text-sm text-muted-foreground">{t("task.allDone", locale)}</p>
+              <p className="py-6 text-center text-[15px] text-muted-foreground">{t("task.allDone", locale)}</p>
             )}
             {done.length > 0 &&
               (mode === "section" ? (
                 <CompletedSection listId={list.id} count={done.length} onClear={() => void clearCompleted()}>
-                  {done.map((t) => renderRow(t))}
+                  {done.map((task) => renderRow(task))}
                 </CompletedSection>
               ) : (
                 <HiddenCompleted count={done.length} revealed={revealed} onRevealedChange={setRevealed}>
-                  {done.map((t) => renderRow(t))}
+                  {done.map((task) => renderRow(task))}
                 </HiddenCompleted>
               ))}
           </>
@@ -626,29 +696,29 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
                   <MenuItemIcon>
                     <PencilIcon />
                   </MenuItemIcon>
-                  Edit
+                  {t("task.edit", locale)}
                 </MenuItem>
                 <MenuItem value="notes">
                   <MenuItemIcon>
                     <FileTextIcon />
                   </MenuItemIcon>
-                  {live.notes ? "Edit note" : "Add note"}
+                  {live.notes ? t("task.editNote", locale) : t("task.addNote", locale)}
                 </MenuItem>
                 <MenuSub>
                   <MenuSubTrigger className="after:hidden">
                     <MenuItemIcon>
                       <CalendarIcon />
                     </MenuItemIcon>
-                    Due date
+                    {t("task.dueDate", locale)}
                     <MenuItemIcon mirror className="ml-auto text-muted-foreground">
                       <ChevronRightIcon />
                     </MenuItemIcon>
                   </MenuSubTrigger>
                   <MenuSubContent collisionPadding={8}>
-                    <MenuItem value="due:today">Today</MenuItem>
-                    <MenuItem value="due:tomorrow">Tomorrow</MenuItem>
-                    <MenuItem value="due:next-week">Next week</MenuItem>
-                    <MenuItem value="due:pick">Pick date…</MenuItem>
+                    <MenuItem value="due:today">{t("task.dueToday", locale)}</MenuItem>
+                    <MenuItem value="due:tomorrow">{t("task.dueTomorrow", locale)}</MenuItem>
+                    <MenuItem value="due:next-week">{t("task.dueNextWeek", locale)}</MenuItem>
+                    <MenuItem value="due:pick">{t("task.duePick", locale)}</MenuItem>
                     {live.dueDate && (
                       <>
                         <MenuSeparator />
@@ -656,7 +726,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
                           <MenuItemIcon>
                             <XIcon />
                           </MenuItemIcon>
-                          Clear date
+                          {t("task.dueClear", locale)}
                         </MenuItem>
                       </>
                     )}
@@ -668,7 +738,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
                       <MenuItemIcon>
                         <UserCheckIcon />
                       </MenuItemIcon>
-                      Assign to
+                      {t("task.assignTo", locale)}
                       <MenuItemIcon mirror className="ml-auto text-muted-foreground">
                         <ChevronRightIcon />
                       </MenuItemIcon>
@@ -684,7 +754,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
                             <MenuItemIcon>
                               <XIcon />
                             </MenuItemIcon>
-                            Unassign
+                            {t("task.unassign", locale)}
                           </MenuItem>
                         </>
                       )}
@@ -697,7 +767,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
                       <MenuItemIcon>
                         <FolderInputIcon />
                       </MenuItemIcon>
-                      Move to…
+                      {t("task.moveTo", locale)}
                       <MenuItemIcon mirror className="ml-auto text-muted-foreground">
                         <ChevronRightIcon />
                       </MenuItemIcon>
@@ -719,7 +789,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
                   <MenuItemIcon>
                     <Trash2Icon />
                   </MenuItemIcon>
-                  Delete
+                  {t("task.delete", locale)}
                 </MenuItem>
               </>
             );
@@ -748,11 +818,11 @@ function TaskCard({
   children: ReactNode;
 }) {
   return (
-    <Card className={className ?? "gap-0 overflow-hidden py-0"}>
-      <ul ref={listRef} className="divide-y" aria-label={label}>
+    <div className={cn("task-list-group", className)}>
+      <ul ref={listRef} className="task-list-ul" aria-label={label}>
         {children}
       </ul>
-    </Card>
+    </div>
   );
 }
 
@@ -768,6 +838,7 @@ function CompletedSection({
   onClear: () => void;
   children: ReactNode;
 }) {
+  const locale = useLocale();
   const key = `completedOpen:${listId}`;
   const [open, setOpen] = useState(() => storageGet(key) === "1");
   return (
@@ -778,22 +849,23 @@ function CompletedSection({
         storageSet(key, next ? "1" : "0");
       }}
     >
-      <div className="flex items-center justify-between gap-2">
-        <CollapsibleTrigger className={buttonVariants({ variant: "ghost", size: "sm", className: "-ml-3 text-muted-foreground" })}>
-          Completed ({count})
+      <div className="flex items-center justify-between gap-2 px-1 md:px-0">
+        <CollapsibleTrigger className="inline-flex items-center gap-1.5 py-1 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase hover:text-foreground">
+          <ChevronRightIcon aria-hidden="true" className={cn("size-3.5 transition-transform", open && "rotate-90")} />
+          <span>
+            {t("task.completed", locale)} · {count}
+          </span>
         </CollapsibleTrigger>
-        <Button
+        <button
           type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
+          className="text-[13px] font-medium text-muted-foreground hover:text-destructive md:text-xs"
           onClick={onClear}
         >
-          Clear
-        </Button>
+          {t("task.clear", locale)}
+        </button>
       </div>
       <CollapsiblePanel>
-        <TaskCard label="Completed tasks" className="mt-2 gap-0 overflow-hidden py-0">
+        <TaskCard label={t("task.completed", locale)} className="mt-2">
           {children}
         </TaskCard>
       </CollapsiblePanel>
@@ -811,31 +883,40 @@ type HiddenCompletedProps = {
 
 /** "hide" mode: a line that reveals the completed tasks for this visit only; the saved mode stays. */
 function HiddenCompleted({ count, revealed, onRevealedChange: setRevealed, children }: HiddenCompletedProps) {
-  const link = buttonVariants({
-    variant: "ghost",
-    size: "sm",
-    className: "h-auto px-1.5 py-0.5 font-medium text-foreground underline-offset-4 hover:underline",
-  });
-
+  const locale = useLocale();
   if (!revealed) {
     return (
-      <p className="-mt-2 flex items-center gap-1 text-sm text-muted-foreground">
-        {count} completed hidden ·
-        <button type="button" className={link} aria-label={`Show ${count} completed ${count === 1 ? "task" : "tasks"}`} onClick={() => setRevealed(true)}>
-          Show
+      <p className="flex items-center gap-1.5 px-1 text-[13px] text-muted-foreground md:px-0">
+        <span>
+          {count} {t("task.completed", locale).toLowerCase()}
+        </span>
+        ·
+        <button
+          type="button"
+          className="font-medium text-[var(--app-tint)] hover:underline"
+          onClick={() => setRevealed(true)}
+        >
+          {locale === "es" ? "Mostrar" : "Show"}
         </button>
       </p>
     );
   }
   return (
-    <section aria-label="Completed tasks" className="flex flex-col gap-2">
-      <div className="flex items-center gap-1 text-sm text-muted-foreground">
-        <h2>Completed ({count})</h2>·
-        <button type="button" className={link} aria-label={`Hide ${count} completed ${count === 1 ? "task" : "tasks"}`} onClick={() => setRevealed(false)}>
-          Hide
+    <section aria-label={t("task.completed", locale)} className="flex flex-col gap-2">
+      <div className="flex items-center gap-1.5 px-1 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
+        <h2>
+          {t("task.completed", locale)} · {count}
+        </h2>
+        ·
+        <button
+          type="button"
+          className="font-medium text-[var(--app-tint)] normal-case hover:underline"
+          onClick={() => setRevealed(false)}
+        >
+          {locale === "es" ? "Ocultar" : "Hide"}
         </button>
       </div>
-      <TaskCard label="Completed tasks">{children}</TaskCard>
+      <TaskCard label={t("task.completed", locale)}>{children}</TaskCard>
     </section>
   );
 }

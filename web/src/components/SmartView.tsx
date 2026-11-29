@@ -14,14 +14,13 @@ import {
   MenuSubTrigger,
 } from "@ui-sdk/react/menu";
 import {
-  CalendarDaysIcon,
   CalendarIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   FileTextIcon,
   FolderInputIcon,
-  MenuIcon,
   PanelLeftOpenIcon,
   PencilIcon,
   PlusIcon,
@@ -30,15 +29,15 @@ import {
   XIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { toast } from "@/components/ui/toaster";
 import { DueDateDialog } from "@/components/DueDateDialog";
 import { ListGlyph } from "@/components/ListGlyph";
+import { MobileTopActions } from "@/components/MobileTopActions";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { TaskItem } from "@/components/TaskItem";
-import { addDaysIso, formatDayHeading, todayIso } from "@/lib/dates";
-import { t, useLocale } from "@/lib/i18n";
+import { addDaysIso, formatDayHeading, formatTodaySubtitle, todayIso } from "@/lib/dates";
+import { t, tf, useLocale } from "@/lib/i18n";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -64,12 +63,13 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
 
   const today = todayIso();
   const weekEnd = addDaysIso(7);
+  const todaySubtitle = useMemo(() => formatTodaySubtitle(locale), [locale, today]);
 
   const { overdue, todayTasks, groupedDays, laterTasks, assignedTasks } = useMemo(() => {
-    const open = [...tasks.values()].filter((t) => !t.done || settling.has(t.id));
+    const open = [...tasks.values()].filter((task) => !task.done || settling.has(task.id));
 
     const dated = open
-      .filter((t) => t.dueDate !== null)
+      .filter((task) => task.dueDate !== null)
       .sort((a, b) => (a.dueDate! < b.dueDate! ? -1 : a.dueDate! > b.dueDate! ? 1 : b.position - a.position));
 
     const overdueList: Task[] = [];
@@ -77,22 +77,22 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
     const byDay = new Map<string, Task[]>();
     const later: Task[] = [];
 
-    for (const t of dated) {
-      const d = t.dueDate!;
-      if (d < today) overdueList.push(t);
+    for (const task of dated) {
+      const d = task.dueDate!;
+      if (d < today) overdueList.push(task);
       else if (d === today) {
-        todayList.push(t);
-        byDay.set(d, [...(byDay.get(d) ?? []), t]);
+        todayList.push(task);
+        byDay.set(d, [...(byDay.get(d) ?? []), task]);
       } else if (d <= weekEnd) {
-        byDay.set(d, [...(byDay.get(d) ?? []), t]);
+        byDay.set(d, [...(byDay.get(d) ?? []), task]);
       } else {
-        later.push(t);
+        later.push(task);
       }
     }
 
     const assigned = user
       ? open
-          .filter((t) => t.assignedTo === user.id)
+          .filter((task) => task.assignedTo === user.id)
           .sort((a, b) => {
             if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) return a.dueDate < b.dueDate ? -1 : 1;
             if (a.dueDate && !b.dueDate) return -1;
@@ -120,8 +120,12 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
   }
 
   function rescheduleOverdueToToday() {
-    for (const t of overdue) void actions.updateTask(t.id, { dueDate: today });
-    toast.info(`Moved ${overdue.length} overdue ${overdue.length === 1 ? "task" : "tasks"} to Today`);
+    for (const task of overdue) void actions.updateTask(task.id, { dueDate: today });
+    toast.info(
+      overdue.length === 1
+        ? t("smart.movedOverdueOne", locale)
+        : tf("smart.movedOverdueMany", { n: overdue.length }, locale),
+    );
   }
 
   function runTaskAction(task: Task | undefined, value: string) {
@@ -149,24 +153,24 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
     }
   }
 
-  const row = (t: Task) => {
-    const parent = lists.get(t.listId);
+  const row = (task: Task) => {
+    const parent = lists.get(task.listId);
     return (
       <TaskItem
-        key={t.id}
-        task={t}
+        key={task.id}
+        task={task}
         shared={(parent?.members.length ?? 0) > 1}
         compact={compact}
-        flashing={flashing.has(t.id)}
-        leaving={settling.get(t.id) === "leave"}
+        flashing={flashing.has(task.id)}
+        leaving={settling.get(task.id) === "leave"}
         menu={taskMenu}
-        editing={editingTaskId === t.id}
-        onStartEdit={() => setEditingTaskId(t.id)}
-        onStopEdit={() => setEditingTaskId((cur) => (cur === t.id ? null : cur))}
-        editingNotes={editingNotesId === t.id}
-        onStartEditNotes={() => setEditingNotesId(t.id)}
-        onStopEditNotes={() => setEditingNotesId((cur) => (cur === t.id ? null : cur))}
-        onOpenDueDate={() => setDueDateTaskId(t.id)}
+        editing={editingTaskId === task.id}
+        onStartEdit={() => setEditingTaskId(task.id)}
+        onStopEdit={() => setEditingTaskId((cur) => (cur === task.id ? null : cur))}
+        editingNotes={editingNotesId === task.id}
+        onStartEditNotes={() => setEditingNotesId(task.id)}
+        onStopEditNotes={() => setEditingNotesId((cur) => (cur === task.id ? null : cur))}
+        onOpenDueDate={() => setDueDateTaskId(task.id)}
         listBadge={parent}
       />
     );
@@ -176,50 +180,72 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
   const hasAnyUpcoming = overdue.length > 0 || groupedDays.length > 0 || laterTasks.length > 0;
   const dueDateTask = dueDateTaskId !== null ? (tasks.get(dueDateTaskId) ?? null) : null;
 
-  const heading = mode === "today" ? "Today" : mode === "upcoming" ? "Upcoming" : "Assigned to me";
+  const heading =
+    mode === "today" ? t("nav.today", locale) : mode === "upcoming" ? t("nav.upcoming", locale) : t("nav.assigned", locale);
 
   return (
-    <div className="task-view mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 py-6 sm:px-8 sm:py-10">
-      <header className="flex items-center gap-2">
-        <Button variant="ghost" size="icon" className="-ml-2 md:hidden" aria-label="Show lists" onClick={onOpenLists}>
-          <MenuIcon />
-        </Button>
-        {sidebarCollapsed && (
-          <Button
-            variant="ghost"
-            size="icon"
-            data-sidebar-toggle="expand"
-            aria-label="Show sidebar"
-            title="Show sidebar (⌘B)"
-            onClick={toggleSidebarKeepingFocus}
-            className="-ml-2 hidden md:inline-flex"
-          >
-            <PanelLeftOpenIcon />
-          </Button>
+    <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-1 pb-6 md:gap-6 md:px-10 md:py-10">
+      {/* Mobile iOS 26 sticky top bar: same top actions as Lists Home (+ / Settings / Avatar) */}
+      <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
+        <div className="flex min-w-0 items-center gap-2">
+          {mode !== "today" ? (
+            <button
+              type="button"
+              onClick={onOpenLists}
+              className="ios-glass-pill liquid-glass"
+            >
+              <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
+              <span>{t("nav.lists", locale)}</span>
+            </button>
+          ) : (
+            (status !== "live" || pendingOps > 0) && (
+              <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-0" />
+            )
+          )}
+        </div>
+        <MobileTopActions />
+      </div>
+
+      <header className="flex flex-col gap-1">
+        {mode === "today" && (
+          <span className="text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:hidden">
+            {todaySubtitle}
+          </span>
         )}
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex items-center gap-2">
-            {mode === "today" ? (
-              <CalendarIcon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
-            ) : mode === "upcoming" ? (
-              <CalendarDaysIcon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
-            ) : (
-              <UserCheckIcon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
-            )}
-            <h1 tabIndex={-1} data-list-heading className="truncate text-2xl font-semibold tracking-tight outline-none">
+
+        {/* Title row */}
+        <div className="flex items-center gap-2">
+          {sidebarCollapsed && (
+            <Button
+              variant="ghost"
+              size="icon"
+              data-sidebar-toggle="expand"
+              aria-label={t("sidebar.show", locale)}
+              title={`${t("sidebar.show", locale)} (⌘B)`}
+              onClick={toggleSidebarKeepingFocus}
+              className="-ml-2 hidden md:inline-flex"
+            >
+              <PanelLeftOpenIcon />
+            </Button>
+          )}
+          <div className="flex min-w-0 flex-1 flex-col">
+            <h1
+              tabIndex={-1}
+              data-list-heading
+              className="truncate text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+            >
               {heading}
             </h1>
+            {mode === "today" && (
+              <p className="mt-1 hidden text-[13px] text-muted-foreground md:block">{todaySubtitle}</p>
+            )}
           </div>
-          {(status !== "live" || pendingOps > 0) && (
-            <div className="flex md:hidden">
-              <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-0" />
-            </div>
-          )}
         </div>
       </header>
 
+      {/* Desktop-only inline Today composer (mobile uses the floating circular + button so capture is never duplicated) */}
       {mode === "today" && defaultList && (
-        <form onSubmit={addTodayTask} className="flex flex-col gap-2">
+        <form onSubmit={addTodayTask} className="hidden flex-col gap-2 md:flex">
           <div className="relative">
             <PlusIcon
               aria-hidden="true"
@@ -229,15 +255,18 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
               name="title"
               value={draft}
               onChange={(e) => setDraft(e.currentTarget.value)}
-              placeholder={`Add a task for today in "${defaultList.name}"…`}
-              aria-label="New task for today"
+              placeholder={tf("smart.addTodayPlaceholder", { list: defaultList.name }, locale)}
+              aria-label={t("task.new", locale)}
               maxLength={500}
               autoComplete="off"
-              className={cn("h-11 w-full pl-9 text-base shadow-xs sm:text-sm", draft.trim() && "pr-16")}
+              className={cn(
+                "h-10 w-full rounded-lg border-border/80 bg-[var(--app-canvas)] pl-9 text-sm shadow-none transition-colors focus-visible:bg-background",
+                draft.trim() && "pr-20",
+              )}
             />
             {draft.trim() && (
-              <Button type="submit" size="sm" className="absolute top-1/2 right-1.5 h-8 -translate-y-1/2 px-2.5 text-xs">
-                Add
+              <Button type="submit" size="sm" className="absolute top-1/2 right-1.5 h-7 -translate-y-1/2 px-2.5 text-xs">
+                {t("task.add", locale)}
               </Button>
             )}
           </div>
@@ -273,80 +302,105 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
 
       {mode === "assigned" ? (
         assignedTasks.length > 0 ? (
-          <Card className="gap-0 overflow-hidden py-0">
-            <ul className="divide-y" aria-label="Tasks assigned to you">
+          <div className="task-list-group">
+            <ul className="task-list-ul" aria-label={t("nav.assigned", locale)}>
               {assignedTasks.map(row)}
             </ul>
-          </Card>
+          </div>
         ) : (
-          <p className="py-12 text-center text-sm text-muted-foreground">
-            Nothing assigned to you right now. Mention @username in a shared list to assign a task.
-          </p>
+          <div className="flex flex-col items-center gap-1 py-16 text-center">
+            <p className="text-[15px] font-medium text-foreground">{t("smart.emptyAssigned", locale)}</p>
+            <p className="max-w-xs text-[13px] text-muted-foreground">{t("smart.emptyAssignedHint", locale)}</p>
+          </div>
         )
       ) : mode === "today" ? (
         hasAnyToday ? (
           <div className="flex flex-col gap-6">
             {overdue.length > 0 && (
-              <section aria-label="Overdue tasks" className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-medium text-destructive">Overdue ({overdue.length})</h2>
-                  <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={rescheduleOverdueToToday}>
-                    Move all to Today
-                  </Button>
+              <section aria-label={t("smart.overdue", locale)} className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2 px-1 md:px-0">
+                  <h2 className="text-[12px] font-semibold tracking-wide text-destructive uppercase md:text-[12px]">
+                    {t("smart.overdue", locale)} · {overdue.length}
+                  </h2>
+                  <button
+                    type="button"
+                    className="text-[13px] font-medium text-[var(--app-tint)] active:opacity-60 md:text-xs md:hover:underline"
+                    onClick={rescheduleOverdueToToday}
+                  >
+                    {t("smart.moveAllToday", locale)}
+                  </button>
                 </div>
-                <Card className="gap-0 overflow-hidden py-0">
-                  <ul className="divide-y">{overdue.map(row)}</ul>
-                </Card>
+                <div className="task-list-group">
+                  <ul className="task-list-ul">{overdue.map(row)}</ul>
+                </div>
               </section>
             )}
             {todayTasks.length > 0 && (
-              <section aria-label="Due today" className="flex flex-col gap-2">
-                {overdue.length > 0 && <h2 className="text-sm font-medium text-muted-foreground">Today ({todayTasks.length})</h2>}
-                <Card className="gap-0 overflow-hidden py-0">
-                  <ul className="divide-y">{todayTasks.map(row)}</ul>
-                </Card>
+              <section aria-label={t("nav.today", locale)} className="flex flex-col gap-2">
+                {overdue.length > 0 && (
+                  <h2 className="px-1 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
+                    {t("nav.today", locale)} · {todayTasks.length}
+                  </h2>
+                )}
+                <div className="task-list-group">
+                  <ul className="task-list-ul">{todayTasks.map(row)}</ul>
+                </div>
               </section>
             )}
           </div>
         ) : (
-          <p className="py-12 text-center text-sm text-muted-foreground">All clear for today. 🎉</p>
+          <div className="flex flex-col items-center gap-1 py-16 text-center">
+            <p className="text-[16px] font-medium text-foreground">{t("smart.emptyToday", locale)}</p>
+            <p className="text-[14px] text-muted-foreground">{t("smart.emptyTodayHint", locale)}</p>
+          </div>
         )
       ) : hasAnyUpcoming ? (
         <div className="flex flex-col gap-6">
           {overdue.length > 0 && (
-            <section aria-label="Overdue tasks" className="flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-medium text-destructive">Overdue ({overdue.length})</h2>
-                <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={rescheduleOverdueToToday}>
-                  Move all to Today
-                </Button>
+            <section aria-label={t("smart.overdue", locale)} className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2 px-1 md:px-0">
+                <h2 className="text-[12px] font-semibold tracking-wide text-destructive uppercase">
+                  {t("smart.overdue", locale)} · {overdue.length}
+                </h2>
+                <button
+                  type="button"
+                  className="text-[13px] font-medium text-[var(--app-tint)] active:opacity-60 md:text-xs md:hover:underline"
+                  onClick={rescheduleOverdueToToday}
+                >
+                  {t("smart.moveAllToday", locale)}
+                </button>
               </div>
-              <Card className="gap-0 overflow-hidden py-0">
-                <ul className="divide-y">{overdue.map(row)}</ul>
-              </Card>
+              <div className="task-list-group">
+                <ul className="task-list-ul">{overdue.map(row)}</ul>
+              </div>
             </section>
           )}
           {groupedDays.map(([day, dayTasks]) => (
-            <section key={day} aria-label={formatDayHeading(day)} className="flex flex-col gap-2">
-              <h2 className="text-sm font-medium text-muted-foreground">{formatDayHeading(day)}</h2>
-              <Card className="gap-0 overflow-hidden py-0">
-                <ul className="divide-y">{dayTasks.map(row)}</ul>
-              </Card>
+            <section key={day} aria-label={formatDayHeading(day, locale)} className="flex flex-col gap-2">
+              <h2 className="px-1 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
+                {formatDayHeading(day, locale)}
+              </h2>
+              <div className="task-list-group">
+                <ul className="task-list-ul">{dayTasks.map(row)}</ul>
+              </div>
             </section>
           ))}
           {laterTasks.length > 0 && (
-            <section aria-label="Later" className="flex flex-col gap-2">
-              <h2 className="text-sm font-medium text-muted-foreground">Later ({laterTasks.length})</h2>
-              <Card className="gap-0 overflow-hidden py-0">
-                <ul className="divide-y">{laterTasks.map(row)}</ul>
-              </Card>
+            <section aria-label={t("smart.later", locale)} className="flex flex-col gap-2">
+              <h2 className="px-1 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
+                {t("smart.later", locale)} · {laterTasks.length}
+              </h2>
+              <div className="task-list-group">
+                <ul className="task-list-ul">{laterTasks.map(row)}</ul>
+              </div>
             </section>
           )}
         </div>
       ) : (
-        <p className="py-12 text-center text-sm text-muted-foreground">
-          No upcoming dated tasks. Add a due date to any task to plan your week here.
-        </p>
+        <div className="flex flex-col items-center gap-1 py-16 text-center">
+          <p className="text-[15px] font-medium text-foreground">{t("smart.emptyUpcoming", locale)}</p>
+          <p className="max-w-xs text-[13px] text-muted-foreground">{t("smart.emptyUpcomingHint", locale)}</p>
+        </div>
       )}
 
       <Menu
@@ -367,29 +421,29 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
                   <MenuItemIcon>
                     <PencilIcon />
                   </MenuItemIcon>
-                  Edit
+                  {t("task.edit", locale)}
                 </MenuItem>
                 <MenuItem value="notes">
                   <MenuItemIcon>
                     <FileTextIcon />
                   </MenuItemIcon>
-                  {live.notes ? "Edit note" : "Add note"}
+                  {live.notes ? t("task.editNote", locale) : t("task.addNote", locale)}
                 </MenuItem>
                 <MenuSub>
                   <MenuSubTrigger className="after:hidden">
                     <MenuItemIcon>
                       <CalendarIcon />
                     </MenuItemIcon>
-                    Due date
+                    {t("task.dueDate", locale)}
                     <MenuItemIcon mirror className="ml-auto text-muted-foreground">
                       <ChevronRightIcon />
                     </MenuItemIcon>
                   </MenuSubTrigger>
                   <MenuSubContent collisionPadding={8}>
-                    <MenuItem value="due:today">Today</MenuItem>
-                    <MenuItem value="due:tomorrow">Tomorrow</MenuItem>
-                    <MenuItem value="due:next-week">Next week</MenuItem>
-                    <MenuItem value="due:pick">Pick date…</MenuItem>
+                    <MenuItem value="due:today">{t("task.dueToday", locale)}</MenuItem>
+                    <MenuItem value="due:tomorrow">{t("task.dueTomorrow", locale)}</MenuItem>
+                    <MenuItem value="due:next-week">{t("task.dueNextWeek", locale)}</MenuItem>
+                    <MenuItem value="due:pick">{t("task.duePick", locale)}</MenuItem>
                     {live.dueDate && (
                       <>
                         <MenuSeparator />
@@ -397,7 +451,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
                           <MenuItemIcon>
                             <XIcon />
                           </MenuItemIcon>
-                          Clear date
+                          {t("task.dueClear", locale)}
                         </MenuItem>
                       </>
                     )}
@@ -409,7 +463,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
                       <MenuItemIcon>
                         <UserCheckIcon />
                       </MenuItemIcon>
-                      Assign to
+                      {t("task.assignTo", locale)}
                       <MenuItemIcon mirror className="ml-auto text-muted-foreground">
                         <ChevronRightIcon />
                       </MenuItemIcon>
@@ -425,7 +479,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
                             <MenuItemIcon>
                               <XIcon />
                             </MenuItemIcon>
-                            Unassign
+                            {t("task.unassign", locale)}
                           </MenuItem>
                         </>
                       )}
@@ -438,7 +492,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
                       <MenuItemIcon>
                         <FolderInputIcon />
                       </MenuItemIcon>
-                      Move to…
+                      {t("task.moveTo", locale)}
                       <MenuItemIcon mirror className="ml-auto text-muted-foreground">
                         <ChevronRightIcon />
                       </MenuItemIcon>
@@ -460,7 +514,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
                   <MenuItemIcon>
                     <Trash2Icon />
                   </MenuItemIcon>
-                  Delete
+                  {t("task.delete", locale)}
                 </MenuItem>
               </>
             );

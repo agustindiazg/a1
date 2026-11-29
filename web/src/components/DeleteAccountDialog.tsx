@@ -7,6 +7,7 @@ import {
   AlertDialogDescription,
   AlertDialogTitle,
 } from "@ui-sdk/react/alert-dialog";
+import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerDescription, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@ui-sdk/react/field";
 import { PasswordInput, PasswordInputControl, PasswordInputToggle } from "@ui-sdk/react/password-input";
@@ -16,6 +17,7 @@ import { toast } from "@/components/ui/toaster";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { ApiRequestError } from "@/lib/api";
 import { t, tf, useLocale, type I18nKey } from "@/lib/i18n";
+import { useIsMobile } from "@/lib/media";
 import { actions, useStore } from "@/lib/store";
 import type { DeletionPreview, Profile } from "../../../shared/types.ts";
 
@@ -37,6 +39,7 @@ function fill(template: string, parts: Record<string, ReactNode>): ReactNode {
 /** Settings › Danger zone › Delete account: says what will happen, then asks for the password (or, for guests, a checkbox). */
 export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const locale = useLocale();
+  const isMobile = useIsMobile();
   const { user } = useStore();
   const guest = user?.guest ?? false;
   const [preview, setPreview] = useState<Preview>({ status: "loading" });
@@ -106,6 +109,115 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
     void submit();
   }
 
+  const formBody = (
+    <>
+      <PreviewSummary preview={preview} onRetry={loadPreview} />
+
+      <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+        {guest ? (
+          <label className="flex items-start gap-2.5 text-sm font-medium">
+            <Checkbox
+              ref={checkbox}
+              checked={understood}
+              onCheckedChange={(checked) => setUnderstood(checked === true)}
+              className="mt-0.5 size-4 shrink-0 rounded-[0.25rem]"
+            >
+              <CheckboxIndicator />
+            </Checkbox>
+            {t("danger.guestConfirm", locale)}
+          </label>
+        ) : (
+          <>
+            {/* Lets password managers fill the right account's password. */}
+            <input type="text" name="username" autoComplete="username" value={user?.username ?? ""} readOnly hidden />
+            <Field name="password" invalid={wrong ? true : undefined}>
+              <FieldLabel className="text-sm font-medium">{t("account.currentPassword", locale)}</FieldLabel>
+              <PasswordInput
+                value={password}
+                onValueChange={(value) => {
+                  setPassword(value);
+                  setWrong(null);
+                }}
+                autoComplete="current-password"
+              >
+                <PasswordInputControl ref={passwordInput} className="h-10 text-base sm:h-9 sm:text-sm" />
+                <PasswordInputToggle aria-label={t("password.show", locale)} />
+              </PasswordInput>
+              <FieldDescription className="text-xs text-muted-foreground">{t("danger.passwordHint", locale)}</FieldDescription>
+              {wrong && (
+                <FieldError match role="alert" className="text-sm text-destructive">
+                  {wrong}
+                </FieldError>
+              )}
+            </Field>
+          </>
+        )}
+
+        {formError && (
+          <p role="alert" className="text-sm text-destructive">
+            {formError}
+          </p>
+        )}
+
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          {isMobile ? (
+            <DrawerClose type="button" disabled={pending} className={buttonVariants({ variant: "secondary", className: "h-11 rounded-xl" })}>
+              {t("common.cancel", locale)}
+            </DrawerClose>
+          ) : (
+            <AlertDialogClose type="button" disabled={pending} className={buttonVariants({ variant: "outline" })}>
+              {t("common.cancel", locale)}
+            </AlertDialogClose>
+          )}
+          <Button
+            type="submit"
+            variant="destructive"
+            disabled={!valid}
+            focusableWhenDisabled
+            aria-busy={pending || undefined}
+            pendingAnnouncement={t("danger.deleting", locale)}
+            className="h-11 rounded-xl md:h-9 md:rounded-md"
+            onClick={(event) => {
+              event.preventDefault();
+              return submit();
+            }}
+          >
+            {pending && <LoaderCircleIcon aria-hidden="true" className="animate-spin" />}
+            {t("danger.delete", locale)}
+          </Button>
+        </div>
+      </form>
+    </>
+  );
+
+  if (isMobile) {
+    return (
+      <Drawer
+        side="bottom"
+        open={open}
+        dismissible={!pending}
+        onOpenChange={(next) => {
+          if (!next && pending) return;
+          onOpenChange(next);
+        }}
+      >
+        <DrawerBackdrop className="bg-black/35" />
+        <DrawerContent initialFocus="content" className="ios-sheet ios-modal-sheet">
+          <div className="flex flex-col items-center pt-2.5 pb-1.5">
+            <DrawerHandle aria-label={t("common.cancel", locale)} />
+          </div>
+          <div className="flex flex-col gap-1 px-5 pt-1 pb-3">
+            <DrawerTitle className="text-[20px] leading-snug font-bold tracking-[-0.02em]">{t("danger.deleteTitle", locale)}</DrawerTitle>
+            <DrawerDescription className="mt-1 text-[13px] leading-snug text-muted-foreground">{t("danger.deleteIntro", locale)}</DrawerDescription>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-6">
+            {formBody}
+          </div>
+        </DrawerContent>
+      </Drawer>
+    );
+  }
+
   return (
     <AlertDialog
       open={open}
@@ -126,75 +238,7 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
           <AlertDialogDescription className="text-sm text-muted-foreground">{t("danger.deleteIntro", locale)}</AlertDialogDescription>
         </div>
 
-        <PreviewSummary preview={preview} onRetry={loadPreview} />
-
-        <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
-          {guest ? (
-            <label className="flex items-start gap-2.5 text-sm font-medium">
-              <Checkbox
-                ref={checkbox}
-                checked={understood}
-                onCheckedChange={(checked) => setUnderstood(checked === true)}
-                className="mt-0.5 size-4 shrink-0 rounded-[0.25rem]"
-              >
-                <CheckboxIndicator />
-              </Checkbox>
-              {t("danger.guestConfirm", locale)}
-            </label>
-          ) : (
-            <>
-              {/* Lets password managers fill the right account's password. */}
-              <input type="text" name="username" autoComplete="username" value={user?.username ?? ""} readOnly hidden />
-              <Field name="password" invalid={wrong ? true : undefined}>
-                <FieldLabel className="text-sm font-medium">{t("account.currentPassword", locale)}</FieldLabel>
-                <PasswordInput
-                  value={password}
-                  onValueChange={(value) => {
-                    setPassword(value);
-                    setWrong(null);
-                  }}
-                  autoComplete="current-password"
-                >
-                  <PasswordInputControl ref={passwordInput} className="h-9 text-base sm:text-sm" />
-                  <PasswordInputToggle aria-label={t("password.show", locale)} />
-                </PasswordInput>
-                <FieldDescription className="text-xs text-muted-foreground">{t("danger.passwordHint", locale)}</FieldDescription>
-                {wrong && (
-                  <FieldError match role="alert" className="text-sm text-destructive">
-                    {wrong}
-                  </FieldError>
-                )}
-              </Field>
-            </>
-          )}
-
-          {formError && (
-            <p role="alert" className="text-sm text-destructive">
-              {formError}
-            </p>
-          )}
-
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <AlertDialogClose type="button" disabled={pending} className={buttonVariants({ variant: "outline" })}>
-              {t("common.cancel", locale)}
-            </AlertDialogClose>
-            <Button
-              type="submit"
-              variant="destructive"
-              disabled={!valid}
-              focusableWhenDisabled
-              aria-busy={pending || undefined}
-              pendingAnnouncement={t("danger.deleting", locale)}
-              onClick={(event) => {
-                event.preventDefault();
-                return submit();
-              }}
-            >
-              {pending && <LoaderCircleIcon aria-hidden="true" className="animate-spin" />}
-              {t("danger.delete", locale)}
-            </Button>
-          </div>
-        </form>
+        {formBody}
       </AlertDialogContent>
     </AlertDialog>
   );

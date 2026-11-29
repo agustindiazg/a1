@@ -62,29 +62,29 @@ export function CommandPalette() {
     const matches = (haystack: string) => !q || haystack.toLowerCase().includes(q);
 
     // Smart views
-    if (matches("today due overdue")) {
+    if (matches("today hoy due overdue vencidas")) {
       out.push({
         id: "view:today",
         group: "Views",
-        label: "Today",
+        label: t("nav.today", locale),
         icon: CalendarIcon,
         run: () => actions.selectView("today"),
       });
     }
-    if (matches("upcoming week schedule")) {
+    if (matches("upcoming proximos próximos week semana schedule")) {
       out.push({
         id: "view:upcoming",
         group: "Views",
-        label: "Upcoming",
+        label: t("nav.upcoming", locale),
         icon: CalendarDaysIcon,
         run: () => actions.selectView("upcoming"),
       });
     }
-    if (hasSharedList && matches("assigned to me mine")) {
+    if (hasSharedList && matches("assigned asignadas to me mine")) {
       out.push({
         id: "view:assigned",
         group: "Views",
-        label: "Assigned to me",
+        label: t("nav.assigned", locale),
         icon: UserCheckIcon,
         run: () => actions.selectView("assigned"),
       });
@@ -241,26 +241,34 @@ export function CommandPalette() {
               setActiveIndex(0);
             }}
             onKeyDown={onKeyDown}
-            placeholder="Jump to a list, search tasks, or run an action…"
-            aria-label="Search lists, tasks, and actions"
+            placeholder={t("search.placeholder", locale)}
+            aria-label={t("nav.searchShort", locale)}
             className="h-12 w-full rounded-none border-0 bg-transparent pl-10 pr-4 text-base shadow-none focus-visible:ring-0 sm:text-sm"
           />
         </div>
 
         <div className="max-h-80 overflow-y-auto p-1.5" role="listbox" aria-label="Search results">
           {results.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">No matching lists, tasks, or actions.</p>
+            <p className="py-8 text-center text-sm text-muted-foreground">{t("search.empty", locale)}</p>
           ) : (
             results.map((item, idx) => {
               const showHeader = item.group !== lastGroup;
               lastGroup = item.group;
               const Icon = item.icon;
               const selected = idx === clampedIndex;
+              const groupLabel =
+                item.group === "Views"
+                  ? t("search.groupViews", locale)
+                  : item.group === "Lists"
+                    ? t("search.groupLists", locale)
+                    : item.group === "Tasks"
+                      ? t("search.groupTasks", locale)
+                      : t("search.groupActions", locale);
               return (
                 <div key={item.id}>
                   {showHeader && (
                     <div className="px-2.5 pt-2 pb-1 text-[0.6875rem] font-medium tracking-wide text-muted-foreground uppercase">
-                      {item.group}
+                      {groupLabel}
                     </div>
                   )}
                   <button

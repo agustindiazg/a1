@@ -1,13 +1,12 @@
 import { CalendarIcon, ListIcon, SearchIcon } from "lucide-react";
-import { useInstalledPhone } from "@/lib/installed";
 import { t, useLocale } from "@/lib/i18n";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle, DrawerClose, DrawerHandle } from "@ui-sdk/react/drawer";
 import { ConfirmDialog } from "@/components/ui/confirm";
 import { Toaster } from "@/components/ui/toaster";
 import { AuthScreen } from "@/components/AuthScreen";
 import { CommandPalette } from "@/components/CommandPalette";
 import { JoinScreen } from "@/components/JoinScreen";
+import { ListsHomeView } from "@/components/ListsHomeView";
 import { MobileCapture } from "@/components/MobileCapture";
 import { ListView } from "@/components/ListView";
 import { NameDialog } from "@/components/NameDialog";
@@ -17,8 +16,10 @@ const ListSettingsDialog = lazy(() => import("@/components/ListSettingsDialog").
 import { ShareDialog } from "@/components/ShareDialog";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { Sidebar } from "@/components/Sidebar";
+import { SearchView } from "@/components/SearchView";
 import { SmartView } from "@/components/SmartView";
 import { useShortcut } from "@ui-sdk/react/shortcuts";
+import { useIsMobile } from "@/lib/media";
 import { SIDEBAR_SHORTCUT, toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { cn } from "@/lib/utils";
 import { TransferOwnerDialog } from "@/components/TransferOwnerDialog";
@@ -33,9 +34,8 @@ function isEditableElement(el: Element | null): boolean {
 
 export function App() {
   const { phase, lists, view, currentListId, joinToken, user } = useStore();
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const locale = useLocale();
-  const installedPhone = useInstalledPhone();
+  const isMobile = useIsMobile();
 
   useEffect(() => {
     void actions.boot();
@@ -45,7 +45,11 @@ export function App() {
     "mod+k",
     () => {
       if (getState().phase !== "ready") return;
-      actions.setCommandOpen(!getState().commandOpen);
+      if (matchMedia("(max-width: 767px)").matches) {
+        actions.selectView("search");
+      } else {
+        actions.setCommandOpen(!getState().commandOpen);
+      }
     },
     { description: "Open command palette" },
   );
@@ -79,28 +83,19 @@ export function App() {
   }, []);
 
   const list = currentListId === null ? undefined : lists.get(currentListId);
+  const showMobileCapture = Boolean(user) && view !== "settings" && view !== "join";
+  const inListsStack = view === "lists" || view === "list" || view === "upcoming" || view === "assigned";
 
   return (
     <>
-      {phase === "loading" ? <LoadingView /> : phase === "signed-out" ? (
+      {phase === "loading" ? (
+        <LoadingView />
+      ) : phase === "signed-out" ? (
         <AuthScreen />
       ) : (
         <div className="app-shell relative flex h-full flex-col overflow-hidden md:flex-row">
           {/* Desktop: fixed sidebar */}
           <DesktopSidebar />
-
-          {/* Mobile: the same sidebar as a swipeable drawer */}
-          <Drawer side={installedPhone ? "bottom" : "left"} open={drawerOpen} onOpenChange={setDrawerOpen}>
-            <DrawerBackdrop className="bg-black/40" />
-            <DrawerContent className={installedPhone ? "installed-list-sheet" : "h-full w-72 max-w-[85vw] gap-0 rounded-r-xl p-0"}>
-              {installedPhone && <div className="installed-sheet-header">
-                <DrawerHandle aria-label={t("nav.lists", locale)} />
-                <DrawerClose className="app-button" aria-label={locale === "es" ? "Cerrar listas" : "Close lists"}>{locale === "es" ? "Listo" : "Done"}</DrawerClose>
-              </div>}
-              <DrawerTitle className="sr-only">{t("nav.lists", locale)}</DrawerTitle>
-              <Sidebar onNavigate={() => setDrawerOpen(false)} />
-            </DrawerContent>
-          </Drawer>
 
           <main className="app-main relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain">
             {view === "join" && joinToken ? (
@@ -109,30 +104,58 @@ export function App() {
               <Suspense fallback={<LoadingView />}>
                 <SettingsView />
               </Suspense>
+            ) : view === "lists" ? (
+              <ListsHomeView />
+            ) : view === "search" ? (
+              <SearchView />
             ) : view === "today" || view === "upcoming" || view === "assigned" ? (
-              <SmartView mode={view} onOpenLists={() => setDrawerOpen(true)} />
+              <SmartView mode={view} onOpenLists={() => actions.selectView("lists")} />
             ) : list ? (
-              <ListView key={list.id} list={list} onOpenLists={() => setDrawerOpen(true)} />
+              <ListView key={list.id} list={list} onOpenLists={() => actions.selectView("lists")} />
             ) : (
-              <p className="p-10 text-center text-sm text-muted-foreground">Create a list to get started.</p>
+              <ListsHomeView />
             )}
           </main>
-          {user && <div className="mobile-capture-bar md:hidden"><MobileCapture key={user.id} userId={user.id} /></div>}
-          <nav className="mobile-navigation md:hidden" aria-label={t("nav.mobile", locale)}>
-            <button type="button" aria-current={view === "today" ? "page" : undefined} onClick={() => actions.selectView("today")}>
-              <CalendarIcon aria-hidden="true" /><span>{t("nav.today", locale)}</span>
-            </button>
-            <button type="button" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(true)}>
-              <ListIcon aria-hidden="true" /><span>{t("nav.lists", locale)}</span>
-            </button>
-            <button type="button" onClick={() => actions.setCommandOpen(true)}>
-              <SearchIcon aria-hidden="true" /><span>{t("nav.search", locale)}</span>
-            </button>
-          </nav>
+
+          {/* Mobile: subtle edge veil + Floating Liquid Glass Dock (Lists · Today · Search + Detached + Orb) */}
+          <div aria-hidden="true" className="mobile-glass-dock-backdrop md:hidden" />
+          <div className="mobile-glass-dock md:hidden">
+            <nav className="mobile-glass-tabs liquid-glass" aria-label={t("nav.mobile", locale)}>
+              <button
+                type="button"
+                className="mobile-glass-tab"
+                aria-current={inListsStack ? "page" : undefined}
+                onClick={() => actions.selectView("lists")}
+              >
+                <ListIcon aria-hidden="true" />
+                <span>{t("nav.lists", locale)}</span>
+              </button>
+              <button
+                type="button"
+                className="mobile-glass-tab"
+                aria-current={view === "today" ? "page" : undefined}
+                onClick={() => actions.selectView("today")}
+              >
+                <CalendarIcon aria-hidden="true" />
+                <span>{t("nav.today", locale)}</span>
+              </button>
+              <button
+                type="button"
+                className="mobile-glass-tab"
+                aria-current={view === "search" ? "page" : undefined}
+                onClick={() => actions.selectView("search")}
+              >
+                <SearchIcon aria-hidden="true" />
+                <span>{t("nav.searchShort", locale)}</span>
+              </button>
+            </nav>
+
+            {showMobileCapture && user && <MobileCapture key={user.id} userId={user.id} />}
+          </div>
         </div>
       )}
       <ListDialogs />
-      <CommandPalette />
+      {!isMobile && <CommandPalette />}
       <ShortcutsDialog />
       <Toaster />
       <ConfirmDialog />
@@ -195,11 +218,11 @@ function DesktopSidebar() {
       inert={collapsed}
       aria-hidden={collapsed || undefined}
       className={cn(
-        "relative hidden shrink-0 overflow-hidden bg-muted/40 transition-[width] duration-200 ease-out motion-reduce:transition-none md:block",
-        collapsed ? "w-0" : "w-64 border-r",
+        "app-sidebar relative hidden shrink-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none md:block",
+        collapsed ? "w-0" : "w-60 border-r",
       )}
     >
-      <div className="h-full w-64">
+      <div className="h-full w-60">
         <Sidebar collapsible />
       </div>
     </aside>
@@ -211,10 +234,13 @@ function LoadingView() {
   const locale = useLocale();
   return (
     <div className="loading-view" role="status" aria-label={t("status.loading", locale)}>
-      <span>{t("status.loading", locale)}</span>
-      <div aria-hidden="true" className="loading-line" />
-      <div aria-hidden="true" className="loading-line" />
-      <div aria-hidden="true" className="loading-line" />
+      <span className="sr-only">{t("status.loading", locale)}</span>
+      <div aria-hidden="true" className="loading-title animate-pulse" />
+      <div aria-hidden="true" className="loading-card animate-pulse">
+        <div className="loading-line" />
+        <div className="loading-line" />
+        <div className="loading-line" />
+      </div>
     </div>
   );
 }

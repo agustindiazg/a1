@@ -1,5 +1,15 @@
 // Local calendar date helpers (YYYY-MM-DD, no timezone drift).
 
+import { getLocale, type Locale } from "./i18n";
+
+function localeTag(locale: Locale): string {
+  return locale === "es" ? "es" : "en";
+}
+
+function capitalize(str: string): string {
+  return str ? str[0]!.toUpperCase() + str.slice(1) : str;
+}
+
 export function toIsoDate(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -40,31 +50,41 @@ export function isUpcoming(iso: string | null, days = 7): boolean {
 
 export type DueTone = "overdue" | "today" | "soon" | "normal";
 
-export function formatDueDate(iso: string): { label: string; tone: DueTone } {
+export function formatDueDate(iso: string, locale: Locale = getLocale()): { label: string; tone: DueTone } {
   const today = todayIso();
   const tomorrow = addDaysIso(1);
+  const tag = localeTag(locale);
   if (iso < today) {
     const dt = parseIsoDate(iso);
-    const label = dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-    return { label: `Overdue · ${label}`, tone: "overdue" };
+    const label = dt.toLocaleDateString(tag, { month: "short", day: "numeric" });
+    return { label: locale === "es" ? `Vencida · ${label}` : `Overdue · ${label}`, tone: "overdue" };
   }
-  if (iso === today) return { label: "Today", tone: "today" };
-  if (iso === tomorrow) return { label: "Tomorrow", tone: "soon" };
+  if (iso === today) return { label: locale === "es" ? "Hoy" : "Today", tone: "today" };
+  if (iso === tomorrow) return { label: locale === "es" ? "Mañana" : "Tomorrow", tone: "soon" };
   const dt = parseIsoDate(iso);
   const sameYear = dt.getFullYear() === new Date().getFullYear();
   const label = dt.toLocaleDateString(
-    undefined,
+    tag,
     sameYear ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" },
   );
   return { label, tone: "normal" };
 }
 
-export function formatDayHeading(iso: string): string {
+export function formatDayHeading(iso: string, locale: Locale = getLocale()): string {
   const today = todayIso();
   const tomorrow = addDaysIso(1);
   const dt = parseIsoDate(iso);
-  const datePart = dt.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
-  if (iso === today) return `Today · ${datePart}`;
-  if (iso === tomorrow) return `Tomorrow · ${datePart}`;
+  const datePart = capitalize(dt.toLocaleDateString(localeTag(locale), { weekday: "short", month: "short", day: "numeric" }));
+  if (iso === today) return locale === "es" ? `Hoy · ${datePart}` : `Today · ${datePart}`;
+  if (iso === tomorrow) return locale === "es" ? `Mañana · ${datePart}` : `Tomorrow · ${datePart}`;
   return datePart;
+}
+
+export function formatTodaySubtitle(locale: Locale = getLocale()): string {
+  const formatted = new Date().toLocaleDateString(localeTag(locale), {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+  });
+  return capitalize(formatted);
 }
