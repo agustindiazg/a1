@@ -1,0 +1,51 @@
+# Every push to main: test, build the image here, ship it to the droplet over SSH and restart.
+# Repository secrets: DEPLOY_HOST (droplet IP), DEPLOY_SSH_KEY (private key of the `deploy` user),
+# DEPLOY_KNOWN_HOSTS (output of `ssh-keyscan -t ed25519 <ip>`).
+name: Deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build image
+        run: docker build -t a1-todo:latest -t a1-todo:${GITHUB_SHA::7} .
+
+      - name: Set up SSH
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+
+      - name: Ship image and config
+        env:
+          HOST: deploy@${{ secrets.DEPLOY_HOST }}
+        run: |
+          docker save a1-todo:latest a1-todo:${GITHUB_SHA::7} | gzip | ssh "$HOST" 'gunzip | docker load'
+          scp deploy/docker-compose.yml deploy/Caddyfile deploy/backup.sh "$HOST":/srv/a1/
+
+      - name: Restart
+        env:
+          HOST: deploy@${{ secrets.DEPLOY_HOST }}
+        run: |
+          ssh "$HOST" 'cd /srv/a1 && docker compose up -d --remove-orphans && docker image prune -f >/dev/null'
+          for i in $(seq 1 30); do
+            curl -fsS "http://${{ secrets.DEPLOY_HOST }}/api/health" && exit 0
+            sleep 2
+          done
+          ssh "$HOST" 'cd /srv/a1 && docker compose logs --tail 50 app'
+          exit 1

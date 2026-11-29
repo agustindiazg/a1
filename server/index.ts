@@ -113,7 +113,11 @@ function parseCookies(header = ""): Record<string, string> {
 }
 
 function sessionCookie(req: IncomingMessage, token: string, maxAge: number): string {
-  const secure = req.headers["x-forwarded-proto"] === "https" || process.env.NODE_ENV === "production";
+  // Behind a trusted proxy, its X-Forwarded-Proto says whether this request really came over HTTPS,
+  // so the same deploy works on its HTTPS domain and over plain HTTP by IP (where a Secure cookie
+  // would be dropped by the browser). Without a proxy, production always marks the cookie Secure.
+  const forwardedHttps = req.headers["x-forwarded-proto"] === "https";
+  const secure = TRUST_PROXY ? forwardedHttps : forwardedHttps || process.env.NODE_ENV === "production";
   return `sid=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
 }
 
@@ -1603,6 +1607,11 @@ route("DELETE", "/api/lists/:id/invite", (_req, res, { user, params }) => {
   json(res, 204);
 }, { scope: "sharing" });
 
+route("GET", "/api/health", (_req, res) => {
+  one(db.prepare("SELECT 1"));
+  json(res, 200, { ok: true });
+}, { auth: false });
+
 route("GET", "/api/invites/:token", (req, res, { params }) => {
   const row = one<{ list_id: number; token: string; list_name: string; owner_username: string; member_count: number }>(
     q.inviteByToken,
@@ -2364,4 +2373,22 @@ if (isMain) {
     cleanupInactiveGuests();
     setInterval(cleanupInactiveGuests, 6 * 60 * 60 * 1000).unref();
   });
+
+  // `docker stop` / a redeploy sends SIGTERM: stop accepting requests, end the live streams (clients
+  // reconnect to the new container on their own), then close the database cleanly.
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`${signal} received, shutting down`);
+    server.close(() => {
+      db.close();
+      process.exit(0);
+    });
+    for (const set of streams.values()) for (const s of [...set]) s.end();
+    server.closeIdleConnections();
+    setTimeout(() => process.exit(1), 5000).unref();
+  };
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
 }

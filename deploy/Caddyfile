@@ -1,0 +1,18 @@
+# A1_DOMAIN (in /srv/a1/.env) gets HTTPS from Let's Encrypt automatically; until it's set, the
+# placeholder `localhost` site is harmless. The app is also always served over plain HTTP on any
+# other host (e.g. the droplet's IP). PWA install, service worker and push need the HTTPS domain.
+
+(app) {
+	# The live event stream must not be buffered by compression.
+	@compress not path /api/events
+	encode @compress zstd gzip
+	reverse_proxy app:3000
+}
+
+{$A1_DOMAIN:localhost} {
+	import app
+}
+
+:80 {
+	import app
+}

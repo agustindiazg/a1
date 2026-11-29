@@ -73,6 +73,7 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/signup": "public",
   "POST /api/guest": "public",
   "POST /api/login": "public",
+  "GET /api/health": "public",
   "GET /api/invites/:token": "public",
 
   "GET /api/state": "read",
