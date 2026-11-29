@@ -96,12 +96,13 @@ function goToSection(section: SettingsSection | null): void {
       ? document.querySelector<HTMLElement>(`#${sectionId(section)} h2`)
       : document.querySelector<HTMLElement>("[data-settings-heading]");
     if (!target) return;
-    // Scroll only <main> (scrollIntoView would also scroll the document), clearing the sticky section bar on phones.
+    // Scroll only <main> (scrollIntoView would also scroll the document), clearing the fixed/sticky top bar on phones.
     const box = target.closest("section");
     const main = target.closest("main");
     if (box && main) {
-      const bar = document.querySelector<HTMLElement>("[data-settings-bar]");
-      const navHeight = bar && getComputedStyle(bar).position === "sticky" ? bar.offsetHeight : 0;
+      const bar = document.querySelector<HTMLElement>("[data-settings-bar], .ios-mobile-topbar");
+      const barPos = bar ? getComputedStyle(bar).position : "";
+      const navHeight = bar && (barPos === "fixed" || barPos === "sticky") ? bar.offsetHeight : 0;
       main.scrollTop += box.getBoundingClientRect().top - main.getBoundingClientRect().top - navHeight - 16;
     }
     target.focus({ preventScroll: true });

@@ -1,6 +1,6 @@
 import { CalendarIcon, ListIcon, SearchIcon } from "lucide-react";
 import { t, useLocale } from "@/lib/i18n";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm";
 import { Toaster } from "@/components/ui/toaster";
 import { AuthScreen } from "@/components/AuthScreen";
@@ -36,10 +36,15 @@ export function App() {
   const { phase, lists, view, currentListId, joinToken, user } = useStore();
   const locale = useLocale();
   const isMobile = useIsMobile();
+  const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     void actions.boot();
   }, []);
+
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [view, currentListId]);
 
   useShortcut(
     "mod+k",
@@ -97,7 +102,7 @@ export function App() {
           {/* Desktop: fixed sidebar */}
           <DesktopSidebar />
 
-          <main className="app-main relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain">
+          <main ref={mainRef} className="app-main relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain">
             {view === "join" && joinToken ? (
               <JoinScreen token={joinToken} />
             ) : view === "settings" ? (
