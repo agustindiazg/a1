@@ -19,6 +19,7 @@ export type RouteTarget =
   | { kind: "upcoming" }
   | { kind: "assigned" }
   | { kind: "search" }
+  | { kind: "profile" }
   | { kind: "settings"; section: SettingsSection | null }
   | { kind: "join"; token: string }
   | { kind: "default" };
@@ -37,6 +38,7 @@ export function parseRoute(pathname = location.pathname): RouteTarget {
   if (pathname === "/upcoming" || pathname === "/upcoming/") return { kind: "upcoming" };
   if (pathname === "/assigned" || pathname === "/assigned/") return { kind: "assigned" };
   if (pathname === "/search" || pathname === "/search/") return { kind: "search" };
+  if (pathname === "/profile" || pathname === "/profile/") return { kind: "profile" };
   const settingsMatch = SETTINGS_PATH.exec(pathname);
   if (settingsMatch) return { kind: "settings", section: isSection(settingsMatch[1]) ? settingsMatch[1] : null };
   const joinMatch = JOIN_PATH.exec(pathname);
@@ -60,6 +62,8 @@ export function routeToPath(target: RouteTarget): string {
       return "/assigned";
     case "search":
       return "/search";
+    case "profile":
+      return "/profile";
     case "settings":
       return target.section ? `/settings/${target.section}` : "/settings";
     case "join":

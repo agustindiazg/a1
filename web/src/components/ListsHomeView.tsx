@@ -7,12 +7,14 @@ import {
   CalendarIcon,
   ChevronRightIcon,
   MoreHorizontalIcon,
+  PlusIcon,
   UserCheckIcon,
   UsersIcon,
 } from "lucide-react";
 import { ListGlyph } from "@/components/ListGlyph";
 import { ListMenuItems, runListAction } from "@/components/ListMenu";
 import { MobileTopActions } from "@/components/MobileTopActions";
+import { NameDialog } from "@/components/NameDialog";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
@@ -26,6 +28,7 @@ export function ListsHomeView() {
   const { lists, tasks, prefs, lastSeen, view, currentListId, user, status, pendingOps } = useStore();
   const locale = useLocale();
   const [archivedOpen, setArchivedOpen] = useState(false);
+  const [creatingList, setCreatingList] = useState(false);
   const [listMenu] = useState(() => createMenuController<List>());
 
   const { activeLists, archivedLists, hasSharedList } = useMemo(() => {
@@ -134,22 +137,37 @@ export function ListsHomeView() {
         )}
       </div>
 
-      {/* My lists inset grouped card */}
-      <section className="flex flex-col gap-2">
+      {/* My lists inset grouped card + dedicated New List CTA */}
+      <section className="flex flex-col gap-2.5">
         <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
           {t("lists.myLists", locale)}
         </h2>
+        {activeLists.length > 0 && (
+          <div className="ios-grouped-card">
+            {activeLists.map((l) => (
+              <HomeListRow
+                key={l.id}
+                list={l}
+                menu={listMenu}
+                count={openCounts.get(l.id) ?? 0}
+                unread={unreadLists.has(l.id)}
+                onSelect={() => actions.selectList(l.id)}
+              />
+            ))}
+          </div>
+        )}
+
         <div className="ios-grouped-card">
-          {activeLists.map((l) => (
-            <HomeListRow
-              key={l.id}
-              list={l}
-              menu={listMenu}
-              count={openCounts.get(l.id) ?? 0}
-              unread={unreadLists.has(l.id)}
-              onSelect={() => actions.selectList(l.id)}
-            />
-          ))}
+          <button
+            type="button"
+            onClick={() => setCreatingList(true)}
+            className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left text-[16px] font-semibold text-[var(--app-tint)] active:bg-muted/50"
+          >
+            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--app-accent-soft)] text-[var(--app-tint)]">
+              <PlusIcon aria-hidden="true" className="size-4.5 stroke-[2.35]" />
+            </span>
+            <span>{t("nav.newList", locale)}</span>
+          </button>
         </div>
       </section>
 
@@ -191,6 +209,15 @@ export function ListsHomeView() {
           }}
         </MenuContent>
       </Menu>
+      <NameDialog
+        open={creatingList}
+        onOpenChange={setCreatingList}
+        title={t("nav.newList", locale)}
+        submitLabel={t("nav.createList", locale)}
+        onSubmit={async (name) => {
+          await actions.createList(name);
+        }}
+      />
     </div>
   );
 }

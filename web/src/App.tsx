@@ -1,4 +1,4 @@
-import { CalendarIcon, ListIcon, SearchIcon } from "lucide-react";
+import { CalendarIcon, ListIcon, SearchIcon, UserRoundIcon } from "lucide-react";
 import { t, useLocale } from "@/lib/i18n";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm";
@@ -10,6 +10,7 @@ import { ListsHomeView } from "@/components/ListsHomeView";
 import { MobileCapture } from "@/components/MobileCapture";
 import { ListView } from "@/components/ListView";
 import { NameDialog } from "@/components/NameDialog";
+import { ProfileView } from "@/components/ProfileView";
 // Loaded on first visit (and warmed up when idle so mobile push transitions never flash a fallback).
 const loadSettingsView = () => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView }));
 const SettingsView = lazy(loadSettingsView);
@@ -99,8 +100,8 @@ export function App() {
   }, []);
 
   const list = currentListId === null ? undefined : lists.get(currentListId);
-  const showMobileCapture = Boolean(user) && view !== "settings" && view !== "join";
   const inListsStack = view === "lists" || view === "list" || view === "upcoming" || view === "assigned";
+  const inProfileStack = view === "profile" || view === "settings";
 
   return (
     <>
@@ -120,6 +121,8 @@ export function App() {
               <Suspense fallback={<LoadingView />}>
                 <SettingsView />
               </Suspense>
+            ) : view === "profile" ? (
+              <ProfileView />
             ) : view === "lists" ? (
               <ListsHomeView />
             ) : view === "search" ? (
@@ -133,7 +136,7 @@ export function App() {
             )}
           </main>
 
-          {/* Mobile: subtle edge veil + Floating Liquid Glass Dock (Lists · Today · Search + Detached + Orb) */}
+          {/* Mobile: subtle edge veil + unified 4-tab Floating Liquid Glass Dock (Lists · Today · Search · Profile) */}
           <div aria-hidden="true" className="mobile-glass-dock-backdrop md:hidden" />
           <div className="mobile-glass-dock md:hidden">
             <nav className="mobile-glass-tabs liquid-glass" aria-label={t("nav.mobile", locale)}>
@@ -164,12 +167,28 @@ export function App() {
                 <SearchIcon aria-hidden="true" />
                 <span>{t("nav.searchShort", locale)}</span>
               </button>
+              <button
+                type="button"
+                className="mobile-glass-tab"
+                aria-current={inProfileStack ? "page" : undefined}
+                onClick={() => actions.selectView("profile")}
+              >
+                <span className="relative inline-flex">
+                  <UserRoundIcon aria-hidden="true" />
+                  {user?.guest && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-0.5 -right-1 size-2 rounded-full bg-warning"
+                    />
+                  )}
+                </span>
+                <span>{t("nav.profile", locale)}</span>
+              </button>
             </nav>
-
-            {showMobileCapture && user && <MobileCapture key={user.id} userId={user.id} />}
           </div>
         </div>
       )}
+      {isMobile && user && <MobileCapture key={user.id} userId={user.id} />}
       <ListDialogs />
       {!isMobile && <CommandPalette />}
       <ShortcutsDialog />

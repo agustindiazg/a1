@@ -112,7 +112,7 @@
   margin-bottom: env(safe-area-inset-bottom);
 }
 
-/* Floating PWA update prompt: unobtrusive bottom-right pill on desktop, centered above dock on phones */
+  /* Floating PWA update prompt: unobtrusive bottom-right pill on desktop, centered above dock on phones */
 .pwa-update-banner {
   position: fixed;
   right: 20px;
@@ -120,6 +120,7 @@
   z-index: 45;
   pointer-events: none;
   touch-action: none;
+  transition: opacity 180ms ease, transform 220ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .pwa-update-pill {
@@ -427,6 +428,12 @@
     --app-separator: light-dark(rgba(60, 60, 67, 0.14), rgba(84, 84, 88, 0.55));
     --app-edge-fade: light-dark(rgba(242, 242, 247, 0.92), rgba(0, 0, 0, 0.92));
     --app-edge-fade-mid: light-dark(rgba(242, 242, 247, 0.5), rgba(0, 0, 0, 0.5));
+    --toast-glass-bg: light-dark(rgba(255, 255, 255, 0.86), rgba(38, 38, 42, 0.84));
+    --toast-glass-rim: light-dark(rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.28));
+    --toast-glass-rim-bot: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.08));
+    --toast-divider: light-dark(rgba(60, 60, 67, 0.16), rgba(255, 255, 255, 0.16));
+    --toast-action-ink: light-dark(#007aff, #409cff);
+    --toast-error-border: light-dark(rgba(255, 59, 48, 0.28), rgba(255, 69, 58, 0.36));
   }
 
   /* Lock root viewport on mobile so only inner content scrolls (no full-page iOS bounce) */
@@ -520,12 +527,143 @@
     transform: scale(0.9);
   }
 
-  /* Keep toasts floating cleanly above the dock */
-  body:has(.mobile-glass-dock) [data-slot="toast-region"] {
-    margin-bottom: calc(80px + max(0px, env(safe-area-inset-bottom) - 10px));
+  /* Compact 40px single-line iOS 26 Liquid Glass accessory pill centered 10px above the dock */
+  [data-slot="toast-region"] {
+    top: auto;
+    bottom: max(calc(var(--keyboard-inset, 0px) + 12px), calc(env(safe-area-inset-bottom) + 14px));
+    left: 50%;
+    translate: -50% 0;
+    width: auto;
+    max-width: calc(100vw - 44px);
+    margin: 0;
+    z-index: 60;
+    pointer-events: none;
   }
 
-  /* Center the PWA update pill cleanly above the floating Liquid Glass dock */
+  body:has(.mobile-glass-dock) [data-slot="toast-region"] {
+    bottom: max(calc(var(--keyboard-inset, 0px) + 12px), calc(72px + max(12px, calc(env(safe-area-inset-bottom) - 13px))));
+  }
+
+  [data-slot="toast-list"] {
+    align-items: center;
+    pointer-events: none;
+  }
+
+  [data-slot="toast"].ios-toast-pill {
+    pointer-events: auto;
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    width: fit-content;
+    min-width: 0;
+    max-width: min(330px, calc(100vw - 44px));
+    padding: 0 16px;
+    border-radius: 9999px;
+    background: var(--toast-glass-bg);
+    -webkit-backdrop-filter: blur(28px) saturate(190%);
+    backdrop-filter: blur(28px) saturate(190%);
+    border: 0.5px solid var(--glass-border);
+    box-shadow:
+      inset 0 0.75px 0 var(--toast-glass-rim),
+      inset 0 -0.5px 0 var(--toast-glass-rim-bot),
+      0 10px 28px var(--glass-shadow-far),
+      0 2px 8px var(--glass-shadow-near);
+    color: var(--color-foreground);
+    touch-action: none;
+    opacity: 1;
+    transform: translate3d(0, var(--toast-swipe-y, 0px), 0) scale(1);
+    transition:
+      transform 320ms cubic-bezier(0.22, 1.15, 0.36, 1),
+      opacity 200ms ease-out;
+  }
+
+  [data-slot="toast"].ios-toast-pill:has(> svg) {
+    padding-left: 12px;
+  }
+  [data-slot="toast"].ios-toast-pill:has([data-slot="toast-action"]) {
+    padding-right: 6px;
+  }
+  [data-slot="toast"].ios-toast-pill:has([data-slot="toast-close"]) {
+    padding-right: 8px;
+  }
+
+  [data-slot="toast"].ios-toast-pill[data-starting-style] {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.92);
+  }
+  [data-slot="toast"].ios-toast-pill[data-swiping] {
+    transition: none;
+  }
+  [data-slot="toast"].ios-toast-pill[data-ending-style] {
+    opacity: 0;
+    transform: translate3d(0, calc(var(--toast-swipe-y, 0px) + 12px), 0) scale(0.94);
+    transition:
+      transform 180ms cubic-bezier(0.32, 0.72, 0, 1),
+      opacity 160ms ease-in;
+  }
+
+  [data-slot="toast"].ios-toast-pill[data-type="error"] {
+    border-color: var(--toast-error-border);
+  }
+
+  [data-slot="toast-title"].ios-toast-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Hairline divider + borderless Apple-tinted text action (zero pill-in-pill clutter) */
+  [data-slot="toast-action"].ios-toast-action {
+    position: relative;
+    min-width: 0;
+    height: 32px;
+    margin-left: 4px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    color: var(--toast-action-ink);
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    box-shadow: none;
+    touch-action: manipulation;
+    transition: background-color 140ms ease, transform 150ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  [data-slot="toast-action"].ios-toast-action::before {
+    content: "";
+    position: absolute;
+    left: -2px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 1px;
+    height: 16px;
+    background: var(--toast-divider);
+    pointer-events: none;
+  }
+  [data-slot="toast-action"].ios-toast-action:active {
+    background: var(--glass-lens-bg);
+    transform: scale(0.95);
+  }
+
+  [data-slot="toast-close"].ios-toast-close {
+    width: 26px;
+    height: 26px;
+    border-radius: 9999px;
+    touch-action: manipulation;
+  }
+
+  /* Center the PWA update pill in the same accessory slot above the dock; yield smoothly to toasts */
   .pwa-update-banner {
     left: max(16px, env(safe-area-inset-left));
     right: max(16px, env(safe-area-inset-right));
@@ -534,7 +672,12 @@
     justify-content: center;
   }
   body:has(.mobile-glass-dock) .pwa-update-banner {
-    bottom: calc(84px + max(12px, calc(env(safe-area-inset-bottom) - 13px)));
+    bottom: calc(72px + max(12px, calc(env(safe-area-inset-bottom) - 13px)));
+  }
+  body:has([data-slot="toast"]) .pwa-update-banner {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+    pointer-events: none;
   }
 
   /* Fixed native iOS top bar: stays pinned while only inner content scrolls beneath it */
@@ -635,6 +778,17 @@
     height: 20px;
     stroke-width: 1.9;
   }
+  .ios-glass-add-btn {
+    color: var(--app-tint);
+  }
+  .ios-glass-add-btn:disabled {
+    opacity: 0.4;
+  }
+  .ios-glass-add-btn svg {
+    width: 22px;
+    height: 22px;
+    stroke-width: 2.35;
+  }
 
   /* Soft bottom edge veil behind floating dock */
   .mobile-glass-dock-backdrop {
@@ -667,12 +821,12 @@
   .mobile-glass-tabs {
     pointer-events: auto;
     flex: 1;
-    max-width: 360px;
+    max-width: 420px;
     height: 62px;
     padding: 4px;
     border-radius: 9999px;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     align-items: stretch;
     gap: 2px;
   }
@@ -1161,6 +1315,7 @@ html[data-nav-transition="tab"]::view-transition-new(page-content) {
 /* Accessibility: respect reduced transparency & reduced motion */
 @media (prefers-reduced-transparency: reduce) {
   .liquid-glass,
+  [data-slot="toast"].ios-toast-pill,
   [data-slot="menu-content"],
   [data-slot="menu-sub-content"],
   [data-slot="select-content"] {
@@ -1171,6 +1326,12 @@ html[data-nav-transition="tab"]::view-transition-new(page-content) {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  [data-slot="toast"].ios-toast-pill,
+  [data-slot="toast"].ios-toast-pill[data-starting-style],
+  [data-slot="toast"].ios-toast-pill[data-ending-style] {
+    transform: translate3d(0, var(--toast-swipe-y, 0px), 0);
+    transition: opacity 150ms ease;
+  }
   .mobile-glass-tab,
   .mobile-glass-fab,
   .ios-glass-pill,

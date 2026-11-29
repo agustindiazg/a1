@@ -51,6 +51,7 @@ import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { DueDateDialog } from "@/components/DueDateDialog";
 import { ListGlyph } from "@/components/ListGlyph";
 import { ListMenuItems, runListAction } from "@/components/ListMenu";
+import { MobileTopActions } from "@/components/MobileTopActions";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, formatDueDate, todayIso } from "@/lib/dates";
@@ -423,7 +424,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
 
   return (
     <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-10">
-      {/* Mobile iOS 26 sticky floating Liquid Glass top bar: clean navigation on left, Share + Options capsule on right */}
+      {/* Mobile iOS 26 fixed floating Liquid Glass top bar: < Lists on left, Share/Options + Create Task on right */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-3 md:hidden">
         <button
           type="button"
@@ -434,23 +435,26 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
           <span>{t("nav.lists", locale)}</span>
         </button>
 
-        <div className="ios-glass-cluster liquid-glass">
-          <button
-            type="button"
-            className="ios-glass-icon-btn"
-            aria-label={t("list.share", locale)}
-            onClick={() => actions.openDialog("share", list.id)}
-          >
-            <ShareIcon aria-hidden="true" />
-          </button>
-          <Menu presentation="auto" onAction={(value) => void runListAction(list, value)}>
-            <MenuTrigger aria-label="List options" className="ios-glass-icon-btn">
-              <EllipsisIcon aria-hidden="true" />
-            </MenuTrigger>
-            <MenuContent align="end" collisionPadding={8}>
-              <ListMenuItems list={list} />
-            </MenuContent>
-          </Menu>
+        <div className="flex items-center gap-2">
+          <div className="ios-glass-cluster liquid-glass">
+            <button
+              type="button"
+              className="ios-glass-icon-btn"
+              aria-label={t("list.share", locale)}
+              onClick={() => actions.openDialog("share", list.id)}
+            >
+              <ShareIcon aria-hidden="true" />
+            </button>
+            <Menu presentation="auto" onAction={(value) => void runListAction(list, value)}>
+              <MenuTrigger aria-label="List options" className="ios-glass-icon-btn">
+                <EllipsisIcon aria-hidden="true" />
+              </MenuTrigger>
+              <MenuContent align="end" collisionPadding={8}>
+                <ListMenuItems list={list} />
+              </MenuContent>
+            </Menu>
+          </div>
+          <MobileTopActions />
         </div>
       </div>
 
