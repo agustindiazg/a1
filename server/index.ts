@@ -2302,10 +2302,15 @@ async function serveStatic(res: ServerResponse, pathname: string): Promise<void>
   if (!file.startsWith(STATIC_DIR)) return json(res, 404, { error: "Not found" });
   try {
     const body = await readFile(file);
+    const cacheControl = rel.startsWith("/assets/")
+      ? "public, max-age=31536000, immutable"
+      : rel === "/version.json" || rel === "/sw.js"
+        ? "no-store, no-cache, must-revalidate"
+        : "no-cache";
     res.writeHead(200, {
       "Content-Type": MIME[extname(file)] ?? "application/octet-stream",
-      // Vite fingerprints files in /assets/, so they never change; everything else revalidates.
-      "Cache-Control": rel.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache",
+      // Vite fingerprints files in /assets/, so they never change; version.json & sw.js never cache.
+      "Cache-Control": cacheControl,
     });
     res.end(body);
   } catch {

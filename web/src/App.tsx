@@ -19,6 +19,7 @@ import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { Sidebar } from "@/components/Sidebar";
 import { SearchView } from "@/components/SearchView";
 import { SmartView } from "@/components/SmartView";
+import { UpdateBanner } from "@/components/UpdateBanner";
 import { useShortcut } from "@ui-sdk/react/shortcuts";
 import { useIsMobile } from "@/lib/media";
 import { SIDEBAR_SHORTCUT, toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
@@ -172,6 +173,7 @@ export function App() {
       <ListDialogs />
       {!isMobile && <CommandPalette />}
       <ShortcutsDialog />
+      <UpdateBanner />
       <Toaster />
       <ConfirmDialog />
     </>

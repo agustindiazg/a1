@@ -112,6 +112,69 @@
   margin-bottom: env(safe-area-inset-bottom);
 }
 
+/* Floating PWA update prompt: unobtrusive bottom-right pill on desktop, centered above dock on phones */
+.pwa-update-banner {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 45;
+  pointer-events: none;
+  touch-action: none;
+}
+
+.pwa-update-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 7px 8px 7px 14px;
+  border-radius: 9999px;
+}
+
+.pwa-update-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--app-tint);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  transition: transform 150ms cubic-bezier(0.32, 0.72, 0, 1), opacity 140ms ease;
+}
+.pwa-update-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.pwa-update-btn:disabled {
+  opacity: 0.5;
+}
+
+.pwa-update-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--color-muted-foreground);
+  flex-shrink: 0;
+  touch-action: manipulation;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.pwa-update-dismiss:active:not(:disabled) {
+  background: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.14));
+  color: var(--color-foreground);
+}
+
 /* Clean frosted menus on desktop & mobile */
 [data-slot="menu-content"],
 [data-slot="menu-sub-content"],
@@ -460,6 +523,18 @@
   /* Keep toasts floating cleanly above the dock */
   body:has(.mobile-glass-dock) [data-slot="toast-region"] {
     margin-bottom: calc(80px + max(0px, env(safe-area-inset-bottom) - 10px));
+  }
+
+  /* Center the PWA update pill cleanly above the floating Liquid Glass dock */
+  .pwa-update-banner {
+    left: max(16px, env(safe-area-inset-left));
+    right: max(16px, env(safe-area-inset-right));
+    bottom: max(16px, env(safe-area-inset-bottom));
+    display: flex;
+    justify-content: center;
+  }
+  body:has(.mobile-glass-dock) .pwa-update-banner {
+    bottom: calc(84px + max(12px, calc(env(safe-area-inset-bottom) - 13px)));
   }
 
   /* Fixed native iOS top bar: stays pinned while only inner content scrolls beneath it */
