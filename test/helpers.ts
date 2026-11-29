@@ -3,17 +3,17 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import type { ServerEventName, ServerEvents } from "../shared/types.ts";
 
-let nextPort = 4100 + Math.floor(Math.random() * 500);
-
 export type TestServer = { base: string; stop: () => Promise<void> };
 
 export async function startServer(databasePath = ":memory:"): Promise<TestServer> {
-  const port = nextPort++;
+  // PORT=0: the OS picks a free port, so test files running in parallel never collide.
   const proc = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "server/index.ts"], {
-    env: { ...process.env, PORT: String(port), DATABASE_PATH: databasePath },
+    env: { ...process.env, PORT: "0", DATABASE_PATH: databasePath },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  await once(proc.stdout!, "data");
+  const [first] = await once(proc.stdout!, "data");
+  const port = /localhost:(\d+)/.exec(String(first))?.[1];
+  if (!port) throw new Error(`Unexpected server output: ${String(first)}`);
   return {
     base: `http://localhost:${port}`,
     stop: async () => {

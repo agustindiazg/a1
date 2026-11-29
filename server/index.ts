@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { readFile } from "node:fs/promises";
 import { join, normalize, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,12 +8,12 @@ import { promisify } from "node:util";
 import { db, tx, one, all, type ApiTokenRow, type ListPrefsRow, type ListRow, type TaskRow, type UserRow } from "./db.ts";
 import { getVapidPublicKey, notifyListPush } from "./push.ts";
 import {
-  AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_LIST_PREFS, DISPLAY_NAME_MAX, GUEST_PREFIX, PASSWORD_MIN,
+  AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_LIST_PREFS, DISPLAY_NAME_MAX, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX, PASSWORD_MIN,
   TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
 } from "../shared/types.ts";
 import type {
-  ApiToken, CompletedMode, InvitePreview, List, ListPrefs, Me, Profile, ServerEventName, ServerEvents, SessionInfo, Snapshot, Task,
-  TokenScope, UserSearchResponse, UserSearchResult,
+  AccountExport, ApiToken, CompletedMode, DeletionPreview, InvitePreview, List, ListPrefs, Me, Profile, ServerEventName, ServerEvents,
+  SessionInfo, Snapshot, Task, TokenScope, UserSearchResponse, UserSearchResult,
 } from "../shared/types.ts";
 
 const scrypt = promisify(scryptCb) as (password: BinaryLike, salt: BinaryLike, keylen: number) => Promise<Buffer>;
@@ -27,7 +28,7 @@ const SESSION_TOUCH_MS = 60_000;
  * - `via: "token"`: personal API token; only allowed on routes declaring a `scope` included in `scopes`.
  */
 type SessionUser =
-  | { id: number; username: string; guest: boolean; via: "session"; token: string; scopes: null; tokenId: null }
+  | { id: number; username: string; guest: boolean; via: "session"; token: string; scopes: null; tokenId: null; renewed?: boolean }
   | { id: number; username: string; guest: boolean; via: "token"; token: ""; scopes: ReadonlySet<TokenScope>; tokenId: number };
 type Ctx = { user: SessionUser; params: Record<string, string>; query: URLSearchParams };
 type Handler = (req: IncomingMessage, res: ServerResponse, ctx: Ctx) => unknown;
@@ -48,11 +49,19 @@ const rateBuckets = new Map<string, number[]>();
 
 // X-Forwarded-For is only trusted when the app runs behind a proxy that sets it (TRUST_PROXY=1).
 // Otherwise any client could send a new value per request and dodge every per-IP rate limit.
-const TRUST_PROXY = process.env.TRUST_PROXY === "1";
+// TRUST_PROXY=1: one proxy in front that appends the client IP to X-Forwarded-For. Its entry is the
+// RIGHTMOST one; anything to the left came from the client and can be forged.
+// TRUST_PROXY=cloudflare: Cloudflare in front; it sets CF-Connecting-IP and overwrites client values.
+const TRUST_PROXY = process.env.TRUST_PROXY ?? "";
 
 function clientIp(req: IncomingMessage): string {
-  const fwd = req.headers["x-forwarded-for"];
-  if (TRUST_PROXY && typeof fwd === "string" && fwd.trim()) return fwd.split(",")[0]!.trim();
+  if (TRUST_PROXY === "cloudflare") {
+    const cf = req.headers["cf-connecting-ip"];
+    if (typeof cf === "string" && cf.trim()) return cf.trim();
+  } else if (TRUST_PROXY === "1") {
+    const fwd = req.headers["x-forwarded-for"];
+    if (typeof fwd === "string" && fwd.trim()) return fwd.split(",").at(-1)!.trim();
+  }
   return req.socket.remoteAddress ?? "unknown";
 }
 
@@ -107,6 +116,24 @@ function sessionCookie(req: IncomingMessage, token: string, maxAge: number): str
   return `sid=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
 }
 
+/**
+ * The id for a new user: above every id ever handed out, including deleted users'. SQLite would
+ * otherwise reuse a deleted user's id (no AUTOINCREMENT on `users`), and anything still pointing at
+ * the old person (a late request, a stale screen, rate-limit buckets) would land on the new one.
+ */
+function nextUserId(): number {
+  const row = one<{ next: number }>(db.prepare(`
+    SELECT MAX(COALESCE((SELECT MAX(id) FROM users), 0),
+               COALESCE((SELECT CAST(value AS INTEGER) FROM server_config WHERE key = 'max_deleted_user_id'), 0)) + 1 AS next`))!;
+  return row.next;
+}
+
+function rememberDeletedUserId(userId: number): void {
+  db.prepare(`
+    INSERT INTO server_config (key, value) VALUES ('max_deleted_user_id', ?1)
+    ON CONFLICT (key) DO UPDATE SET value = MAX(CAST(value AS INTEGER), ?1)`).run(userId);
+}
+
 function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -151,12 +178,15 @@ function currentUser(req: IncomingMessage): SessionUser | null {
     );
     if (row) {
       const now = Date.now();
-      if (now - row.created_at > SESSION_DAYS * 864e5) {
+      // Expires SESSION_DAYS after its last use, not after sign-in: an active guest (no password)
+      // must never be locked out of their own account.
+      if (now - (row.last_used_at ?? row.created_at) > SESSION_DAYS * 864e5) {
         q.deleteSession.run(token);
       } else {
-        // At most one write per session per minute.
-        if (now - (row.last_used_at ?? 0) > SESSION_TOUCH_MS) q.touchSession.run(now, token);
-        return { id: row.id, username: row.username, guest: row.is_guest === 1, via: "session", token, scopes: null, tokenId: null };
+        // At most one write per session per minute; the cookie's lifetime is renewed with it.
+        const renewed = now - (row.last_used_at ?? 0) > SESSION_TOUCH_MS;
+        if (renewed) q.touchSession.run(now, token);
+        return { id: row.id, username: row.username, guest: row.is_guest === 1, via: "session", token, scopes: null, tokenId: null, renewed };
       }
     }
   }
@@ -420,6 +450,30 @@ function addListMember(listId: number, userId: number): void {
   q.addMember.run(listId, userId, now, nextListPosition(userId), now);
 }
 
+/** Makes `nextOwnerId` (already a member) the list's owner. */
+function transferOwnership(listId: number, nextOwnerId: number): void {
+  db.prepare("UPDATE lists SET owner_id = ? WHERE id = ?").run(nextOwnerId, listId);
+}
+
+/**
+ * Takes `userId` out of a list: unassigns their tasks there and drops their prefs for it (so a
+ * re-invite starts from the defaults). Returns the unassigned tasks. Run it inside a transaction.
+ */
+function removeMember(listId: number, userId: number): Task[] {
+  const ids = all<{ id: number }>(
+    db.prepare("SELECT id FROM tasks WHERE list_id = ? AND assigned_to = ? AND deleted_at IS NULL"),
+    listId,
+    userId,
+  ).map((r) => r.id);
+  if (ids.length > 0) {
+    db.prepare("UPDATE tasks SET assigned_to = NULL, updated_at = ? WHERE list_id = ? AND assigned_to = ? AND deleted_at IS NULL")
+      .run(Date.now(), listId, userId);
+  }
+  db.prepare("DELETE FROM list_members WHERE list_id = ? AND user_id = ?").run(listId, userId);
+  q.deletePrefs.run(userId, listId);
+  return ids.map((tid) => toTask(getTask(tid)));
+}
+
 function createList(userId: number, name: string): number {
   return tx(() => {
     const now = Date.now();
@@ -539,7 +593,20 @@ function json(res: ServerResponse, status: number, body?: unknown, headers: Reco
   res.end(body === undefined ? "" : JSON.stringify(body));
 }
 
+/**
+ * JSON bodies are read by the router BEFORE it authorizes the request (see createServer), so a
+ * route's permission checks run against the database as it is once the whole request has arrived.
+ * Otherwise a slow body could land after the account was deleted (or lost access) and still write.
+ */
+const prereadBodies = new WeakMap<IncomingMessage, Record<string, unknown>>();
+
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const preread = prereadBodies.get(req);
+  if (preread) return preread;
+  return parseJsonBody(req);
+}
+
+async function parseJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   if (!(req.headers["content-type"] ?? "").startsWith("application/json")) throw new HttpError(415, "Expected JSON");
   let raw = "";
   for await (const chunk of req) {
@@ -716,7 +783,7 @@ route("POST", "/api/signup", async (req, res) => {
   if (q.userByName.get(username)) throw new HttpError(409, "Username is taken");
   const hash = await hashPassword(password);
   const userId = uniqueWrite(() =>
-    Number(db.prepare("INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)").run(username, hash, Date.now()).lastInsertRowid));
+    tx(() => Number(db.prepare("INSERT INTO users (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)").run(nextUserId(), username, hash, Date.now()).lastInsertRowid)));
   createList(userId, "My tasks");
   startSession(req, res, userId);
 }, { auth: false });
@@ -730,14 +797,15 @@ const WELCOME_TASKS = [
 ];
 
 route("POST", "/api/guest", (req, res) => {
+  checkRateLimit(`guest:ip:${clientIp(req)}`, 20, 60 * 60_000);
   const userId = tx(() => {
     let username = "";
     do username = GUEST_PREFIX + randomBytes(4).toString("hex");
     while (q.userByName.get(username));
     const now = Date.now();
     const { lastInsertRowid } = db
-      .prepare("INSERT INTO users (username, password_hash, is_guest, created_at) VALUES (?, '', 1, ?)")
-      .run(username, now);
+      .prepare("INSERT INTO users (id, username, password_hash, is_guest, created_at) VALUES (?, ?, '', 1, ?)")
+      .run(nextUserId(), username, now);
     return Number(lastInsertRowid);
   });
   const listId = createList(userId, "My tasks");
@@ -910,6 +978,7 @@ route("GET", "/api/users/:id/avatar", (_req, res, { user, params }) => {
 
 route("POST", "/api/me/password", async (req, res, { user }) => {
   checkRateLimit(`password:user:${user.id}`, 10, 5 * 60_000);
+  checkRateLimit(`password-day:user:${user.id}`, 50, 24 * 60 * 60_000);
   const body = await readJson(req);
   const row = one<UserRow>(q.userById, user.id)!;
   if (row.is_guest) throw new HttpError(400, "Guests don't have a password yet: create an account instead");
@@ -980,6 +1049,210 @@ route("DELETE", "/api/me/sessions", (_req, res, { user }) => {
   });
   endSessionStreams(user.id, revoked);
   json(res, 200, { ok: true, revokedSessions: revoked.length });
+});
+
+// ---------- account lifecycle: delete, export, inactive guest cleanup ----------
+
+const qLife = {
+  // Every list the user is in, plus (defensively) any list they own without being a member:
+  // lists.owner_id is ON DELETE CASCADE, so an owned list missed here would vanish with the user.
+  lists: db.prepare(`
+    SELECT l.id, l.name, l.owner_id,
+      (SELECT COUNT(*) FROM list_members o WHERE o.list_id = l.id AND o.user_id != ?1) AS others,
+      (SELECT COUNT(*) FROM tasks t WHERE t.list_id = l.id AND t.deleted_at IS NULL) AS task_count
+    FROM lists l LEFT JOIN list_members m ON m.list_id = l.id AND m.user_id = ?1
+    WHERE m.user_id IS NOT NULL OR l.owner_id = ?1
+    ORDER BY m.position, l.created_at, l.id`),
+  // Who inherits a list: the other member who joined first; ties go to the lowest user id.
+  heir: db.prepare("SELECT user_id FROM list_members WHERE list_id = ? AND user_id != ? ORDER BY joined_at ASC, user_id ASC LIMIT 1"),
+  profile: db.prepare(`SELECT ${PROFILE_COLS} FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id = ?`),
+  // Every live task that mentions the user, in any list (including lists they already left).
+  tasksMentioning: db.prepare(`
+    SELECT id, list_id FROM tasks WHERE deleted_at IS NULL AND ?1 IN (created_by, completed_by, assigned_to)`),
+  // created/completed/assigned "by" the user become null (the client shows "Deleted user").
+  forgetInTasks: db.prepare(`
+    UPDATE tasks SET
+      created_by   = CASE WHEN created_by   = ?1 THEN NULL ELSE created_by END,
+      completed_by = CASE WHEN completed_by = ?1 THEN NULL ELSE completed_by END,
+      assigned_to  = CASE WHEN assigned_to  = ?1 THEN NULL ELSE assigned_to END,
+      updated_at   = CASE WHEN deleted_at IS NULL THEN ?2 ELSE updated_at END
+    WHERE ?1 IN (created_by, completed_by, assigned_to)`),
+  deleteList: db.prepare("DELETE FROM lists WHERE id = ?"),
+  // A link the deleted user handed out shouldn't keep admitting people to a list someone else now owns.
+  deleteInvitesBy: db.prepare("DELETE FROM list_invites WHERE created_by = ?"),
+  deleteRows: [
+    "DELETE FROM sessions WHERE user_id = ?",
+    "DELETE FROM api_tokens WHERE user_id = ?",
+    "DELETE FROM push_subscriptions WHERE user_id = ?",
+    "DELETE FROM list_prefs WHERE user_id = ?",
+    "DELETE FROM avatars WHERE user_id = ?",
+    "DELETE FROM idempotency_keys WHERE user_id = ?",
+    "DELETE FROM list_members WHERE user_id = ?",
+  ].map((sql) => db.prepare(sql)),
+  deleteUser: db.prepare("DELETE FROM users WHERE id = ?"),
+  inactiveGuests: db.prepare(`
+    SELECT u.id FROM users u
+    WHERE u.is_guest = 1 AND MAX(
+      COALESCE((SELECT MAX(COALESCE(s.last_used_at, s.created_at)) FROM sessions s WHERE s.user_id = u.id), 0),
+      COALESCE((SELECT MAX(t.last_used_at) FROM api_tokens t WHERE t.user_id = u.id), 0),
+      u.created_at
+    ) < ?`),
+};
+
+type DeletionPlan = {
+  transfers: { listId: number; listName: string; toId: number }[];
+  deletes: { listId: number; listName: string; taskCount: number }[];
+  leaves: { listId: number; listName: string }[];
+};
+
+/** What deleting this user does to each of their lists. Shared by the preview and deleteUser so they can't drift. */
+function planDeletion(userId: number): DeletionPlan {
+  const plan: DeletionPlan = { transfers: [], deletes: [], leaves: [] };
+  type Row = { id: number; name: string; owner_id: number; others: number; task_count: number };
+  for (const l of all<Row>(qLife.lists, userId)) {
+    if (l.others === 0) {
+      plan.deletes.push({ listId: l.id, listName: l.name, taskCount: l.task_count });
+    } else if (l.owner_id === userId) {
+      const heir = one<{ user_id: number }>(qLife.heir, l.id, userId)!;
+      plan.transfers.push({ listId: l.id, listName: l.name, toId: heir.user_id });
+    } else {
+      plan.leaves.push({ listId: l.id, listName: l.name });
+    }
+  }
+  return plan;
+}
+
+/** Identifies a plan: if lists change between the preview and the confirmation, the token changes. */
+function planToken(plan: DeletionPlan): string {
+  return sha256Hex(JSON.stringify(plan)).slice(0, 32);
+}
+
+function deletionPreview(userId: number): DeletionPreview {
+  const plan = planDeletion(userId);
+  return {
+    planToken: planToken(plan),
+    transfers: plan.transfers.map(({ listId, listName, toId }) => ({
+      listId, listName, to: toProfile(one<ProfileRow>(qLife.profile, toId)!),
+    })),
+    deletes: plan.deletes,
+    leaves: plan.leaves,
+  };
+}
+
+/**
+ * Deletes a user and everything that is only theirs, in one transaction (see DELETE /api/me in
+ * shared/types.ts). Then tells the remaining members and ends all of the user's SSE streams.
+ * Returns false if the user no longer exists.
+ */
+export function deleteUser(userId: number): boolean {
+  const peers = peersOf(userId);
+  const done = tx(() => {
+    if (!q.userById.get(userId)) return null;
+    const plan = planDeletion(userId);
+    const kept = [...plan.transfers, ...plan.leaves].map((l) => l.listId);
+    // Lists that stay and show something "by" this user, so their members see "Deleted user" live.
+    const doomed = new Set(plan.deletes.map((d) => d.listId));
+    const touched = new Map<number, number[]>(kept.map((listId) => [listId, []]));
+    for (const r of all<{ id: number; list_id: number }>(qLife.tasksMentioning, userId)) {
+      if (doomed.has(r.list_id)) continue;
+      touched.set(r.list_id, [...(touched.get(r.list_id) ?? []), r.id]);
+    }
+    qLife.forgetInTasks.run(userId, Date.now());
+    for (const t of plan.transfers) transferOwnership(t.listId, t.toId);
+    for (const listId of kept) removeMember(listId, userId);
+    for (const d of plan.deletes) qLife.deleteList.run(d.listId);
+    qLife.deleteInvitesBy.run(userId);
+    for (const stmt of qLife.deleteRows) stmt.run(userId);
+    qLife.deleteUser.run(userId);
+    rememberDeletedUserId(userId);
+    return [...touched].map(([listId, ids]) => ({ listId, tasks: ids.map((id) => toTask(getTask(id))) }));
+  });
+  if (!done) return false;
+  for (const { listId, tasks } of done) {
+    broadcast(listId, "list", { list: getList(listId) });
+    if (tasks.length > 0) broadcast(listId, "tasks-batch", { listId, tasks });
+  }
+  const wasOnline = (streams.get(userId)?.size ?? 0) > 0;
+  for (const s of [...(streams.get(userId) ?? [])]) s.end();
+  eventHistory.delete(userId);
+  // The streams' own cleanup can't find the peers any more (the memberships are gone).
+  if (wasOnline && peers.length > 0) sendTo(peers, "presence", { userId, online: false });
+  return true;
+}
+
+/** Deletes guests whose latest session use (else their sign-up) is older than GUEST_INACTIVE_DAYS. */
+export function cleanupInactiveGuests(now = Date.now()): number {
+  const cutoff = now - GUEST_INACTIVE_DAYS * 864e5;
+  let deleted = 0;
+  for (const { id } of all<{ id: number }>(qLife.inactiveGuests, cutoff)) {
+    try {
+      if (deleteUser(id)) deleted++;
+    } catch (err) {
+      console.error(`Guest cleanup: couldn't delete user ${id}`, err);
+    }
+  }
+  console.log(`Guest cleanup: deleted ${deleted} inactive guest account${deleted === 1 ? "" : "s"}`);
+  return deleted;
+}
+
+/** Like readJson, but a missing body (or no JSON Content-Type) reads as {}. */
+async function readOptionalJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  return (req.headers["content-type"] ?? "").startsWith("application/json") ? readJson(req) : {};
+}
+
+route("GET", "/api/me/deletion-preview", (_req, res, { user }) => {
+  json(res, 200, deletionPreview(user.id));
+});
+
+route("DELETE", "/api/me", async (req, res, { user }) => {
+  // Same budget as changing the password: both check the current password.
+  checkRateLimit(`password:user:${user.id}`, 10, 5 * 60_000);
+  checkRateLimit(`password-day:user:${user.id}`, 50, 24 * 60 * 60_000);
+  const body = await readOptionalJson(req);
+  const row = one<UserRow>(q.userById, user.id);
+  if (!row) throw new HttpError(401, "Not signed in");
+  // 403, not 401: a wrong password must not look like "signed out" to the client.
+  if (!row.is_guest && (typeof body.password !== "string" || !(await verifyPassword(body.password, row.password_hash)))) {
+    throw new HttpError(403, "Password is wrong");
+  }
+  // What the person confirmed must still be what happens (e.g. nobody joined a "will be deleted"
+  // list through an invite link meanwhile). No await between this check and the deletion.
+  if (body.planToken !== undefined && body.planToken !== planToken(planDeletion(user.id))) {
+    throw new HttpError(409, "Your lists changed since you opened this. Review the changes and confirm again.");
+  }
+  deleteUser(user.id);
+  json(res, 204, undefined, { "Set-Cookie": sessionCookie(req, "", 0) });
+});
+
+route("GET", "/api/me/export", (_req, res, { user }) => {
+  checkRateLimit(`export:user:${user.id}`, 10, 10 * 60_000);
+  const row = one<UserRow>(q.userById, user.id);
+  if (!row) throw new HttpError(401, "Not signed in");
+  const now = new Date();
+  const body: AccountExport = {
+    format: EXPORT_FORMAT,
+    exportedAt: now.toISOString(),
+    account: { ...getMe(user.id), createdAt: row.created_at },
+    lists: all<ListRow & { position: number }>(q.stateLists, user.id).map((l) => ({
+      id: l.id,
+      name: l.name,
+      ownerId: l.owner_id,
+      position: l.position,
+      members: all<ProfileRow>(q.members, l.id).map(toProfile),
+      myPrefs: prefsOf(user.id, l.id),
+      tasks: tasksOf(l.id),
+    })),
+    apiTokens: all<ApiTokenRow>(q.tokensForUser, user.id).map((t) => ({ name: t.name, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
+  };
+  // Usernames match USERNAME_PATTERN (letters, digits, _ . -), so they're safe inside the quoted filename.
+  const filename = `a1-todo-export-${row.username}-${body.exportedAt.slice(0, 10)}.json`;
+  res.writeHead(200, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Disposition": `attachment; filename="${filename}"`,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(JSON.stringify(body, null, 2));
 });
 
 // ---------- personal API tokens & Web Push ----------
@@ -1191,7 +1464,7 @@ route("PATCH", "/api/lists/:id/owner", async (req, res, { user, params }) => {
   if (!Number.isInteger(nextOwnerId) || nextOwnerId === user.id || !q.isMember.get(id, nextOwnerId)) {
     throw new HttpError(400, "New owner must be another member of this list");
   }
-  db.prepare("UPDATE lists SET owner_id = ? WHERE id = ?").run(nextOwnerId, id);
+  transferOwnership(id, nextOwnerId);
   const list = getList(id);
   broadcast(id, "list", { list });
   json(res, 200, list);
@@ -1212,19 +1485,8 @@ route("DELETE", "/api/lists/:id/members/:userId", (_req, res, { user, params, qu
       throw new HttpError(400, "New owner must be another member of this list");
     }
     const cleared = tx(() => {
-      const ids = all<{ id: number }>(
-        db.prepare("SELECT id FROM tasks WHERE list_id = ? AND assigned_to = ? AND deleted_at IS NULL"),
-        id,
-        target,
-      ).map((r) => r.id);
-      if (ids.length > 0) {
-        db.prepare("UPDATE tasks SET assigned_to = NULL, updated_at = ? WHERE list_id = ? AND assigned_to = ? AND deleted_at IS NULL")
-          .run(Date.now(), id, target);
-      }
-      db.prepare("UPDATE lists SET owner_id = ? WHERE id = ?").run(nextOwnerId, id);
-      db.prepare("DELETE FROM list_members WHERE list_id = ? AND user_id = ?").run(id, target);
-      q.deletePrefs.run(target, id);
-      return ids.map((tid) => toTask(getTask(tid)));
+      transferOwnership(id, nextOwnerId);
+      return removeMember(id, target);
     });
     sendTo([target], "list-removed", { listId: id });
     broadcast(id, "list", { list: getList(id) });
@@ -1232,20 +1494,7 @@ route("DELETE", "/api/lists/:id/members/:userId", (_req, res, { user, params, qu
     return json(res, 204);
   }
   if (target !== user.id && ownerId !== user.id) throw new HttpError(403, "Only the owner can remove other members");
-  const clearedTasks = tx(() => {
-    const ids = all<{ id: number }>(
-      db.prepare("SELECT id FROM tasks WHERE list_id = ? AND assigned_to = ? AND deleted_at IS NULL"),
-      id,
-      target,
-    ).map((r) => r.id);
-    if (ids.length > 0) {
-      db.prepare("UPDATE tasks SET assigned_to = NULL, updated_at = ? WHERE list_id = ? AND assigned_to = ? AND deleted_at IS NULL")
-        .run(Date.now(), id, target);
-    }
-    db.prepare("DELETE FROM list_members WHERE list_id = ? AND user_id = ?").run(id, target);
-    q.deletePrefs.run(target, id); // Prefs are dropped on leave/removal, so a re-invite starts from the defaults.
-    return ids.map((tid) => toTask(getTask(tid)));
-  });
+  const clearedTasks = tx(() => removeMember(id, target));
   sendTo([target], "list-removed", { listId: id });
   broadcast(id, "list", { list: getList(id) });
   if (clearedTasks.length > 0) broadcast(id, "tasks-batch", { listId: id, tasks: clearedTasks });
@@ -1518,7 +1767,12 @@ const server = createServer(async (req, res) => {
     for (const r of routes) {
       const match = r.method === req.method ? r.regex.exec(pathname) : null;
       if (!match) continue;
+      if (req.method !== "GET" && req.method !== "HEAD" && (req.headers["content-type"] ?? "").startsWith("application/json")) {
+        prereadBodies.set(req, await parseJsonBody(req));
+      }
       const user = currentUser(req);
+      // Sliding sessions: keep the cookie alive as long as the session is being used.
+      if (user?.via === "session" && user.renewed) res.setHeader("Set-Cookie", sessionCookie(req, user.token, SESSION_DAYS * 86400));
       if (r.auth && !user) {
         const hasBearer = typeof req.headers.authorization === "string" && /^Bearer\s+/i.test(req.headers.authorization);
         throw new HttpError(
@@ -1551,5 +1805,12 @@ const server = createServer(async (req, res) => {
 
 const isMain = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 if (isMain) {
-  server.listen(PORT, () => console.log(`Todo server on http://localhost:${PORT}`));
+  server.listen(PORT, () => {
+    // The actual port (PORT=0 picks a free one; the tests read it from this line).
+    const { port } = server.address() as AddressInfo;
+    console.log(`Todo server on http://localhost:${port}`);
+    // After the ready line (tests wait for the first stdout output), before any request is handled.
+    cleanupInactiveGuests();
+    setInterval(cleanupInactiveGuests, 6 * 60 * 60 * 1000).unref();
+  });
 }

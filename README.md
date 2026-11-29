@@ -21,13 +21,13 @@ Mark a task done on your phone, and it updates right away on your laptop and for
 
 ### Accounts and settings
 
-`/settings` has Profile (photo, display name, username), Account (email, password), Devices (signed-in sessions), Notifications, API tokens, Preferences (theme, density, language, default completed-tasks mode) and a Danger zone (coming in Phase 2).
+`/settings` has Profile (photo, display name, username), Account (email, password), Devices (signed-in sessions), Notifications, API tokens, Preferences (theme, density, language, default completed-tasks mode) and a Danger zone: export your data as JSON, or delete the account (shared lists you own pass to their longest-standing member; the confirmation shows exactly what will happen). Guests inactive for 30 days are deleted automatically.
 
 - **Usernames can change any time** (if free). Everything references users by id, so nothing needs migrating; always key on `id`, never on `username`. Inviting from search sends the user id for the same reason.
 - **Profile changes are live:** a `user` SSE event reaches everyone who shares a list with that person; a `me` event reaches their own devices. Email is private and never sent to anyone else.
 - **Photos** are cropped and resized in the browser (256×256 WebP) and stored in SQLite. The server checks the type by magic bytes and the size while streaming, and serves a photo only to its owner and people who share a list with them.
 - **Changing the password** signs out every other session (live). API tokens keep working; account endpoints reject API tokens.
-- **Rate limits** are per IP and per account. Set `TRUST_PROXY=1` only when running behind a proxy that sets `X-Forwarded-For`; otherwise that header is ignored so it can't be used to dodge limits.
+- **Rate limits** are per IP and per account. Set `TRUST_PROXY` (`1` or `cloudflare`, see the table below) only when running behind such a proxy; otherwise forwarding headers are ignored so they can't be used to dodge limits.
 
 ## Project layout
 
@@ -103,7 +103,7 @@ Serve it over HTTPS: browsers only install a PWA and run its service worker on H
 | `PORT`          | `3000`         |                                            |
 | `DATABASE_PATH` | `data/todo.db` | `:memory:` for throwaway runs              |
 | `NODE_ENV`      | –              | `production` sets the `Secure` cookie flag |
-| `TRUST_PROXY`   | –              | `1` behind a proxy/load balancer (Fly, Railway, Cloudflare…): read the client IP from `X-Forwarded-For`. Without it, every user behind the proxy shares one IP for rate limits |
+| `TRUST_PROXY`   | –              | `1` behind one proxy/load balancer (Fly, Railway…): the client IP is the rightmost `X-Forwarded-For` entry. `cloudflare` behind Cloudflare: use `CF-Connecting-IP`. Without it, every user behind the proxy shares one IP for rate limits |
 
 ### Scaling beyond one instance
 
@@ -112,8 +112,11 @@ To scale out, move to Postgres and replace `sendTo()` in `server/index.ts` with 
 
 ## Not done yet
 
-- Login rate limiting and password reset
-- Account Phase 2: delete account, export data, cleaning up abandoned guest accounts. Phase 4: email verification and password recovery (Resend). Merging a guest into an existing account. Full plan: "A1 Todo: plan de cuenta de usuario y ajustes".
-- Offline writes (the app shell loads offline, but edits need a connection)
-- Drag-to-reorder and due dates
-- Code-splitting: the JS bundle is ~170 KB gzipped
+- **List settings (account plan, Phase 3):** icon and color per list, who can invite, role structure, more account defaults. In progress.
+- **Email (Phase 4):** verification and password recovery via Resend. Until then, a forgotten password can't be recovered.
+- **Merging a guest into an existing account** (shown as "Coming soon").
+- Not yet checked on a real phone: bottom sheets and touch gestures were only tested in headless Chrome.
+- Some older UI strings (share dialog, sidebar labels) are still English-only.
+- Bundle size: ~225 KB gzipped for the main chunk (Settings is split out).
+
+Full plan: "A1 Todo: plan de cuenta de usuario y ajustes".

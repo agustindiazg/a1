@@ -7,7 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { formatDueDate } from "@/lib/dates";
 import { t, tf } from "@/lib/i18n";
-import { actions, displayName, displayNameOf, profileOf } from "@/lib/store";
+import { actions, displayName, displayNameOf, getState, profileOf } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type { Task } from "../../../shared/types.ts";
 
@@ -201,13 +201,18 @@ export function TaskItem({
     }
   }
 
-  const meta = !shared
-    ? null
-    : task.done && task.completedBy
-      ? tf("people.doneBy", { name: displayNameOf(task.completedBy, t("common.someone")) })
-      : task.createdBy && !compact
-        ? tf("people.addedBy", { name: displayNameOf(task.createdBy, t("common.someone")) })
-        : null;
+  // Who did it: shown in shared lists, and anywhere it was someone else (e.g. a list passed on from an
+  // account that was deleted). A null actor, or one we no longer know, is a deleted account.
+  const me = getState().user?.id;
+  const actor = task.done ? task.completedBy : task.createdBy;
+  const meta =
+    !shared && actor === me
+      ? null
+      : task.done
+        ? tf("people.doneBy", { name: displayNameOf(task.completedBy) })
+        : !compact
+          ? tf("people.addedBy", { name: displayNameOf(task.createdBy) })
+          : null;
 
   const due =
     task.dueDate && !task.done
@@ -216,8 +221,15 @@ export function TaskItem({
         ? { label: formatDueDate(task.dueDate).label, tone: "normal" as const }
         : null;
 
-  const assignee = shared && task.assignedTo !== null ? profileOf(task.assignedTo) : undefined;
-  const assigneeLabel = assignee ? tf("people.assignedTo", { name: displayName(assignee) }) : "";
+  // Assigned to an id we no longer know: that account was deleted.
+  const assigneeKnown = task.assignedTo !== null ? profileOf(task.assignedTo) : undefined;
+  const assigneeGone = task.assignedTo !== null && !assigneeKnown;
+  const assignee = shared ? assigneeKnown : undefined;
+  const assigneeLabel = assignee
+    ? tf("people.assignedTo", { name: displayName(assignee) })
+    : assigneeGone
+      ? tf("people.assignedTo", { name: t("common.deletedUser") })
+      : "";
 
   return (
     <li
@@ -344,6 +356,11 @@ export function TaskItem({
             >
               <UserAvatar user={assignee} size="xs" className="ring-1 ring-border" />
             </button>
+          )}
+          {assigneeGone && (
+            <span role="img" title={assigneeLabel} aria-label={assigneeLabel} className="rounded-full">
+              <UserAvatar user={undefined} size="xs" className="opacity-60 ring-1 ring-border" />
+            </span>
           )}
           <MenuTrigger
             controller={menu}

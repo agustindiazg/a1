@@ -71,6 +71,58 @@ export type MeUpdate = {
 export type PasswordChange = { currentPassword: string; newPassword: string };
 export type GuestUpgrade = { username: string; password: string; email?: string | null };
 
+// ---------- account lifecycle (Phase 2) ----------
+
+/**
+ * GET    /api/me/deletion-preview              → DeletionPreview
+ *        What deleting the account would do, so the confirmation can say it plainly.
+ * DELETE /api/me            AccountDeletion      → 204, and the session cookie is cleared
+ *        Non-guests must send their current password: wrong or missing → 403 (not 401, so the client
+ *        doesn't treat it as "signed out"); guests send no password. Rate-limited like password
+ *        changes (429 with Retry-After).
+ *        In one transaction:
+ *        - each list you own that has other members passes to the member who joined it first
+ *          (ties: lowest user id); every member gets the usual `list` event;
+ *        - lists only you are in are deleted;
+ *        - you leave every other list (its members get `list` events);
+ *        - your tasks in shared lists stay; created/completed/assigned "by you" become null
+ *          (the client shows "Deleted user"); members get a `tasks-batch` with those tasks;
+ *        - invite links you created are deleted; if you were online, peers get `presence` offline;
+ *        - sessions, API tokens, push subscriptions, prefs and photo are deleted; all your
+ *          devices' SSE streams end.
+ * GET    /api/me/export                        → AccountExport as a JSON file download
+ *        (Content-Disposition: attachment). Session-only like the other account endpoints.
+ *
+ * Guest accounts with no session used for GUEST_INACTIVE_DAYS are deleted automatically by the
+ * server (same rules as DELETE /api/me). POST /api/guest is rate-limited per IP.
+ */
+export const GUEST_INACTIVE_DAYS = 30;
+
+/** `planToken` from the preview: if the lists changed since, DELETE /api/me answers 409 and deletes nothing. */
+export type AccountDeletion = { password?: string; planToken?: string };
+
+export type DeletionPreview = {
+  /** Send back with the deletion; it fails (409) if anything below changed in between. */
+  planToken: string;
+  /** Shared lists you own: who gets each one. */
+  transfers: { listId: number; listName: string; to: Profile }[];
+  /** Lists only you are in: deleted with the account. */
+  deletes: { listId: number; listName: string; taskCount: number }[];
+  /** Lists owned by someone else that you'd leave. */
+  leaves: { listId: number; listName: string }[];
+};
+
+export const EXPORT_FORMAT = "a1-todo-export/1";
+
+export type AccountExport = {
+  format: typeof EXPORT_FORMAT;
+  exportedAt: string; // ISO 8601
+  account: Me & { createdAt: number };
+  lists: (List & { myPrefs: ListPrefs; tasks: Task[] })[];
+  /** Names only, never secrets. */
+  apiTokens: { name: string; createdAt: number; lastUsedAt: number | null }[];
+};
+
 export type SessionInfo = {
   /** Numeric id for revoking. Never the session token itself. */
   id: number;

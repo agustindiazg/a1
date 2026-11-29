@@ -40,6 +40,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { ApiTokensSection } from "@/components/ApiTokensSection";
+import { DeleteAccountDialog } from "@/components/DeleteAccountDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { confirm } from "@/components/ui/confirm";
@@ -1385,22 +1386,69 @@ function HelpSection() {
 
 function DangerSection() {
   const locale = useLocale();
+  const [deleteOpen, setDeleteOpen] = useState(false);
   return (
-    <ul className="flex flex-col divide-y rounded-lg border">
-      <li className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-sm font-medium">{t("danger.export", locale)}</span>
-          <span className="text-xs text-muted-foreground">{t("danger.exportHint", locale)}</span>
-        </div>
-        <ComingSoonButton label={t("danger.export", locale)} icon={DownloadIcon} />
-      </li>
-      <li className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-sm font-medium">{t("danger.delete", locale)}</span>
-          <span className="text-xs text-muted-foreground">{t("danger.deleteHint", locale)}</span>
-        </div>
-        <ComingSoonButton label={t("danger.delete", locale)} icon={Trash2Icon} />
-      </li>
-    </ul>
+    <>
+      <ul className="flex flex-col divide-y rounded-lg border">
+        <li className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-0.5">
+            <span className="text-sm font-medium">{t("danger.export", locale)}</span>
+            <span className="text-xs text-muted-foreground">{t("danger.exportHint", locale)}</span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="shrink-0 self-start sm:self-auto"
+            pendingAnnouncement={t("danger.exporting", locale)}
+            onClick={downloadExport}
+          >
+            <DownloadIcon aria-hidden="true" />
+            {t("danger.export", locale)}
+          </Button>
+        </li>
+        <li className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-0.5">
+            <span className="text-sm font-medium">{t("danger.delete", locale)}</span>
+            <span className="text-xs text-muted-foreground">{t("danger.deleteHint", locale)}</span>
+          </div>
+          <Button
+            type="button"
+            variant="destructive"
+            size="sm"
+            className="shrink-0 self-start sm:self-auto"
+            onClick={() => setDeleteOpen(true)}
+          >
+            <Trash2Icon aria-hidden="true" />
+            {t("danger.delete", locale)}
+          </Button>
+        </li>
+      </ul>
+      <DeleteAccountDialog open={deleteOpen} onOpenChange={setDeleteOpen} />
+    </>
   );
+}
+
+/** Fetches GET /api/me/export and saves it under the server's Content-Disposition filename. */
+async function downloadExport(): Promise<void> {
+  try {
+    const res = await fetch("/api/me/export", { credentials: "same-origin" });
+    if (!res.ok) throw new Error(`Export failed (${res.status})`);
+    const blob = await res.blob();
+    const disposition = res.headers.get("Content-Disposition") ?? "";
+    const name = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition)?.[1];
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    // The server dates the file in UTC; name it with the local date the person sees.
+    const now = new Date();
+    const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    link.download = name ? decodeURIComponent(name).replace(/\d{4}-\d{2}-\d{2}/, localDate) : `a1-todo-export-${localDate}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  } catch {
+    toast.error(t("danger.exportError"));
+  }
 }

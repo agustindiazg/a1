@@ -38,7 +38,9 @@ export async function api<T = void>(
     credentials: "same-origin",
   });
   // A wrong *current* password is a 401 too, but it doesn't mean the session is gone.
-  if (res.status === 401 && path !== "/api/login" && path !== "/api/me/password") {
+  // (DELETE /api/me answers a wrong password with 403, so a 401 there really means signed out.)
+  const passwordCheck = path === "/api/login" || path === "/api/me/password";
+  if (res.status === 401 && !passwordCheck) {
     onUnauthorized();
     throw new UnauthorizedError("Not signed in");
   }

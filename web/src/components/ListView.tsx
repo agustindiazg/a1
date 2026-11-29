@@ -463,7 +463,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
         <div className="-mt-2 flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-1.5 text-xs">
           <span className="text-muted-foreground">
             {t("people.showingAssigned", locale)}{" "}
-            <span className="font-medium text-foreground">{displayNameOf(activeFilter, t("common.someone", locale))}</span>
+            <span className="font-medium text-foreground">{displayNameOf(activeFilter, t("common.deletedUser", locale))}</span>
           </span>
           <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => setAssigneeFilter(null)}>
             <XIcon className="size-3" />
@@ -579,7 +579,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
         {all.length === 0 ? (
           <p className="py-12 text-center text-sm text-muted-foreground">
             {activeFilter !== null
-              ? tf("people.noneAssigned", { name: displayNameOf(activeFilter, t("common.someone", locale)) }, locale)
+              ? tf("people.noneAssigned", { name: displayNameOf(activeFilter, t("common.deletedUser", locale)) }, locale)
               : t("task.empty", locale)}
           </p>
         ) : mode === "inline" ? (

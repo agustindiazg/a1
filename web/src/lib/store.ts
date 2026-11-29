@@ -34,6 +34,7 @@ import {
   type ApiToken,
   type CompletedMode,
   type CreateApiTokenRequest,
+  type DeletionPreview,
   type GuestUpgrade,
   type InvitePreview,
   type List,
@@ -232,18 +233,21 @@ export function profileOf(id: number | null): Profile | undefined {
   return undefined;
 }
 
-/** Display name for a user id, or `fallback` for an unknown one. */
 /**
  * "Ana (@ana)", or "@ana" without a display name. For notifications about what someone did:
  * display names aren't unique, so the @username is what tells two "Ana"s apart.
  */
 export function whoIs(id: number | null): string {
   const p = profileOf(id);
-  if (!p) return "someone";
+  if (!p) return t("common.deletedUser");
   return p.displayName ? `${p.displayName} (@${p.username})` : `@${p.username}`;
 }
 
-export function displayNameOf(id: number | null, fallback = "someone"): string {
+/**
+ * Display name for a user id, or `fallback` for an unknown one. A null id where a person used to be
+ * (created/completed by) or an id no longer known means the account was deleted: "Deleted user".
+ */
+export function displayNameOf(id: number | null, fallback = t("common.deletedUser")): string {
   const p = profileOf(id);
   return p ? displayName(p) : fallback;
 }
@@ -557,6 +561,9 @@ function connect(): void {
 function signedOut(): void {
   events?.close();
   events = null;
+  // The next person to sign in on this device starts at the lists, not on this account's screen.
+  storageSet("listId", "");
+  if (location.pathname.startsWith("/settings")) syncRouteUrl({ kind: "default" }, { replace: true });
   tempIdMap.clear();
   void clearOfflineData();
   set({
@@ -571,6 +578,9 @@ function signedOut(): void {
     pendingOps: 0,
     commandOpen: false,
     shortcutsOpen: false,
+    view: "list",
+    settingsSection: null,
+    currentListId: null,
   });
 }
 setUnauthorizedHandler(signedOut);
@@ -783,6 +793,22 @@ export const actions = {
     const me = await api<Me>("POST", "/api/me/upgrade", upgrade);
     applyMe(me);
     return me;
+  },
+
+  /** What DELETE /api/me would do, for the confirmation. */
+  async previewDeletion(): Promise<DeletionPreview> {
+    return api<DeletionPreview>("GET", "/api/me/deletion-preview");
+  },
+
+  /**
+   * Deletes the account (guests send no password). A wrong password is a 403 (ApiRequestError), so it
+   * never signs anyone out. On success the server has already cleared the cookie: sign out locally,
+   * which also wipes this device's offline snapshot and outbox.
+   */
+  /** `planToken` from the preview: the server refuses (409) if the lists changed since it was shown. */
+  async deleteAccount(password: string | undefined, planToken: string | undefined): Promise<void> {
+    await api("DELETE", "/api/me", { ...(password === undefined ? {} : { password }), ...(planToken ? { planToken } : {}) });
+    signedOut();
   },
 
   async listSessions(): Promise<SessionInfo[]> {
