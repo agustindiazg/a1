@@ -10,6 +10,9 @@ struct SplitRootView: View {
     @Bindable var nav = nav
     NavigationSplitView {
       Sidebar()
+        #if os(macOS)
+        .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 320)
+        #endif
     } detail: {
       switch nav.selection {
       case .profile:
@@ -72,8 +75,20 @@ private struct Sidebar: View {
           SidebarListRow(list: list, unread: store.hasUnread(list.id))
         }
         Button { nav.creatingList = true } label: {
+          #if os(macOS)
+          HStack(spacing: 8) {
+            Image(systemName: "plus.circle.fill")
+              .font(.system(size: 16))
+              .frame(width: 20, height: 20)
+            Text("Nueva lista")
+              .fontWeight(.medium)
+          }
+          .padding(.vertical, 2)
+          #else
           Label("Nueva lista", systemImage: "plus.circle.fill").fontWeight(.medium)
+          #endif
         }
+        .a1PlainListButtons()
         .foregroundStyle(Color.accentColor)
       }
 
@@ -90,7 +105,7 @@ private struct Sidebar: View {
     .listStyle(.sidebar)
     .navigationTitle("A1")
     .toolbar {
-      ToolbarItem(placement: .topBarLeading) { ConnectionBadge(status: store.connection) }
+      ToolbarItem(placement: .a1Leading) { ConnectionBadge(status: store.connection) }
     }
     .safeAreaInset(edge: .bottom) { ProfileButton() }
   }
@@ -102,8 +117,15 @@ private struct SidebarListRow: View {
   let unread: Bool
 
   var body: some View {
-    HStack(spacing: 10) {
-      ListBadge(list: list, size: 26)
+    #if os(macOS)
+    let badgeSize: CGFloat = 20
+    let spacing: CGFloat = 8
+    #else
+    let badgeSize: CGFloat = 26
+    let spacing: CGFloat = 10
+    #endif
+    HStack(spacing: spacing) {
+      ListBadge(list: list, size: badgeSize)
       Text(list.name).lineLimit(1)
       if list.members.count > 1 {
         Image(systemName: "person.2.fill").font(.caption).foregroundStyle(.secondary)
@@ -122,29 +144,51 @@ private struct SidebarListRow: View {
 private struct ProfileButton: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
+  #if os(macOS)
+  @State private var hovering = false
+  #endif
 
   var body: some View {
     if let me = store.me {
       let selected = nav.selection == .profile
-      Button { nav.showProfile() } label: {
-        HStack(spacing: 10) {
-          Avatar(profile: me.profile, size: 32)
-          VStack(alignment: .leading, spacing: 0) {
-            Text(me.profile.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-            Text(me.guest ? "Cuenta de invitado" : "@\(me.username)").font(.caption).foregroundStyle(.secondary)
+      VStack(spacing: 0) {
+        #if os(macOS)
+        Divider().padding(.horizontal, 12).padding(.bottom, 6)
+        #endif
+        Button { nav.showProfile() } label: {
+          HStack(spacing: 10) {
+            Avatar(profile: me.profile, size: 30)
+            VStack(alignment: .leading, spacing: 0) {
+              Text(me.profile.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+              Text(me.guest ? "Cuenta de invitado" : "@\(me.username)").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            #if os(iOS)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            #endif
           }
-          Spacer()
-          Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+          .padding(.horizontal, 10)
+          .padding(.vertical, 8)
+          .background(profileBackground(selected: selected), in: RoundedRectangle(cornerRadius: 10))
+          .contentShape(RoundedRectangle(cornerRadius: 10))
         }
-        .padding(10)
-        .background(selected ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 12))
-        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .buttonStyle(.plain)
+        #if os(macOS)
+        .onHover { hovering = $0 }
+        #endif
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+        .accessibilityLabel("Perfil")
+        .accessibilityIdentifier("sidebar.profile")
       }
-      .buttonStyle(.plain)
-      .padding(.horizontal, 12)
-      .padding(.bottom, 8)
-      .accessibilityLabel("Perfil")
-      .accessibilityIdentifier("sidebar.profile")
     }
+  }
+
+  private func profileBackground(selected: Bool) -> Color {
+    if selected { return Color.accentColor.opacity(0.18) }
+    #if os(macOS)
+    if hovering { return Color.primary.opacity(0.06) }
+    #endif
+    return .clear
   }
 }

@@ -98,8 +98,9 @@ struct CaptureSheet: View {
           }
         }
       }
+      .a1SheetFrame(minWidth: 460, minHeight: 360)
       .navigationTitle("Nueva tarea")
-      .navigationBarTitleDisplayMode(.inline)
+      .inlineNavigationTitle()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button(role: .cancel) { dismiss() } label: { Image(systemName: "xmark") }
@@ -159,7 +160,7 @@ struct Chip: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .foregroundStyle(active ? Color.white : Color.primary)
-        .background(active ? Color.accentColor : Color(.tertiarySystemFill), in: Capsule())
+        .background(active ? Color.accentColor : Color.a1TertiaryFill, in: Capsule())
     }
     .accessibilityAddTraits(active ? .isSelected : [])
   }
@@ -185,8 +186,9 @@ struct ListPicker: View {
       }
       .tint(.primary)
     }
+    .a1PlainListButtons()
     .navigationTitle("Elegir lista")
-    .navigationBarTitleDisplayMode(.inline)
+    .inlineNavigationTitle()
   }
 }
 
@@ -224,8 +226,9 @@ struct AssigneePicker: View {
         }
       }
     }
+    .a1PlainListButtons()
     .tint(.primary)
     .navigationTitle("Asignar a")
-    .navigationBarTitleDisplayMode(.inline)
+    .inlineNavigationTitle()
   }
 }

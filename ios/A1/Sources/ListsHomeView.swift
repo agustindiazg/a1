@@ -50,11 +50,13 @@ struct ListsHomeView: View {
         }
       }
     }
-    .listStyle(.insetGrouped)
+    .a1ListStyle()
+    #if os(iOS)
     .listSectionSpacing(.compact)
+    #endif
     .navigationTitle("Listas")
     .toolbar {
-      ToolbarItem(placement: .topBarLeading) {
+      ToolbarItem(placement: .a1Leading) {
         ConnectionBadge(status: store.connection)
       }
       NewTaskToolbarItem()
@@ -93,7 +95,7 @@ struct SmartTile: View {
       }
       .padding(12)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+      .background(Color.a1CardBackground, in: RoundedRectangle(cornerRadius: 14))
       .contentShape(RoundedRectangle(cornerRadius: 14))
     }
     .buttonStyle(.plain)

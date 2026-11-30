@@ -62,8 +62,9 @@ struct EditTaskSheet: View {
             }
           }
         }
+        .a1SheetFrame(minWidth: 460, minHeight: 420)
         .navigationTitle("Editar tarea")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
         .toolbar {
           ToolbarItem(placement: .confirmationAction) { Button("Listo", role: .confirm) { dismiss() } }
         }
@@ -119,8 +120,9 @@ struct DueDateSheet: View {
             }
           }
         }
+        .a1SheetFrame(minWidth: 380, minHeight: 440)
         .navigationTitle("Fecha límite")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Cancelar", role: .cancel) { dismiss() } }
           ToolbarItem(placement: .confirmationAction) { Button("Guardar", role: .confirm) { save(DueDates.iso(picked)) } }

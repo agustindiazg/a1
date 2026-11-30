@@ -8,8 +8,90 @@ struct TaskRow: View {
   @Environment(Nav.self) private var nav
   let task: TaskItem
   let showList: Bool
+  #if os(macOS)
+  @State private var hovering = false
+  #endif
 
   var body: some View {
+    #if os(macOS)
+    macBody
+    #else
+    iosBody
+    #endif
+  }
+
+  #if os(macOS)
+  private var macBody: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 11) {
+      Button { store.toggle(task.id) } label: {
+        Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
+          .font(.system(size: 17))
+          .foregroundStyle(task.done ? Color.accentColor : Color.secondary)
+          .contentTransition(.symbolEffect(.replace))
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(task.done ? "Reabrir" : "Completar")
+
+      VStack(alignment: .leading, spacing: 3) {
+        Text(task.title)
+          .font(.system(size: 14))
+          .strikethrough(task.done)
+          .foregroundStyle(task.done ? .secondary : .primary)
+        if let notes = task.notes {
+          Text(notes).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        }
+        meta
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+
+      if let assignee = store.profile(task.assignedTo) {
+        Avatar(profile: assignee, size: 22)
+      }
+
+      HStack(spacing: 2) {
+        Button { nav.sheet = .dueDate(task.id) } label: {
+          Image(systemName: "calendar")
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Fecha límite")
+
+        Menu {
+          TaskMenuItems(task: task)
+        } label: {
+          Image(systemName: "ellipsis")
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Opciones de la tarea")
+      }
+      .opacity(hovering ? 1 : 0)
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 9)
+    .background(
+      RoundedRectangle(cornerRadius: 8)
+        .fill(highlighted ? Color.accentColor.opacity(0.14) : (hovering ? Color.primary.opacity(0.05) : .clear))
+    )
+    .contentShape(RoundedRectangle(cornerRadius: 8))
+    .opacity(task.id < 0 ? 0.6 : 1)
+    .onHover { hovering = $0 }
+    .onTapGesture(count: 2) { nav.sheet = .editTask(task.id) }
+    .sensoryFeedback(.success, trigger: task.done) { _, done in done }
+    .contextMenu { TaskMenuItems(task: task) }
+  }
+  #endif
+
+  #if os(iOS)
+  private var iosBody: some View {
     HStack(alignment: .firstTextBaseline, spacing: 12) {
       Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
         .font(.title3)
@@ -52,6 +134,7 @@ struct TaskRow: View {
     .accessibilityValue(task.done ? "Completada" : "Pendiente")
     .accessibilityHint(task.done ? "Reabrir" : "Completar")
   }
+  #endif
 
   private var highlighted: Bool {
     guard let at = store.recentlyChangedByOthers[task.id] else { return false }

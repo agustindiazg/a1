@@ -98,8 +98,8 @@ struct ListBadge: View {
   var body: some View {
     ZStack {
       if let icon = list.icon {
-        Circle().fill(Color(.tertiarySystemFill))
-        Text(icon).font(.system(size: size * 0.5))
+        Circle().fill(Color.a1TertiaryFill)
+        Text(icon).font(.system(size: size * 0.56))
       } else {
         Circle().fill(list.color?.color ?? .accentColor)
         Image(systemName: list.members.count > 1 ? "person.2.fill" : "list.bullet")

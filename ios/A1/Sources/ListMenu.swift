@@ -1,6 +1,5 @@
 import A1Kit
 import SwiftUI
-import UIKit
 
 /// The actions for one list, same as the web's ListMenuItems. Used by the list's ⋯ menu,
 /// the ⋯ on each "Mis listas" row and the long-press context menu.
@@ -21,7 +20,7 @@ struct ListMenuItems: View {
         Button { nav.renamingList = listId } label: { Label("Renombrar…", systemImage: "pencil") }
         Button { nav.sheet = .listSettings(listId) } label: { Label("Ajustes de la lista…", systemImage: "slider.horizontal.3") }
         Button {
-          UIPasteboard.general.string = store.markdown(for: listId)
+          Pasteboard.copy(store.markdown(for: listId))
           nav.show("Copiada como Markdown")
         } label: { Label("Copiar como Markdown", systemImage: "doc.on.clipboard") }
       }

@@ -1,8 +1,8 @@
-# A1 for iOS
+# A1 for Apple platforms (iOS, iPadOS & macOS)
 
-A native SwiftUI app that uses the same server as the web app: same API, same session cookie, and the same live sync over Server-Sent Events. Requires iOS 26 or later (Liquid Glass). The screens and menus follow the web app's mobile layout: tabs for Listas, Hoy, Perfil and Buscar (navigation only), "Nueva tarea" as the "+" action in the top bar, "Nueva lista" at the end of "Mis listas", settings under Perfil, and the same ⋯ list menu and task menu.
+A native multiplatform SwiftUI app that uses the same server as the web app: same API, same session cookie, and the same live sync over Server-Sent Events. Requires iOS 26 / iPadOS 26 / macOS 26 or later (Liquid Glass). The screens and menus follow the web app's mobile layout: tabs for Listas, Hoy, Perfil and Buscar (navigation only), "Nueva tarea" as the "+" action in the top bar, "Nueva lista" at the end of "Mis listas", settings under Perfil, and the same ⋯ list menu and task menu.
 
-On iPad (regular width) the same screens are arranged like Reminders: a sidebar with Buscar, Hoy, Próximos, Asignadas, every list and the profile, and the selected one beside it (`SplitRootView`). Narrow windows (Split View, Slide Over, small Stage Manager windows) switch to the iPhone tab layout and keep the same screen open. Sheets open as centered forms, lists have a right-click menu, and keyboard shortcuts are in the menu bar: ⌘N new task, ⇧⌘N new list, ⌘F search, ⌘1 Hoy, ⌘2 Próximos, ⌘, profile.
+On iPad (regular width) and macOS the same screens are arranged like Reminders: a sidebar with Buscar, Hoy, Próximos, Asignadas, every list and the profile, and the selected one beside it (`SplitRootView`). Narrow iPad windows (Split View, Slide Over, small Stage Manager windows) switch to the iPhone tab layout and keep the same screen open. Sheets open as centered forms, lists and tasks have right-click menus (plus a hover `⋯` button on macOS), and keyboard shortcuts are in the menu bar: ⌘N new task, ⇧⌘N new list, ⌘F search, ⌘1 Hoy, ⌘2 Próximos, ⌘3 Asignadas a mí, ⌘, profile/settings, ⌘R refresh (macOS).
 
 ```
 ios/
@@ -20,11 +20,11 @@ cd ios && xcodegen && open A1.xcodeproj
 npm run dev:server        # in the repo root: API on :3000
 ```
 
-Pick an iPhone simulator and run. Debug builds use `http://localhost:3000`. Release builds use production (`A1_SERVER_URL` in `project.yml`).
+Pick "My Mac" or an iPhone/iPad simulator and run. Debug builds use `http://localhost:3000`. Release builds use production (`A1_SERVER_URL` in `project.yml`).
 
 ## TestFlight
 
-Releases go out by hand, not on every deploy: in GitHub, **Actions › TestFlight › Run workflow** on `main` runs the A1Kit tests and then `scripts/testflight.sh` on a macOS runner. The script archives a Release build pointed at production, signs it and uploads it to App Store Connect.
+Releases go out by hand, not on every deploy: in GitHub, **Actions › TestFlight › Run workflow** on `main` runs the A1Kit tests and then `scripts/testflight.sh` on a macOS runner. The script archives a Release build pointed at production, signs it and uploads it to App Store Connect (`ios/scripts/testflight.sh macos` builds and uploads the macOS app).
 
 The repo is public, so the Apple team, bundle id and production host are not in it. They live in `Config/Local.xcconfig`, which is git-ignored: copy `Config/Local.xcconfig.example` and fill it in. On CI the workflow writes that file from repository secrets and signs in with an App Store Connect API key (see the workflow header). Locally the script uses the account signed in to Xcode. Without the file, builds use placeholder values, which is enough for the simulator.
 

@@ -74,8 +74,12 @@ final class Nav {
     var action: (@MainActor () -> Void)?
   }
 
-  /// iPad sidebar layout (regular width) instead of the tab bar. Set by AppShell.
+  /// Sidebar layout (iPad at regular width, always on macOS) instead of the tab bar. Set by AppShell.
+  #if os(macOS)
+  private(set) var split = true
+  #else
   private(set) var split = false
+  #endif
   var selection: Place? = .today
   /// The detail column's stack in the sidebar layout (Profile keeps its own `profilePath`).
   var detailPath: [Route] = []

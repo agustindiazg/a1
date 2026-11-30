@@ -2,13 +2,20 @@ import A1Kit
 import SwiftUI
 
 /// The signed-in app. iPhone (and narrow iPad windows): the tab bar (MainTabView). iPad at regular
-/// width: a sidebar with the views and every list, and the selected one beside it (SplitRootView).
-/// Both share one Nav, so switching layouts (rotation, Stage Manager) keeps the same screen.
+/// width and macOS: a sidebar with the views and every list, and the selected one beside it
+/// (SplitRootView). Both share one Nav, so switching layouts (rotation, Stage Manager) keeps the same screen.
 struct AppShell: View {
   @Environment(Nav.self) private var nav
+  #if os(iOS)
   @Environment(\.horizontalSizeClass) private var sizeClass
+  #endif
 
   var body: some View {
+    #if os(macOS)
+    SplitRootView()
+      .modifier(AppPresentations())
+      .onAppear { nav.setSplit(true) }
+    #else
     let split = sizeClass == .regular
     Group {
       if nav.split { SplitRootView() } else { MainTabView() }
@@ -16,9 +23,11 @@ struct AppShell: View {
     .modifier(AppPresentations())
     .onAppear { nav.setSplit(split) }
     .onChange(of: split) { _, split in nav.setSplit(split) }
+    #endif
   }
 }
 
+#if os(iOS)
 /// iPhone layout: the system tab bar for navigation only (Listas · Hoy · Perfil · Buscar). Creating
 /// a task is an action, so it lives in the top bar of each screen (NewTaskToolbarItem), never as a tab.
 struct MainTabView: View {
@@ -48,6 +57,7 @@ struct MainTabView: View {
     }
   }
 }
+#endif
 
 struct RouteView: View {
   let route: Nav.Route
@@ -203,12 +213,20 @@ struct NewTaskToolbarItem: ToolbarContent {
   @Environment(Nav.self) private var nav
 
   var body: some ToolbarContent {
-    ToolbarItem(placement: .topBarTrailing) {
+    ToolbarItem(placement: .a1Trailing) {
+      #if os(macOS)
+      Button { nav.sheet = .capture } label: { Image(systemName: "plus") }
+        .disabled(store.orderedLists.isEmpty)
+        .help("Nueva tarea (⌘N)")
+        .accessibilityLabel("Nueva tarea")
+        .accessibilityIdentifier("action.newTask")
+      #else
       Button { nav.sheet = .capture } label: { Image(systemName: "plus") }
         .buttonStyle(.glassProminent)
         .disabled(store.orderedLists.isEmpty)
         .accessibilityLabel("Nueva tarea")
         .accessibilityIdentifier("action.newTask")
+      #endif
     }
   }
 }

@@ -19,7 +19,7 @@ struct AuthView: View {
         Section {
           TextField("Usuario", text: $username)
             .textContentType(.username)
-            .textInputAutocapitalization(.never)
+            .noAutocapitalization()
             .autocorrectionDisabled()
             .focused($focus, equals: .username)
             .submitLabel(.next)
@@ -60,6 +60,11 @@ struct AuthView: View {
           Text("Crea una cuenta temporal con algunas tareas de ejemplo. Podés guardarla después.")
         }
       }
+      .a1FormStyle()
+      #if os(macOS)
+      .frame(maxWidth: 420)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      #endif
       .navigationTitle("A1")
     }
   }

@@ -74,14 +74,14 @@ struct SearchView: View {
         }
       }
     }
+    .a1PlainListButtons()
     .overlay {
       if !q.isEmpty && views.isEmpty && lists.isEmpty && tasks.isEmpty && actions.isEmpty {
         ContentUnavailableView.search(text: query)
       }
     }
     .navigationTitle("Buscar")
-    .searchable(text: Bindable(nav).searchQuery, placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Listas, tareas o acciones")
+    .a1Searchable(text: Bindable(nav).searchQuery, prompt: "Listas, tareas o acciones")
   }
 
   private struct Result {

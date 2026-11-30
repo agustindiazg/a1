@@ -47,9 +47,11 @@ struct ProfileView: View {
           } label: {
             Label("Cerrar sesión", systemImage: "rectangle.portrait.and.arrow.right")
           }
+          .a1PlainListButtons()
           .foregroundStyle(.red)
         }
       }
+      .a1ListStyle()
       .navigationTitle("Perfil")
       .navigationDestination(for: Nav.ProfileRoute.self) { route in
         switch route {
@@ -72,8 +74,9 @@ private struct AccountForm<Content: View>: View {
 
   var body: some View {
     Form(content: content)
+      .a1FormStyle()
       .navigationTitle(title)
-      .navigationBarTitleDisplayMode(.inline)
+      .inlineNavigationTitle()
       .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
         Button("OK", role: .cancel) {}
       }
@@ -114,7 +117,7 @@ struct EditProfileView: View {
           if me.guest {
             LabeledContent("Usuario", value: "@\(me.username)")
           } else {
-            TextField("Usuario", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField("Usuario", text: $username).noAutocapitalization().autocorrectionDisabled()
           }
         } footer: {
           Text("Las personas con las que compartís listas ven tu nombre y tu usuario.")
@@ -154,7 +157,7 @@ struct SaveAccountView: View {
   var body: some View {
     AccountForm(title: "Guardar cuenta", message: $message, error: $error) {
       Section {
-        TextField("Usuario", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
+        TextField("Usuario", text: $username).noAutocapitalization().autocorrectionDisabled()
           .textContentType(.username)
         SecureField("Contraseña (mínimo 8 caracteres)", text: $password).textContentType(.newPassword)
       } footer: {
@@ -283,8 +286,9 @@ struct DeleteAccountSheet: View {
           ProgressView()
         }
       }
+      .a1SheetFrame(minWidth: 420, minHeight: 340)
       .navigationTitle("Eliminar cuenta")
-      .navigationBarTitleDisplayMode(.inline)
+      .inlineNavigationTitle()
       .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar", role: .cancel) { dismiss() } } }
       .task {
         do { preview = try await store.api.deletionPreview() } catch { self.error = error.localizedDescription }

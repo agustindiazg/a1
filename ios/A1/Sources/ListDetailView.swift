@@ -11,6 +11,10 @@ struct ListDetailView: View {
   @State private var filter: UserID?
   @State private var completedOpen = false
   @State private var revealHidden = false
+  #if os(macOS)
+  @State private var draft = ""
+  @State private var draftDue: String?
+  #endif
 
   var body: some View {
     if let list = store.lists[listId] {
@@ -28,7 +32,275 @@ struct ListDetailView: View {
     let done = store.completedTasks(in: listId).filter(matches)
     let all = (open + done).sorted { ($0.position, $0.createdAt) > ($1.position, $1.createdAt) }
 
-    return List {
+    return Group {
+      #if os(macOS)
+      macContent(list: list, shared: shared, mode: mode, open: open, done: done, all: all)
+      #else
+      iosContent(list: list, shared: shared, mode: mode, open: open, done: done, all: all)
+      #endif
+    }
+    .animation(.default, value: open.map(\.id))
+    .animation(.default, value: done.map(\.id))
+    #if os(macOS)
+    .navigationTitle("")
+    #else
+    .navigationTitle(list.displayName)
+    #endif
+    .toolbar {
+      ToolbarItemGroup(placement: .a1Trailing) {
+        Button { nav.sheet = .share(listId) } label: { Image(systemName: "square.and.arrow.up") }
+          .help("Compartir")
+          .accessibilityLabel("Compartir")
+        Menu {
+          ListMenuItems(listId: listId)
+        } label: {
+          Image(systemName: "ellipsis")
+        }
+        .menuIndicator(.hidden)
+        .help("Opciones de la lista")
+        .accessibilityLabel("Opciones de la lista")
+      }
+      ToolbarSpacer(.fixed, placement: .a1Trailing)
+      NewTaskToolbarItem()
+    }
+    .refreshable { store.resume() }
+    .onAppear {
+      nav.currentListId = listId
+      nav.rememberLastList(listId)
+      completedOpen = UserDefaults.standard.bool(forKey: "a1.completedOpen.\(listId)")
+      store.markSeen(listId)
+    }
+    .onDisappear {
+      if nav.currentListId == listId { nav.currentListId = nil }
+      store.markSeen(listId)
+    }
+    .onChange(of: completedOpen) { _, open in
+      UserDefaults.standard.set(open, forKey: "a1.completedOpen.\(listId)")
+    }
+  }
+
+  #if os(macOS)
+  private func macContent(
+    list: TaskList, shared: Bool, mode: CompletedMode,
+    open: [TaskItem], done: [TaskItem], all: [TaskItem]
+  ) -> some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 20) {
+        // Header: large list title, count, and shared member avatars (like macOS Reminders + A1 web).
+        VStack(alignment: .leading, spacing: 10) {
+          HStack(alignment: .center, spacing: 12) {
+            ListBadge(list: list, size: 32)
+            Text(list.name)
+              .font(.system(size: 26, weight: .bold))
+              .lineLimit(1)
+            Spacer()
+            if !open.isEmpty {
+              Text("\(open.count)")
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            }
+          }
+
+          if shared {
+            HStack(spacing: 10) {
+              MemberFilter(list: list, filter: $filter)
+              Button { nav.sheet = .share(listId) } label: {
+                Text("Compartida · \(list.members.count) personas")
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+
+        if let filter {
+          HStack {
+            Text("Mostrando tareas asignadas a \(Text(store.profile(filter)?.name ?? "Usuario eliminado").bold())")
+              .foregroundStyle(.secondary)
+            Spacer()
+            Button("Quitar filtro", systemImage: "xmark") { self.filter = nil }
+              .buttonStyle(.borderless)
+              .font(.caption.weight(.medium))
+          }
+          .font(.caption)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 8)
+          .background(Color.a1CardBackground, in: RoundedRectangle(cornerRadius: 8))
+          .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+        }
+
+        // Inline quick-add bar (same as A1 web on desktop).
+        quickAddBar
+
+        // Tasks
+        if open.isEmpty && done.isEmpty {
+          VStack(spacing: 6) {
+            if let filter {
+              Text("No hay tareas asignadas a \(store.profile(filter)?.name ?? "Usuario eliminado") en esta lista.")
+                .foregroundStyle(.secondary)
+            } else {
+              Text("Todavía no hay tareas acá.").font(.headline)
+              Text("Escribí arriba y presioná Enter, o usá ⌘N para agregar con más detalles.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            }
+          }
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, 48)
+        } else if mode == .inline {
+          macTaskStack(all)
+        } else {
+          if open.isEmpty {
+            Text("Todo listo.")
+              .foregroundStyle(.secondary)
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 24)
+          } else {
+            macTaskStack(open)
+          }
+
+          if !done.isEmpty {
+            if mode == .section {
+              VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                  Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { completedOpen.toggle() }
+                  } label: {
+                    HStack(spacing: 6) {
+                      Image(systemName: completedOpen ? "chevron.down" : "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .frame(width: 12)
+                      Text("Completadas · \(done.count)")
+                        .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(.secondary)
+                  }
+                  .buttonStyle(.plain)
+                  Spacer()
+                  Button("Limpiar") { nav.confirm = .clearCompleted(listId) }
+                    .buttonStyle(.borderless)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 4)
+
+                if completedOpen {
+                  macTaskStack(done)
+                }
+              }
+              .padding(.top, 8)
+            } else {
+              VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                  Text("\(done.count) completadas")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                  Button(revealHidden ? "Ocultar" : "Mostrar") { revealHidden.toggle() }
+                    .buttonStyle(.borderless)
+                    .font(.caption.weight(.medium))
+                }
+                .padding(.horizontal, 4)
+                if revealHidden { macTaskStack(done) }
+              }
+              .padding(.top, 8)
+            }
+          }
+        }
+      }
+      .frame(maxWidth: 760, alignment: .leading)
+      .padding(.horizontal, 32)
+      .padding(.top, 20)
+      .padding(.bottom, 40)
+      .frame(maxWidth: .infinity)
+    }
+    .background(Color(nsColor: .textBackgroundColor))
+  }
+
+  private var quickAddBar: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "plus")
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(.secondary)
+
+      TextField("Agregar una tarea…", text: $draft)
+        .textFieldStyle(.plain)
+        .font(.system(size: 14))
+        .onSubmit(submitDraft)
+
+      if let due = draftDue {
+        HStack(spacing: 4) {
+          DueLabel(iso: due)
+          Button { draftDue = nil } label: {
+            Image(systemName: "xmark.circle.fill")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
+          .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Color.a1TertiaryFill, in: Capsule())
+      }
+
+      Menu {
+        Button("Hoy") { draftDue = DueDates.today() }
+        Button("Mañana") { draftDue = DueDates.addingDays(1) }
+        Button("Próxima semana") { draftDue = DueDates.addingDays(7) }
+        if draftDue != nil {
+          Divider()
+          Button("Quitar fecha", role: .destructive) { draftDue = nil }
+        }
+      } label: {
+        Image(systemName: "calendar")
+          .font(.system(size: 13))
+          .foregroundStyle(draftDue != nil ? Color.accentColor : .secondary)
+          .frame(width: 24, height: 24)
+      }
+      .menuStyle(.borderlessButton)
+      .menuIndicator(.hidden)
+      .fixedSize()
+      .help("Fecha límite")
+
+      if !draft.trimmingCharacters(in: .whitespaces).isEmpty {
+        Button("Agregar", action: submitDraft)
+          .buttonStyle(.borderedProminent)
+          .controlSize(.small)
+      }
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 9)
+    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.10), lineWidth: 1))
+  }
+
+  private func submitDraft() {
+    let title = draft.trimmingCharacters(in: .whitespaces)
+    guard !title.isEmpty else { return }
+    store.addTask(title: title, to: listId, dueDate: draftDue, notes: nil, assignedTo: filter)
+    draft = ""
+    draftDue = nil
+  }
+
+  private func macTaskStack(_ items: [TaskItem]) -> some View {
+    LazyVStack(spacing: 0) {
+      ForEach(Array(items.enumerated()), id: \.element.id) { index, task in
+        TaskRow(task: task, showList: false)
+        if index < items.count - 1 {
+          Divider().padding(.leading, 38)
+        }
+      }
+    }
+  }
+  #endif
+
+  #if os(iOS)
+  private func iosContent(
+    list: TaskList, shared: Bool, mode: CompletedMode,
+    open: [TaskItem], done: [TaskItem], all: [TaskItem]
+  ) -> some View {
+    List {
       if shared {
         Section {
           MemberFilter(list: list, filter: $filter)
@@ -40,8 +312,8 @@ struct ListDetailView: View {
       if let filter {
         Section {
           HStack {
-            Text("Mostrando tareas asignadas a ").foregroundStyle(.secondary)
-              + Text(store.profile(filter)?.name ?? "Usuario eliminado").bold()
+            Text("Mostrando tareas asignadas a \(Text(store.profile(filter)?.name ?? "Usuario eliminado").bold())")
+              .foregroundStyle(.secondary)
             Spacer()
             Button("Quitar filtro", systemImage: "xmark") { self.filter = nil }
               .labelStyle(.titleAndIcon)
@@ -85,6 +357,7 @@ struct ListDetailView: View {
                 Text("Completadas · \(done.count)")
                 Spacer()
                 Button("Limpiar") { nav.confirm = .clearCompleted(listId) }
+                  .buttonStyle(.borderless)
                   .font(.footnote.weight(.medium))
                   .textCase(nil)
               }
@@ -96,6 +369,7 @@ struct ListDetailView: View {
               HStack(spacing: 6) {
                 Text("\(done.count) completadas")
                 Button(revealHidden ? "Ocultar" : "Mostrar") { revealHidden.toggle() }
+                  .buttonStyle(.borderless)
                   .font(.footnote.weight(.medium))
               }
               .textCase(nil)
@@ -104,39 +378,9 @@ struct ListDetailView: View {
         }
       }
     }
-    .listStyle(.insetGrouped)
-    .animation(.default, value: open.map(\.id))
-    .animation(.default, value: done.map(\.id))
-    .navigationTitle(list.displayName)
-    .toolbar {
-      ToolbarItemGroup(placement: .topBarTrailing) {
-        Button { nav.sheet = .share(listId) } label: { Image(systemName: "square.and.arrow.up") }
-          .accessibilityLabel("Compartir")
-        Menu {
-          ListMenuItems(listId: listId)
-        } label: {
-          Image(systemName: "ellipsis")
-        }
-        .accessibilityLabel("Opciones de la lista")
-      }
-      ToolbarSpacer(.fixed, placement: .topBarTrailing)
-      NewTaskToolbarItem()
-    }
-    .refreshable { store.resume() }
-    .onAppear {
-      nav.currentListId = listId
-      nav.rememberLastList(listId)
-      completedOpen = UserDefaults.standard.bool(forKey: "a1.completedOpen.\(listId)")
-      store.markSeen(listId)
-    }
-    .onDisappear {
-      if nav.currentListId == listId { nav.currentListId = nil }
-      store.markSeen(listId)
-    }
-    .onChange(of: completedOpen) { _, open in
-      UserDefaults.standard.set(open, forKey: "a1.completedOpen.\(listId)")
-    }
+    .a1ListStyle()
   }
+  #endif
 }
 
 /// Member avatars of a shared list; tapping one shows only the tasks assigned to them.
@@ -154,11 +398,11 @@ struct MemberFilter: View {
         Button {
           filter = selected ? nil : m.id
         } label: {
-          Avatar(profile: m, size: 30)
-            .overlay(Circle().stroke(selected ? Color.accentColor : Color(.systemGroupedBackground), lineWidth: 2))
+          Avatar(profile: m, size: 28)
+            .overlay(Circle().stroke(selected ? Color.accentColor : Color.a1GroupedBackground, lineWidth: 2))
             .opacity(filter != nil && !selected ? 0.45 : 1)
             .overlay(alignment: .bottomTrailing) {
-              if online { Circle().fill(.green).frame(width: 9, height: 9).overlay(Circle().stroke(Color(.systemGroupedBackground), lineWidth: 2)) }
+              if online { Circle().fill(.green).frame(width: 9, height: 9).overlay(Circle().stroke(Color.a1GroupedBackground, lineWidth: 2)) }
             }
         }
         .buttonStyle(.plain)
@@ -168,11 +412,13 @@ struct MemberFilter: View {
       if list.members.count > 5 {
         Button("+\(list.members.count - 5)") { nav.sheet = .share(list.id) }
           .font(.caption2.weight(.medium))
-          .frame(width: 30, height: 30)
-          .background(Color(.tertiarySystemFill), in: Circle())
+          .frame(width: 28, height: 28)
+          .background(Color.a1TertiaryFill, in: Circle())
           .buttonStyle(.plain)
       }
+      #if os(iOS)
       Spacer()
+      #endif
     }
   }
 }

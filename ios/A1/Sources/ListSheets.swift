@@ -1,6 +1,5 @@
 import A1Kit
 import SwiftUI
-import UIKit
 
 /// "Compartir “Lista”" (web: ShareDialog): members, invite by username, and the invite link.
 struct ShareSheet: View {
@@ -22,7 +21,7 @@ struct ShareSheet: View {
           if canInvite {
             Section {
               TextField("Buscar por usuario", text: $query)
-                .textInputAutocapitalization(.never)
+                .noAutocapitalization()
                 .autocorrectionDisabled()
               ForEach(results) { person in
                 Button {
@@ -88,7 +87,7 @@ struct ShareSheet: View {
                 ShareLink(item: url, subject: Text(list.name), message: Text("Sumate a “\(list.name)” en A1")) {
                   Label("Compartir link de invitación", systemImage: "square.and.arrow.up")
                 }
-                Button { UIPasteboard.general.url = url } label: { Label("Copiar link", systemImage: "link") }
+                Button { Pasteboard.copy(url) } label: { Label("Copiar link", systemImage: "link") }
                 if isOwner {
                   Button { Task { inviteToken = try? await store.api.resetInvite(listId: listId) } } label: {
                     Label("Restablecer link", systemImage: "arrow.clockwise")
@@ -117,8 +116,9 @@ struct ShareSheet: View {
             }
           }
         }
+        .a1SheetFrame(minWidth: 460, minHeight: 420)
         .navigationTitle("Compartir “\(list.name)”")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Listo", role: .confirm) { dismiss() } } }
         .task(id: query) {
           guard canInvite else { return }
@@ -213,8 +213,9 @@ struct ListSettingsSheet: View {
             Text("Solo para vos")
           }
         }
+        .a1SheetFrame(minWidth: 440, minHeight: 420)
         .navigationTitle("Ajustes de la lista")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Cancelar", role: .cancel) { dismiss() } }
           ToolbarItem(placement: .confirmationAction) {
@@ -303,8 +304,9 @@ struct TransferLeaveSheet: View {
             .disabled(heir == nil)
           }
         }
+        .a1SheetFrame(minWidth: 420, minHeight: 300)
         .navigationTitle("Salir de la lista")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar", role: .cancel) { dismiss() } } }
         .onAppear { heir = heir ?? others.first?.id }
       }

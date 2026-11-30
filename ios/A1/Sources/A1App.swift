@@ -29,9 +29,15 @@ struct A1App: App {
         .environment(nav)
         .environment(\.locale, .app)
         .task { await store.start() }
+        #if os(macOS)
+        .frame(minWidth: 680, minHeight: 460)
+        #endif
     }
+    #if os(macOS)
+    .defaultSize(width: 960, height: 680)
+    #endif
     .commands {
-      // iPad with a keyboard: shown in the menu bar and the ⌘ shortcut overlay.
+      // iPad with a keyboard and macOS: shown in the menu bar and the ⌘ shortcut overlay.
       CommandGroup(replacing: .newItem) {
         Button("Nueva tarea") { nav.sheet = .capture }
           .keyboardShortcut("n")
@@ -40,18 +46,41 @@ struct A1App: App {
           .keyboardShortcut("n", modifiers: [.command, .shift])
           .disabled(store.phase != .ready)
       }
+      #if os(macOS)
+      CommandGroup(replacing: .appSettings) {
+        Button("Perfil y configuración…") { nav.showProfile() }
+          .keyboardShortcut(",")
+          .disabled(store.phase != .ready)
+      }
+      #endif
       CommandMenu("Ir") {
         Button("Buscar") { nav.go(.search) }.keyboardShortcut("f")
+          .disabled(store.phase != .ready)
         Button("Hoy") { nav.go(.today) }.keyboardShortcut("1")
+          .disabled(store.phase != .ready)
         Button("Próximos") { nav.go(.upcoming) }.keyboardShortcut("2")
+          .disabled(store.phase != .ready)
+        if store.hasSharedList {
+          Button("Asignadas a mí") { nav.go(.assigned) }.keyboardShortcut("3")
+            .disabled(store.phase != .ready)
+        }
+        #if os(iOS)
         Button("Perfil") { nav.showProfile() }.keyboardShortcut(",")
+          .disabled(store.phase != .ready)
+        #else
+        Divider()
+        Button("Actualizar") { store.resume() }.keyboardShortcut("r")
+          .disabled(store.phase != .ready)
+        #endif
       }
     }
     .onChange(of: scenePhase) { _, phase in
       switch phase {
       case .active: store.resume()
+      #if os(iOS)
       // iOS suspends background apps and their sockets; reconnect (with a fresh snapshot) on return.
       case .background: store.suspend()
+      #endif
       default: break
       }
     }

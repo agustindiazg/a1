@@ -22,6 +22,137 @@ struct SmartListView: View {
 
   var body: some View {
     let g = groups
+    Group {
+      #if os(macOS)
+      macContent(g)
+      #else
+      iosContent(g)
+      #endif
+    }
+    #if os(macOS)
+    .navigationTitle("")
+    #else
+    .navigationTitle(kind.title)
+    #endif
+    .toolbar { NewTaskToolbarItem() }
+    .refreshable { store.resume() }
+  }
+
+  #if os(macOS)
+  private func macContent(_ g: Groups) -> some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(alignment: .center, spacing: 10) {
+            Text(kind.title)
+              .font(.system(size: 26, weight: .bold))
+            Spacer()
+            let total = totalCount(g)
+            if total > 0 {
+              Text("\(total)")
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            }
+          }
+          if kind == .today {
+            Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(.app)).capitalizedFirst)
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+          }
+        }
+
+        if isEmpty(g) {
+          empty
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 64)
+        } else if kind == .assigned {
+          macTaskStack(g.assigned)
+        } else {
+          if !g.overdue.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+              HStack {
+                Text("Vencidas · \(g.overdue.count)")
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(.red)
+                Spacer()
+                Button("Pasar todas a Hoy") {
+                  let n = store.moveOverdueToToday()
+                  nav.show(n == 1 ? "Se pasó 1 tarea vencida a Hoy" : "Se pasaron \(n) tareas vencidas a Hoy")
+                }
+                .buttonStyle(.borderless)
+                .font(.caption.weight(.medium))
+              }
+              .padding(.horizontal, 4)
+              macTaskStack(g.overdue)
+            }
+          }
+
+          if kind == .today {
+            if !g.today.isEmpty {
+              VStack(alignment: .leading, spacing: 6) {
+                if !g.overdue.isEmpty {
+                  Text("Hoy")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                }
+                macTaskStack(g.today)
+              }
+            }
+          } else {
+            ForEach(g.days, id: \.day) { day in
+              VStack(alignment: .leading, spacing: 6) {
+                Text(dayTitle(day.day))
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(.secondary)
+                  .padding(.horizontal, 4)
+                macTaskStack(day.tasks)
+              }
+            }
+            if !g.later.isEmpty {
+              VStack(alignment: .leading, spacing: 6) {
+                Text("Más adelante")
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(.secondary)
+                  .padding(.horizontal, 4)
+                macTaskStack(g.later)
+              }
+            }
+          }
+        }
+      }
+      .frame(maxWidth: 760, alignment: .leading)
+      .padding(.horizontal, 32)
+      .padding(.top, 20)
+      .padding(.bottom, 40)
+      .frame(maxWidth: .infinity)
+    }
+    .background(Color(nsColor: .textBackgroundColor))
+  }
+
+  private func totalCount(_ g: Groups) -> Int {
+    switch kind {
+    case .today: g.overdue.count + g.today.count
+    case .upcoming: g.overdue.count + g.days.reduce(0) { $0 + $1.tasks.count } + g.later.count
+    case .assigned: g.assigned.count
+    }
+  }
+
+  private func macTaskStack(_ items: [TaskItem]) -> some View {
+    LazyVStack(spacing: 0) {
+      ForEach(Array(items.enumerated()), id: \.element.id) { index, task in
+        TaskRow(task: task, showList: true)
+        if index < items.count - 1 {
+          Divider().padding(.leading, 38)
+        }
+      }
+    }
+  }
+  #endif
+
+  #if os(iOS)
+  private func iosContent(_ g: Groups) -> some View {
     List {
       if kind == .today {
         Section {
@@ -47,6 +178,7 @@ struct SmartListView: View {
                 let n = store.moveOverdueToToday()
                 nav.show(n == 1 ? "Se pasó 1 tarea vencida a Hoy" : "Se pasaron \(n) tareas vencidas a Hoy")
               }
+              .buttonStyle(.borderless)
               .font(.footnote.weight(.medium))
               .textCase(nil)
             }
@@ -66,14 +198,12 @@ struct SmartListView: View {
         }
       }
     }
-    .listStyle(.insetGrouped)
+    .a1ListStyle()
     .overlay {
       if isEmpty(g) { empty }
     }
-    .navigationTitle(kind.title)
-    .toolbar { NewTaskToolbarItem() }
-    .refreshable { store.resume() }
   }
+  #endif
 
   private struct Groups {
     var overdue: [TaskItem] = []
@@ -114,13 +244,22 @@ struct SmartListView: View {
   @ViewBuilder private var empty: some View {
     switch kind {
     case .today:
+      #if os(macOS)
+      ContentUnavailableView("Todo despejado por hoy.", systemImage: "sun.max", description: Text("Hacé clic en + o presioná ⌘N cuando se te ocurra algo."))
+      #else
       ContentUnavailableView("Todo despejado por hoy.", systemImage: "sun.max", description: Text("Tocá + cuando se te ocurra algo."))
+      #endif
     case .upcoming:
       ContentUnavailableView("Nada programado por ahora.", systemImage: "calendar",
                              description: Text("Sumale fecha a cualquier tarea para planificar tu semana."))
     case .assigned:
+      #if os(macOS)
+      ContentUnavailableView("No tenés tareas asignadas.", systemImage: "person.crop.circle.badge.checkmark",
+                             description: Text("En una lista compartida, hacé clic derecho en una tarea › Asignar a."))
+      #else
       ContentUnavailableView("No tenés tareas asignadas.", systemImage: "person.crop.circle.badge.checkmark",
                              description: Text("En una lista compartida, mantené presionada una tarea › Asignar a."))
+      #endif
     }
   }
 
