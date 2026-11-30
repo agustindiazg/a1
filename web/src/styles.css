@@ -126,6 +126,17 @@
     -moz-osx-font-smoothing: grayscale;
     -webkit-tap-highlight-color: transparent;
   }
+
+  /* Neutralize the browser's autofill tint (Chrome's blue-gray / Safari's yellow box), which only
+     painted the inner <input> and clashed with the field chrome, e.g. beside the password toggle. */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  input:autofill {
+    -webkit-text-fill-color: var(--color-foreground);
+    caret-color: var(--color-foreground);
+    transition: background-color 9999999s ease-out 0s;
+  }
 }
 
 /* Keep ui-sdk's visually-hidden absolute inputs contained by their controls. */

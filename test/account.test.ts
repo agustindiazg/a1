@@ -465,3 +465,28 @@ test("temporary password: session-only, own account, replaces prior credential a
   assert.equal((await login("temporary_alice", "replacement123")).status, 200);
   assert.equal((await login("temporary_alice")).status, 401);
 });
+
+test("signing out of a guest account deletes it; shared lists pass to the other members", async () => {
+  const g = await guest();
+  const ann = await signup("guestout_ann");
+  // The guest owns a list shared with Ann, and has a private one.
+  await g.c("POST", `/api/lists/${g.listId}/members`, { username: "guestout_ann" });
+  const priv = (await g.c<List>("POST", "/api/lists", { name: "Private" })).body;
+
+  assert.equal((await g.c("POST", "/api/logout")).status, 200);
+  assert.equal((await g.c("GET", "/api/me")).status, 401);
+
+  const annState = (await ann.c<Snapshot>("GET", "/api/state")).body;
+  const shared = annState.lists.find((l) => l.id === g.listId);
+  assert.ok(shared, "the shared list stays for Ann");
+  assert.equal(shared.ownerId, ann.id);
+  assert.deepEqual(shared.members.map((m) => m.id), [ann.id]);
+  assert.equal(annState.lists.some((l) => l.id === priv.id), false);
+
+  // The user is gone: they can't be invited any more.
+  assert.equal((await ann.c("POST", `/api/lists/${g.listId}/members`, { username: g.username })).status, 404);
+
+  // A regular account's sign-out only ends the session.
+  assert.equal((await ann.c("POST", "/api/logout")).status, 200);
+  assert.equal((await login("guestout_ann")).status, 200);
+});

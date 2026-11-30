@@ -1087,8 +1087,15 @@ route("POST", "/api/login", async (req, res) => {
 }, { auth: false });
 
 route("POST", "/api/logout", (req, res, { user }) => {
-  db.prepare("DELETE FROM sessions WHERE token = ?").run(user.token);
-  endSessionStreams(user.id, [user.token]);
+  // A guest has no password, so once signed out nobody can get back in: delete the account now
+  // (lists shared with others pass to them, like any account deletion) instead of leaving it for
+  // the inactive-guest cleanup.
+  if (user.guest) {
+    deleteUser(user.id);
+  } else {
+    db.prepare("DELETE FROM sessions WHERE token = ?").run(user.token);
+    endSessionStreams(user.id, [user.token]);
+  }
   json(res, 200, { ok: true }, { "Set-Cookie": sessionCookie(req, "", 0) });
 });
 

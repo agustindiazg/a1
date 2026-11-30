@@ -117,6 +117,8 @@ export type State = {
   dialog: ListDialog | null;
   commandOpen: boolean;
   shortcutsOpen: boolean;
+  /** The full-page welcome, shown in place of the app once right after a brand-new guest account is created. */
+  onboardingOpen: boolean;
   captureOpen: boolean;
   theme: Theme;
   density: Density;
@@ -163,6 +165,7 @@ let state: State = {
   dialog: null,
   commandOpen: false,
   shortcutsOpen: false,
+  onboardingOpen: false,
   captureOpen: false,
   theme: savedTheme(),
   density: savedDensity(),
@@ -678,6 +681,7 @@ function signedOut(): void {
     pendingOps: 0,
     commandOpen: false,
     shortcutsOpen: false,
+    onboardingOpen: false,
     captureOpen: false,
     view: "list",
     settingsSection: null,
@@ -836,10 +840,13 @@ export const actions = {
 
   /** One click: the server creates a guest_xxxxxxxx account and signs it in. */
   async signInAsGuest(): Promise<void> {
+    const viaInvite = getPendingInvite() !== null;
     await api("POST", "/api/guest");
     await loadSnapshot();
     connect();
     await finishPendingInvite();
+    // Skip the welcome page when the guest came from an invite link: they're mid-task already.
+    if (!viaInvite) set({ onboardingOpen: true });
   },
 
   async signOut(): Promise<void> {
@@ -893,6 +900,10 @@ export const actions = {
 
   setShortcutsOpen(shortcutsOpen: boolean): void {
     set({ shortcutsOpen });
+  },
+
+  setOnboardingOpen(onboardingOpen: boolean): void {
+    set({ onboardingOpen });
   },
 
   setCaptureOpen(captureOpen: boolean): void {
