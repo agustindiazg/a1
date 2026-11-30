@@ -6,7 +6,27 @@ import { fileURLToPath } from "node:url";
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual, type BinaryLike } from "node:crypto";
 import { promisify } from "node:util";
 import { db, tx, one, all, type ApiTokenRow, type ListPrefsRow, type ListRow, type TaskRow, type UserRow } from "./db.ts";
-import { dispatchMcpRequest, type McpListSummary, type McpPerson, type McpPrincipal, type McpService, type McpTask } from "./mcp.ts";
+import {
+  dispatchMcpRequest,
+  type McpListSummary,
+  type McpPerson,
+  type McpPrincipal,
+  type McpService,
+  type McpTask,
+  type McpTaskUpdateInput,
+} from "./mcp.ts";
+import {
+  OAuthError,
+  approveOAuthAuthorization,
+  dispatchPublicOAuth,
+  isResourceAllowedForMcpPath,
+  listOAuthApps,
+  previewOAuthAuthorization,
+  publicOrigin,
+  purgeExpiredOAuthArtifacts,
+  revokeOAuthApp,
+  type OAuthDeps,
+} from "./oauth.ts";
 import { getVapidPublicKey, notifyListPush } from "./push.ts";
 import {
   AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_LIST_PREFS, DISPLAY_NAME_MAX, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX, INVITE_POLICIES,
@@ -29,8 +49,8 @@ const SESSION_TOUCH_MS = 60_000;
  * - `via: "token"`: personal API token; only allowed on routes declaring a `scope` included in `scopes`.
  */
 type SessionUser =
-  | { id: number; username: string; guest: boolean; via: "session"; token: string; scopes: null; tokenId: null; tokenName: null; tokenExpiresAt: null; renewed?: boolean }
-  | { id: number; username: string; guest: boolean; via: "token"; token: ""; scopes: ReadonlySet<TokenScope>; tokenId: number; tokenName: string; tokenExpiresAt: number | null };
+  | { id: number; username: string; guest: boolean; via: "session"; token: string; scopes: null; allowedListIds: null; resource: null; tokenId: null; tokenName: null; tokenExpiresAt: null; renewed?: boolean }
+  | { id: number; username: string; guest: boolean; via: "token"; token: ""; scopes: ReadonlySet<TokenScope>; allowedListIds: ReadonlySet<number> | null; resource: string | null; tokenId: number; tokenName: string; tokenExpiresAt: number | null };
 type Ctx = { user: SessionUser; params: Record<string, string>; query: URLSearchParams };
 type Handler = (req: IncomingMessage, res: ServerResponse, ctx: Ctx) => unknown;
 
@@ -84,6 +104,8 @@ function purgeDeletedTasks(): void {
   const cutoff = Date.now() - SOFT_DELETE_TTL_MS;
   db.prepare("DELETE FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").run(cutoff);
+  db.prepare("DELETE FROM mcp_idempotency_keys WHERE created_at < ?").run(cutoff);
+  purgeExpiredOAuthArtifacts();
 }
 purgeDeletedTasks();
 setInterval(purgeDeletedTasks, 60 * 60 * 1000).unref();
@@ -174,6 +196,44 @@ function parseTokenExpiry(value: unknown, now: number): number | null {
   return now + value * 86_400_000;
 }
 
+function parseStoredAllowedListIds(raw: string | null): number[] | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    const ids = [...new Set(parsed.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1))];
+    return ids.length > 0 ? ids : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseAllowedListIds(value: unknown, userId: number): number[] | null {
+  if (value === undefined || value === null) return null;
+  if (!Array.isArray(value)) throw new HttpError(400, "allowedListIds must be an array of list ids or null");
+  if (value.length === 0) throw new HttpError(400, "allowedListIds must contain at least one list id (or null for all lists)");
+  if (value.length > 100) throw new HttpError(400, "Too many list ids in allowedListIds");
+  const ids: number[] = [];
+  const seen = new Set<number>();
+  for (const item of value) {
+    if (typeof item !== "number" || !Number.isInteger(item) || item < 1) {
+      throw new HttpError(400, "allowedListIds must contain positive integer list ids");
+    }
+    if (!q.isMember.get(item, userId)) {
+      throw new HttpError(400, `List ${item} not found`);
+    }
+    if (!seen.has(item)) {
+      seen.add(item);
+      ids.push(item);
+    }
+  }
+  return ids;
+}
+
+function isListAllowed(user: { allowedListIds?: ReadonlySet<number> | null }, listId: number): boolean {
+  return !user.allowedListIds || user.allowedListIds.has(listId);
+}
+
 function currentTokenUser(req: IncomingMessage): Extract<SessionUser, { via: "token" }> | null {
   const authHeader = req.headers.authorization;
   const bearer = typeof authHeader === "string" ? /^Bearer\s+(.+)$/i.exec(authHeader) : null;
@@ -184,6 +244,8 @@ function currentTokenUser(req: IncomingMessage): Extract<SessionUser, { via: "to
     token_id: number;
     token_name: string;
     scopes: string;
+    allowed_list_ids: string | null;
+    resource: string | null;
     expires_at: number | null;
     id: number;
     username: string;
@@ -193,6 +255,7 @@ function currentTokenUser(req: IncomingMessage): Extract<SessionUser, { via: "to
   const now = Date.now();
   if (row.expires_at !== null && row.expires_at <= now) return null;
   q.touchToken.run(now, row.token_id);
+  const parsedAllowed = parseStoredAllowedListIds(row.allowed_list_ids);
   return {
     id: row.id,
     username: row.username,
@@ -200,6 +263,8 @@ function currentTokenUser(req: IncomingMessage): Extract<SessionUser, { via: "to
     via: "token",
     token: "",
     scopes: new Set(parseStoredScopes(row.scopes)),
+    allowedListIds: parsedAllowed ? new Set(parsedAllowed) : null,
+    resource: row.resource ?? null,
     tokenId: row.token_id,
     tokenName: row.token_name,
     tokenExpiresAt: row.expires_at,
@@ -230,6 +295,8 @@ function currentUser(req: IncomingMessage): SessionUser | null {
           via: "session",
           token,
           scopes: null,
+          allowedListIds: null,
+          resource: null,
           tokenId: null,
           tokenName: null,
           tokenExpiresAt: null,
@@ -253,7 +320,7 @@ const q = {
     SELECT u.id, u.username, u.is_guest, s.created_at, s.last_used_at
     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`),
   tokenUser: db.prepare(`
-    SELECT t.id AS token_id, t.name AS token_name, t.scopes, t.expires_at, u.id, u.username, u.is_guest
+    SELECT t.id AS token_id, t.name AS token_name, t.scopes, t.allowed_list_ids, t.resource, t.expires_at, u.id, u.username, u.is_guest
     FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?`),
   touchToken: db.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?"),
   touchSession: db.prepare("UPDATE sessions SET last_used_at = ? WHERE token = ?"),
@@ -371,7 +438,7 @@ const q = {
     FROM list_members me
     JOIN list_members them ON them.list_id = me.list_id
     WHERE me.user_id = ? AND them.user_id != ?`),
-  tokensForUser: db.prepare("SELECT * FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC"),
+  tokensForUser: db.prepare("SELECT * FROM api_tokens WHERE user_id = ? AND oauth_client_id IS NULL ORDER BY created_at DESC"),
   upsertPrefs: db.prepare(`
     INSERT INTO list_prefs (user_id, list_id, completed, muted, archived, push) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT (user_id, list_id) DO UPDATE SET
@@ -399,6 +466,7 @@ function toApiToken(row: ApiTokenRow): ApiToken {
     name: row.name,
     prefix: row.prefix,
     scopes: parseStoredScopes(row.scopes),
+    allowedListIds: parseStoredAllowedListIds(row.allowed_list_ids),
     createdAt: row.created_at,
     lastUsedAt: row.last_used_at,
     expiresAt: row.expires_at,
@@ -540,13 +608,15 @@ function listAccess(userId: number, listId: number): ListAccess | null {
   return { role, ownerId: row.owner_id, invitePolicy: row.invite_policy };
 }
 
-function can(user: { id: number }, listId: number, action: ListAction): boolean {
+function can(user: { id: number; allowedListIds?: ReadonlySet<number> | null }, listId: number, action: ListAction): boolean {
+  if (!isListAllowed(user, listId)) return false;
   const access = listAccess(user.id, listId);
   return access !== null && ROLE_ALLOWS[action](access);
 }
 
-/** Non-members get 404 (a list you're not in doesn't exist for you); members lacking the right get 403. */
-function requireCan(user: { id: number }, listId: number, action: ListAction): ListAccess {
+/** Non-members (or tokens restricted away from this list) get 404; members lacking the right get 403. */
+function requireCan(user: { id: number; allowedListIds?: ReadonlySet<number> | null }, listId: number, action: ListAction): ListAccess {
+  if (!isListAllowed(user, listId)) throw new HttpError(404, "List not found");
   const access = listAccess(user.id, listId);
   if (!access) throw new HttpError(404, "List not found");
   if (!ROLE_ALLOWS[action](access)) throw new HttpError(403, DENIED[action]);
@@ -607,22 +677,44 @@ function createList(userId: number, name: string, icon: string | null = null, co
 // In-memory fan-out with per-user sequence buffer for Last-Event-ID replay.
 
 /** `end()` unregisters the stream synchronously (so no event is written after it) and closes it. */
-type Stream = { res: ServerResponse; token: string; tokenId: number | null; end: () => void };
-type BufferedEvent = { seq: number; payload: string };
+type Stream = { res: ServerResponse; token: string; tokenId: number | null; allowedListIds: ReadonlySet<number> | null; end: () => void };
+type BufferedEvent = { seq: number; listId: number | null; type: ServerEventName; payload: string };
 const streams = new Map<number, Set<Stream>>();
 const eventHistory = new Map<number, BufferedEvent[]>();
 const HISTORY_LIMIT = 100;
 let eventSeq = 0;
 
+function listIdOfEvent<K extends ServerEventName>(type: K, data: ServerEvents[K]): number | null {
+  if (type === "task") return (data as ServerEvents["task"]).task.listId;
+  if (type === "tasks-batch") return (data as ServerEvents["tasks-batch"]).listId;
+  if (type === "task-removed") return (data as ServerEvents["task-removed"]).listId;
+  if (type === "tasks-removed") return (data as ServerEvents["tasks-removed"]).listId;
+  if (type === "list") return (data as ServerEvents["list"]).list.id;
+  if (type === "list-removed") return (data as ServerEvents["list-removed"]).listId;
+  if (type === "prefs") return (data as ServerEvents["prefs"]).listId;
+  if (type === "list-seen") return (data as ServerEvents["list-seen"]).listId;
+  return null;
+}
+
+function eventAllowedForStream(s: { allowedListIds: ReadonlySet<number> | null }, type: ServerEventName, listId: number | null): boolean {
+  if (!s.allowedListIds) return true;
+  if (type === "lists-order") return false;
+  if (listId !== null) return s.allowedListIds.has(listId);
+  return true;
+}
+
 function sendTo<K extends ServerEventName>(userIds: number[], type: K, data: ServerEvents[K]): void {
   const seq = ++eventSeq;
+  const listId = listIdOfEvent(type, data);
   const payload = `id: ${seq}\nevent: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const uid of userIds) {
     const hist = eventHistory.get(uid) ?? [];
-    hist.push({ seq, payload });
+    hist.push({ seq, listId, type, payload });
     if (hist.length > HISTORY_LIMIT) hist.splice(0, hist.length - HISTORY_LIMIT);
     eventHistory.set(uid, hist);
-    for (const s of streams.get(uid) ?? []) s.res.write(payload);
+    for (const s of streams.get(uid) ?? []) {
+      if (eventAllowedForStream(s, type, listId)) s.res.write(payload);
+    }
   }
 }
 
@@ -645,6 +737,11 @@ function endSessionStreams(userId: number, tokens: Iterable<string>): void {
 /** Ends any open SSE streams authenticated with a revoked API token. */
 function endTokenStreams(userId: number, tokenId: number): void {
   for (const s of [...(streams.get(userId) ?? [])]) if (s.tokenId === tokenId) s.end();
+}
+
+function endTokenStreamsByIds(userId: number, tokenIds: number[]): void {
+  const set = new Set(tokenIds);
+  for (const s of [...(streams.get(userId) ?? [])]) if (s.tokenId !== null && set.has(s.tokenId)) s.end();
 }
 
 /** A profile changed: tell everyone who shares a list with this user, and their own devices. */
@@ -678,7 +775,9 @@ function openStream(req: IncomingMessage, res: ServerResponse, user: SessionUser
   const lastId = Number(req.headers["last-event-id"]);
   if (Number.isInteger(lastId) && lastId > 0) {
     const hist = eventHistory.get(user.id) ?? [];
-    for (const ev of hist) if (ev.seq > lastId) res.write(ev.payload);
+    for (const ev of hist) {
+      if (ev.seq > lastId && eventAllowedForStream(user, ev.type, ev.listId)) res.write(ev.payload);
+    }
   }
   const wasOnline = (streams.get(user.id)?.size ?? 0) > 0;
   const set = streams.get(user.id) ?? new Set<Stream>();
@@ -696,7 +795,7 @@ function openStream(req: IncomingMessage, res: ServerResponse, user: SessionUser
       if (peers.length > 0) sendTo(peers, "presence", { userId: user.id, online: false });
     }
   };
-  const entry: Stream = { res, token: user.token, tokenId: user.tokenId, end: () => { cleanup(); res.end(); } };
+  const entry: Stream = { res, token: user.token, tokenId: user.tokenId, allowedListIds: user.allowedListIds, end: () => { cleanup(); res.end(); } };
   res.on("close", cleanup);
   streams.set(user.id, set.add(entry));
   if (!wasOnline) {
@@ -916,7 +1015,7 @@ function route(
   handler: Handler,
   { auth = true, scope }: { auth?: boolean; scope?: TokenScope } = {},
 ): void {
-  const regex = new RegExp(`^${pattern.replace(/:(\w+)/g, (_, name: string) => `(?<${name}>${name === "token" ? "[a-zA-Z0-9_-]+" : "\\d+"})`)}$`);
+  const regex = new RegExp(`^${pattern.replace(/:(\w+)/g, (_, name: string) => `(?<${name}>${name === "token" || name === "familyId" ? "[a-zA-Z0-9_-]+" : "\\d+"})`)}$`);
   routes.push({ method, pattern, regex, handler, auth, ...(scope ? { scope } : {}) });
 }
 
@@ -995,11 +1094,13 @@ route("POST", "/api/logout", (req, res, { user }) => {
 
 // Full snapshot: loaded on start and after reconnect using 3 JOIN queries (no N+1).
 route("GET", "/api/state", (_req, res, { user }) => {
-  const listRows = all<ListRow & { position: number; last_seen_at: number }>(q.stateLists, user.id);
+  const listRows = all<ListRow & { position: number; last_seen_at: number }>(q.stateLists, user.id)
+    .filter((l) => isListAllowed(user, l.id));
   const me = getMe(user.id);
   const membersByList = new Map<number, Profile[]>();
   const users: Record<number, Profile> = { [me.id]: profileOf(me) };
   for (const m of all<ProfileRow & { list_id: number }>(q.stateMembers, user.id)) {
+    if (!isListAllowed(user, m.list_id)) continue;
     const profile = users[m.id] ?? toProfile(m);
     const arr = membersByList.get(m.list_id) ?? [];
     arr.push(profile);
@@ -1007,7 +1108,9 @@ route("GET", "/api/state", (_req, res, { user }) => {
     users[m.id] = profile;
   }
   const lists: List[] = listRows.map((l) => toList(l, l.position, membersByList.get(l.id) ?? []));
-  const tasks = all<TaskRow>(q.stateTasks, user.id).map(toTask);
+  const tasks = all<TaskRow>(q.stateTasks, user.id)
+    .filter((t) => isListAllowed(user, t.list_id))
+    .map(toTask);
   // Resolve historical usernames (e.g. former members referenced by createdBy/completedBy/assignedTo).
   const missingIds = new Set<number>();
   for (const t of tasks) {
@@ -1030,7 +1133,11 @@ route("GET", "/api/state", (_req, res, { user }) => {
     user: me,
     lists,
     tasks,
-    prefs: Object.fromEntries(all<ListPrefsRow>(q.prefsForUser, user.id).map((p) => [p.list_id, formatPrefs(p)])),
+    prefs: Object.fromEntries(
+      all<ListPrefsRow>(q.prefsForUser, user.id)
+        .filter((p) => isListAllowed(user, p.list_id))
+        .map((p) => [p.list_id, formatPrefs(p)]),
+    ),
     users,
     lastSeen,
     onlineUserIds,
@@ -1435,6 +1542,16 @@ route("GET", "/api/me/export", (_req, res, { user }) => {
 
 // ---------- personal API tokens & Web Push ----------
 
+const oauthDeps: OAuthDeps = {
+  trustProxy: TRUST_PROXY,
+  checkRateLimit,
+  clientIp,
+  parseStoredScopes,
+  parseAllowedListIds,
+  parseStoredAllowedListIds,
+  endTokenStreamsByIds,
+};
+
 route("GET", "/api/tokens", (_req, res, { user }) => {
   const tokens = all<ApiTokenRow>(q.tokensForUser, user.id).map(toApiToken);
   json(res, 200, { tokens });
@@ -1446,22 +1563,45 @@ route("POST", "/api/tokens", async (req, res, { user }) => {
   const body = await readJson(req);
   const name = text(body.name, "Name", 64);
   const scopes = parseTokenScopes(body.scopes);
+  const allowedListIds = parseAllowedListIds(body.allowedListIds, user.id);
   const now = Date.now();
   const expiresAt = parseTokenExpiry(body.expiresInDays, now);
   const secret = `a1_${randomBytes(24).toString("base64url")}`;
   const prefix = secret.slice(0, 11);
   const { lastInsertRowid } = db
-    .prepare("INSERT INTO api_tokens (user_id, name, prefix, token_hash, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .run(user.id, name, prefix, sha256Hex(secret), scopes.join(" "), now, expiresAt);
+    .prepare("INSERT INTO api_tokens (user_id, name, prefix, token_hash, scopes, allowed_list_ids, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(user.id, name, prefix, sha256Hex(secret), scopes.join(" "), allowedListIds ? JSON.stringify(allowedListIds) : null, now, expiresAt);
   const row = one<ApiTokenRow>(db.prepare("SELECT * FROM api_tokens WHERE id = ?"), Number(lastInsertRowid))!;
   json(res, 201, { token: toApiToken(row), secret });
 });
 
 route("DELETE", "/api/tokens/:id", (_req, res, { user, params }) => {
   const id = Number(params.id);
-  const resDel = db.prepare("DELETE FROM api_tokens WHERE id = ? AND user_id = ?").run(id, user.id);
+  const resDel = db.prepare("DELETE FROM api_tokens WHERE id = ? AND user_id = ? AND oauth_client_id IS NULL").run(id, user.id);
   if (resDel.changes === 0) throw new HttpError(404, "Token not found");
   endTokenStreams(user.id, id);
+  json(res, 204);
+});
+
+route("GET", "/api/oauth/authorize/preview", async (req, res, { query }) => {
+  const preview = await previewOAuthAuthorization(req, query, oauthDeps);
+  json(res, 200, preview);
+});
+
+route("POST", "/api/oauth/authorize", async (req, res, { user }) => {
+  const body = await readJson(req);
+  const result = await approveOAuthAuthorization(req, user.id, body, oauthDeps);
+  json(res, 200, result);
+});
+
+route("GET", "/api/oauth/apps", (_req, res, { user }) => {
+  json(res, 200, { apps: listOAuthApps(user.id, oauthDeps) });
+});
+
+route("DELETE", "/api/oauth/apps/:familyId", (_req, res, { user, params }) => {
+  if (!revokeOAuthApp(user.id, params.familyId!, oauthDeps)) {
+    throw new HttpError(404, "Connected app not found");
+  }
   json(res, 204);
 });
 
@@ -1512,6 +1652,9 @@ route("GET", "/api/users", (_req, res, { user, query }) => {
 route("GET", "/api/events", (req, res, { user }) => openStream(req, res, user), { scope: "read" });
 
 route("POST", "/api/lists", async (req, res, { user }) => {
+  if (user.allowedListIds !== null) {
+    throw new HttpError(403, "This token is restricted to specific lists and cannot create new lists");
+  }
   const name = text((await readJson(req)).name, "Name", 100);
   const list = getList(createList(user.id, name), user.id);
   broadcast(list.id, "list", { list, tasks: [] });
@@ -1523,6 +1666,9 @@ route("PATCH", "/api/lists/order", async (req, res, { user }) => {
   if (!Array.isArray(body.listIds) || body.listIds.length === 0) throw new HttpError(400, "listIds array is required");
   const ids = body.listIds.map(Number);
   if (ids.some((id) => !Number.isInteger(id))) throw new HttpError(400, "Invalid listId");
+  if (user.allowedListIds !== null && ids.some((id) => !user.allowedListIds!.has(id))) {
+    throw new HttpError(403, "This token is restricted to specific lists");
+  }
   const update = db.prepare("UPDATE list_members SET position = ? WHERE list_id = ? AND user_id = ?");
   tx(() => {
     ids.forEach((id, i) => {
@@ -1657,6 +1803,9 @@ route("GET", "/api/invites/:token", (req, res, { params }) => {
 }, { auth: false });
 
 route("POST", "/api/invites/:token/join", (_req, res, { user, params }) => {
+  if (user.allowedListIds !== null) {
+    throw new HttpError(403, "This token is restricted to specific lists");
+  }
   const row = one<{ list_id: number }>(q.inviteByToken, params.token!);
   if (!row) throw new HttpError(404, "This invite link is invalid or has been disabled");
   const already = Boolean(q.isMember.get(row.list_id, user.id));
@@ -2015,7 +2164,9 @@ function buildMcpListSummary(userId: number, listId: number): McpListSummary {
     icon: list.icon,
     color: list.color,
     role: access?.role ?? "unknown",
+    invitePolicy: list.invitePolicy,
     archived: Boolean(pref.archived),
+    muted: Boolean(pref.muted),
     openCount: counts?.open_count ?? 0,
     completedCount: counts?.completed_count ?? 0,
     members: list.members.map(toMcpPerson),
@@ -2039,6 +2190,55 @@ function parseMcpAssignee(value: unknown, listId: number): number | null {
   throw new HttpError(400, "assignedTo must be a member user id, username, or null");
 }
 
+function resolveAssignedToFilter(
+  user: McpPrincipal,
+  value: number | string,
+): { kind: "unassigned" } | { kind: "user"; userId: number } | { kind: "none" } {
+  if (typeof value === "number") {
+    if (!Number.isInteger(value) || value < 1) throw new HttpError(400, "assignedTo must be a positive integer");
+    return { kind: "user", userId: value };
+  }
+  const cleaned = value.trim().replace(/^@/, "");
+  if (!cleaned) throw new HttpError(400, "assignedTo cannot be empty");
+  if (cleaned.toLowerCase() === "unassigned") return { kind: "unassigned" };
+  if (cleaned.toLowerCase() === "me") return { kind: "user", userId: user.id };
+  if (/^\d+$/.test(cleaned)) return { kind: "user", userId: Number(cleaned) };
+  const found = one<UserRow>(q.userByName, cleaned);
+  if (!found) return { kind: "none" };
+  return { kind: "user", userId: found.id };
+}
+
+function applySingleTaskUpdate(user: McpPrincipal, input: McpTaskUpdateInput, now: number) {
+  const existing = getTask(input.taskId);
+  requireCan(user, existing.list_id, "edit-tasks");
+  const title = input.title === undefined ? existing.title : text(input.title, "Title");
+  const done = input.done === undefined ? existing.done === 1 : input.done === true;
+  const completedBy = done ? (existing.done ? existing.completed_by : user.id) : null;
+  const dueDate = input.dueDate === undefined ? existing.due_date : parseDueDate(input.dueDate);
+  const notes = input.notes === undefined ? existing.notes : parseNotes(input.notes);
+  let nextListId = existing.list_id;
+  if (input.listId !== undefined) {
+    const parsed = Number(input.listId);
+    if (!Number.isInteger(parsed) || parsed < 1) throw new HttpError(400, "Invalid listId");
+    requireCan(user, parsed, "edit-tasks");
+    nextListId = parsed;
+  }
+  let assignedTo: number | null;
+  if (input.assignedTo !== undefined) {
+    assignedTo = parseMcpAssignee(input.assignedTo, nextListId);
+  } else if (nextListId !== existing.list_id && existing.assigned_to !== null && !q.isMember.get(nextListId, existing.assigned_to)) {
+    assignedTo = null;
+  } else {
+    assignedTo = existing.assigned_to;
+  }
+  const position = nextListId !== existing.list_id ? nextTaskPosition(nextListId) : existing.position;
+  db.prepare(
+    "UPDATE tasks SET list_id = ?, title = ?, done = ?, position = ?, due_date = ?, assigned_to = ?, notes = ?, completed_by = ?, updated_at = ? WHERE id = ?",
+  ).run(nextListId, title, done ? 1 : 0, position, dueDate, assignedTo, notes, completedBy, now, existing.id);
+  const updatedRow = getTask(existing.id);
+  return { existing, updatedRow, task: toTask(updatedRow), movedFrom: nextListId !== existing.list_id ? existing.list_id : null };
+}
+
 const mcpService: McpService = {
   checkWriteRateLimit(tokenId) {
     checkRateLimit(`mcp:write:token:${tokenId}`, MCP_WRITE_LIMIT_PER_MIN, 60_000);
@@ -2052,16 +2252,20 @@ const mcpService: McpService = {
         id: user.tokenId,
         name: user.tokenName,
         scopes: TOKEN_SCOPES.filter((s) => user.scopes.has(s)),
+        allowedListIds: user.allowedListIds ? [...user.allowedListIds] : null,
+        readonlyMode: Boolean(user.readonlyMode),
         expiresAt: user.tokenExpiresAt !== null ? new Date(user.tokenExpiresAt).toISOString() : null,
       },
     };
   },
 
   listLists(user, { includeArchived }) {
-    const listRows = all<ListRow & { position: number; last_seen_at: number }>(q.stateLists, user.id);
+    const listRows = all<ListRow & { position: number; last_seen_at: number }>(q.stateLists, user.id)
+      .filter((l) => isListAllowed(user, l.id));
     const prefsByList = new Map(all<ListPrefsRow>(q.prefsForUser, user.id).map((p) => [p.list_id, formatPrefs(p)]));
     const membersByList = new Map<number, McpPerson[]>();
     for (const m of all<ProfileRow & { list_id: number }>(q.stateMembers, user.id)) {
+      if (!isListAllowed(user, m.list_id)) continue;
       const arr = membersByList.get(m.list_id) ?? [];
       arr.push(toMcpPerson(toProfile(m)));
       membersByList.set(m.list_id, arr);
@@ -2082,7 +2286,8 @@ const mcpService: McpService = {
     }
     const out: McpListSummary[] = [];
     for (const l of listRows) {
-      const archived = Boolean(prefsByList.get(l.id)?.archived);
+      const pref = prefsByList.get(l.id);
+      const archived = Boolean(pref?.archived);
       if (!includeArchived && archived) continue;
       const access = listAccess(user.id, l.id);
       const counts = countsByList.get(l.id);
@@ -2092,7 +2297,9 @@ const mcpService: McpService = {
         icon: l.icon,
         color: l.color,
         role: access?.role ?? "unknown",
+        invitePolicy: l.invite_policy,
         archived,
+        muted: Boolean(pref?.muted),
         openCount: counts?.open ?? 0,
         completedCount: counts?.done ?? 0,
         members: membersByList.get(l.id) ?? [],
@@ -2101,8 +2308,18 @@ const mcpService: McpService = {
     return out;
   },
 
+  getTask(user, taskId) {
+    const row = getTask(taskId);
+    requireCan(user, row.list_id, "view");
+    const listRow = one<ListRow>(q.list, row.list_id);
+    return toMcpTasks([row], new Map([[row.list_id, listRow?.name ?? ""]]))[0]!;
+  },
+
   getTasks(user, opts) {
     const today = opts.today === undefined ? new Date().toISOString().slice(0, 10) : parseDueDate(opts.today)!;
+    const dueBefore = opts.dueBefore === undefined ? undefined : parseDueDate(opts.dueBefore)!;
+    const dueAfter = opts.dueAfter === undefined ? undefined : parseDueDate(opts.dueAfter)!;
+    const assigneeFilter = opts.assignedTo === undefined ? null : resolveAssignedToFilter(user, opts.assignedTo);
     const listNames = new Map<number, string>();
     const archivedIds = new Set(
       all<ListPrefsRow>(q.prefsForUser, user.id)
@@ -2116,8 +2333,10 @@ const mcpService: McpService = {
       listNames.set(l.id, l.name);
       rows = all<TaskRow>(q.tasksForList, opts.listId);
     } else {
-      for (const l of all<ListRow>(q.stateLists, user.id)) listNames.set(l.id, l.name);
-      rows = all<TaskRow>(q.stateTasks, user.id);
+      for (const l of all<ListRow>(q.stateLists, user.id)) {
+        if (isListAllowed(user, l.id)) listNames.set(l.id, l.name);
+      }
+      rows = all<TaskRow>(q.stateTasks, user.id).filter((r) => isListAllowed(user, r.list_id));
       if (!opts.includeArchived) rows = rows.filter((r) => !archivedIds.has(r.list_id));
     }
 
@@ -2126,14 +2345,26 @@ const mcpService: McpService = {
       if (opts.status === "done" && r.done === 0) return false;
       if (opts.overdue && (r.done === 1 || r.due_date === null || r.due_date >= today)) return false;
       if (opts.dueToday && r.due_date !== today) return false;
+      if (opts.hasDueDate === true && r.due_date === null) return false;
+      if (opts.hasDueDate === false && r.due_date !== null) return false;
+      if (dueBefore !== undefined && (r.due_date === null || r.due_date > dueBefore)) return false;
+      if (dueAfter !== undefined && (r.due_date === null || r.due_date < dueAfter)) return false;
       if (opts.assignedToMe && r.assigned_to !== user.id) return false;
+      if (assigneeFilter) {
+        if (assigneeFilter.kind === "none") return false;
+        if (assigneeFilter.kind === "unassigned" && r.assigned_to !== null) return false;
+        if (assigneeFilter.kind === "user" && r.assigned_to !== assigneeFilter.userId) return false;
+      }
       return true;
     });
-    const slice = filtered.slice(0, opts.limit);
+    const slice = filtered.slice(opts.offset, opts.offset + opts.limit);
+    const nextOffset = opts.offset + slice.length < filtered.length ? opts.offset + slice.length : null;
     return {
       tasks: toMcpTasks(slice, listNames),
       total: filtered.length,
-      truncated: filtered.length > opts.limit,
+      offset: opts.offset,
+      nextOffset,
+      truncated: nextOffset !== null,
     };
   },
 
@@ -2151,8 +2382,10 @@ const mcpService: McpService = {
       listNames.set(l.id, l.name);
       rows = all<TaskRow>(q.tasksForList, opts.listId);
     } else {
-      for (const l of all<ListRow>(q.stateLists, user.id)) listNames.set(l.id, l.name);
-      rows = all<TaskRow>(q.stateTasks, user.id);
+      for (const l of all<ListRow>(q.stateLists, user.id)) {
+        if (isListAllowed(user, l.id)) listNames.set(l.id, l.name);
+      }
+      rows = all<TaskRow>(q.stateTasks, user.id).filter((r) => isListAllowed(user, r.list_id));
       if (!opts.includeArchived) rows = rows.filter((r) => !archivedIds.has(r.list_id));
     }
 
@@ -2162,17 +2395,31 @@ const mcpService: McpService = {
       if (opts.status === "done" && r.done === 0) return false;
       return r.title.toLowerCase().includes(needle) || (r.notes !== null && r.notes.toLowerCase().includes(needle));
     });
-    const slice = filtered.slice(0, opts.limit);
+    const slice = filtered.slice(opts.offset, opts.offset + opts.limit);
+    const nextOffset = opts.offset + slice.length < filtered.length ? opts.offset + slice.length : null;
     return {
       query: opts.query,
       tasks: toMcpTasks(slice, listNames),
       total: filtered.length,
-      truncated: filtered.length > opts.limit,
+      offset: opts.offset,
+      nextOffset,
+      truncated: nextOffset !== null,
     };
   },
 
-  addTasks(user, { listId, tasks: rawTasks }) {
+  addTasks(user, { listId, idempotencyKey, tasks: rawTasks }) {
     requireCan(user, listId, "edit-tasks");
+    if (idempotencyKey) {
+      const seen = one<{ response_json: string }>(
+        db.prepare("SELECT response_json FROM mcp_idempotency_keys WHERE user_id = ? AND op_key = ?"),
+        user.id,
+        idempotencyKey,
+      );
+      if (seen) {
+        const cachedTasks = JSON.parse(seen.response_json) as McpTask[];
+        return { tasks: cachedTasks, deduplicated: true };
+      }
+    }
     const parsed = rawTasks.map((item) => ({
       title: text(item.title, "Title"),
       dueDate: item.dueDate === undefined ? null : parseDueDate(item.dueDate),
@@ -2183,9 +2430,10 @@ const mcpService: McpService = {
     const insert = db.prepare(
       "INSERT INTO tasks (list_id, title, position, due_date, assigned_to, notes, created_by, created_via_token_id, created_via_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
+    const listRow = one<ListRow>(q.list, listId);
     const createdRows = tx(() => {
       const basePos = nextTaskPosition(listId);
-      return parsed.map((item, i) => {
+      const rows = parsed.map((item, i) => {
         const ts = base + (parsed.length - 1 - i);
         const pos = basePos + (parsed.length - 1 - i) * 1024;
         const { lastInsertRowid } = insert.run(
@@ -2203,6 +2451,12 @@ const mcpService: McpService = {
         );
         return getTask(Number(lastInsertRowid));
       });
+      if (idempotencyKey) {
+        const mcpResult = toMcpTasks(rows, new Map([[listId, listRow?.name ?? ""]]));
+        db.prepare("INSERT OR IGNORE INTO mcp_idempotency_keys (op_key, user_id, response_json, created_at) VALUES (?, ?, ?, ?)")
+          .run(idempotencyKey, user.id, JSON.stringify(mcpResult), base);
+      }
+      return rows;
     });
     const wireTasks = createdRows.map(toTask);
     if (wireTasks.length === 1) {
@@ -2210,49 +2464,21 @@ const mcpService: McpService = {
     } else {
       broadcast(listId, "tasks-batch", { listId, tasks: wireTasks });
     }
-    const listRow = one<ListRow>(q.list, listId);
     if (listRow && wireTasks.length === 1) {
       notifyListPush(listId, user.id, { action: "added to", listName: listRow.name, body: wireTasks[0]!.title });
     }
-    return toMcpTasks(createdRows, new Map([[listId, listRow?.name ?? ""]]));
+    return { tasks: toMcpTasks(createdRows, new Map([[listId, listRow?.name ?? ""]])), deduplicated: false };
   },
 
   updateTask(user, input) {
-    const existing = getTask(input.taskId);
-    requireCan(user, existing.list_id, "edit-tasks");
-    const title = input.title === undefined ? existing.title : text(input.title, "Title");
-    const done = input.done === undefined ? existing.done === 1 : input.done === true;
-    const completedBy = done ? (existing.done ? existing.completed_by : user.id) : null;
-    const dueDate = input.dueDate === undefined ? existing.due_date : parseDueDate(input.dueDate);
-    const notes = input.notes === undefined ? existing.notes : parseNotes(input.notes);
-    let nextListId = existing.list_id;
-    if (input.listId !== undefined) {
-      const parsed = Number(input.listId);
-      if (!Number.isInteger(parsed) || parsed < 1) throw new HttpError(400, "Invalid listId");
-      requireCan(user, parsed, "edit-tasks");
-      nextListId = parsed;
-    }
-    let assignedTo: number | null;
-    if (input.assignedTo !== undefined) {
-      assignedTo = parseMcpAssignee(input.assignedTo, nextListId);
-    } else if (nextListId !== existing.list_id && existing.assigned_to !== null && !q.isMember.get(nextListId, existing.assigned_to)) {
-      assignedTo = null;
-    } else {
-      assignedTo = existing.assigned_to;
-    }
-    const position = nextListId !== existing.list_id ? nextTaskPosition(nextListId) : existing.position;
     const now = Date.now();
-    db.prepare(
-      "UPDATE tasks SET list_id = ?, title = ?, done = ?, position = ?, due_date = ?, assigned_to = ?, notes = ?, completed_by = ?, updated_at = ? WHERE id = ?",
-    ).run(nextListId, title, done ? 1 : 0, position, dueDate, assignedTo, notes, completedBy, now, existing.id);
-    const updatedRow = getTask(existing.id);
-    const task = toTask(updatedRow);
-    if (nextListId !== existing.list_id) {
-      const oldMembers = memberIds(existing.list_id);
-      const newMembers = memberIds(nextListId);
+    const { existing, updatedRow, task, movedFrom } = applySingleTaskUpdate(user, input, now);
+    if (movedFrom !== null) {
+      const oldMembers = memberIds(movedFrom);
+      const newMembers = memberIds(task.listId);
       const newSet = new Set(newMembers);
       const removedFor = oldMembers.filter((uid) => !newSet.has(uid));
-      if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: task.id, listId: existing.list_id });
+      if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: task.id, listId: movedFrom });
       sendTo(newMembers, "task", { task });
     } else {
       broadcast(task.listId, "task", { task });
@@ -2262,6 +2488,35 @@ const mcpService: McpService = {
       notifyListPush(task.listId, user.id, { action: "completed in", listName: listRow.name, body: task.title });
     }
     return toMcpTasks([updatedRow], new Map([[task.listId, listRow?.name ?? ""]]))[0]!;
+  },
+
+  updateTasks(user, updates) {
+    const now = Date.now();
+    const applied = tx(() => updates.map((u, i) => applySingleTaskUpdate(user, u, now + i)));
+    const listNames = new Map<number, string>();
+    const byList = new Map<number, Task[]>();
+    for (const item of applied) {
+      if (!listNames.has(item.task.listId)) {
+        listNames.set(item.task.listId, one<ListRow>(q.list, item.task.listId)?.name ?? "");
+      }
+      if (item.movedFrom !== null) {
+        const oldMembers = memberIds(item.movedFrom);
+        const newMembers = memberIds(item.task.listId);
+        const newSet = new Set(newMembers);
+        const removedFor = oldMembers.filter((uid) => !newSet.has(uid));
+        if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: item.task.id, listId: item.movedFrom });
+        sendTo(newMembers, "task", { task: item.task });
+      } else {
+        const arr = byList.get(item.task.listId) ?? [];
+        arr.push(item.task);
+        byList.set(item.task.listId, arr);
+      }
+    }
+    for (const [lid, listTasks] of byList) {
+      if (listTasks.length === 1) broadcast(lid, "task", { task: listTasks[0]! });
+      else broadcast(lid, "tasks-batch", { listId: lid, tasks: listTasks });
+    }
+    return toMcpTasks(applied.map((a) => a.updatedRow), listNames);
   },
 
   deleteTask(user, taskId) {
@@ -2280,6 +2535,33 @@ const mcpService: McpService = {
     };
   },
 
+  deleteTasks(user, taskIds) {
+    const now = Date.now();
+    const byList = tx(() => {
+      const grouped = new Map<number, number[]>();
+      const stmt = db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?");
+      for (const id of taskIds) {
+        const existing = getTask(id);
+        requireCan(user, existing.list_id, "edit-tasks");
+        stmt.run(now, now, existing.id);
+        const arr = grouped.get(existing.list_id) ?? [];
+        arr.push(existing.id);
+        grouped.set(existing.list_id, arr);
+      }
+      return grouped;
+    });
+    for (const [listId, ids] of byList) {
+      if (ids.length === 1) broadcast(listId, "task-removed", { taskId: ids[0]!, listId });
+      else broadcast(listId, "tasks-removed", { listId, taskIds: ids });
+    }
+    return {
+      deleted: true,
+      count: taskIds.length,
+      taskIds,
+      restoreHint: `Soft-deleted ${taskIds.length} task(s). Call restore_task with any taskId within 24 hours to undo.`,
+    };
+  },
+
   restoreTask(user, taskId) {
     const existing = one<TaskRow>(q.taskAny, taskId);
     if (!existing) throw new HttpError(404, "Task not found");
@@ -2294,7 +2576,56 @@ const mcpService: McpService = {
     return toMcpTasks([restoredRow], new Map([[task.listId, listRow?.name ?? ""]]))[0]!;
   },
 
+  uncheckAllTasks(user, listId) {
+    requireCan(user, listId, "edit-tasks");
+    const now = Date.now();
+    const rows = tx(() => {
+      const ids = all<{ id: number }>(
+        db.prepare("SELECT id FROM tasks WHERE list_id = ? AND done = 1 AND deleted_at IS NULL"),
+        listId,
+      ).map((r) => r.id);
+      if (ids.length === 0) return [];
+      db.prepare("UPDATE tasks SET done = 0, completed_by = NULL, updated_at = ? WHERE list_id = ? AND done = 1 AND deleted_at IS NULL")
+        .run(now, listId);
+      return ids.map((id) => getTask(id));
+    });
+    const wireTasks = rows.map(toTask);
+    if (wireTasks.length > 0) broadcast(listId, "tasks-batch", { listId, tasks: wireTasks });
+    const listRow = one<ListRow>(q.list, listId);
+    const mcpTasks = toMcpTasks(rows, new Map([[listId, listRow?.name ?? ""]]));
+    return { listId, count: mcpTasks.length, tasks: mcpTasks };
+  },
+
+  clearCompleted(user, listId) {
+    requireCan(user, listId, "edit-tasks");
+    const now = Date.now();
+    const taskIds = tx(() => {
+      const rows = all<{ id: number }>(
+        db.prepare("SELECT id FROM tasks WHERE list_id = ? AND done = 1 AND deleted_at IS NULL"),
+        listId,
+      );
+      if (rows.length > 0) {
+        db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE list_id = ? AND done = 1 AND deleted_at IS NULL")
+          .run(now, now, listId);
+      }
+      return rows.map((r) => r.id);
+    });
+    if (taskIds.length > 0) broadcast(listId, "tasks-removed", { listId, taskIds });
+    return {
+      listId,
+      count: taskIds.length,
+      taskIds,
+      restoreHint:
+        taskIds.length > 0
+          ? `Soft-deleted ${taskIds.length} completed task(s). Call restore_task with any taskId within 24 hours to undo.`
+          : "No completed tasks to clear.",
+    };
+  },
+
   createList(user, input) {
+    if (user.allowedListIds !== null) {
+      throw new HttpError(403, "This token is restricted to specific lists and cannot create new lists");
+    }
     const name = text(input.name, "Name", 100);
     const icon = input.icon === undefined ? null : parseIcon(input.icon);
     const color = input.color === undefined ? null : parseColor(input.color);
@@ -2310,6 +2641,89 @@ const mcpService: McpService = {
     db.prepare("UPDATE lists SET name = ? WHERE id = ?").run(name, listId);
     broadcast(listId, "list", { list: getList(listId) });
     return buildMcpListSummary(user.id, listId);
+  },
+
+  updateList(user, input) {
+    const sharedEdit = input.name !== undefined || input.icon !== undefined || input.color !== undefined;
+    requireCan(user, input.listId, sharedEdit ? "edit-settings" : "view");
+    const sets: string[] = [];
+    const values: (string | null)[] = [];
+    if (input.name !== undefined) {
+      sets.push("name = ?");
+      values.push(text(input.name, "Name", 100));
+    }
+    if (input.icon !== undefined) {
+      sets.push("icon = ?");
+      values.push(parseIcon(input.icon));
+    }
+    if (input.color !== undefined) {
+      sets.push("color = ?");
+      values.push(parseColor(input.color));
+    }
+    if (sets.length > 0) {
+      db.prepare(`UPDATE lists SET ${sets.join(", ")} WHERE id = ?`).run(...values, input.listId);
+      broadcast(input.listId, "list", { list: getList(input.listId) });
+    }
+    if (input.archived !== undefined || input.muted !== undefined) {
+      const current = prefsOf(user.id, input.listId);
+      const completed: CompletedMode | null = current.completed ?? null;
+      const muted = input.muted !== undefined ? input.muted : Boolean(current.muted);
+      const archived = input.archived !== undefined ? input.archived : Boolean(current.archived);
+      const push = Boolean(current.push);
+      const next: ListPrefs = {
+        ...(completed ? { completed } : {}),
+        ...(muted ? { muted: true } : {}),
+        ...(archived ? { archived: true } : {}),
+        ...(push ? { push: true } : {}),
+      };
+      if (completed === null && !muted && !archived && !push) {
+        q.deletePrefs.run(user.id, input.listId);
+      } else {
+        q.upsertPrefs.run(user.id, input.listId, completed, muted ? 1 : 0, archived ? 1 : 0, push ? 1 : 0);
+      }
+      sendTo([user.id], "prefs", { listId: input.listId, prefs: next });
+    }
+    return buildMcpListSummary(user.id, input.listId);
+  },
+
+  listPeople(user, { excludeListId }) {
+    const exclude = excludeListId !== undefined && can(user, excludeListId, "view") ? excludeListId : -1;
+    type Row = ProfileRow & { sharedLists: number };
+    const rows = all<Row>(q.people, user.id, exclude);
+    return rows.map((r) => ({
+      ...toMcpPerson(toProfile(r)),
+      sharedLists: r.sharedLists,
+    }));
+  },
+
+  shareList(user, input) {
+    requireCan(user, input.listId, "invite");
+    let invitee: UserRow | undefined;
+    if (input.userId !== undefined) {
+      invitee = one<UserRow>(q.userById, input.userId);
+      if (!invitee) throw new HttpError(404, "That person no longer exists");
+    } else {
+      const cleaned = text(input.username, "Username", 33).replace(/^@/, "");
+      if (!cleaned) throw new HttpError(400, "Username is required");
+      invitee = one<UserRow>(q.userByName, cleaned);
+      if (!invitee) throw new HttpError(404, `No user named "${cleaned}"`);
+    }
+    addListMember(input.listId, invitee.id);
+    const list = getList(input.listId, user.id);
+    broadcast(input.listId, "list", { list });
+    sendTo([invitee.id], "list", { list: getList(input.listId, invitee.id), tasks: tasksOf(input.listId) });
+    return buildMcpListSummary(user.id, input.listId);
+  },
+
+  getInviteLink(user, listId, origin) {
+    requireCan(user, listId, "invite");
+    const row = one<{ token: string }>(q.inviteForList, listId);
+    const token = row?.token ?? null;
+    return {
+      listId,
+      token,
+      inviteUrl: token ? `${origin}/join/${token}` : null,
+    };
   },
 };
 
@@ -2349,9 +2763,22 @@ async function serveStatic(res: ServerResponse, pathname: string): Promise<void>
 const server = createServer(async (req, res) => {
   const { pathname, searchParams } = new URL(req.url ?? "/", "http://x");
   try {
-    if (pathname === "/mcp") {
-      const principal: McpPrincipal | null = currentTokenUser(req);
-      return await dispatchMcpRequest(req, res, principal, mcpService);
+    if (await dispatchPublicOAuth(req, res, pathname, oauthDeps)) return;
+    if (pathname === "/mcp" || pathname === "/mcp/readonly") {
+      const origin = publicOrigin(req, TRUST_PROXY);
+      const rawPrincipal = currentTokenUser(req);
+      let principal: McpPrincipal | null = null;
+      if (rawPrincipal && isResourceAllowedForMcpPath(rawPrincipal.resource, pathname, origin)) {
+        principal =
+          pathname === "/mcp/readonly"
+            ? { ...rawPrincipal, scopes: new Set<TokenScope>(["read"]), readonlyMode: true }
+            : { ...rawPrincipal, readonlyMode: false };
+      }
+      const resourceMetadataUrl =
+        pathname === "/mcp/readonly"
+          ? `${origin}/.well-known/oauth-protected-resource/mcp/readonly`
+          : `${origin}/.well-known/oauth-protected-resource/mcp`;
+      return await dispatchMcpRequest(req, res, principal, mcpService, { origin, resourceMetadataUrl });
     }
     if (!pathname.startsWith("/api/")) return await serveStatic(res, pathname);
     for (const r of routes) {
@@ -2385,10 +2812,11 @@ const server = createServer(async (req, res) => {
     }
     throw new HttpError(404, "Not found");
   } catch (err) {
-    const status = err instanceof HttpError ? err.status : 500;
+    const status = err instanceof HttpError || err instanceof OAuthError ? err.status : 500;
     if (status === 500) console.error(err);
     if (!res.headersSent) {
-      json(res, status, { error: err instanceof HttpError ? err.message : "Internal error" }, err instanceof HttpError ? err.headers : undefined);
+      const msg = err instanceof HttpError || err instanceof OAuthError ? err.message : "Internal error";
+      json(res, status, { error: msg }, err instanceof HttpError ? err.headers : undefined);
     }
   }
 });

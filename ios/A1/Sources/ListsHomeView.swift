@@ -10,19 +10,20 @@ struct ListsHomeView: View {
   var body: some View {
     List {
       Section {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-          SmartTile(title: "Hoy", symbol: "calendar", tint: .accentColor, count: store.todayTasks.count) {
-            nav.listsPath.append(.today)
-          }
-          SmartTile(title: "Próximos", symbol: "calendar.badge.clock", tint: .red, count: store.upcomingWeekCount) {
-            nav.listsPath.append(.upcoming)
+        VStack(spacing: 12) {
+          HStack(spacing: 12) {
+            SmartTile(title: "Hoy", symbol: "calendar", tint: .accentColor, count: store.todayTasks.count) {
+              nav.listsPath.append(.today)
+            }
+            SmartTile(title: "Próximos", symbol: "calendar.badge.clock", tint: .red, count: store.upcomingWeekCount) {
+              nav.listsPath.append(.upcoming)
+            }
           }
           if store.hasSharedList {
             SmartTile(title: "Asignadas a mí", symbol: "person.crop.circle.badge.checkmark", tint: .purple,
                       count: store.assignedToMe.count, wide: true) {
               nav.listsPath.append(.assigned)
             }
-            .gridCellColumns(2)
           }
         }
         .listRowInsets(EdgeInsets())
@@ -90,6 +91,7 @@ struct SmartTile: View {
             Text(title)
               .font(.subheadline.weight(.semibold))
               .foregroundStyle(.secondary)
+              .lineLimit(1)
             Spacer()
             Text("\(count)")
               .font(.title2.bold())

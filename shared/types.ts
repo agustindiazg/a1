@@ -247,6 +247,8 @@ export type CreateApiTokenRequest = {
   name: string;
   scopes?: TokenScope[];
   expiresInDays?: number | null;
+  /** Optional list allowlist. `null` or omitted means all lists the user belongs to. */
+  allowedListIds?: number[] | null;
 };
 
 export type ApiToken = {
@@ -254,9 +256,45 @@ export type ApiToken = {
   name: string;
   prefix: string;
   scopes: TokenScope[];
+  /** Restricted list IDs, or null if the token can access all lists. */
+  allowedListIds: number[] | null;
   createdAt: number;
   lastUsedAt: number | null;
   expiresAt: number | null;
+};
+
+export type OAuthAppGrant = {
+  familyId: string;
+  clientId: string;
+  clientName: string;
+  clientUri: string | null;
+  scopes: TokenScope[];
+  allowedListIds: number[] | null;
+  createdAt: number;
+  lastUsedAt: number | null;
+  expiresAt: number;
+};
+
+export type OAuthAuthorizePreview = {
+  clientId: string;
+  clientName: string;
+  clientUri: string | null;
+  redirectUri: string;
+  redirectHost: string;
+  requestedScopes: TokenScope[];
+  resource: string | null;
+  state: string | null;
+};
+
+export type OAuthApproveRequest = {
+  clientId: string;
+  redirectUri: string;
+  codeChallenge: string;
+  codeChallengeMethod: "S256";
+  scopes: TokenScope[];
+  allowedListIds?: number[] | null;
+  resource?: string | null;
+  state?: string | null;
 };
 
 /** GET /api/state. `prefs` only has entries for lists the user customized. */

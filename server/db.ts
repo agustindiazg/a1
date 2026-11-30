@@ -203,6 +203,75 @@ if (!hasColumn("api_tokens", "scopes")) {
 if (!hasColumn("api_tokens", "expires_at")) {
   db.exec("ALTER TABLE api_tokens ADD COLUMN expires_at INTEGER");
 }
+// api_tokens.allowed_list_ids, oauth_client_id, oauth_family_id, resource:
+// Per-list restriction (JSON number[] or NULL for all lists) and OAuth 2.1 grant linkage.
+if (!hasColumn("api_tokens", "allowed_list_ids")) {
+  db.exec("ALTER TABLE api_tokens ADD COLUMN allowed_list_ids TEXT");
+}
+if (!hasColumn("api_tokens", "oauth_client_id")) {
+  db.exec("ALTER TABLE api_tokens ADD COLUMN oauth_client_id TEXT");
+}
+if (!hasColumn("api_tokens", "oauth_family_id")) {
+  db.exec("ALTER TABLE api_tokens ADD COLUMN oauth_family_id TEXT");
+}
+if (!hasColumn("api_tokens", "resource")) {
+  db.exec("ALTER TABLE api_tokens ADD COLUMN resource TEXT");
+}
+db.exec("CREATE INDEX IF NOT EXISTS api_tokens_oauth_family ON api_tokens(oauth_family_id) WHERE oauth_family_id IS NOT NULL");
+
+// OAuth 2.1 (PKCE + DCR / CIMD + rotating refresh tokens) and MCP batch idempotency.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS oauth_clients (
+    client_id     TEXT PRIMARY KEY,
+    client_name   TEXT NOT NULL,
+    redirect_uris TEXT NOT NULL,
+    client_uri    TEXT,
+    source        TEXT NOT NULL DEFAULT 'dcr',
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS oauth_codes (
+    code_hash        TEXT PRIMARY KEY,
+    client_id        TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+    user_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    redirect_uri     TEXT NOT NULL,
+    scopes           TEXT NOT NULL,
+    allowed_list_ids TEXT,
+    resource         TEXT,
+    code_challenge   TEXT NOT NULL,
+    expires_at       INTEGER NOT NULL,
+    used_at          INTEGER
+  );
+
+  CREATE TABLE IF NOT EXISTS oauth_refresh_tokens (
+    id               INTEGER PRIMARY KEY,
+    family_id        TEXT NOT NULL,
+    token_hash       TEXT NOT NULL UNIQUE,
+    client_id        TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+    client_name      TEXT NOT NULL,
+    user_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    scopes           TEXT NOT NULL,
+    allowed_list_ids TEXT,
+    resource         TEXT,
+    created_at       INTEGER NOT NULL,
+    last_used_at     INTEGER,
+    expires_at       INTEGER NOT NULL,
+    revoked_at       INTEGER,
+    replaced_by_id   INTEGER REFERENCES oauth_refresh_tokens(id) ON DELETE SET NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS mcp_idempotency_keys (
+    op_key        TEXT NOT NULL,
+    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    response_json TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    PRIMARY KEY (user_id, op_key)
+  );
+
+  CREATE INDEX IF NOT EXISTS oauth_refresh_user ON oauth_refresh_tokens(user_id);
+  CREATE INDEX IF NOT EXISTS oauth_refresh_family ON oauth_refresh_tokens(family_id);
+`);
 
 // Shareable revocable invite link per list, and idempotency keys for safe offline retries.
 db.exec(`
@@ -357,9 +426,50 @@ export type ApiTokenRow = {
   prefix: string;
   token_hash: string;
   scopes: string;
+  allowed_list_ids: string | null;
+  oauth_client_id: string | null;
+  oauth_family_id: string | null;
+  resource: string | null;
   created_at: number;
   last_used_at: number | null;
   expires_at: number | null;
+};
+export type OAuthClientRow = {
+  client_id: string;
+  client_name: string;
+  redirect_uris: string;
+  client_uri: string | null;
+  source: string;
+  created_at: number;
+  updated_at: number;
+};
+export type OAuthCodeRow = {
+  code_hash: string;
+  client_id: string;
+  user_id: number;
+  redirect_uri: string;
+  scopes: string;
+  allowed_list_ids: string | null;
+  resource: string | null;
+  code_challenge: string;
+  expires_at: number;
+  used_at: number | null;
+};
+export type OAuthRefreshTokenRow = {
+  id: number;
+  family_id: string;
+  token_hash: string;
+  client_id: string;
+  client_name: string;
+  user_id: number;
+  scopes: string;
+  allowed_list_ids: string | null;
+  resource: string | null;
+  created_at: number;
+  last_used_at: number | null;
+  expires_at: number;
+  revoked_at: number | null;
+  replaced_by_id: number | null;
 };
 export type PushSubscriptionRow = {
   endpoint: string;

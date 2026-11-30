@@ -15,6 +15,7 @@ import { ProfileView } from "@/components/ProfileView";
 const loadSettingsView = () => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView }));
 const SettingsView = lazy(loadSettingsView);
 const ListSettingsDialog = lazy(() => import("@/components/ListSettingsDialog").then((m) => ({ default: m.ListSettingsDialog })));
+const OAuthConsentScreen = lazy(() => import("@/components/OAuthConsentScreen").then((m) => ({ default: m.OAuthConsentScreen })));
 import { ShareDialog } from "@/components/ShareDialog";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { Sidebar } from "@/components/Sidebar";
@@ -111,6 +112,10 @@ export function App() {
         <LoadingView />
       ) : phase === "signed-out" ? (
         <AuthScreen />
+      ) : view === "oauth-authorize" ? (
+        <Suspense fallback={<LoadingView />}>
+          <OAuthConsentScreen />
+        </Suspense>
       ) : (
         <div className="app-shell relative flex h-full flex-col overflow-hidden md:flex-row">
           {/* Desktop: fixed sidebar */}

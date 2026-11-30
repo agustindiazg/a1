@@ -45,6 +45,9 @@ import {
   type ListUpdate,
   type Me,
   type MeUpdate,
+  type OAuthAppGrant,
+  type OAuthApproveRequest,
+  type OAuthAuthorizePreview,
   type PasswordChange,
   type Profile,
   type SessionInfo,
@@ -62,7 +65,17 @@ export type ConnectionStatus = "connecting" | "live" | "offline";
 
 export type ListDialog = { kind: "share" | "rename" | "settings" | "transfer-leave"; listId: number };
 
-export type ActiveView = "lists" | "list" | "today" | "upcoming" | "assigned" | "search" | "profile" | "settings" | "join";
+export type ActiveView =
+  | "lists"
+  | "list"
+  | "today"
+  | "upcoming"
+  | "assigned"
+  | "search"
+  | "profile"
+  | "settings"
+  | "join"
+  | "oauth-authorize";
 
 /** A task the local user just checked: shown in place ("hold"), then animating out ("leave"). */
 export type Settling = "hold" | "leave";
@@ -134,7 +147,8 @@ let state: State = {
     initialRoute.kind === "search" ||
     initialRoute.kind === "profile" ||
     initialRoute.kind === "settings" ||
-    initialRoute.kind === "join"
+    initialRoute.kind === "join" ||
+    initialRoute.kind === "oauth-authorize"
       ? initialRoute.kind
       : "list",
   currentListId: initialRoute.kind === "list" ? initialRoute.listId : Number(storageGet("listId")) || null,
@@ -250,6 +264,7 @@ function currentRouteTarget(s: State): RouteTarget {
   if (s.view === "profile") return { kind: "profile" };
   if (s.view === "settings") return { kind: "settings", section: s.settingsSection };
   if (s.view === "join" && s.joinToken) return { kind: "join", token: s.joinToken };
+  if (s.view === "oauth-authorize") return { kind: "oauth-authorize" };
   if (s.currentListId !== null) return { kind: "list", listId: s.currentListId };
   return { kind: "default" };
 }
@@ -446,22 +461,24 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
     const isPhone = typeof matchMedia === "function" && matchMedia("(max-width: 767px)").matches;
     const defaultView: ActiveView = isPhone && route.kind === "default" ? "lists" : "list";
     const nextView: ActiveView =
-      startView && startView !== "last"
-        ? startView
-        : undoCachedStart
-          ? defaultView
-          : route.kind === "join"
-            ? "join"
-            : route.kind === "settings"
-              ? "settings"
-              : s.view === "lists" ||
-                  s.view === "today" ||
-                  s.view === "upcoming" ||
-                  s.view === "assigned" ||
-                  s.view === "search" ||
-                  s.view === "settings"
-                ? s.view
-                : defaultView;
+      route.kind === "oauth-authorize"
+        ? "oauth-authorize"
+        : startView && startView !== "last"
+          ? startView
+          : undoCachedStart
+            ? defaultView
+            : route.kind === "join"
+              ? "join"
+              : route.kind === "settings"
+                ? "settings"
+                : s.view === "lists" ||
+                    s.view === "today" ||
+                    s.view === "upcoming" ||
+                    s.view === "assigned" ||
+                    s.view === "search" ||
+                    s.view === "settings"
+                  ? s.view
+                  : defaultView;
     // JSON object keys arrive as strings.
     const users = new Map<number, Profile>(
       Object.entries((snap.users ?? {}) as Record<string, Profile | string>).map(([id, p]) => [Number(id), toProfile(Number(id), p)]),
@@ -697,6 +714,8 @@ addEventListener("popstate", (event) => {
     commit("settings", state.currentListId, () => set({ view: "settings", settingsSection: target.section, joinToken: null }));
   } else if (target.kind === "join") {
     commit("join", state.currentListId, () => set({ view: "join", joinToken: target.token }));
+  } else if (target.kind === "oauth-authorize") {
+    commit("oauth-authorize", state.currentListId, () => set({ view: "oauth-authorize", joinToken: null }));
   } else if (target.kind === "list" && state.lists.has(target.listId)) {
     commit("list", target.listId, () => set({ view: "list", currentListId: target.listId, joinToken: null }));
   }
@@ -1009,6 +1028,24 @@ export const actions = {
 
   async revokeApiToken(id: number): Promise<void> {
     await api("DELETE", `/api/tokens/${id}`);
+  },
+
+  async previewOAuthAuthorize(search: string): Promise<OAuthAuthorizePreview> {
+    const qStr = search.startsWith("?") ? search : search ? `?${search}` : "";
+    return api<OAuthAuthorizePreview>("GET", `/api/oauth/authorize/preview${qStr}`);
+  },
+
+  async approveOAuthAuthorize(payload: OAuthApproveRequest): Promise<{ redirectTo: string }> {
+    return api<{ redirectTo: string }>("POST", "/api/oauth/authorize", payload);
+  },
+
+  async listOAuthApps(): Promise<OAuthAppGrant[]> {
+    const { apps } = await api<{ apps: OAuthAppGrant[] }>("GET", "/api/oauth/apps");
+    return apps;
+  },
+
+  async revokeOAuthApp(familyId: string): Promise<void> {
+    await api("DELETE", `/api/oauth/apps/${encodeURIComponent(familyId)}`);
   },
 
   async toggleListPush(listId: number): Promise<void> {

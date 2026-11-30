@@ -500,12 +500,25 @@ public final class AppStore {
     try await api.apiTokens()
   }
 
-  public func createApiToken(name: String, scopes: [String], expiresInDays: Int?) async throws -> CreatedApiToken {
-    try await api.createApiToken(name: name, scopes: scopes, expiresInDays: expiresInDays)
+  public func createApiToken(
+    name: String,
+    scopes: [String],
+    expiresInDays: Int?,
+    allowedListIds: [ListID]? = nil
+  ) async throws -> CreatedApiToken {
+    try await api.createApiToken(name: name, scopes: scopes, expiresInDays: expiresInDays, allowedListIds: allowedListIds)
   }
 
   public func revokeApiToken(id: Int) async throws {
     try await api.revokeApiToken(id: id)
+  }
+
+  public func oauthApps() async throws -> [OAuthAppGrant] {
+    try await api.oauthApps()
+  }
+
+  public func revokeOAuthApp(familyId: String) async throws {
+    try await api.revokeOAuthApp(familyId: familyId)
   }
 
   public func exportAccount() async throws -> Data {

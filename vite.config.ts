@@ -58,10 +58,15 @@ export default defineConfig(({ command }) => {
     },
     build: { outDir: "../dist", emptyOutDir: true },
     server: {
-      // The API (and its live event stream) and MCP endpoint run on the Node server.
+      // The API (and its live event stream), MCP, and OAuth endpoints run on the Node server.
+      // Note: GET /oauth/authorize is served by the SPA (Vite in dev, index.html in prod).
       proxy: {
         "/api": "http://localhost:3000",
         "/mcp": "http://localhost:3000",
+        "/.well-known": "http://localhost:3000",
+        "/oauth/register": "http://localhost:3000",
+        "/oauth/token": "http://localhost:3000",
+        "/oauth/revoke": "http://localhost:3000",
       },
     },
   };

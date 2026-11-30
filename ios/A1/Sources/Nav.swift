@@ -10,7 +10,7 @@ final class Nav {
 
   enum DetailFocusField: Hashable { case title, notes }
 
-  enum ProfileRoute: Hashable { case saveAccount, editProfile, password, settings, devices, apiTokens, shortcuts }
+  enum ProfileRoute: Hashable { case saveAccount, editProfile, password, settings, devices, aiAssistants, apiTokens, shortcuts }
 
   enum Route: Hashable {
     case list(ListID)

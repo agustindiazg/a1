@@ -106,6 +106,7 @@ public struct ApiToken: Codable, Hashable, Sendable, Identifiable {
   public var name: String
   public var prefix: String
   public var scopes: [String]
+  public var allowedListIds: [ListID]?
   public var createdAt: Double
   public var lastUsedAt: Double?
   public var expiresAt: Double?
@@ -114,6 +115,20 @@ public struct ApiToken: Codable, Hashable, Sendable, Identifiable {
 public struct CreatedApiToken: Codable, Sendable {
   public var token: ApiToken
   public var secret: String
+}
+
+public struct OAuthAppGrant: Codable, Hashable, Sendable, Identifiable {
+  public var familyId: String
+  public var clientId: String
+  public var clientName: String
+  public var clientUri: String?
+  public var scopes: [String]
+  public var allowedListIds: [ListID]?
+  public var createdAt: Double
+  public var lastUsedAt: Double?
+  public var expiresAt: Double
+
+  public var id: String { familyId }
 }
 
 public struct UserSearchResult: Codable, Hashable, Sendable, Identifiable {
@@ -318,24 +333,46 @@ extension APIClient {
     return r.tokens
   }
 
-  public func createApiToken(name: String, scopes: [String], expiresInDays: Int?) async throws -> CreatedApiToken {
+  public func createApiToken(
+    name: String,
+    scopes: [String],
+    expiresInDays: Int?,
+    allowedListIds: [ListID]? = nil
+  ) async throws -> CreatedApiToken {
     struct Body: Encodable {
       var name: String
       var scopes: [String]
       var expiresInDays: Int?
+      var allowedListIds: [ListID]?
       func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(name, forKey: .name)
         try c.encode(scopes, forKey: .scopes)
         try c.encode(expiresInDays, forKey: .expiresInDays)
+        try c.encode(allowedListIds, forKey: .allowedListIds)
       }
-      enum CodingKeys: String, CodingKey { case name, scopes, expiresInDays }
+      enum CodingKeys: String, CodingKey { case name, scopes, expiresInDays, allowedListIds }
     }
-    return try await send("POST", "/api/tokens", body: Body(name: name, scopes: scopes, expiresInDays: expiresInDays))
+    return try await send(
+      "POST",
+      "/api/tokens",
+      body: Body(name: name, scopes: scopes, expiresInDays: expiresInDays, allowedListIds: allowedListIds)
+    )
   }
 
   public func revokeApiToken(id: Int) async throws {
     try await sendIgnoringBody("DELETE", "/api/tokens/\(id)")
+  }
+
+  public func oauthApps() async throws -> [OAuthAppGrant] {
+    struct R: Decodable { var apps: [OAuthAppGrant] }
+    let r: R = try await send("GET", "/api/oauth/apps")
+    return r.apps
+  }
+
+  public func revokeOAuthApp(familyId: String) async throws {
+    let encoded = familyId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? familyId
+    try await sendIgnoringBody("DELETE", "/api/oauth/apps/\(encoded)")
   }
 
   public func exportAccount() async throws -> Data {

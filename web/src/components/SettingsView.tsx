@@ -36,6 +36,7 @@ import {
   ShieldIcon,
   SlidersHorizontalIcon,
   SmartphoneIcon,
+  SparklesIcon,
   SunIcon,
   TabletIcon,
   Trash2Icon,
@@ -44,6 +45,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerDescription, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
+import { AiAssistantsSection } from "@/components/AiAssistantsSection";
 import { ApiTokensSection } from "@/components/ApiTokensSection";
 import { DeleteAccountDialog } from "@/components/DeleteAccountDialog";
 import { Badge } from "@/components/ui/badge";
@@ -83,6 +85,7 @@ const sectionIcons: Record<SettingsSection, LucideIcon> = {
   account: ShieldIcon,
   devices: LaptopIcon,
   notifications: BellIcon,
+  ai: SparklesIcon,
   tokens: KeyRoundIcon,
   preferences: SlidersHorizontalIcon,
   help: CircleHelpIcon,
@@ -269,6 +272,9 @@ export function SettingsView() {
           </SettingsCard>
           <SettingsCard section="notifications" title={t("settings.notifications", locale)} description={t("notifications.desc", locale)}>
             <NotificationsSection />
+          </SettingsCard>
+          <SettingsCard section="ai" title={t("settings.ai", locale)} description={t("ai.desc", locale)}>
+            <AiAssistantsSection />
           </SettingsCard>
           <SettingsCard section="tokens" title={t("settings.tokens", locale)} description={t("tokens.desc", locale)}>
             <ApiTokensSection />

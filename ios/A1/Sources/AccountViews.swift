@@ -52,6 +52,9 @@ struct ProfileView: View {
           NavigationLink(value: Nav.ProfileRoute.devices) {
             Label { Text("Dispositivos").foregroundStyle(.primary) } icon: { Image(systemName: "laptopcomputer.and.iphone") }
           }
+          NavigationLink(value: Nav.ProfileRoute.aiAssistants) {
+            Label { Text("Asistentes de IA").foregroundStyle(.primary) } icon: { Image(systemName: "sparkles") }
+          }
           NavigationLink(value: Nav.ProfileRoute.apiTokens) {
             Label { Text("Tokens de API").foregroundStyle(.primary) } icon: { Image(systemName: "key.horizontal") }
           }
@@ -79,6 +82,7 @@ struct ProfileView: View {
         case .password: PasswordView()
         case .settings: SettingsView()
         case .devices: DevicesSettingsView()
+        case .aiAssistants: AiAssistantsSettingsView()
         case .apiTokens: ApiTokensSettingsView()
         case .shortcuts: KeyboardShortcutsView()
         }
@@ -402,6 +406,9 @@ struct SettingsView: View {
         Section("Seguridad y acceso") {
           NavigationLink(value: Nav.ProfileRoute.devices) {
             Label { Text("Dispositivos").foregroundStyle(.primary) } icon: { Image(systemName: "laptopcomputer.and.iphone") }
+          }
+          NavigationLink(value: Nav.ProfileRoute.aiAssistants) {
+            Label { Text("Asistentes de IA").foregroundStyle(.primary) } icon: { Image(systemName: "sparkles") }
           }
           NavigationLink(value: Nav.ProfileRoute.apiTokens) {
             Label { Text("Tokens de API").foregroundStyle(.primary) } icon: { Image(systemName: "key.horizontal") }

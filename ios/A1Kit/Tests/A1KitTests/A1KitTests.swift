@@ -56,6 +56,22 @@ import Testing
     let s3 = Snapshot(user: me, lists: [], tasks: [], prefs: [:], users: [:], lastSeen: [:], onlineUserIds: [])
     #expect(s3.inboxList == nil)
   }
+
+  @Test func decodesApiTokenAllowedListsAndOAuthAppGrant() throws {
+    let tokJson = #"{"id":4,"name":"Groceries Bot","prefix":"a1_abc12345","scopes":["read","tasks:write"],"allowedListIds":[1,5],"createdAt":1000,"lastUsedAt":null,"expiresAt":null}"#
+    let tok = try JSONDecoder().decode(ApiToken.self, from: Data(tokJson.utf8))
+    #expect(tok.allowedListIds == [1, 5])
+
+    let legacyTokJson = #"{"id":5,"name":"Old","prefix":"a1_legacy12","scopes":["read"],"createdAt":1000,"lastUsedAt":null,"expiresAt":null}"#
+    let legacyTok = try JSONDecoder().decode(ApiToken.self, from: Data(legacyTokJson.utf8))
+    #expect(legacyTok.allowedListIds == nil)
+
+    let appJson = #"{"familyId":"fam_123","clientId":"a1c_abc","clientName":"Claude","clientUri":"https://claude.ai","scopes":["read","tasks:write"],"allowedListIds":[2],"createdAt":1000,"lastUsedAt":2000,"expiresAt":999999}"#
+    let app = try JSONDecoder().decode(OAuthAppGrant.self, from: Data(appJson.utf8))
+    #expect(app.id == "fam_123")
+    #expect(app.clientName == "Claude")
+    #expect(app.allowedListIds == [2])
+  }
 }
 
 /// Runs against a real server: `A1_TEST_SERVER=http://localhost:3000 swift test`.

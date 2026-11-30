@@ -121,6 +121,10 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/tokens": "session-only",
   "POST /api/tokens": "session-only",
   "DELETE /api/tokens/:id": "session-only",
+  "GET /api/oauth/authorize/preview": "session-only",
+  "POST /api/oauth/authorize": "session-only",
+  "GET /api/oauth/apps": "session-only",
+  "DELETE /api/oauth/apps/:familyId": "session-only",
   "GET /api/push/public-key": "session-only",
   "POST /api/push/subscribe": "session-only",
   "DELETE /api/push/subscribe": "session-only",
@@ -219,6 +223,14 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
         return { path: "/api/tokens", body: { name: "nested" } };
       case "DELETE /api/tokens/:id":
         return { path: `/api/tokens/${readOnly.token.id}` };
+      case "GET /api/oauth/authorize/preview":
+        return { path: "/api/oauth/authorize/preview?response_type=code" };
+      case "POST /api/oauth/authorize":
+        return { path: "/api/oauth/authorize", body: {} };
+      case "GET /api/oauth/apps":
+        return { path: "/api/oauth/apps" };
+      case "DELETE /api/oauth/apps/:familyId":
+        return { path: "/api/oauth/apps/fakefamily" };
       case "POST /api/push/subscribe":
         return { path: "/api/push/subscribe", body: { endpoint: "https://example.invalid/p", keys: { p256dh: "a", auth: "b" } } };
       case "DELETE /api/push/subscribe":
@@ -451,4 +463,65 @@ test("expired API tokens are rejected with 401 and do not update lastUsedAt", as
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("per-list token restrictions (allowedListIds) isolate REST state, writes, and live SSE events", async () => {
+  const alice = await signup("listscope_alice");
+  const { body: listB } = await alice.c<List>("POST", "/api/lists", { name: "Private List B" });
+  const { body: taskA } = await alice.c<Task>("POST", `/api/lists/${alice.listId}/tasks`, { title: "Task on A" });
+  const { body: taskB } = await alice.c<Task>("POST", `/api/lists/${listB.id}/tasks`, { title: "Secret on B" });
+
+  // Validation: empty array or foreign list id rejected.
+  assert.equal((await alice.c("POST", "/api/tokens", { name: "empty", allowedListIds: [] })).status, 400);
+  assert.equal((await alice.c("POST", "/api/tokens", { name: "foreign", allowedListIds: [999999] })).status, 400);
+
+  const scopedRes = await alice.c<{ token: ApiToken; secret: string }>("POST", "/api/tokens", {
+    name: "Only List A",
+    scopes: [...TOKEN_SCOPE_PRESETS.full],
+    allowedListIds: [alice.listId],
+  });
+  assert.equal(scopedRes.status, 201);
+  assert.deepEqual(scopedRes.body.token.allowedListIds, [alice.listId]);
+  const secret = scopedRes.body.secret;
+
+  // GET /api/state only exposes List A and its tasks.
+  const snapRes = await bearerFetch(secret, "GET", "/api/state");
+  assert.equal(snapRes.status, 200);
+  const snap = (await snapRes.json()) as Snapshot;
+  assert.deepEqual(snap.lists.map((l) => l.id), [alice.listId]);
+  assert.deepEqual(snap.tasks.map((t) => t.id), [taskA.id]);
+
+  // Allowed list writes succeed; disallowed list writes return 404; creating new lists returns 403.
+  assert.equal((await bearerFetch(secret, "PATCH", `/api/tasks/${taskA.id}`, { done: true })).status, 200);
+  assert.equal((await bearerFetch(secret, "PATCH", `/api/tasks/${taskB.id}`, { done: true })).status, 404);
+  assert.equal((await bearerFetch(secret, "POST", `/api/lists/${listB.id}/tasks`, { title: "Leak" })).status, 404);
+  assert.equal((await bearerFetch(secret, "POST", "/api/lists", { name: "New" })).status, 403);
+
+  // SSE stream with restricted token receives List A events and NEVER receives List B events.
+  const ctrl = new AbortController();
+  const sse = await fetch(`${BASE}/api/events`, {
+    headers: { Authorization: `Bearer ${secret}` },
+    signal: ctrl.signal,
+  });
+  assert.equal(sse.status, 200);
+  const chunks: string[] = [];
+  const reader = (async () => {
+    const dec = new TextDecoder();
+    try {
+      for await (const chunk of sse.body!) chunks.push(dec.decode(chunk, { stream: true }));
+    } catch {
+      // aborted
+    }
+  })();
+  await alice.c("POST", `/api/lists/${listB.id}/tasks`, { title: "HIDDEN_SECRET_B" });
+  await alice.c("POST", `/api/lists/${alice.listId}/tasks`, { title: "VISIBLE_TASK_A" });
+  const deadline = Date.now() + 2000;
+  while (!chunks.join("").includes("VISIBLE_TASK_A") && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  ctrl.abort();
+  await reader;
+  const fullStream = chunks.join("");
+  assert.ok(fullStream.includes("VISIBLE_TASK_A"), "allowed list event should arrive");
+  assert.ok(!fullStream.includes("HIDDEN_SECRET_B"), "disallowed list event must never leak over SSE");
 });

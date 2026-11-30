@@ -5,6 +5,7 @@ export const SETTINGS_SECTIONS = [
   "account",
   "devices",
   "notifications",
+  "ai",
   "tokens",
   "preferences",
   "help",
@@ -22,6 +23,7 @@ export type RouteTarget =
   | { kind: "profile" }
   | { kind: "settings"; section: SettingsSection | null }
   | { kind: "join"; token: string }
+  | { kind: "oauth-authorize" }
   | { kind: "default" };
 
 const LIST_PATH = /^\/lists\/(\d+)\/?$/;
@@ -33,6 +35,7 @@ function isSection(value: string | undefined): value is SettingsSection {
 }
 
 export function parseRoute(pathname = location.pathname): RouteTarget {
+  if (pathname === "/oauth/authorize" || pathname === "/oauth/authorize/") return { kind: "oauth-authorize" };
   if (pathname === "/lists" || pathname === "/lists/") return { kind: "lists" };
   if (pathname === "/today" || pathname === "/today/") return { kind: "today" };
   if (pathname === "/upcoming" || pathname === "/upcoming/") return { kind: "upcoming" };
@@ -68,12 +71,15 @@ export function routeToPath(target: RouteTarget): string {
       return target.section ? `/settings/${target.section}` : "/settings";
     case "join":
       return `/join/${target.token}`;
+    case "oauth-authorize":
+      return "/oauth/authorize";
     case "default":
       return "/";
   }
 }
 
 export function syncRouteUrl(target: RouteTarget, { replace = false } = {}): void {
+  if (target.kind === "oauth-authorize") return; // preserve query string (?client_id=...)
   const path = routeToPath(target);
   if (location.pathname === path) return;
   try {

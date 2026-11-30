@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { Checkbox } from "@ui-sdk/react/checkbox";
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
@@ -8,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toaster";
 import { t, tf, useLocale, type I18nKey } from "@/lib/i18n";
-import { actions } from "@/lib/store";
+import { actions, useStore } from "@/lib/store";
 import { TOKEN_SCOPE_PRESETS, type ApiToken, type TokenScopePreset } from "../../../shared/types.ts";
 
 type ExpiryChoice = "30" | "90" | "never";
@@ -25,14 +26,17 @@ const EXPIRIES: { value: ExpiryChoice; label: I18nKey; days: number | null }[] =
   { value: "never", label: "tokens.expiry.never", days: null },
 ];
 
-/** Settings › API tokens: create scoped/expiring Bearer tokens, copy (once) and revoke. */
+/** Settings › API tokens: create scoped/expiring/list-restricted Bearer tokens, copy (once) and revoke. */
 export function ApiTokensSection() {
   const locale = useLocale();
+  const { lists } = useStore();
   const headingId = useId();
   const [tokens, setTokens] = useState<ApiToken[]>([]);
   const [name, setName] = useState("");
   const [preset, setPreset] = useState<TokenScopePreset>("tasks");
   const [expiry, setExpiry] = useState<ExpiryChoice>("90");
+  const [listMode, setListMode] = useState<"all" | "selected">("all");
+  const [selectedListIds, setSelectedListIds] = useState<Set<number>>(new Set());
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -53,21 +57,37 @@ export function ApiTokensSection() {
     };
   }, []);
 
+  const allLists = [...lists.values()];
+  const listSelectionInvalid = listMode === "selected" && selectedListIds.size === 0;
+
+  function toggleListId(id: number) {
+    setSelectedListIds((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
   async function onCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const label = name.trim();
-    if (!label) return;
+    if (!label || listSelectionInvalid) return;
     setBusy(true);
     setError("");
     const expiresInDays = EXPIRIES.find((e) => e.value === expiry)?.days ?? null;
+    const allowedListIds = listMode === "selected" ? [...selectedListIds] : null;
     try {
       const res = await actions.createApiToken(label, {
         scopes: [...TOKEN_SCOPE_PRESETS[preset]],
         expiresInDays,
+        allowedListIds,
       });
       setTokens((cur) => [res.token, ...cur]);
       setCreatedSecret(res.secret);
       setName("");
+      setListMode("all");
+      setSelectedListIds(new Set());
       setAnnouncement(tf("tokens.created", { name: res.token.name }));
       // The secret is shown once: put focus on it so it's read out and easy to copy.
       requestAnimationFrame(() => secretBox.current?.focus());
@@ -112,8 +132,14 @@ export function ApiTokensSection() {
     }
   }
 
+  const mcpUrl = `${location.origin}/mcp`;
+
   const curlSnippet = createdSecret
     ? `curl -H "Authorization: Bearer ${createdSecret}" ${location.origin}/api/state`
+    : "";
+
+  const claudeCodeSnippet = createdSecret
+    ? `claude mcp add --transport http a1-todo ${mcpUrl} --header "Authorization: Bearer ${createdSecret}"`
     : "";
 
   const mcpSnippet = createdSecret
@@ -122,7 +148,23 @@ export function ApiTokensSection() {
           mcpServers: {
             "a1-todo": {
               type: "http",
-              url: `${location.origin}/mcp`,
+              url: mcpUrl,
+              headers: { Authorization: `Bearer ${createdSecret}` },
+            },
+          },
+        },
+        null,
+        2,
+      )
+    : "";
+
+  const mcpReadonlySnippet = createdSecret
+    ? JSON.stringify(
+        {
+          mcpServers: {
+            "a1-todo-readonly": {
+              type: "http",
+              url: `${location.origin}/mcp/readonly`,
               headers: { Authorization: `Bearer ${createdSecret}` },
             },
           },
@@ -134,6 +176,16 @@ export function ApiTokensSection() {
 
   const formatDate = (ts: number) =>
     new Date(ts).toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
+
+  const formatListRestriction = (ids: number[] | null) => {
+    if (!ids || ids.length === 0) return null;
+    const names = ids
+      .map((id) => lists.get(id)?.name)
+      .filter((n): n is string => Boolean(n));
+    const countLabel =
+      ids.length === 1 ? t("tokens.listsBadgeOne", locale) : tf("tokens.listsBadgeMany", { n: ids.length }, locale);
+    return names.length > 0 ? `${countLabel}: ${names.slice(0, 2).join(", ")}${names.length > 2 ? "…" : ""}` : countLabel;
+  };
 
   const selectedPreset = PRESETS.find((p) => p.value === preset)!;
   const now = Date.now();
@@ -170,6 +222,37 @@ export function ApiTokensSection() {
           </FieldDescription>
         </Field>
 
+        {allLists.length > 0 && (
+          <Field className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <FieldLabel className="text-sm font-medium">{t("tokens.listsAccessLabel", locale)}</FieldLabel>
+              <SegmentedControl value={listMode} onValueChange={(v) => v && setListMode(v as "all" | "selected")}>
+                <SegmentedControlIndicator />
+                <SegmentedControlItem value="all">{t("tokens.listsAll", locale)}</SegmentedControlItem>
+                <SegmentedControlItem value="selected">{t("tokens.listsSelected", locale)}</SegmentedControlItem>
+              </SegmentedControl>
+            </div>
+            {listMode === "selected" && (
+              <div className="flex flex-col gap-1.5">
+                <FieldDescription className="text-xs text-muted-foreground">
+                  {t("tokens.listsSelectHint", locale)}
+                </FieldDescription>
+                <div className="max-h-36 divide-y overflow-y-auto rounded-lg border">
+                  {allLists.map((l) => (
+                    <label key={l.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm">
+                      <Checkbox checked={selectedListIds.has(l.id)} onCheckedChange={() => toggleListId(l.id)} />
+                      <span className="truncate">
+                        {l.icon ? `${l.icon} ` : ""}
+                        {l.name}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+          </Field>
+        )}
+
         <Field className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <FieldLabel className="text-sm font-medium">{t("tokens.expiryLabel", locale)}</FieldLabel>
           <SegmentedControl value={expiry} onValueChange={(v) => v && setExpiry(v as ExpiryChoice)}>
@@ -183,7 +266,12 @@ export function ApiTokensSection() {
         </Field>
 
         <div>
-          <Button type="submit" disabled={busy || !name.trim()} focusableWhenDisabled className="h-9">
+          <Button
+            type="submit"
+            disabled={busy || !name.trim() || listSelectionInvalid}
+            focusableWhenDisabled
+            className="h-9"
+          >
             {t("tokens.create", locale)}
           </Button>
         </div>
@@ -208,13 +296,27 @@ export function ApiTokensSection() {
               <CopyIcon />
             </Button>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <button
+              type="button"
+              onClick={() => void copy(claudeCodeSnippet, t("tokens.claudeCodeCopied"))}
+              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
+            >
+              {t("tokens.copyClaudeCode", locale)}
+            </button>
             <button
               type="button"
               onClick={() => void copy(mcpSnippet, t("tokens.mcpCopied"))}
               className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
             >
               {t("tokens.copyMcp", locale)}
+            </button>
+            <button
+              type="button"
+              onClick={() => void copy(mcpReadonlySnippet, t("tokens.mcpReadonlyCopied"))}
+              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
+            >
+              {t("tokens.copyMcpReadonly", locale)}
             </button>
             <button
               type="button"
@@ -250,6 +352,7 @@ export function ApiTokensSection() {
           <ul className="divide-y rounded-lg border" aria-labelledby={headingId}>
             {tokens.map((tok) => {
               const expired = tok.expiresAt !== null && tok.expiresAt <= now;
+              const listLabel = formatListRestriction(tok.allowedListIds);
               return (
                 <li key={tok.id} className="flex items-start gap-3 px-3 py-2.5 text-sm">
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -279,6 +382,11 @@ export function ApiTokensSection() {
                           {scope}
                         </Badge>
                       ))}
+                      {listLabel && (
+                        <Badge variant="outline" className="text-[11px]">
+                          {listLabel}
+                        </Badge>
+                      )}
                     </div>
                   </div>
                   <Button

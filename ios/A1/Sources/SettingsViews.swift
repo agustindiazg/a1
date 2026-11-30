@@ -193,9 +193,219 @@ struct DevicesSettingsView: View {
   }
 }
 
+// MARK: - AI Assistants (MCP + OAuth)
+
+/// Settings › Asistentes de IA: remote MCP URLs, step-by-step guide, and connected OAuth apps.
+struct AiAssistantsSettingsView: View {
+  @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
+
+  @State private var oauthApps: [OAuthAppGrant] = []
+  @State private var loading = true
+  @State private var error: String?
+  @State private var pendingDisconnect: OAuthAppGrant?
+
+  var body: some View {
+    let mcpUrl = "\(originString())/mcp"
+    let readonlyUrl = "\(originString())/mcp/readonly"
+    let claudeCodeCmd = "claude mcp add --transport http a1-todo \(mcpUrl)"
+
+    Form {
+      Section {
+        VStack(alignment: .leading, spacing: 6) {
+          Text("No abras esta URL en el navegador: copiala y pegala dentro de tu app de IA. Te va a traer de vuelta acá para aprobar el acceso en un clic.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          Text(mcpUrl)
+            .font(.system(.caption, design: .monospaced))
+            .textSelection(.enabled)
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.a1TertiaryFill, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .padding(.vertical, 2)
+
+        Button {
+          Pasteboard.copy(mcpUrl)
+          nav.show("URL MCP copiada")
+        } label: {
+          Label("Copiar URL MCP", systemImage: "doc.on.doc")
+        }
+
+        Button {
+          Pasteboard.copy(claudeCodeCmd)
+          nav.show("Comando de Claude Code copiado")
+        } label: {
+          Label("Copiar comando Claude Code", systemImage: "apple.terminal")
+        }
+
+        Button {
+          Pasteboard.copy(readonlyUrl)
+          nav.show("URL MCP solo lectura copiada")
+        } label: {
+          Label("Copiar URL solo lectura", systemImage: "eye")
+        }
+      } header: {
+        Text("Servidor MCP remoto (OAuth)")
+      }
+
+      Section("Cómo conectar") {
+        Label("1. Copiá la URL MCP de arriba.", systemImage: "1.circle")
+          .font(.subheadline)
+        Label("2. En Claude, ChatGPT o Cursor, agregá un conector / servidor MCP remoto y pegá la URL.", systemImage: "2.circle")
+          .font(.subheadline)
+        Label("3. Aprobá los permisos y (opcionalmente) limitá el acceso a listas específicas.", systemImage: "3.circle")
+          .font(.subheadline)
+        NavigationLink(value: Nav.ProfileRoute.apiTokens) {
+          Label("¿Tu cliente no soporta OAuth? Creá un Token de API", systemImage: "key.horizontal")
+            .font(.subheadline)
+        }
+      }
+
+      if let error {
+        Section {
+          Text(error).foregroundStyle(.red)
+        }
+      }
+
+      Section("Apps conectadas (OAuth) · \(oauthApps.count)") {
+        if loading {
+          HStack {
+            Spacer()
+            ProgressView()
+            Spacer()
+          }
+        } else if oauthApps.isEmpty {
+          Text("Todavía no hay apps conectadas por OAuth.")
+            .foregroundStyle(.secondary)
+        } else {
+          ForEach(oauthApps) { app in
+            HStack(alignment: .top, spacing: 10) {
+              VStack(alignment: .leading, spacing: 4) {
+                Text(app.clientName).font(.body.weight(.medium))
+                Text(appMetaLine(app))
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                ScopePillsView(scopes: app.scopes, allowedListIds: app.allowedListIds)
+              }
+              Spacer(minLength: 4)
+              Button(role: .destructive) {
+                pendingDisconnect = app
+              } label: {
+                Image(systemName: "trash")
+                  .foregroundStyle(.red)
+                  .frame(width: 28, height: 28)
+              }
+              .buttonStyle(.borderless)
+              .accessibilityLabel("Desconectar \(app.clientName)")
+            }
+            .padding(.vertical, 2)
+            .swipeActions(edge: .trailing) {
+              Button("Desconectar", role: .destructive) {
+                pendingDisconnect = app
+              }
+            }
+          }
+        }
+      }
+    }
+    .a1FormStyle()
+    .navigationTitle("Asistentes de IA")
+    .inlineNavigationTitle()
+    .refreshable { await load() }
+    .task { await load() }
+    .confirmationDialog(
+      pendingDisconnect.map { "¿Desconectar “\($0.clientName)”?" } ?? "",
+      isPresented: Binding(get: { pendingDisconnect != nil }, set: { if !$0 { pendingDisconnect = nil } }),
+      titleVisibility: .visible
+    ) {
+      if let app = pendingDisconnect {
+        Button("Desconectar app", role: .destructive) {
+          Task { await disconnect(app) }
+        }
+      }
+      Button("Cancelar", role: .cancel) {}
+    } message: {
+      Text("Esta app va a perder el acceso enseguida y se van a revocar sus tokens.")
+    }
+  }
+
+  private func load() async {
+    error = nil
+    do {
+      oauthApps = try await store.oauthApps()
+    } catch {
+      self.error = (error as? LocalizedError)?.errorDescription ?? "No pudimos cargar las apps conectadas."
+    }
+    loading = false
+  }
+
+  private func disconnect(_ app: OAuthAppGrant) async {
+    do {
+      try await store.revokeOAuthApp(familyId: app.familyId)
+      oauthApps.removeAll { $0.familyId == app.familyId }
+      nav.show("“\(app.clientName)” desconectada")
+    } catch {
+      self.error = (error as? LocalizedError)?.errorDescription ?? "No pudimos desconectar la app."
+    }
+  }
+
+  private func appMetaLine(_ app: OAuthAppGrant) -> String {
+    let used = app.lastUsedAt.map { "Último uso: \(shortDate($0))" } ?? "Nunca usada"
+    return "\(used) · Vence el \(shortDate(app.expiresAt))"
+  }
+
+  private func shortDate(_ ms: Double) -> String {
+    Date(timeIntervalSince1970: ms / 1000)
+      .formatted(.dateTime.day().month(.abbreviated).year().locale(.app))
+  }
+
+  private func originString() -> String {
+    store.api.baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+  }
+}
+
+private struct ScopePillsView: View {
+  @Environment(AppStore.self) private var store
+  let scopes: [String]
+  let allowedListIds: [ListID]?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 4) {
+        ForEach(scopes, id: \.self) { scope in
+          Text(scope)
+            .font(.system(size: 10.5, design: .monospaced))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.a1TertiaryFill, in: Capsule())
+            .foregroundStyle(.secondary)
+        }
+      }
+      if let badge = listRestrictionLabel(allowedListIds) {
+        Text(badge)
+          .font(.caption2.weight(.medium))
+          .padding(.horizontal, 7)
+          .padding(.vertical, 2)
+          .background(Color.accentColor.opacity(0.12), in: Capsule())
+          .foregroundStyle(Color.accentColor)
+      }
+    }
+  }
+
+  private func listRestrictionLabel(_ ids: [ListID]?) -> String? {
+    guard let ids, !ids.isEmpty else { return nil }
+    let names = ids.compactMap { store.lists[$0]?.name }
+    let countLabel = ids.count == 1 ? "1 lista" : "\(ids.count) listas"
+    if names.isEmpty { return countLabel }
+    let shown = names.prefix(2).joined(separator: ", ")
+    return "\(countLabel): \(shown)\(names.count > 2 ? "…" : "")"
+  }
+}
+
 // MARK: - API Tokens
 
-/// Settings › Tokens de API: create scoped/expiring Bearer tokens, copy once (token / MCP / curl), and revoke.
+/// Settings › Tokens de API: create scoped/expiring/list-restricted Bearer tokens, copy once, and revoke.
 struct ApiTokensSettingsView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -222,11 +432,24 @@ struct ApiTokensSettingsView: View {
     }
   }
 
+  private enum ListAccessMode: String, CaseIterable, Identifiable {
+    case all, selected
+    var id: String { rawValue }
+    var label: String {
+      switch self {
+      case .all: "Todas las listas"
+      case .selected: "Listas específicas"
+      }
+    }
+  }
+
   @State private var tokens: [ApiToken] = []
   @State private var loading = true
   @State private var name = ""
   @State private var preset: TokenScopePreset = .tasks
   @State private var expiry: ExpiryOption = .days90
+  @State private var listAccessMode: ListAccessMode = .all
+  @State private var selectedListIds: Set<ListID> = []
   @State private var createdSecret: String?
   @State private var busy = false
   @State private var error: String?
@@ -234,14 +457,41 @@ struct ApiTokensSettingsView: View {
 
   var body: some View {
     let nowMs = Date.now.timeIntervalSince1970 * 1000
+    let sortedLists = store.lists.values.sorted { ($0.position, $0.id) < ($1.position, $1.id) }
+    let listSelectionInvalid = listAccessMode == .selected && selectedListIds.isEmpty
 
     Form {
       Section {
-        TextField("Nombre (ej. Claude, Raycast, CLI)", text: $name)
+        TextField("Nombre (ej. Raycast, Atajos, CLI)", text: $name)
         Picker("Permisos", selection: $preset) {
           Text("Solo lectura").tag(TokenScopePreset.read)
           Text("Tareas").tag(TokenScopePreset.tasks)
           Text("Acceso completo").tag(TokenScopePreset.full)
+        }
+        if !sortedLists.isEmpty {
+          Picker("Acceso a listas", selection: $listAccessMode) {
+            ForEach(ListAccessMode.allCases) { mode in
+              Text(mode.label).tag(mode)
+            }
+          }
+          if listAccessMode == .selected {
+            ForEach(sortedLists) { list in
+              let picked = selectedListIds.contains(list.id)
+              Button {
+                if picked { selectedListIds.remove(list.id) } else { selectedListIds.insert(list.id) }
+              } label: {
+                HStack(spacing: 10) {
+                  Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(picked ? Color.accentColor : Color.secondary)
+                  Text(list.icon.map { "\($0) \(list.name)" } ?? list.name)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                  Spacer()
+                }
+              }
+              .buttonStyle(.plain)
+            }
+          }
         }
         Picker("Vencimiento", selection: $expiry) {
           ForEach(ExpiryOption.allCases) { opt in
@@ -257,11 +507,15 @@ struct ApiTokensSettingsView: View {
             if busy { ProgressView() }
           }
         }
-        .disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty)
+        .disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty || listSelectionInvalid)
       } header: {
         Text("Nuevo token")
       } footer: {
-        Text(presetDescription)
+        Text(
+          listAccessMode == .selected
+            ? "\(presetDescription) Los tokens restringidos no pueden crear listas nuevas ni ver otras listas."
+            : presetDescription
+        )
       }
 
       if let secret = createdSecret {
@@ -285,10 +539,22 @@ struct ApiTokensSettingsView: View {
             Label("Copiar token", systemImage: "doc.on.doc")
           }
           Button {
-            Pasteboard.copy(mcpConfig(for: secret))
+            Pasteboard.copy(claudeCodeCommand(for: secret))
+            nav.show("Comando de Claude Code copiado")
+          } label: {
+            Label("Copiar comando Claude Code", systemImage: "apple.terminal")
+          }
+          Button {
+            Pasteboard.copy(mcpConfig(for: secret, readonly: false))
             nav.show("Config MCP copiada")
           } label: {
             Label("Copiar config MCP", systemImage: "cpu")
+          }
+          Button {
+            Pasteboard.copy(mcpConfig(for: secret, readonly: true))
+            nav.show("Config MCP solo lectura copiada")
+          } label: {
+            Label("Copiar config MCP solo lectura", systemImage: "eye")
           }
           Button {
             Pasteboard.copy(curlExample(for: secret))
@@ -336,16 +602,7 @@ struct ApiTokensSettingsView: View {
                 Text(tokenMetaLine(tok, expired: expired))
                   .font(.caption)
                   .foregroundStyle(.secondary)
-                HStack(spacing: 4) {
-                  ForEach(tok.scopes, id: \.self) { scope in
-                    Text(scope)
-                      .font(.system(size: 10.5, design: .monospaced))
-                      .padding(.horizontal, 6)
-                      .padding(.vertical, 2)
-                      .background(Color.a1TertiaryFill, in: Capsule())
-                      .foregroundStyle(.secondary)
-                  }
-                }
+                ScopePillsView(scopes: tok.scopes, allowedListIds: tok.allowedListIds)
               }
               Spacer(minLength: 4)
               Button(role: .destructive) {
@@ -371,6 +628,7 @@ struct ApiTokensSettingsView: View {
     .a1FormStyle()
     .navigationTitle("Tokens de API")
     .inlineNavigationTitle()
+    .refreshable { await load() }
     .task { await load() }
     .confirmationDialog(
       pendingRevoke.map { "¿Revocar “\($0.name)”?" } ?? "",
@@ -409,13 +667,22 @@ struct ApiTokensSettingsView: View {
   private func createToken() async {
     let trimmed = name.trimmingCharacters(in: .whitespaces)
     guard !trimmed.isEmpty else { return }
+    let allowed: [ListID]? = listAccessMode == .selected ? Array(selectedListIds).sorted() : nil
+    if listAccessMode == .selected, (allowed?.isEmpty ?? true) { return }
     busy = true
     error = nil
     do {
-      let created = try await store.createApiToken(name: trimmed, scopes: preset.scopes, expiresInDays: expiry.days)
+      let created = try await store.createApiToken(
+        name: trimmed,
+        scopes: preset.scopes,
+        expiresInDays: expiry.days,
+        allowedListIds: allowed
+      )
       tokens.insert(created.token, at: 0)
       createdSecret = created.secret
       name = ""
+      listAccessMode = .all
+      selectedListIds = []
       nav.show("Token “\(created.token.name)” creado")
     } catch {
       self.error = (error as? LocalizedError)?.errorDescription ?? "No pudimos crear el token."
@@ -455,13 +722,19 @@ struct ApiTokensSettingsView: View {
     "curl -H \"Authorization: Bearer \(secret)\" \(originString())/api/state"
   }
 
-  private func mcpConfig(for secret: String) -> String {
-    """
+  private func claudeCodeCommand(for secret: String) -> String {
+    "claude mcp add --transport http a1-todo \(originString())/mcp --header \"Authorization: Bearer \(secret)\""
+  }
+
+  private func mcpConfig(for secret: String, readonly: Bool) -> String {
+    let key = readonly ? "a1-todo-readonly" : "a1-todo"
+    let path = readonly ? "/mcp/readonly" : "/mcp"
+    return """
     {
       "mcpServers": {
-        "a1-todo": {
+        "\(key)": {
           "type": "http",
-          "url": "\(originString())/mcp",
+          "url": "\(originString())\(path)",
           "headers": {
             "Authorization": "Bearer \(secret)"
           }
