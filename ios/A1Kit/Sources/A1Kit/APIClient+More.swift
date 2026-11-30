@@ -51,25 +51,69 @@ public struct ListPrefsPatch: Encodable, Sendable {
 public struct MeUpdate: Encodable, Sendable {
   public var username: String?
   public var displayName: String??
+  public var email: String??
   public var defaultCompleted: CompletedMode?
   public var startView: StartView?
 
-  public init(username: String? = nil, displayName: String?? = nil, defaultCompleted: CompletedMode? = nil, startView: StartView? = nil) {
+  public init(
+    username: String? = nil,
+    displayName: String?? = nil,
+    email: String?? = nil,
+    defaultCompleted: CompletedMode? = nil,
+    startView: StartView? = nil
+  ) {
     self.username = username
     self.displayName = displayName
+    self.email = email
     self.defaultCompleted = defaultCompleted
     self.startView = startView
   }
 
-  enum CodingKeys: String, CodingKey { case username, displayName, defaultCompleted, startView }
+  enum CodingKeys: String, CodingKey { case username, displayName, email, defaultCompleted, startView }
 
   public func encode(to encoder: Encoder) throws {
     var c = encoder.container(keyedBy: CodingKeys.self)
     try c.encodeIfPresent(username, forKey: .username)
     if let displayName { try c.encode(displayName, forKey: .displayName) }
+    if let email { try c.encode(email, forKey: .email) }
     try c.encodeIfPresent(defaultCompleted, forKey: .defaultCompleted)
     try c.encodeIfPresent(startView, forKey: .startView)
   }
+}
+
+public struct SessionInfo: Codable, Hashable, Sendable, Identifiable {
+  public var id: Int
+  public var current: Bool
+  public var userAgent: String?
+  public var createdAt: Double
+  public var lastUsedAt: Double
+}
+
+public enum TokenScopePreset: String, CaseIterable, Sendable {
+  case read, tasks, full
+
+  public var scopes: [String] {
+    switch self {
+    case .read: ["read"]
+    case .tasks: ["read", "tasks:write"]
+    case .full: ["read", "tasks:write", "lists:write", "sharing"]
+    }
+  }
+}
+
+public struct ApiToken: Codable, Hashable, Sendable, Identifiable {
+  public var id: Int
+  public var name: String
+  public var prefix: String
+  public var scopes: [String]
+  public var createdAt: Double
+  public var lastUsedAt: Double?
+  public var expiresAt: Double?
+}
+
+public struct CreatedApiToken: Codable, Sendable {
+  public var token: ApiToken
+  public var secret: String
 }
 
 public struct UserSearchResult: Codable, Hashable, Sendable, Identifiable {
@@ -181,12 +225,74 @@ extension APIClient {
     try await send("PATCH", "/api/me", body: update)
   }
 
-  public func upgradeGuest(username: String, password: String) async throws -> Me {
-    try await send("POST", "/api/me/upgrade", body: ["username": username, "password": password])
+  public func uploadAvatar(data: Data, contentType: String) async throws -> Me {
+    var req = try request("PUT", "/api/me/avatar")
+    req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+    req.httpBody = data
+    let res = try await perform(req)
+    return try JSONDecoder().decode(Me.self, from: res)
   }
 
-  public func changePassword(current: String, new: String) async throws {
-    try await sendIgnoringBody("POST", "/api/me/password", body: ["currentPassword": current, "newPassword": new])
+  public func removeAvatar() async throws -> Me {
+    try await send("DELETE", "/api/me/avatar")
+  }
+
+  public func upgradeGuest(username: String, password: String, email: String? = nil) async throws -> Me {
+    struct Body: Encodable { var username: String; var password: String; var email: String? }
+    return try await send("POST", "/api/me/upgrade", body: Body(username: username, password: password, email: email))
+  }
+
+  @discardableResult
+  public func changePassword(current: String, new: String) async throws -> Int {
+    struct R: Decodable { var revokedSessions: Int }
+    let r: R = try await send("POST", "/api/me/password", body: ["currentPassword": current, "newPassword": new])
+    return r.revokedSessions
+  }
+
+  public func sessions() async throws -> [SessionInfo] {
+    struct R: Decodable { var sessions: [SessionInfo] }
+    let r: R = try await send("GET", "/api/me/sessions")
+    return r.sessions
+  }
+
+  public func revokeSession(id: Int) async throws {
+    try await sendIgnoringBody("DELETE", "/api/me/sessions/\(id)")
+  }
+
+  public func revokeOtherSessions() async throws -> Int {
+    struct R: Decodable { var revokedSessions: Int }
+    let r: R = try await send("DELETE", "/api/me/sessions")
+    return r.revokedSessions
+  }
+
+  public func apiTokens() async throws -> [ApiToken] {
+    struct R: Decodable { var tokens: [ApiToken] }
+    let r: R = try await send("GET", "/api/tokens")
+    return r.tokens
+  }
+
+  public func createApiToken(name: String, scopes: [String], expiresInDays: Int?) async throws -> CreatedApiToken {
+    struct Body: Encodable {
+      var name: String
+      var scopes: [String]
+      var expiresInDays: Int?
+      func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(scopes, forKey: .scopes)
+        try c.encode(expiresInDays, forKey: .expiresInDays)
+      }
+      enum CodingKeys: String, CodingKey { case name, scopes, expiresInDays }
+    }
+    return try await send("POST", "/api/tokens", body: Body(name: name, scopes: scopes, expiresInDays: expiresInDays))
+  }
+
+  public func revokeApiToken(id: Int) async throws {
+    try await sendIgnoringBody("DELETE", "/api/tokens/\(id)")
+  }
+
+  public func exportAccount() async throws -> Data {
+    try await perform(try request("GET", "/api/me/export"))
   }
 
   public func deletionPreview() async throws -> DeletionPreview {

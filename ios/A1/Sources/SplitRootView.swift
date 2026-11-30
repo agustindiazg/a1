@@ -1,13 +1,24 @@
 import A1Kit
 import SwiftUI
 
-/// iPad layout (regular width), like Reminders: a sidebar with the smart views, every list and the
-/// profile, and the selected one beside it. Same screens as the iPhone, only arranged differently.
+/// iPad & macOS layout (regular width): sidebar with views & lists, main task list beside it,
+/// and an expandable Superlist-style trailing Task Detail Inspector when a task is selected.
 struct SplitRootView: View {
+  @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
 
   var body: some View {
     @Bindable var nav = nav
+    let inspectorPresented = Binding<Bool>(
+      get: {
+        guard nav.selection != .profile, let id = nav.selectedTaskId else { return false }
+        return store.tasks[id] != nil
+      },
+      set: { presented in
+        if !presented { nav.selectTask(nil) }
+      }
+    )
+
     NavigationSplitView {
       Sidebar()
         #if os(macOS)
@@ -25,6 +36,22 @@ struct SplitRootView: View {
       case nil:
         ContentUnavailableView("Elegí una lista", systemImage: "sidebar.left")
       }
+    }
+    .inspector(isPresented: inspectorPresented) {
+      if let id = nav.selectedTaskId {
+        TaskDetailView(taskId: id)
+          .id(id)
+          .inspectorColumnWidth(min: 320, ideal: 380, max: 520)
+      }
+    }
+    .onChange(of: nav.selection) { old, next in
+      guard old != next else { return }
+      if case let .list(listId) = next,
+         let id = nav.selectedTaskId,
+         store.tasks[id]?.listId == listId {
+        return
+      }
+      nav.selectTask(nil)
     }
   }
 }

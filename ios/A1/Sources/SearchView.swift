@@ -24,7 +24,20 @@ struct SearchView: View {
       if !views.isEmpty {
         Section("Vistas") {
           ForEach(views, id: \.title) { v in
-            Button { v.run() } label: { Label(v.title, systemImage: v.symbol) }
+            Button { v.run() } label: {
+              HStack(spacing: 12) {
+                Image(systemName: v.symbol)
+                  .foregroundStyle(Color.accentColor)
+                  .frame(width: 24)
+                Text(v.title)
+                  .foregroundStyle(.primary)
+                Spacer()
+                Image(systemName: "chevron.right")
+                  .font(.footnote.weight(.semibold))
+                  .foregroundStyle(.tertiary)
+              }
+            }
+            .tint(.primary)
           }
         }
       }
@@ -51,7 +64,7 @@ struct SearchView: View {
       if !tasks.isEmpty {
         Section("Tareas") {
           ForEach(Array(tasks)) { task in
-            Button { nav.openFromSearch(.list(task.listId)) } label: {
+            Button { nav.openTaskFromSearch(task) } label: {
               HStack(spacing: 12) {
                 Image(systemName: task.done ? "checkmark.circle.fill" : "circle").foregroundStyle(.secondary)
                 VStack(alignment: .leading) {
@@ -69,7 +82,13 @@ struct SearchView: View {
       if !actions.isEmpty {
         Section("Acciones") {
           ForEach(actions, id: \.title) { a in
-            Button(role: a.destructive ? .destructive : nil) { a.run() } label: { Label(a.title, systemImage: a.symbol) }
+            Button(role: a.destructive ? .destructive : nil) { a.run() } label: {
+              Label {
+                Text(a.title).foregroundStyle(a.destructive ? .red : .primary)
+              } icon: {
+                Image(systemName: a.symbol).foregroundStyle(a.destructive ? .red : .secondary)
+              }
+            }
           }
         }
       }
@@ -94,7 +113,9 @@ struct SearchView: View {
 
   private var viewResults: [Result] {
     var r = [
-      Result(title: "Hoy", symbol: "calendar", keywords: "today hoy due overdue vencidas") { nav.go(.today) },
+      Result(title: "Hoy", symbol: "calendar", keywords: "today hoy due overdue vencidas") {
+        nav.openFromSearch(.today)
+      },
       Result(title: "Próximos", symbol: "calendar.badge.clock", keywords: "upcoming proximos próximos week semana") {
         nav.openFromSearch(.upcoming)
       },

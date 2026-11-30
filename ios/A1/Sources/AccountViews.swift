@@ -1,8 +1,10 @@
 import A1Kit
+import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// The "Perfil" tab (web: the avatar's account drawer, as a page): who you are, then Guardar cuenta
-/// (guests), Editar perfil, Contraseña, Configuración, and Cerrar sesión. Settings live only here.
+/// The "Perfil" tab (web: Settings & account): who you are, Guardar cuenta (guests),
+/// Editar perfil, Contraseña, Dispositivos, Tokens de API, Configuración, and Cerrar sesión.
 struct ProfileView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -24,9 +26,14 @@ struct ProfileView: View {
         if me.guest {
           Section {
             NavigationLink(value: Nav.ProfileRoute.saveAccount) {
-              Label("Guardar cuenta", systemImage: "person.crop.circle.badge.checkmark")
-                .foregroundStyle(Color.accentColor)
-                .fontWeight(.medium)
+              Label {
+                Text("Guardar cuenta")
+                  .foregroundStyle(.primary)
+                  .fontWeight(.medium)
+              } icon: {
+                Image(systemName: "person.crop.circle.badge.checkmark")
+                  .foregroundStyle(Color.accentColor)
+              }
             }
           } footer: {
             Text("Una cuenta de invitado no tiene contraseña: si cerrás sesión no vas a poder volver a entrar.")
@@ -34,11 +41,23 @@ struct ProfileView: View {
         }
 
         Section {
-          NavigationLink(value: Nav.ProfileRoute.editProfile) { Label("Editar perfil", systemImage: "person") }
-          if !me.guest {
-            NavigationLink(value: Nav.ProfileRoute.password) { Label("Contraseña", systemImage: "key") }
+          NavigationLink(value: Nav.ProfileRoute.editProfile) {
+            Label { Text("Editar perfil").foregroundStyle(.primary) } icon: { Image(systemName: "person") }
           }
-          NavigationLink(value: Nav.ProfileRoute.settings) { Label("Configuración", systemImage: "gearshape") }
+          if !me.guest {
+            NavigationLink(value: Nav.ProfileRoute.password) {
+              Label { Text("Contraseña").foregroundStyle(.primary) } icon: { Image(systemName: "key") }
+            }
+          }
+          NavigationLink(value: Nav.ProfileRoute.devices) {
+            Label { Text("Dispositivos").foregroundStyle(.primary) } icon: { Image(systemName: "laptopcomputer.and.iphone") }
+          }
+          NavigationLink(value: Nav.ProfileRoute.apiTokens) {
+            Label { Text("Tokens de API").foregroundStyle(.primary) } icon: { Image(systemName: "key.horizontal") }
+          }
+          NavigationLink(value: Nav.ProfileRoute.settings) {
+            Label { Text("Configuración").foregroundStyle(.primary) } icon: { Image(systemName: "gearshape") }
+          }
         }
 
         Section {
@@ -59,6 +78,9 @@ struct ProfileView: View {
         case .editProfile: EditProfileView()
         case .password: PasswordView()
         case .settings: SettingsView()
+        case .devices: DevicesSettingsView()
+        case .apiTokens: ApiTokensSettingsView()
+        case .shortcuts: KeyboardShortcutsView()
         }
       }
     }
@@ -106,12 +128,43 @@ struct EditProfileView: View {
   @State private var displayName = ""
   @State private var username = ""
   @State private var loaded = false
+  @State private var pickedPhoto: PhotosPickerItem?
+  @State private var photoBusy = false
   @State private var message: String?
   @State private var error: String?
 
   var body: some View {
     if let me = store.me {
       AccountForm(title: "Editar perfil", message: $message, error: $error) {
+        Section {
+          HStack(spacing: 14) {
+            Avatar(profile: me.profile, size: 56)
+            VStack(alignment: .leading, spacing: 6) {
+              PhotosPicker(selection: $pickedPhoto, matching: .images) {
+                Text(me.avatarVersion == nil ? "Agregar foto" : "Cambiar foto")
+                  .font(.subheadline.weight(.medium))
+              }
+              .disabled(photoBusy)
+
+              if me.avatarVersion != nil {
+                Button("Quitar foto", role: .destructive) {
+                  removePhoto()
+                }
+                .font(.caption)
+                .buttonStyle(.borderless)
+                .disabled(photoBusy)
+              }
+            }
+            Spacer()
+            if photoBusy { ProgressView() }
+          }
+          .padding(.vertical, 4)
+        } header: {
+          Text("Foto")
+        } footer: {
+          Text("Se recorta automáticamente en un cuadrado para mostrarla a las personas con las que compartís listas.")
+        }
+
         Section {
           TextField("Nombre visible", text: $displayName)
           if me.guest {
@@ -122,6 +175,7 @@ struct EditProfileView: View {
         } footer: {
           Text("Las personas con las que compartís listas ven tu nombre y tu usuario.")
         }
+
         Section {
           Button("Guardar") { save(me) }
             .disabled(displayName == (me.displayName ?? "") && (me.guest || username == me.username))
@@ -132,6 +186,42 @@ struct EditProfileView: View {
         displayName = me.displayName ?? ""
         username = me.username
         loaded = true
+      }
+      .onChange(of: pickedPhoto) { _, item in
+        guard let item else { return }
+        Task { await uploadPhoto(item) }
+      }
+    }
+  }
+
+  private func uploadPhoto(_ item: PhotosPickerItem) async {
+    photoBusy = true
+    defer {
+      photoBusy = false
+      pickedPhoto = nil
+    }
+    do {
+      guard let raw = try await item.loadTransferable(type: Data.self),
+            let jpeg = AvatarImage.prepareJPEG(from: raw) else {
+        error = "No pudimos procesar esa imagen. Probá con otro archivo."
+        return
+      }
+      try await store.uploadAvatar(data: jpeg, contentType: "image/jpeg")
+      message = "Foto actualizada"
+    } catch let e {
+      error = (e as? LocalizedError)?.errorDescription ?? "No pudimos guardar tu foto. Probá de nuevo."
+    }
+  }
+
+  private func removePhoto() {
+    photoBusy = true
+    Task {
+      defer { photoBusy = false }
+      do {
+        try await store.removeAvatar()
+        message = "Foto quitada"
+      } catch let e {
+        error = (e as? LocalizedError)?.errorDescription ?? "No pudimos quitar tu foto."
       }
     }
   }
@@ -151,26 +241,42 @@ struct SaveAccountView: View {
   @Environment(Nav.self) private var nav
   @State private var username = ""
   @State private var password = ""
+  @State private var email = ""
   @State private var message: String?
   @State private var error: String?
 
   var body: some View {
     AccountForm(title: "Guardar cuenta", message: $message, error: $error) {
       Section {
-        TextField("Usuario", text: $username).noAutocapitalization().autocorrectionDisabled()
+        TextField("Usuario", text: $username)
+          .noAutocapitalization()
+          .autocorrectionDisabled()
           .textContentType(.username)
-        SecureField("Contraseña (mínimo 8 caracteres)", text: $password).textContentType(.newPassword)
+        SecureField("Contraseña (mínimo 8 caracteres)", text: $password)
+          .textContentType(.newPassword)
+        TextField("Correo electrónico (opcional)", text: $email)
+          .noAutocapitalization()
+          .autocorrectionDisabled()
+          .textContentType(.emailAddress)
+          #if os(iOS)
+          .keyboardType(.emailAddress)
+          #endif
       } footer: {
-        Text("Tus listas, tareas y las listas compartidas quedan igual.")
+        Text("Tus listas, tareas y las listas compartidas quedan igual. El correo es opcional y privado.")
       }
       Section {
         Button("Guardar cuenta") {
+          let cleanEmail = email.trimmingCharacters(in: .whitespaces)
           run("Cuenta guardada", message: $message, error: $error) {
-            try await store.upgradeGuest(username: username, password: password)
+            try await store.upgradeGuest(
+              username: username.trimmingCharacters(in: .whitespaces),
+              password: password,
+              email: cleanEmail.isEmpty ? nil : cleanEmail
+            )
             nav.profilePath = []
           }
         }
-        .disabled(username.isEmpty || password.count < 8)
+        .disabled(username.trimmingCharacters(in: .whitespaces).isEmpty || password.count < 8)
       }
     }
   }
@@ -189,13 +295,20 @@ struct PasswordView: View {
         SecureField("Contraseña actual", text: $current).textContentType(.password)
         SecureField("Contraseña nueva", text: $new).textContentType(.newPassword)
       } footer: {
-        Text("Al menos 8 caracteres. Se cerrará la sesión en tus otros dispositivos.")
+        Text("Al menos 8 caracteres. Se cerrará la sesión en tus otros dispositivos; los tokens de API siguen funcionando.")
       }
       Section {
         Button("Cambiar contraseña") {
-          run("Contraseña cambiada", message: $message, error: $error) {
-            try await store.changePassword(current: current, new: new)
-            current = ""; new = ""
+          Task {
+            do {
+              let revoked = try await store.changePassword(current: current, new: new)
+              current = ""; new = ""
+              message = revoked > 0
+                ? "Contraseña cambiada. Se cerró la sesión en tus otros dispositivos (\(revoked))."
+                : "Contraseña cambiada"
+            } catch let e {
+              error = (e as? LocalizedError)?.errorDescription ?? e.localizedDescription
+            }
           }
         }
         .disabled(current.isEmpty || new.count < 8)
@@ -204,18 +317,66 @@ struct PasswordView: View {
   }
 }
 
-/// Native subset of the web's /settings: Preferencias and Zona de peligro (delete account, which the
-/// App Store requires in-app). Reached only from the Perfil tab.
+/// Full native parity with the web's /settings: Cuenta (email + password), Preferencias (theme, density,
+/// completed tasks, start view), Dispositivos, Tokens de API, Ayuda y versión, and Zona de peligro (export + delete).
 struct SettingsView: View {
   @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
+  @AppStorage("a1.theme") private var themeRaw = AppTheme.system.rawValue
+  @AppStorage("a1.density") private var densityRaw = AppDensity.comfortable.rawValue
+
+  @State private var emailDraft = ""
+  @State private var emailLoaded = false
   @State private var message: String?
   @State private var error: String?
+  @State private var exporting = false
+  @State private var exportDoc: AccountExportDocument?
+  @State private var showExporter = false
   @State private var deleting = false
 
   var body: some View {
     if let me = store.me {
       AccountForm(title: "Configuración", message: $message, error: $error) {
-        Section("Preferencias") {
+        // MARK: Cuenta
+        if !me.guest {
+          Section {
+            TextField("nombre@ejemplo.com", text: $emailDraft)
+              .noAutocapitalization()
+              .autocorrectionDisabled()
+              .textContentType(.emailAddress)
+              #if os(iOS)
+              .keyboardType(.emailAddress)
+              #endif
+            Button("Guardar correo") {
+              let clean = emailDraft.trimmingCharacters(in: .whitespaces)
+              run("Correo guardado", message: $message, error: $error) {
+                try await store.updateMe(MeUpdate(email: .some(clean.isEmpty ? nil : clean)))
+              }
+            }
+            .disabled(emailDraft.trimmingCharacters(in: .whitespaces) == (me.email ?? ""))
+
+            NavigationLink(value: Nav.ProfileRoute.password) {
+              Label { Text("Cambiar contraseña").foregroundStyle(.primary) } icon: { Image(systemName: "key") }
+            }
+          } header: {
+            Text("Cuenta")
+          } footer: {
+            Text("El correo es opcional y privado: nunca se muestra a otras personas.")
+          }
+        }
+
+        // MARK: Preferencias
+        Section {
+          Picker("Tema", selection: $themeRaw) {
+            ForEach(AppTheme.allCases) { theme in
+              Text(theme.label).tag(theme.rawValue)
+            }
+          }
+          Picker("Densidad", selection: $densityRaw) {
+            ForEach(AppDensity.allCases) { density in
+              Text(density.label).tag(density.rawValue)
+            }
+          }
           Picker("Tareas completadas", selection: Binding(
             get: { me.defaultCompleted },
             set: { mode in run(nil, message: $message, error: $error) { try await store.updateMe(MeUpdate(defaultCompleted: mode)) } }
@@ -231,16 +392,101 @@ struct SettingsView: View {
             Text("Próximos").tag(StartView.upcoming)
             Text("Asignadas a mí").tag(StartView.assigned)
           }
+        } header: {
+          Text("Preferencias")
+        } footer: {
+          Text("Tareas completadas y Abrir al iniciar se sincronizan en todos tus dispositivos. Tema y Densidad son locales de este dispositivo.")
         }
+
+        // MARK: Seguridad y acceso
+        Section("Seguridad y acceso") {
+          NavigationLink(value: Nav.ProfileRoute.devices) {
+            Label { Text("Dispositivos").foregroundStyle(.primary) } icon: { Image(systemName: "laptopcomputer.and.iphone") }
+          }
+          NavigationLink(value: Nav.ProfileRoute.apiTokens) {
+            Label { Text("Tokens de API").foregroundStyle(.primary) } icon: { Image(systemName: "key.horizontal") }
+          }
+        }
+
+        // MARK: Ayuda y versión
+        Section("Ayuda") {
+          NavigationLink(value: Nav.ProfileRoute.shortcuts) {
+            Label { Text("Atajos de teclado").foregroundStyle(.primary) } icon: { Image(systemName: "keyboard") }
+          }
+          LabeledContent("Versión de la app", value: appVersionLabel)
+        }
+
+        // MARK: Zona de peligro
         Section {
-          Button("Eliminar cuenta…", role: .destructive) { deleting = true }
+          Button {
+            Task { await prepareExport() }
+          } label: {
+            HStack {
+              Label { Text("Exportar datos (JSON)").foregroundStyle(.primary) } icon: { Image(systemName: "square.and.arrow.up") }
+              Spacer()
+              if exporting { ProgressView() }
+            }
+          }
+          .disabled(exporting)
+
+          Button(role: .destructive) {
+            deleting = true
+          } label: {
+            Label("Eliminar cuenta…", systemImage: "trash")
+          }
+          .foregroundStyle(.red)
         } header: {
           Text("Zona de peligro")
         } footer: {
-          Text("Exportar datos, dispositivos, notificaciones y tokens de API están en la versión web.")
+          Text("La exportación incluye tu perfil, listas, tareas y nombres de tokens (nunca contraseñas ni secretos).")
         }
       }
+      .onAppear {
+        guard !emailLoaded else { return }
+        emailDraft = me.email ?? ""
+        emailLoaded = true
+      }
+      .onChange(of: me.email) { _, updated in
+        emailDraft = updated ?? ""
+      }
       .sheet(isPresented: $deleting) { DeleteAccountSheet() }
+      .fileExporter(
+        isPresented: $showExporter,
+        document: exportDoc,
+        contentType: .json,
+        defaultFilename: exportFilename
+      ) { result in
+        switch result {
+        case .success:
+          nav.show("Datos exportados")
+        case let .failure(err):
+          if (err as NSError).code != NSUserCancelledError {
+            error = err.localizedDescription
+          }
+        }
+      }
+    }
+  }
+
+  private var appVersionLabel: String {
+    let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
+    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+    return "\(short) (\(build))"
+  }
+
+  private var exportFilename: String {
+    "a1-todo-export-\(DueDates.today())"
+  }
+
+  private func prepareExport() async {
+    exporting = true
+    defer { exporting = false }
+    do {
+      let data = try await store.exportAccount()
+      exportDoc = AccountExportDocument(data: data)
+      showExporter = true
+    } catch let e {
+      error = (e as? LocalizedError)?.errorDescription ?? "No se pudieron exportar tus datos. Probá de nuevo."
     }
   }
 }

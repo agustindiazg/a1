@@ -42,23 +42,21 @@ struct SmartListView: View {
   private func macContent(_ g: Groups) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
-        VStack(alignment: .leading, spacing: 4) {
-          HStack(alignment: .center, spacing: 10) {
-            Text(kind.title)
-              .font(.system(size: 26, weight: .bold))
-            Spacer()
-            let total = totalCount(g)
-            if total > 0 {
-              Text("\(total)")
-                .font(.system(size: 22, weight: .medium))
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-            }
-          }
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+          Text(kind.title)
+            .font(.system(size: 26, weight: .bold))
           if kind == .today {
             Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(.app)).capitalizedFirst)
-              .font(.subheadline)
+              .font(.system(size: 15, weight: .medium))
               .foregroundStyle(.secondary)
+          }
+          Spacer()
+          let total = totalCount(g)
+          if total > 0 {
+            Text("\(total)")
+              .font(.system(size: 22, weight: .medium))
+              .foregroundStyle(.secondary)
+              .monospacedDigit()
           }
         }
 
@@ -122,8 +120,8 @@ struct SmartListView: View {
           }
         }
       }
-      .frame(maxWidth: 760, alignment: .leading)
-      .padding(.horizontal, 32)
+      .frame(maxWidth: nav.selectedTaskId != nil ? .infinity : 960, alignment: .leading)
+      .padding(.horizontal, nav.selectedTaskId != nil ? 24 : 32)
       .padding(.top, 20)
       .padding(.bottom, 40)
       .frame(maxWidth: .infinity)

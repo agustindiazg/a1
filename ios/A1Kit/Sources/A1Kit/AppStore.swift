@@ -286,9 +286,20 @@ public final class AppStore {
     }
   }
 
-  public func createList(name: String) async -> TaskList? {
+  public func createList(name: String, icon: String? = nil, color: ListColor? = nil) async -> TaskList? {
     do {
-      let list = try await api.createList(name: name)
+      var list = try await api.createList(name: name)
+      let cleanIcon = icon?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let finalIcon = (cleanIcon?.isEmpty ?? true) ? nil : cleanIcon
+      if finalIcon != nil || color != nil {
+        let patch = ListUpdate(
+          icon: finalIcon.map { .some($0) },
+          color: color.map { .some($0) }
+        )
+        if let styled = try? await api.updateList(id: list.id, patch) {
+          list = styled
+        }
+      }
       lists[list.id] = list
       return list
     } catch {
@@ -436,14 +447,55 @@ public final class AppStore {
     users[me.id] = me.profile
   }
 
-  public func upgradeGuest(username: String, password: String) async throws {
-    let me = try await api.upgradeGuest(username: username, password: password)
+  public func uploadAvatar(data: Data, contentType: String) async throws {
+    let me = try await api.uploadAvatar(data: data, contentType: contentType)
     self.me = me
     users[me.id] = me.profile
   }
 
-  public func changePassword(current: String, new: String) async throws {
+  public func removeAvatar() async throws {
+    let me = try await api.removeAvatar()
+    self.me = me
+    users[me.id] = me.profile
+  }
+
+  public func upgradeGuest(username: String, password: String, email: String? = nil) async throws {
+    let me = try await api.upgradeGuest(username: username, password: password, email: email)
+    self.me = me
+    users[me.id] = me.profile
+  }
+
+  @discardableResult
+  public func changePassword(current: String, new: String) async throws -> Int {
     try await api.changePassword(current: current, new: new)
+  }
+
+  public func sessions() async throws -> [SessionInfo] {
+    try await api.sessions()
+  }
+
+  public func revokeSession(id: Int) async throws {
+    try await api.revokeSession(id: id)
+  }
+
+  public func revokeOtherSessions() async throws -> Int {
+    try await api.revokeOtherSessions()
+  }
+
+  public func apiTokens() async throws -> [ApiToken] {
+    try await api.apiTokens()
+  }
+
+  public func createApiToken(name: String, scopes: [String], expiresInDays: Int?) async throws -> CreatedApiToken {
+    try await api.createApiToken(name: name, scopes: scopes, expiresInDays: expiresInDays)
+  }
+
+  public func revokeApiToken(id: Int) async throws {
+    try await api.revokeApiToken(id: id)
+  }
+
+  public func exportAccount() async throws -> Data {
+    try await api.exportAccount()
   }
 
   public func deleteAccount(password: String?, planToken: String) async throws {

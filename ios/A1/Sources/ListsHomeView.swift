@@ -12,7 +12,7 @@ struct ListsHomeView: View {
       Section {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
           SmartTile(title: "Hoy", symbol: "calendar", tint: .accentColor, count: store.todayTasks.count) {
-            nav.go(.today)
+            nav.listsPath.append(.today)
           }
           SmartTile(title: "Próximos", symbol: "calendar.badge.clock", tint: .red, count: store.upcomingWeekCount) {
             nav.listsPath.append(.upcoming)

@@ -5,12 +5,23 @@ import SwiftUI
 struct A1App: App {
   @State private var store = AppStore(api: APIClient(baseURL: A1App.serverURL))
   @State private var nav = Nav()
+  @AppStorage("a1.theme") private var themeRaw = AppTheme.system.rawValue
   @Environment(\.scenePhase) private var scenePhase
 
   /// Set per build configuration in project.yml (A1_SERVER_URL → Info.plist "A1ServerURL").
   static let serverURL: URL = {
     let raw = Bundle.main.object(forInfoDictionaryKey: "A1ServerURL") as? String ?? ""
     return URL(string: raw).flatMap { $0.scheme == nil ? nil : $0 } ?? URL(string: "http://localhost:3000")!
+  }()
+
+  /// True for Debug builds or whenever pointing at a local development host.
+  static let isDevEnvironment: Bool = {
+    #if DEBUG
+    return true
+    #else
+    guard let host = serverURL.host?.lowercased() else { return false }
+    return host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" || host.hasSuffix(".local")
+    #endif
   }()
 
   init() {
@@ -28,13 +39,15 @@ struct A1App: App {
         .environment(store)
         .environment(nav)
         .environment(\.locale, .app)
+        .tint(A1App.isDevEnvironment ? Color("AccentColorDev") : Color("AccentColor"))
+        .preferredColorScheme((AppTheme(rawValue: themeRaw) ?? .system).colorScheme)
         .task { await store.start() }
         #if os(macOS)
-        .frame(minWidth: 680, minHeight: 460)
+        .frame(minWidth: 720, minHeight: 480)
         #endif
     }
     #if os(macOS)
-    .defaultSize(width: 960, height: 680)
+    .defaultSize(width: 1140, height: 720)
     #endif
     .commands {
       // iPad with a keyboard and macOS: shown in the menu bar and the ⌘ shortcut overlay.
@@ -69,6 +82,8 @@ struct A1App: App {
           .disabled(store.phase != .ready)
         #else
         Divider()
+        Button("Cerrar detalles") { nav.selectTask(nil) }.keyboardShortcut(.escape, modifiers: [])
+          .disabled(nav.selectedTaskId == nil)
         Button("Actualizar") { store.resume() }.keyboardShortcut("r")
           .disabled(store.phase != .ready)
         #endif
@@ -102,6 +117,20 @@ struct RootView: View {
         AuthView()
       case .ready:
         AppShell()
+      }
+    }
+    .overlay(alignment: .top) {
+      if A1App.isDevEnvironment {
+        Rectangle()
+          .fill(Color.a1DevTopStripe)
+          .frame(height: 3)
+          .ignoresSafeArea(edges: .top)
+          .allowsHitTesting(false)
+      }
+    }
+    .onChange(of: store.tasks.keys) { _, _ in
+      if let id = nav.selectedTaskId, store.tasks[id] == nil {
+        nav.selectTask(nil)
       }
     }
     .onChange(of: store.phase) { _, phase in

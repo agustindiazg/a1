@@ -153,9 +153,9 @@ final class A1UITests: XCTestCase {
     waitFor(app.buttons["Fecha límite"])
     shot("p-04-task-menu")
     app.buttons["Editar"].tap()
-    waitFor(app.navigationBars.firstMatch)
-    shot("p-05-edit-sheet")
-    app.buttons["Listo"].tap()
+    waitFor(app.buttons["detail.close"])
+    shot("p-05-detail-inspector")
+    app.buttons["detail.close"].tap()
 
     app.descendants(matching: .any)["sidebar.today"].firstMatch.tap()
     waitFor(row("Comprar leche"))

@@ -1,6 +1,170 @@
 import A1Kit
 import SwiftUI
 
+/// Curated emoji set matching the web's LIST_EMOJIS for quick list customization.
+private let curatedListEmojis = [
+  "📋", "🛒", "🏠", "💼", "💡", "🎯", "⭐", "🔥",
+  "✈️", "🎁", "🍳", "💪", "📚", "💻", "🐶", "🌱",
+  "🎉", "❤️", "🧹", "🔧", "💰", "📅", "🎵", "🎨",
+]
+
+/// "Nueva lista": bottom sheet/drawer matching CaptureSheet (× | Nueva lista | ✓) with live preview,
+/// color swatches, and quick emoji picker so users immediately discover list customization.
+struct CreateListSheet: View {
+  @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
+  @Environment(\.dismiss) private var dismiss
+
+  @State private var name = ""
+  @State private var icon = ""
+  @State private var color: ListColor?
+  @State private var busy = false
+  @FocusState private var nameFocused: Bool
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          VStack(spacing: 14) {
+            ZStack {
+              if !icon.isEmpty {
+                Circle()
+                  .fill(color?.color.opacity(0.18) ?? Color.a1TertiaryFill)
+                Text(icon)
+                  .font(.system(size: 34))
+              } else {
+                Circle()
+                  .fill(color?.color ?? Color.accentColor)
+                Image(systemName: "list.bullet")
+                  .font(.system(size: 26, weight: .semibold))
+                  .foregroundStyle(.white)
+              }
+            }
+            .frame(width: 68, height: 68)
+            .shadow(color: (color?.color ?? Color.accentColor).opacity(icon.isEmpty ? 0.25 : 0.08), radius: 8, y: 3)
+            .animation(.easeInOut(duration: 0.16), value: color)
+            .animation(.easeInOut(duration: 0.16), value: icon)
+
+            TextField("Nombre de la lista", text: $name)
+              .font(.title3.weight(.semibold))
+              .multilineTextAlignment(.center)
+              .focused($nameFocused)
+              .submitLabel(.done)
+              .onSubmit(submit)
+              .padding(.horizontal, 12)
+              .padding(.vertical, 10)
+              .background(Color.a1TertiaryFill, in: RoundedRectangle(cornerRadius: 12))
+          }
+          .padding(.vertical, 6)
+        }
+
+        Section("Color") {
+          HStack(spacing: 0) {
+            Swatch(color: nil, selected: color == nil) { color = nil }.frame(maxWidth: .infinity)
+            ForEach(ListColor.allCases, id: \.self) { c in
+              Swatch(color: c, selected: color == c) { color = c }.frame(maxWidth: .infinity)
+            }
+          }
+          .buttonStyle(.borderless)
+          .padding(.vertical, 2)
+        }
+
+        Section("Ícono") {
+          ListEmojiPicker(icon: $icon)
+        }
+      }
+      .a1SheetFrame(minWidth: 440, minHeight: 460)
+      .navigationTitle("Nueva lista")
+      .inlineNavigationTitle()
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(role: .cancel) { dismiss() } label: { Image(systemName: "xmark") }
+            .accessibilityLabel("Cancelar")
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button(role: .confirm, action: submit) {
+            if busy {
+              ProgressView()
+            } else {
+              Image(systemName: "checkmark")
+            }
+          }
+          .disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty)
+          .accessibilityLabel("Crear lista")
+        }
+      }
+      .onAppear {
+        nameFocused = true
+      }
+    }
+    .presentationDetents([.medium, .large])
+    .presentationDragIndicator(.visible)
+  }
+
+  private func submit() {
+    let trimmed = name.trimmingCharacters(in: .whitespaces)
+    guard !busy, !trimmed.isEmpty else { return }
+    busy = true
+    Task {
+      let chosenIcon = icon.isEmpty ? nil : icon
+      if let list = await store.createList(name: trimmed, icon: chosenIcon, color: color) {
+        dismiss()
+        nav.open(list.id)
+      } else {
+        busy = false
+      }
+    }
+  }
+}
+
+/// Curated emoji grid + custom emoji input shared by CreateListSheet and ListSettingsSheet.
+struct ListEmojiPicker: View {
+  @Binding var icon: String
+
+  private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 8)
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      LazyVGrid(columns: columns, spacing: 8) {
+        ForEach(curatedListEmojis, id: \.self) { emoji in
+          let active = icon == emoji
+          Button {
+            icon = active ? "" : emoji
+          } label: {
+            Text(emoji)
+              .font(.system(size: 22))
+              .frame(width: 34, height: 34)
+              .background(
+                Circle().fill(active ? Color.accentColor.opacity(0.22) : Color.clear)
+              )
+              .overlay(
+                Circle().stroke(active ? Color.accentColor : Color.clear, lineWidth: 1.5)
+              )
+          }
+          .buttonStyle(.borderless)
+          .accessibilityLabel(emoji)
+          .accessibilityAddTraits(active ? .isSelected : [])
+        }
+      }
+
+      HStack {
+        Text("Otro emoji")
+          .foregroundStyle(.secondary)
+        Spacer()
+        TextField("Ej. 🥑", text: $icon)
+          .multilineTextAlignment(.trailing)
+          .onChange(of: icon) { _, v in if v.count > 1 { icon = String(v.suffix(1)) } }
+        if !icon.isEmpty {
+          Button { icon = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Quitar ícono")
+        }
+      }
+    }
+    .padding(.vertical, 2)
+  }
+}
+
 /// "Compartir “Lista”" (web: ShareDialog): members, invite by username, and the invite link.
 struct ShareSheet: View {
   @Environment(AppStore.self) private var store
@@ -164,17 +328,9 @@ struct ListSettingsSheet: View {
         Form {
           Section {
             TextField("Nombre", text: $name)
-            HStack {
+            VStack(alignment: .leading, spacing: 10) {
               Text("Ícono")
-              Spacer()
-              TextField("Emoji", text: $icon)
-                .multilineTextAlignment(.trailing)
-                .onChange(of: icon) { _, v in if v.count > 1 { icon = String(v.suffix(1)) } }
-              if !icon.isEmpty {
-                Button { icon = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                  .buttonStyle(.borderless)
-                  .accessibilityLabel("Quitar ícono")
-              }
+              ListEmojiPicker(icon: $icon)
             }
             VStack(alignment: .leading, spacing: 10) {
               Text("Color")

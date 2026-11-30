@@ -209,8 +209,8 @@ struct ListDetailView: View {
           }
         }
       }
-      .frame(maxWidth: 760, alignment: .leading)
-      .padding(.horizontal, 32)
+      .frame(maxWidth: nav.selectedTaskId != nil ? .infinity : 960, alignment: .leading)
+      .padding(.horizontal, nav.selectedTaskId != nil ? 24 : 32)
       .padding(.top, 20)
       .padding(.bottom, 40)
       .frame(maxWidth: .infinity)

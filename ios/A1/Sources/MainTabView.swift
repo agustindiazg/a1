@@ -31,10 +31,16 @@ struct AppShell: View {
 /// iPhone layout: the system tab bar for navigation only (Listas · Hoy · Perfil · Buscar). Creating
 /// a task is an action, so it lives in the top bar of each screen (NewTaskToolbarItem), never as a tab.
 struct MainTabView: View {
+  @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
 
   var body: some View {
     @Bindable var nav = nav
+    let selectedTaskSheet = Binding<TaskItem?>(
+      get: { nav.selectedTaskId.flatMap { store.tasks[$0] } },
+      set: { next in if next == nil { nav.selectTask(nil) } }
+    )
+
     TabView(selection: $nav.tab) {
       Tab("Listas", systemImage: "list.bullet", value: Nav.AppTab.lists) {
         NavigationStack(path: $nav.listsPath) {
@@ -55,6 +61,12 @@ struct MainTabView: View {
         }
       }
     }
+    .sheet(item: selectedTaskSheet) { task in
+      TaskDetailView(taskId: task.id)
+        .id(task.id)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
   }
 }
 #endif
@@ -65,6 +77,7 @@ struct RouteView: View {
   var body: some View {
     switch route {
     case let .list(id): ListDetailView(listId: id)
+    case .today: SmartListView(kind: .today)
     case .upcoming: SmartListView(kind: .upcoming)
     case .assigned: SmartListView(kind: .assigned)
     }
@@ -75,7 +88,6 @@ struct RouteView: View {
 struct AppPresentations: ViewModifier {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
-  @State private var newListName = ""
   @State private var renameText = ""
 
   func body(content: Content) -> some View {
@@ -101,15 +113,9 @@ struct AppPresentations: ViewModifier {
       } message: { confirm in
         Text(confirmMessage(confirm))
       }
-      .alert("Nueva lista", isPresented: $nav.creatingList) {
-        TextField("Nombre", text: $newListName)
-        Button("Cancelar", role: .cancel) { newListName = "" }
-        Button("Crear lista") {
-          let name = newListName.trimmingCharacters(in: .whitespaces)
-          newListName = ""
-          guard !name.isEmpty else { return }
-          Task { if let list = await store.createList(name: name) { nav.open(list.id) } }
-        }
+      .sheet(isPresented: $nav.creatingList) {
+        CreateListSheet()
+          .presentationSizing(.form)
       }
       .alert("Renombrar lista", isPresented: Binding(get: { nav.renamingList != nil }, set: { if !$0 { nav.renamingList = nil } })) {
         TextField("Nombre", text: $renameText)

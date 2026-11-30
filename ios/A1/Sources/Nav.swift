@@ -8,10 +8,13 @@ import Observation
 final class Nav {
   enum AppTab: Hashable, CaseIterable { case lists, today, profile, search }
 
-  enum ProfileRoute: Hashable { case saveAccount, editProfile, password, settings }
+  enum DetailFocusField: Hashable { case title, notes }
+
+  enum ProfileRoute: Hashable { case saveAccount, editProfile, password, settings, devices, apiTokens, shortcuts }
 
   enum Route: Hashable {
     case list(ListID)
+    case today
     case upcoming
     case assigned
   }
@@ -25,6 +28,7 @@ final class Nav {
     init(_ route: Route) {
       switch route {
       case let .list(id): self = .list(id)
+      case .today: self = .today
       case .upcoming: self = .upcoming
       case .assigned: self = .assigned
       }
@@ -83,6 +87,11 @@ final class Nav {
   var selection: Place? = .today
   /// The detail column's stack in the sidebar layout (Profile keeps its own `profilePath`).
   var detailPath: [Route] = []
+  /// Task currently expanded in the Task Detail Inspector (trailing split column on macOS/iPad, sheet on iPhone).
+  var selectedTaskId: TaskID?
+  /// Optional one-shot focus request when opening task details (e.g. "Agregar nota" focuses the notes field).
+  var detailFocusField: DetailFocusField?
+  var detailFocusToken = 0
 
   var tab: AppTab = .lists
   var listsPath: [Route] = []
@@ -102,6 +111,10 @@ final class Nav {
 
   /// Shows a top-level place in whichever layout is on screen.
   func go(_ place: Place) {
+    if place != selection {
+      selectedTaskId = nil
+      detailFocusField = nil
+    }
     if split {
       selection = place
       detailPath = []
@@ -117,6 +130,29 @@ final class Nav {
     }
   }
 
+  /// Selects a task to expand in the Task Detail Inspector, optionally focusing a field.
+  func selectTask(_ id: TaskID?, focus: DetailFocusField? = nil) {
+    selectedTaskId = id
+    if id != nil, let focus {
+      detailFocusField = focus
+      detailFocusToken += 1
+    } else {
+      detailFocusField = nil
+    }
+  }
+
+  /// Jumps from Search to a task's list and opens its details when in split layout.
+  func openTaskFromSearch(_ task: TaskItem) {
+    if split {
+      selection = .list(task.listId)
+      detailPath = []
+      selectTask(task.id)
+    } else {
+      searchPath.append(.list(task.listId))
+      selectTask(task.id)
+    }
+  }
+
   func showProfile(_ route: ProfileRoute? = nil) {
     go(.profile)
     profilePath = route.map { [$0] } ?? []
@@ -128,7 +164,12 @@ final class Nav {
   }
 
   /// "Hoy" is on screen (new tasks then default to today).
-  var onToday: Bool { split ? selection == .today && detailPath.isEmpty : tab == .today && todayPath.isEmpty }
+  var onToday: Bool {
+    if split { return selection == .today && detailPath.isEmpty }
+    return (tab == .today && todayPath.isEmpty)
+      || (tab == .lists && listsPath.last == .today)
+      || (tab == .search && searchPath.last == .today)
+  }
 
   /// The list is going away (deleted, left): don't leave its screen open.
   func close(_ list: ListID) {
@@ -166,6 +207,7 @@ final class Nav {
   func reset() {
     listsPath = []; todayPath = []; searchPath = []; profilePath = []; detailPath = []
     tab = .lists; selection = .today
+    selectedTaskId = nil; detailFocusField = nil
     sheet = nil
   }
 

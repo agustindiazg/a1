@@ -6,11 +6,14 @@ import SwiftUI
 struct TaskRow: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
+  @AppStorage("a1.density") private var densityRaw = AppDensity.comfortable.rawValue
   let task: TaskItem
   let showList: Bool
   #if os(macOS)
   @State private var hovering = false
   #endif
+
+  private var compact: Bool { densityRaw == AppDensity.compact.rawValue }
 
   var body: some View {
     #if os(macOS)
@@ -21,7 +24,10 @@ struct TaskRow: View {
   }
 
   #if os(macOS)
-  private var macBody: some View {
+  @ViewBuilder private var macBody: some View {
+    let selected = nav.selectedTaskId == task.id
+    let accent = store.lists[task.listId]?.color?.color ?? Color.accentColor
+
     HStack(alignment: .firstTextBaseline, spacing: 11) {
       Button { store.toggle(task.id) } label: {
         Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
@@ -37,12 +43,23 @@ struct TaskRow: View {
           .font(.system(size: 14))
           .strikethrough(task.done)
           .foregroundStyle(task.done ? .secondary : .primary)
-        if let notes = task.notes {
-          Text(notes).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-        }
         meta
       }
       .frame(maxWidth: .infinity, alignment: .leading)
+
+      if task.notes != nil {
+        Button { nav.selectTask(task.id, focus: .notes) } label: {
+          Image(systemName: "text.alignleft")
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.secondary)
+            .frame(width: 22, height: 22)
+            .background(Color.a1TertiaryFill, in: Circle())
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help("Ver nota")
+        .accessibilityLabel("Ver nota")
+      }
 
       if let assignee = store.profile(task.assignedTo) {
         Avatar(profile: assignee, size: 22)
@@ -73,50 +90,136 @@ struct TaskRow: View {
         .fixedSize()
         .accessibilityLabel("Opciones de la tarea")
       }
-      .opacity(hovering ? 1 : 0)
+      .opacity(hovering || selected ? 1 : 0)
     }
     .padding(.horizontal, 10)
-    .padding(.vertical, 9)
+    .padding(.vertical, compact ? 5 : 9)
     .background(
       RoundedRectangle(cornerRadius: 8)
-        .fill(highlighted ? Color.accentColor.opacity(0.14) : (hovering ? Color.primary.opacity(0.05) : .clear))
+        .fill(
+          highlighted
+            ? Color.accentColor.opacity(0.14)
+            : selected
+              ? Color.a1RowSelectedBackground
+              : (hovering ? Color.primary.opacity(0.045) : .clear)
+        )
     )
+    .overlay(alignment: .trailing) {
+      if selected {
+        Capsule()
+          .fill(accent)
+          .frame(width: 3)
+          .padding(.vertical, 4)
+      }
+    }
     .contentShape(RoundedRectangle(cornerRadius: 8))
     .opacity(task.id < 0 ? 0.6 : 1)
     .onHover { hovering = $0 }
-    .onTapGesture(count: 2) { nav.sheet = .editTask(task.id) }
+    .onTapGesture { nav.selectTask(task.id) }
     .sensoryFeedback(.success, trigger: task.done) { _, done in done }
     .contextMenu { TaskMenuItems(task: task) }
   }
   #endif
 
   #if os(iOS)
-  private var iosBody: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 12) {
-      Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
-        .font(.title3)
-        .foregroundStyle(task.done ? Color.accentColor : Color.secondary)
-        .contentTransition(.symbolEffect(.replace))
-        .accessibilityHidden(true)
+  @ViewBuilder private var iosBody: some View {
+    let selected = nav.split && nav.selectedTaskId == task.id
+    let accent = store.lists[task.listId]?.color?.color ?? Color.accentColor
 
-      VStack(alignment: .leading, spacing: 3) {
-        Text(task.title)
-          .strikethrough(task.done)
-          .foregroundStyle(task.done ? .secondary : .primary)
-        if let notes = task.notes {
-          Text(notes).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+    HStack(alignment: .center, spacing: 8) {
+      HStack(alignment: .firstTextBaseline, spacing: 12) {
+        if nav.split {
+          Button { store.toggle(task.id) } label: {
+            Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
+              .font(.title3)
+              .foregroundStyle(task.done ? Color.accentColor : Color.secondary)
+              .contentTransition(.symbolEffect(.replace))
+              .frame(width: 28, height: 28)
+              .contentShape(Circle())
+          }
+          .buttonStyle(.borderless)
+          .accessibilityLabel(task.done ? "Reabrir" : "Completar")
+        } else {
+          Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
+            .font(.title3)
+            .foregroundStyle(task.done ? Color.accentColor : Color.secondary)
+            .contentTransition(.symbolEffect(.replace))
+            .accessibilityHidden(true)
         }
-        meta
+
+        VStack(alignment: .leading, spacing: 3) {
+          Text(task.title)
+            .strikethrough(task.done)
+            .foregroundStyle(task.done ? .secondary : .primary)
+          if !nav.split, let notes = task.notes {
+            Text(notes).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+          }
+          meta
+        }
+        Spacer(minLength: 0)
+
+        if nav.split, task.notes != nil {
+          Button { nav.selectTask(task.id, focus: .notes) } label: {
+            Image(systemName: "text.alignleft")
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(.secondary)
+              .frame(width: 26, height: 26)
+              .background(Color.a1TertiaryFill, in: Circle())
+              .contentShape(Circle())
+          }
+          .buttonStyle(.borderless)
+          .accessibilityLabel("Ver nota")
+        }
+
+        if let assignee = store.profile(task.assignedTo) {
+          Avatar(profile: assignee, size: 22)
+        }
       }
-      Spacer(minLength: 0)
-      if let assignee = store.profile(task.assignedTo) {
-        Avatar(profile: assignee, size: 22)
+      .contentShape(Rectangle())
+      .onTapGesture {
+        if nav.split {
+          nav.selectTask(task.id)
+        } else {
+          store.toggle(task.id)
+        }
+      }
+      .accessibilityElement(children: nav.split ? .contain : .combine)
+      .accessibilityAddTraits(.isButton)
+      .accessibilityValue(task.done ? "Completada" : "Pendiente")
+      .accessibilityHint(nav.split ? "Abrir detalles" : (task.done ? "Reabrir" : "Completar"))
+
+      // Apple HIG Detail Disclosure accessory on iPhone: tapping the row toggles completion,
+      // tapping (i) opens the Task Detail sheet (same pattern as Apple Reminders).
+      if !nav.split {
+        Button { nav.selectTask(task.id) } label: {
+          Image(systemName: "info.circle")
+            .font(.system(size: 19))
+            .foregroundStyle(task.notes != nil ? Color.accentColor : Color.secondary.opacity(0.6))
+            .frame(width: 32, height: 32)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Detalles de \(task.title)")
       }
     }
-    .contentShape(Rectangle())
+    .padding(.vertical, compact ? 0 : 2)
     .opacity(task.id < 0 ? 0.6 : 1) // not confirmed by the server yet
-    .listRowBackground(highlighted ? Color.accentColor.opacity(0.12) : nil)
-    .onTapGesture { store.toggle(task.id) }
+    .listRowBackground(
+      Group {
+        if highlighted {
+          Color.accentColor.opacity(0.12)
+        } else if selected {
+          ZStack(alignment: .trailing) {
+            Color.a1RowSelectedBackground
+            Capsule()
+              .fill(accent)
+              .frame(width: 3)
+              .padding(.vertical, 6)
+              .padding(.trailing, 2)
+          }
+        }
+      }
+    )
     .sensoryFeedback(.success, trigger: task.done) { _, done in done }
     .swipeActions(edge: .leading) {
       Button { store.toggle(task.id) } label: {
@@ -127,12 +230,10 @@ struct TaskRow: View {
     .swipeActions(edge: .trailing) {
       Button { nav.sheet = .dueDate(task.id) } label: { Label("Fecha", systemImage: "calendar") }
         .tint(.orange)
+      Button { nav.selectTask(task.id) } label: { Label("Detalles", systemImage: "info.circle") }
+        .tint(Color.accentColor)
     }
     .contextMenu { TaskMenuItems(task: task) }
-    .accessibilityElement(children: .combine)
-    .accessibilityAddTraits(.isButton)
-    .accessibilityValue(task.done ? "Completada" : "Pendiente")
-    .accessibilityHint(task.done ? "Reabrir" : "Completar")
   }
   #endif
 
@@ -163,11 +264,12 @@ struct TaskMenuItems: View {
   var body: some View {
     let list = store.lists[task.listId]
     Section {
+      Button { nav.selectTask(task.id) } label: { Label("Detalles", systemImage: "sidebar.trailing") }
       Button { store.toggle(task.id) } label: {
         Label(task.done ? "Reabrir" : "Completar", systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle")
       }
-      Button { nav.sheet = .editTask(task.id) } label: { Label("Editar", systemImage: "pencil") }
-      Button { nav.sheet = .editTask(task.id) } label: {
+      Button { nav.selectTask(task.id, focus: .title) } label: { Label("Editar", systemImage: "pencil") }
+      Button { nav.selectTask(task.id, focus: .notes) } label: {
         Label(task.notes == nil ? "Agregar nota" : "Editar nota", systemImage: "doc.text")
       }
     }
