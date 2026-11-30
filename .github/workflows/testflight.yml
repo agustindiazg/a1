@@ -50,11 +50,14 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
-          umask 077
-          printf 'A1_TEAM_ID = %s\nA1_BUNDLE_ID = %s\nA1_PROD_HOST = %s\n' \
-            "$A1_TEAM_ID" "$A1_BUNDLE_ID" "$A1_PROD_HOST" > ios/Config/Local.xcconfig
           export ASC_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
-          printf '%s\n' "$ASC_KEY_P8" > "$ASC_KEY_PATH"
+          (
+            umask 077
+            printf 'A1_TEAM_ID = %s\nA1_BUNDLE_ID = %s\nA1_PROD_HOST = %s\n' \
+              "$A1_TEAM_ID" "$A1_BUNDLE_ID" "$A1_PROD_HOST" > ios/Config/Local.xcconfig
+            printf '%s\n' "$ASC_KEY_P8" > "$ASC_KEY_PATH"
+          )
+          umask 022
           PLATFORM="${{ inputs.platform || 'ios' }}"
           if [ "$PLATFORM" = "both" ]; then
             ios/scripts/testflight.sh ios
