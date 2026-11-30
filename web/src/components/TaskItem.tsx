@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, ty
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Input } from "@ui-sdk/react/input";
 import { type createMenuController, MenuTrigger } from "@ui-sdk/react/menu";
-import { AlignLeftIcon, CalendarIcon, CheckIcon, FileTextIcon, GripVerticalIcon, MoreHorizontalIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
+import { AlignLeftIcon, CalendarIcon, CheckIcon, FileTextIcon, GripVerticalIcon, MoreHorizontalIcon, RotateCcwIcon } from "lucide-react";
 import { ListGlyph } from "@/components/ListGlyph";
 import { Button } from "@/components/ui/button";
 import { UserAvatar } from "@/components/ui/user-avatar";
@@ -322,6 +322,7 @@ export function TaskItem({
 
   const showSwipeLayer = isSwiping || swipeAction !== null;
   const hasDragSlot = draggable || reserveDragSpace;
+  const hasAssignee = Boolean(assignee || assigneeGone);
 
   return (
     <li
@@ -560,54 +561,65 @@ export function TaskItem({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
-            {task.notes && (
+          <div className="flex shrink-0 items-center gap-1.5 self-center">
+            {task.notes && (shared || hasAssignee) && (
               <button
                 type="button"
                 tabIndex={-1}
                 title={t("task.note", locale)}
                 aria-label={t("task.note", locale)}
                 onClick={() => (onSelect ? onSelect({ focus: "notes" }) : setNotesOpen((v) => !v))}
-                className="hidden size-6 items-center justify-center rounded-full bg-muted/70 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:inline-flex"
+                className="hidden size-6 items-center justify-center rounded-md text-muted-foreground/65 transition-colors hover:bg-muted hover:text-foreground md:inline-flex"
               >
                 <AlignLeftIcon aria-hidden="true" className="size-3.5" />
               </button>
             )}
-            {assignee && (
-              <button
-                type="button"
-                tabIndex={-1}
-                title={assigneeLabel}
-                aria-label={assigneeLabel}
-                onClick={() => onAssigneeClick?.(assignee.id)}
-                className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+
+            <div className="relative flex items-center gap-1.5 pointer-fine:size-7 pointer-fine:justify-center">
+              {assignee && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  title={assigneeLabel}
+                  aria-label={assigneeLabel}
+                  onClick={() => onAssigneeClick?.(assignee.id)}
+                  className="rounded-full transition-opacity outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-fine:group-focus-within:pointer-events-none pointer-fine:group-focus-within:opacity-0 pointer-fine:group-hover:pointer-events-none pointer-fine:group-hover:opacity-0 pointer-fine:group-has-[[data-open]]:pointer-events-none pointer-fine:group-has-[[data-open]]:opacity-0"
+                >
+                  <UserAvatar user={assignee} size="xs" className="ring-1 ring-border" />
+                </button>
+              )}
+              {assigneeGone && (
+                <span
+                  role="img"
+                  title={assigneeLabel}
+                  aria-label={assigneeLabel}
+                  className="rounded-full transition-opacity pointer-fine:group-focus-within:opacity-0 pointer-fine:group-hover:opacity-0 pointer-fine:group-has-[[data-open]]:opacity-0"
+                >
+                  <UserAvatar user={undefined} size="xs" className="opacity-60 ring-1 ring-border" />
+                </span>
+              )}
+              {task.notes && !shared && !hasAssignee && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  title={t("task.note", locale)}
+                  aria-label={t("task.note", locale)}
+                  onClick={() => (onSelect ? onSelect({ focus: "notes" }) : setNotesOpen((v) => !v))}
+                  className="hidden size-6 items-center justify-center rounded-md text-muted-foreground/65 transition-opacity hover:bg-muted hover:text-foreground md:inline-flex pointer-fine:group-focus-within:pointer-events-none pointer-fine:group-focus-within:opacity-0 pointer-fine:group-hover:pointer-events-none pointer-fine:group-hover:opacity-0 pointer-fine:group-has-[[data-open]]:pointer-events-none pointer-fine:group-has-[[data-open]]:opacity-0"
+                >
+                  <AlignLeftIcon aria-hidden="true" className="size-3.5" />
+                </button>
+              )}
+
+              <MenuTrigger
+                controller={menu}
+                payload={task}
+                aria-label={`Options for "${task.title}"`}
+                className="ios-row-menu-btn inline-flex size-8 items-center justify-center rounded-full text-muted-foreground/55 transition-all hover:bg-muted hover:text-foreground active:bg-muted data-open:opacity-100 pointer-fine:absolute pointer-fine:inset-0 pointer-fine:size-7 pointer-fine:rounded-md pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100"
               >
-                <UserAvatar user={assignee} size="xs" className="ring-1 ring-border" />
-              </button>
-            )}
-            {assigneeGone && (
-              <span role="img" title={assigneeLabel} aria-label={assigneeLabel} className="rounded-full">
-                <UserAvatar user={undefined} size="xs" className="opacity-60 ring-1 ring-border" />
-              </span>
-            )}
-            <MenuTrigger
-              controller={menu}
-              payload={task}
-              aria-label={`Options for "${task.title}"`}
-              className="ios-row-menu-btn inline-flex size-8 items-center justify-center rounded-full text-muted-foreground/55 transition-colors hover:bg-muted hover:text-foreground active:bg-muted data-open:opacity-100 pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100"
-            >
-              <MoreHorizontalIcon className="size-4" />
-            </MenuTrigger>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              tabIndex={-1}
-              aria-label={`Delete "${task.title}"`}
-              onClick={() => void actions.deleteTask(task.id)}
-              className="hidden size-7 text-muted-foreground opacity-0 hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100 pointer-fine:inline-flex"
-            >
-              <Trash2Icon className="size-3.5" />
-            </Button>
+                <MoreHorizontalIcon className="size-4" />
+              </MenuTrigger>
+            </div>
           </div>
         </div>
 
