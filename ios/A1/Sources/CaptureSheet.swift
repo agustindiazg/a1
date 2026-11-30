@@ -115,7 +115,7 @@ struct CaptureSheet: View {
         guard !ready else { return }
         ready = true
         listId = nav.currentListId ?? store.inboxListId
-        date = nav.tab == .today && nav.todayPath.isEmpty ? today : nil
+        date = nav.onToday ? today : nil
         title = UserDefaults.standard.string(forKey: draftKey) ?? ""
         titleFocused = true
       }

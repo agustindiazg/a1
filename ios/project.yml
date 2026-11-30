@@ -38,6 +38,12 @@ targets:
         A1ServerURL: $(A1_SERVER_URL)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # iPad: every orientation, which also enables Split View, Slide Over and Stage Manager.
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           # Plain http://localhost for the simulator during development. Production is HTTPS.
@@ -47,7 +53,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(A1_BUNDLE_ID)
         DEVELOPMENT_TEAM: $(A1_TEAM_ID)
         CODE_SIGN_STYLE: Automatic
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2" # iPhone and iPad
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
       configs:
@@ -70,7 +76,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(A1_BUNDLE_ID).uitests
         DEVELOPMENT_TEAM: $(A1_TEAM_ID)
         GENERATE_INFOPLIST_FILE: YES
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
 schemes:
   A1:
     build:

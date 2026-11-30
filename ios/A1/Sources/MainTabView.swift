@@ -1,26 +1,40 @@
 import A1Kit
 import SwiftUI
 
-/// The signed-in app: the system tab bar for navigation only (Listas · Hoy · Buscar). Creating a
-/// task is an action, so it lives in the top bar of each screen (NewTaskToolbarItem), never as a
-/// tab. Every sheet and confirmation is presented from here.
-struct MainTabView: View {
-  @Environment(AppStore.self) private var store
+/// The signed-in app. iPhone (and narrow iPad windows): the tab bar (MainTabView). iPad at regular
+/// width: a sidebar with the views and every list, and the selected one beside it (SplitRootView).
+/// Both share one Nav, so switching layouts (rotation, Stage Manager) keeps the same screen.
+struct AppShell: View {
   @Environment(Nav.self) private var nav
-  @State private var newListName = ""
-  @State private var renameText = ""
+  @Environment(\.horizontalSizeClass) private var sizeClass
+
+  var body: some View {
+    let split = sizeClass == .regular
+    Group {
+      if nav.split { SplitRootView() } else { MainTabView() }
+    }
+    .modifier(AppPresentations())
+    .onAppear { nav.setSplit(split) }
+    .onChange(of: split) { _, split in nav.setSplit(split) }
+  }
+}
+
+/// iPhone layout: the system tab bar for navigation only (Listas · Hoy · Perfil · Buscar). Creating
+/// a task is an action, so it lives in the top bar of each screen (NewTaskToolbarItem), never as a tab.
+struct MainTabView: View {
+  @Environment(Nav.self) private var nav
 
   var body: some View {
     @Bindable var nav = nav
     TabView(selection: $nav.tab) {
       Tab("Listas", systemImage: "list.bullet", value: Nav.AppTab.lists) {
         NavigationStack(path: $nav.listsPath) {
-          ListsHomeView().navigationDestination(for: Nav.Route.self, destination: destination)
+          ListsHomeView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
         }
       }
       Tab("Hoy", systemImage: "calendar", value: Nav.AppTab.today) {
         NavigationStack(path: $nav.todayPath) {
-          SmartListView(kind: .today).navigationDestination(for: Nav.Route.self, destination: destination)
+          SmartListView(kind: .today).navigationDestination(for: Nav.Route.self, destination: RouteView.init)
         }
       }
       Tab("Perfil", systemImage: "person.crop.circle", value: Nav.AppTab.profile) {
@@ -28,58 +42,78 @@ struct MainTabView: View {
       }
       Tab("Buscar", systemImage: "magnifyingglass", value: Nav.AppTab.search, role: .search) {
         NavigationStack(path: $nav.searchPath) {
-          SearchView().navigationDestination(for: Nav.Route.self, destination: destination)
+          SearchView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
         }
       }
     }
-    // Above the tab bar, so it never covers the back button or the top actions.
-    .overlay(alignment: .bottom) { ToastView().padding(.bottom, 72) }
-    .sheet(item: $nav.sheet) { sheet in
-      switch sheet {
-      case .capture: CaptureSheet()
-      case let .share(id): ShareSheet(listId: id)
-      case let .listSettings(id): ListSettingsSheet(listId: id)
-      case let .transferLeave(id): TransferLeaveSheet(listId: id)
-      case let .editTask(id): EditTaskSheet(taskId: id)
-      case let .dueDate(id): DueDateSheet(taskId: id)
-      }
-    }
-    .confirmationDialog(confirmTitle, isPresented: confirmPresented, titleVisibility: .visible, presenting: nav.confirm) { confirm in
-      confirmActions(confirm)
-    } message: { confirm in
-      Text(confirmMessage(confirm))
-    }
-    .alert("Nueva lista", isPresented: $nav.creatingList) {
-      TextField("Nombre", text: $newListName)
-      Button("Cancelar", role: .cancel) { newListName = "" }
-      Button("Crear lista") {
-        let name = newListName.trimmingCharacters(in: .whitespaces)
-        newListName = ""
-        guard !name.isEmpty else { return }
-        Task { if let list = await store.createList(name: name) { nav.open(list.id) } }
-      }
-    }
-    .alert("Renombrar lista", isPresented: Binding(get: { nav.renamingList != nil }, set: { if !$0 { nav.renamingList = nil } })) {
-      TextField("Nombre", text: $renameText)
-      Button("Cancelar", role: .cancel) {}
-      Button("Guardar") {
-        guard let id = nav.renamingList else { return }
-        let name = renameText.trimmingCharacters(in: .whitespaces)
-        if !name.isEmpty, name != store.lists[id]?.name { Task { await store.updateList(id, ListUpdate(name: name)) } }
-      }
-    }
-    .onChange(of: nav.renamingList) { _, id in renameText = id.flatMap { store.lists[$0]?.name } ?? "" }
-    .onChange(of: store.peerActivity) { _, activity in
-      if let activity { nav.show(activity.message) }
-    }
   }
+}
 
-  @ViewBuilder private func destination(_ route: Nav.Route) -> some View {
+struct RouteView: View {
+  let route: Nav.Route
+
+  var body: some View {
     switch route {
     case let .list(id): ListDetailView(listId: id)
     case .upcoming: SmartListView(kind: .upcoming)
     case .assigned: SmartListView(kind: .assigned)
     }
+  }
+}
+
+/// Every sheet, confirmation, alert and toast, for both layouts (web: openDialog).
+struct AppPresentations: ViewModifier {
+  @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
+  @State private var newListName = ""
+  @State private var renameText = ""
+
+  func body(content: Content) -> some View {
+    @Bindable var nav = nav
+    content
+      // Above the tab bar, so it never covers the back button or the top actions.
+      .overlay(alignment: .bottom) { ToastView().padding(.bottom, nav.split ? 24 : 72) }
+      .sheet(item: $nav.sheet) { sheet in
+        Group {
+          switch sheet {
+          case .capture: CaptureSheet()
+          case let .share(id): ShareSheet(listId: id)
+          case let .listSettings(id): ListSettingsSheet(listId: id)
+          case let .transferLeave(id): TransferLeaveSheet(listId: id)
+          case let .editTask(id): EditTaskSheet(taskId: id)
+          case let .dueDate(id): DueDateSheet(taskId: id)
+          }
+        }
+        .presentationSizing(.form) // iPad: a centered form, not a full page
+      }
+      .confirmationDialog(confirmTitle, isPresented: confirmPresented, titleVisibility: .visible, presenting: nav.confirm) { confirm in
+        confirmActions(confirm)
+      } message: { confirm in
+        Text(confirmMessage(confirm))
+      }
+      .alert("Nueva lista", isPresented: $nav.creatingList) {
+        TextField("Nombre", text: $newListName)
+        Button("Cancelar", role: .cancel) { newListName = "" }
+        Button("Crear lista") {
+          let name = newListName.trimmingCharacters(in: .whitespaces)
+          newListName = ""
+          guard !name.isEmpty else { return }
+          Task { if let list = await store.createList(name: name) { nav.open(list.id) } }
+        }
+      }
+      .alert("Renombrar lista", isPresented: Binding(get: { nav.renamingList != nil }, set: { if !$0 { nav.renamingList = nil } })) {
+        TextField("Nombre", text: $renameText)
+        Button("Cancelar", role: .cancel) {}
+        Button("Guardar") {
+          guard let id = nav.renamingList else { return }
+          let name = renameText.trimmingCharacters(in: .whitespaces)
+          if !name.isEmpty, name != store.lists[id]?.name { Task { await store.updateList(id, ListUpdate(name: name)) } }
+        }
+      }
+      .onChange(of: nav.renamingList) { _, id in renameText = id.flatMap { store.lists[$0]?.name } ?? "" }
+      .onChange(of: store.peerActivity) { _, activity in
+        if let activity { nav.show(activity.message) }
+      }
   }
 
   // MARK: confirmations (same wording as the web's confirm dialogs)
@@ -119,31 +153,21 @@ struct MainTabView: View {
     switch confirm {
     case let .deleteList(id):
       Button("Eliminar lista", role: .destructive) {
-        leaveScreen(of: id)
+        nav.close(id)
         Task { await store.deleteList(id) }
       }
     case let .leaveList(id):
       Button("Salir de la lista", role: .destructive) {
-        leaveScreen(of: id)
+        nav.close(id)
         Task { await store.leaveList(id) }
       }
     case let .clearCompleted(id):
       Button("Limpiar completadas", role: .destructive) { store.clearCompleted(in: id) }
     case .guestSignOut:
-      Button("Guardar cuenta") {
-        nav.tab = .profile
-        nav.profilePath = [.saveAccount]
-      }
+      Button("Guardar cuenta") { nav.showProfile(.saveAccount) }
       Button("Cerrar sesión igual", role: .destructive) { Task { await store.logout() } }
     }
     Button("Cancelar", role: .cancel) {}
-  }
-
-  /// The list is going away: don't leave its screen open.
-  private func leaveScreen(of id: ListID) {
-    nav.listsPath.removeAll { $0 == .list(id) }
-    nav.todayPath.removeAll { $0 == .list(id) }
-    nav.searchPath.removeAll { $0 == .list(id) }
   }
 }
 

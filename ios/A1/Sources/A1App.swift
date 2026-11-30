@@ -30,6 +30,23 @@ struct A1App: App {
         .environment(\.locale, .app)
         .task { await store.start() }
     }
+    .commands {
+      // iPad with a keyboard: shown in the menu bar and the ⌘ shortcut overlay.
+      CommandGroup(replacing: .newItem) {
+        Button("Nueva tarea") { nav.sheet = .capture }
+          .keyboardShortcut("n")
+          .disabled(store.phase != .ready || store.orderedLists.isEmpty)
+        Button("Nueva lista") { nav.creatingList = true }
+          .keyboardShortcut("n", modifiers: [.command, .shift])
+          .disabled(store.phase != .ready)
+      }
+      CommandMenu("Ir") {
+        Button("Buscar") { nav.go(.search) }.keyboardShortcut("f")
+        Button("Hoy") { nav.go(.today) }.keyboardShortcut("1")
+        Button("Próximos") { nav.go(.upcoming) }.keyboardShortcut("2")
+        Button("Perfil") { nav.showProfile() }.keyboardShortcut(",")
+      }
+    }
     .onChange(of: scenePhase) { _, phase in
       switch phase {
       case .active: store.resume()
@@ -55,14 +72,13 @@ struct RootView: View {
       case .signedOut:
         AuthView()
       case .ready:
-        MainTabView()
+        AppShell()
       }
     }
     .onChange(of: store.phase) { _, phase in
       if phase == .signedOut {
         appliedStartView = false
-        nav.listsPath = []; nav.todayPath = []; nav.searchPath = []; nav.profilePath = []; nav.tab = .lists
-        nav.sheet = nil
+        nav.reset()
       }
     }
     .onChange(of: store.me?.id) { _, id in

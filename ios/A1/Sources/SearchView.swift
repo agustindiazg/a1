@@ -32,7 +32,7 @@ struct SearchView: View {
         Section("Listas") {
           ForEach(lists) { list in
             let archived = store.prefs[list.id]?.archived ?? false
-            Button { nav.searchPath.append(.list(list.id)) } label: {
+            Button { nav.openFromSearch(.list(list.id)) } label: {
               HStack(spacing: 12) {
                 ListBadge(list: list, size: 28)
                 Text(list.name).foregroundStyle(archived ? .secondary : .primary)
@@ -51,7 +51,7 @@ struct SearchView: View {
       if !tasks.isEmpty {
         Section("Tareas") {
           ForEach(Array(tasks)) { task in
-            Button { nav.searchPath.append(.list(task.listId)) } label: {
+            Button { nav.openFromSearch(.list(task.listId)) } label: {
               HStack(spacing: 12) {
                 Image(systemName: task.done ? "checkmark.circle.fill" : "circle").foregroundStyle(.secondary)
                 VStack(alignment: .leading) {
@@ -94,14 +94,14 @@ struct SearchView: View {
 
   private var viewResults: [Result] {
     var r = [
-      Result(title: "Hoy", symbol: "calendar", keywords: "today hoy due overdue vencidas") { nav.tab = .today },
+      Result(title: "Hoy", symbol: "calendar", keywords: "today hoy due overdue vencidas") { nav.go(.today) },
       Result(title: "Próximos", symbol: "calendar.badge.clock", keywords: "upcoming proximos próximos week semana") {
-        nav.searchPath.append(.upcoming)
+        nav.openFromSearch(.upcoming)
       },
     ]
     if store.hasSharedList {
       r.append(Result(title: "Asignadas a mí", symbol: "person.crop.circle.badge.checkmark", keywords: "assigned asignadas to me mine") {
-        nav.searchPath.append(.assigned)
+        nav.openFromSearch(.assigned)
       })
     }
     return r
@@ -111,10 +111,9 @@ struct SearchView: View {
     [
       Result(title: "Nueva tarea", symbol: "plus.circle", keywords: "new task nueva tarea agregar") { nav.sheet = .capture },
       Result(title: "Nueva lista", symbol: "plus.rectangle.on.rectangle", keywords: "new list nueva lista crear") { nav.creatingList = true },
-      Result(title: "Perfil", symbol: "person.crop.circle", keywords: "profile perfil nombre") { nav.tab = .profile; nav.profilePath = [] },
+      Result(title: "Perfil", symbol: "person.crop.circle", keywords: "profile perfil nombre") { nav.showProfile() },
       Result(title: "Configuración", symbol: "gearshape", keywords: "settings configuración ajustes preferencias") {
-        nav.tab = .profile
-        nav.profilePath = [.settings]
+        nav.showProfile(.settings)
       },
       Result(title: "Cerrar sesión", symbol: "rectangle.portrait.and.arrow.right", keywords: "logout salir cerrar sesión",
              destructive: true) {

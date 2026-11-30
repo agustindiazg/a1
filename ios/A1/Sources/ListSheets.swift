@@ -297,7 +297,7 @@ struct TransferLeaveSheet: View {
             Button("Transferir y salir", role: .destructive) {
               guard let heir else { return }
               dismiss()
-              nav.listsPath.removeAll { $0 == .list(listId) }
+              nav.close(listId)
               Task { await store.leaveList(listId, transferTo: heir) }
             }
             .disabled(heir == nil)

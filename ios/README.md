@@ -2,6 +2,8 @@
 
 A native SwiftUI app that uses the same server as the web app: same API, same session cookie, and the same live sync over Server-Sent Events. Requires iOS 26 or later (Liquid Glass). The screens and menus follow the web app's mobile layout: tabs for Listas, Hoy, Perfil and Buscar (navigation only), "Nueva tarea" as the "+" action in the top bar, "Nueva lista" at the end of "Mis listas", settings under Perfil, and the same ⋯ list menu and task menu.
 
+On iPad (regular width) the same screens are arranged like Reminders: a sidebar with Buscar, Hoy, Próximos, Asignadas, every list and the profile, and the selected one beside it (`SplitRootView`). Narrow windows (Split View, Slide Over, small Stage Manager windows) switch to the iPhone tab layout and keep the same screen open. Sheets open as centered forms, lists have a right-click menu, and keyboard shortcuts are in the menu bar: ⌘N new task, ⇧⌘N new list, ⌘F search, ⌘1 Hoy, ⌘2 Próximos, ⌘, profile.
+
 ```
 ios/
   project.yml      XcodeGen spec (the .xcodeproj is generated, not committed)
@@ -39,13 +41,14 @@ PORT=3917 DATABASE_PATH=:memory: npm start &          # from the repo root
 A1_TEST_SERVER=http://localhost:3917 swift test       # adds live tests against a real server
 ```
 
-End-to-end UI tests (`A1UITests`) drive the real app in a simulator against the dev server on `:3000`. They cover the guest flow (lists home, "+" new task, tap to complete, the task and list menus, delete and undo, list settings, share and invite link, Today, Search), the Perfil tab and settings, and a task written from "another device" over HTTP showing up live in the app:
+End-to-end UI tests (`A1UITests`) drive the real app in a simulator against the dev server on `:3000`. Run them on an iPhone and on an iPad simulator: each layout has its own tests and skips the other's. They cover the guest flow (lists home, "+" new task, tap to complete, the task and list menus, delete and undo, list settings, share and invite link, Today, Search), the Perfil tab and settings, the iPad sidebar (lists, new task, task menu, Hoy, search, profile, rotation), and a task written from "another device" over HTTP showing up live in the app:
 
 ```sh
 cd ios
 # TEST_RUNNER_SHOTS is optional: it also saves the screenshots to that folder.
 TEST_RUNNER_SHOTS=/tmp/a1-shots xcodebuild test -project A1.xcodeproj -scheme A1 \
-  -destination 'platform=iOS Simulator,name=iPhone 18 Pro'
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
+  -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5)'
 ```
 
 The `A1Kit` live tests sign in two "devices" as the same user, each with its own cookie jar. They check that adding, completing, editing, deleting, undoing and creating lists on one device all reach the other one live.

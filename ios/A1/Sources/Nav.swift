@@ -16,6 +16,21 @@ final class Nav {
     case assigned
   }
 
+  /// A top-level place. On iPad (regular width) it's the sidebar selection; on iPhone it maps to a
+  /// tab plus a path, so menus and search can say "go here" without knowing the layout.
+  enum Place: Hashable {
+    case today, upcoming, assigned, search, profile
+    case list(ListID)
+
+    init(_ route: Route) {
+      switch route {
+      case let .list(id): self = .list(id)
+      case .upcoming: self = .upcoming
+      case .assigned: self = .assigned
+      }
+    }
+  }
+
   enum Sheet: Identifiable {
     case capture
     case share(ListID)
@@ -59,6 +74,12 @@ final class Nav {
     var action: (@MainActor () -> Void)?
   }
 
+  /// iPad sidebar layout (regular width) instead of the tab bar. Set by AppShell.
+  private(set) var split = false
+  var selection: Place? = .today
+  /// The detail column's stack in the sidebar layout (Profile keeps its own `profilePath`).
+  var detailPath: [Route] = []
+
   var tab: AppTab = .lists
   var listsPath: [Route] = []
   var todayPath: [Route] = []
@@ -73,9 +94,75 @@ final class Nav {
   /// The list on screen, so "+" (new task) starts there, like the web's capture sheet.
   var currentListId: ListID?
 
-  func open(_ list: ListID) {
-    tab = .lists
-    listsPath = [.list(list)]
+  func open(_ list: ListID) { go(.list(list)) }
+
+  /// Shows a top-level place in whichever layout is on screen.
+  func go(_ place: Place) {
+    if split {
+      selection = place
+      detailPath = []
+      return
+    }
+    switch place {
+    case .today: tab = .today; todayPath = []
+    case .upcoming: tab = .lists; listsPath = [.upcoming]
+    case .assigned: tab = .lists; listsPath = [.assigned]
+    case let .list(id): tab = .lists; listsPath = [.list(id)]
+    case .search: tab = .search
+    case .profile: tab = .profile
+    }
+  }
+
+  func showProfile(_ route: ProfileRoute? = nil) {
+    go(.profile)
+    profilePath = route.map { [$0] } ?? []
+  }
+
+  /// A search result: pushed over the results on iPhone, selected in the sidebar on iPad.
+  func openFromSearch(_ route: Route) {
+    if split { go(Place(route)) } else { searchPath.append(route) }
+  }
+
+  /// "Hoy" is on screen (new tasks then default to today).
+  var onToday: Bool { split ? selection == .today && detailPath.isEmpty : tab == .today && todayPath.isEmpty }
+
+  /// The list is going away (deleted, left): don't leave its screen open.
+  func close(_ list: ListID) {
+    listsPath.removeAll { $0 == .list(list) }
+    todayPath.removeAll { $0 == .list(list) }
+    searchPath.removeAll { $0 == .list(list) }
+    detailPath.removeAll { $0 == .list(list) }
+    if selection == .list(list) { selection = .today }
+  }
+
+  /// Switches layouts (rotation, Stage Manager, Split View) keeping the same place on screen.
+  func setSplit(_ value: Bool) {
+    guard value != split else { return }
+    let place: Place?
+    if split {
+      place = selection
+    } else {
+      switch tab {
+      case .lists: place = listsPath.last.map(Place.init)
+      case .today: place = .today
+      case .profile: place = .profile
+      case .search: place = .search
+      }
+    }
+    split = value
+    if value {
+      go(place ?? .today)
+    } else if let place {
+      go(place)
+    } else {
+      tab = .lists; listsPath = []
+    }
+  }
+
+  func reset() {
+    listsPath = []; todayPath = []; searchPath = []; profilePath = []; detailPath = []
+    tab = .lists; selection = .today
+    sheet = nil
   }
 
   func show(_ message: String, actionTitle: String? = nil, action: (@MainActor () -> Void)? = nil) {
@@ -96,9 +183,9 @@ final class Nav {
   /// Settings › Preferences › "Abrir al iniciar" (shared with the web through `Me.startView`).
   func applyStartView(_ start: StartView, lists: [ListID: TaskList]) {
     switch start {
-    case .today: tab = .today
-    case .upcoming: tab = .lists; listsPath = [.upcoming]
-    case .assigned: tab = .lists; listsPath = [.assigned]
+    case .today: go(.today)
+    case .upcoming: go(.upcoming)
+    case .assigned: go(.assigned)
     case .last:
       let id = UserDefaults.standard.integer(forKey: Self.lastListKey)
       if lists[id] != nil { open(id) }

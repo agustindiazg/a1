@@ -46,7 +46,13 @@ final class A1UITests: XCTestCase {
 
   // MARK: tests
 
+  /// iPhone layout (tab bar). iPad has its own test below.
+  func skipOnPad() throws {
+    if UIDevice.current.userInterfaceIdiom == .pad { throw XCTSkip("iPhone layout") }
+  }
+
   func testGuestFlow() throws {
+    try skipOnPad()
     signInAsGuest()
     shot("01-lists-home")
 
@@ -111,6 +117,7 @@ final class A1UITests: XCTestCase {
   }
 
   func testProfileTab() throws {
+    try skipOnPad()
     signInAsGuest()
     app.tabBars.buttons["Perfil"].tap()
     waitFor(app.buttons["Guardar cuenta"])
@@ -121,6 +128,55 @@ final class A1UITests: XCTestCase {
     app.navigationBars.buttons.firstMatch.tap() // back to Perfil
     app.buttons["Editar perfil"].tap()
     waitFor(app.navigationBars["Editar perfil"])
+  }
+
+  /// iPad: sidebar with the views and lists, the selected one beside it; sheets as centered forms.
+  func testIPadSidebar() throws {
+    guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad layout") }
+    XCUIDevice.shared.orientation = .landscapeLeft
+    signInAsGuest()
+    shot("p-01-sidebar-today")
+
+    row("My tasks").tap()
+    waitFor(row("Check me off ✓"))
+    shot("p-02-list")
+
+    app.buttons["action.newTask"].tap()
+    waitFor(app.navigationBars["Nueva tarea"])
+    app.typeText("Comprar leche")
+    app.buttons["chip.today"].tap()
+    shot("p-03-capture")
+    app.buttons["Agregar"].tap()
+    waitFor(row("Comprar leche"))
+
+    row("Comprar leche").press(forDuration: 1.0)
+    waitFor(app.buttons["Fecha límite"])
+    shot("p-04-task-menu")
+    app.buttons["Editar"].tap()
+    waitFor(app.navigationBars.firstMatch)
+    shot("p-05-edit-sheet")
+    app.buttons["Listo"].tap()
+
+    app.descendants(matching: .any)["sidebar.today"].firstMatch.tap()
+    waitFor(row("Comprar leche"))
+    shot("p-06-today")
+
+    app.descendants(matching: .any)["sidebar.search"].firstMatch.tap()
+    let field = app.searchFields.firstMatch
+    waitFor(field)
+    field.tap()
+    field.typeText("leche")
+    waitFor(row("Comprar leche"))
+    shot("p-07-search")
+
+    app.buttons["sidebar.profile"].tap()
+    waitFor(app.buttons["Guardar cuenta"])
+    shot("p-08-profile")
+
+    XCUIDevice.shared.orientation = .portrait
+    row("My tasks").waitForExistence(timeout: 2) ? row("My tasks").tap() : ()
+    Thread.sleep(forTimeInterval: 1)
+    shot("p-09-portrait")
   }
 
   /// Signs in through the app, then writes as the same user from "another device" (this test runner, over
@@ -144,15 +200,22 @@ final class A1UITests: XCTestCase {
     // iOS offers to save the password; dismiss it.
     let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     waitFor(row("My tasks"))
-    for _ in 0..<12 {
-      if let notNow = [app.buttons["Not Now"], springboard.buttons["Not Now"]].first(where: \.exists) {
-        notNow.tap()
-        break
+    // The prompt can take several seconds to show up, and it can come after a first tap.
+    func dismissSavePassword(within seconds: Int) async throws {
+      for _ in 0..<(seconds * 2) {
+        if let notNow = [app.buttons["Not Now"], springboard.buttons["Not Now"]].first(where: \.exists) {
+          notNow.tap()
+          return
+        }
+        try await Task.sleep(for: .milliseconds(500))
       }
-      try await Task.sleep(for: .milliseconds(500))
     }
+    try await dismissSavePassword(within: 10)
     row("My tasks").tap()
-    if !app.buttons["Opciones de la lista"].waitForExistence(timeout: 3) { row("My tasks").tap() }
+    if !app.buttons["Opciones de la lista"].waitForExistence(timeout: 3) {
+      try await dismissSavePassword(within: 5)
+      row("My tasks").tap()
+    }
     waitFor(app.buttons["Opciones de la lista"])
     try await Task.sleep(for: .seconds(1)) // let the event stream connect
 
