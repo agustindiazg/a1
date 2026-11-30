@@ -108,10 +108,12 @@ export function ResponsiveSheet({
           {description && <DialogDescription className="text-sm text-muted-foreground">{description}</DialogDescription>}
         </div>
         {children}
-        {footer ?? (
+        {footer === undefined ? (
           <div className="flex justify-end">
             <DialogClose className={buttonVariants({ variant: "outline" })}>{doneLabel}</DialogClose>
           </div>
+        ) : (
+          footer
         )}
       </DialogContent>
     </Dialog>

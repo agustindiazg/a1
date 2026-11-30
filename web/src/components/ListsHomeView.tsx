@@ -14,7 +14,7 @@ import {
 import { ListGlyph } from "@/components/ListGlyph";
 import { ListMenuItems, runListAction } from "@/components/ListMenu";
 import { MobileTopActions } from "@/components/MobileTopActions";
-import { NameDialog } from "@/components/NameDialog";
+import { CreateListDialog } from "@/components/CreateListDialog";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
@@ -209,15 +209,7 @@ export function ListsHomeView() {
           }}
         </MenuContent>
       </Menu>
-      <NameDialog
-        open={creatingList}
-        onOpenChange={setCreatingList}
-        title={t("nav.newList", locale)}
-        submitLabel={t("nav.createList", locale)}
-        onSubmit={async (name) => {
-          await actions.createList(name);
-        }}
-      />
+      <CreateListDialog open={creatingList} onOpenChange={setCreatingList} />
     </div>
   );
 }

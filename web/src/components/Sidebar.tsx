@@ -34,7 +34,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { ListGlyph } from "@/components/ListGlyph";
 import { ListMenuItems, runListAction } from "@/components/ListMenu";
 import { UserAvatar } from "@/components/ui/user-avatar";
-import { NameDialog } from "@/components/NameDialog";
+import { CreateListDialog } from "@/components/CreateListDialog";
 import { isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
 import { APP_ICON_URL } from "@/lib/env";
 import { t, tf, useLocale } from "@/lib/i18n";
@@ -339,15 +339,10 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
         <AccountFooter onNavigate={onNavigate} />
       )}
 
-      <NameDialog
+      <CreateListDialog
         open={creating}
         onOpenChange={setCreating}
-        title={t("nav.newList", locale)}
-        submitLabel={t("nav.createList", locale)}
-        onSubmit={async (name) => {
-          await actions.createList(name);
-          onNavigate?.();
-        }}
+        onCreated={() => onNavigate?.()}
       />
     </div>
   );

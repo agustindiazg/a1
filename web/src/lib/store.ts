@@ -1296,9 +1296,26 @@ export const actions = {
     }
   },
 
-  async createList(name: string): Promise<void> {
-    const list = normalizeList(await api<List>("POST", "/api/lists", { name }));
-    set((s) => ({ lists: withEntry(s.lists, list.id, list), view: "list", currentListId: list.id, joinToken: null }));
+  async createList(name: string, opts?: { icon?: string | null; color?: List["color"] }): Promise<void> {
+    let list = normalizeList(await api<List>("POST", "/api/lists", { name }));
+    const patch: ListUpdate = {};
+    if (opts?.icon) patch.icon = opts.icon;
+    if (opts?.color) patch.color = opts.color;
+    if (patch.icon !== undefined || patch.color !== undefined) {
+      try {
+        list = normalizeList(await api<List>("PATCH", `/api/lists/${list.id}`, patch));
+      } catch {
+        // Keep the created list even if styling failed.
+      }
+    }
+    set((s) => ({
+      lists: withEntry(s.lists, list.id, list),
+      view: "list",
+      currentListId: list.id,
+      joinToken: null,
+      selectedTaskId: null,
+      detailFocus: null,
+    }));
     syncRouteUrl({ kind: "list", listId: list.id });
   },
 
