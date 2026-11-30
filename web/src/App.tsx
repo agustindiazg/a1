@@ -18,6 +18,7 @@ const ListSettingsDialog = lazy(() => import("@/components/ListSettingsDialog").
 const OAuthConsentScreen = lazy(() => import("@/components/OAuthConsentScreen").then((m) => ({ default: m.OAuthConsentScreen })));
 import { ShareDialog } from "@/components/ShareDialog";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
+import { GuestOnboarding } from "@/components/GuestOnboarding";
 import { Sidebar } from "@/components/Sidebar";
 import { SearchView } from "@/components/SearchView";
 import { SmartView } from "@/components/SmartView";
@@ -38,7 +39,7 @@ function isEditableElement(el: Element | null): boolean {
 }
 
 export function App() {
-  const { phase, lists, view, currentListId, joinToken, user } = useStore();
+  const { phase, lists, view, currentListId, joinToken, user, onboardingOpen } = useStore();
   const locale = useLocale();
   const isMobile = useIsMobile();
   const sidebarCollapsed = useSidebarCollapsed();
@@ -112,6 +113,8 @@ export function App() {
         <LoadingView />
       ) : phase === "signed-out" ? (
         <AuthScreen />
+      ) : onboardingOpen ? (
+        <GuestOnboarding />
       ) : view === "oauth-authorize" ? (
         <Suspense fallback={<LoadingView />}>
           <OAuthConsentScreen />
@@ -207,7 +210,7 @@ export function App() {
           </div>
         </div>
       )}
-      {isMobile && user && <MobileCapture key={user.id} userId={user.id} />}
+      {isMobile && user && !onboardingOpen && <MobileCapture key={user.id} userId={user.id} />}
       <ListDialogs />
       {!isMobile && <CommandPalette />}
       <ShortcutsDialog />

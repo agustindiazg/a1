@@ -48,13 +48,15 @@ import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerDescription, 
 import { AiAssistantsSection } from "@/components/AiAssistantsSection";
 import { ApiTokensSection } from "@/components/ApiTokensSection";
 import { DeleteAccountDialog } from "@/components/DeleteAccountDialog";
+import { GuestUpgradeForm } from "@/components/GuestUpgradeForm";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toaster";
 import { UserAvatar } from "@/components/ui/user-avatar";
-import { api, ApiRequestError } from "@/lib/api";
+import { api } from "@/lib/api";
+import { isStatus, messageOf, usernameProblem } from "@/lib/account-errors";
 import type { Density, Theme } from "@/lib/appearance";
 import { setLocale, t, tf, useLocale, type I18nKey, type Locale } from "@/lib/i18n";
 import { disablePushSubscription, ensurePushSubscription, getPushStatus, type PushStatus } from "@/lib/push";
@@ -114,35 +116,6 @@ function goToSection(section: SettingsSection | null): void {
   });
 }
 
-const isStatus = (err: unknown, status: number) => err instanceof ApiRequestError && err.status === status;
-/**
- * A localized message for a failed request. Server messages are English, so known errors are
- * mapped to translated text by status (and a hint from the message); anything else uses `fallback`.
- */
-function messageOf(err: unknown, fallback: string): string {
-  if (!(err instanceof ApiRequestError)) return fallback;
-  const msg = err.message.toLowerCase();
-  switch (err.status) {
-    case 429: return t("err.tooMany");
-    case 401: return t("val.wrongPassword");
-    case 413: return t("err.photoTooBig");
-    case 415: return t("err.photoType");
-    case 409:
-      if (msg.includes("another device")) return t("err.alreadySaved");
-      return msg.includes("email") ? t("val.emailTaken") : t("val.usernameTaken");
-    case 400:
-      if (msg.includes("email")) return t("val.emailInvalid");
-      if (msg.includes("display name")) return msg.includes("@") ? t("val.displayNameAt") : t("val.displayNameChars");
-      if (msg.includes("reserved")) return t("val.usernameGuest");
-      if (msg.includes("letter or number")) return t("val.usernameNoAlnum");
-      if (msg.includes("username")) return t("val.usernameChars");
-      if (msg.includes("password")) return tf("val.passwordMin", { min: PASSWORD_MIN });
-      return fallback;
-    default:
-      return fallback;
-  }
-}
-
 /** Same rules as the server, counted the same way (characters, not UTF-16 units). */
 function displayNameProblem(value: string): string | null {
   if ([...value].length > DISPLAY_NAME_MAX) return tf("val.tooLong", { max: DISPLAY_NAME_MAX });
@@ -151,14 +124,6 @@ function displayNameProblem(value: string): string | null {
   return null;
 }
 
-function usernameProblem(value: string): string | null {
-  if (!value) return t("val.usernameRequired");
-  if (value.length > USERNAME_MAX) return tf("val.tooLong", { max: USERNAME_MAX });
-  if (!USERNAME_PATTERN.test(value)) return t("val.usernameChars");
-  if (value.toLowerCase().startsWith(GUEST_PREFIX) || /^guest[_.-]/i.test(value)) return t("val.usernameGuest");
-  if (!/[a-z0-9]/i.test(value)) return t("val.usernameNoAlnum");
-  return null;
-}
 
 // ---------- page ----------
 
@@ -999,153 +964,10 @@ function PasswordForm({ onChanged }: { onChanged: () => void }) {
 
 function GuestUpgradeSection() {
   const locale = useLocale();
-  const [username, setUsername] = useState("");
-  const [usernameTouched, setUsernameTouched] = useState(false);
-  const [password, setPassword] = useState("");
-  const [passwordTouched, setPasswordTouched] = useState(false);
-  const [email, setEmail] = useState("");
-  const [usernameTaken, setUsernameTaken] = useState<string | null>(null);
-  const [emailTaken, setEmailTaken] = useState<string | null>(null);
-  const [formError, setFormError] = useState("");
-  const [saving, setSaving] = useState(false);
-  const usernameInput = useRef<HTMLInputElement>(null);
-  const passwordInput = useRef<HTMLInputElement>(null);
-  const emailInput = useRef<HTMLInputElement>(null);
-
-  const nextUsername = username.trim();
-  const usernameError = usernameTaken ?? (usernameTouched ? usernameProblem(nextUsername) : null);
-  const passwordError = passwordTouched && password.length < PASSWORD_MIN ? tf("val.passwordMin", { min: PASSWORD_MIN }) : null;
-
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving) return;
-    if (usernameProblem(nextUsername)) {
-      setUsernameTouched(true);
-      usernameInput.current?.focus();
-      return;
-    }
-    if (password.length < PASSWORD_MIN) {
-      setPasswordTouched(true);
-      passwordInput.current?.focus();
-      return;
-    }
-    if (emailInput.current && !emailInput.current.checkValidity()) {
-      event.currentTarget.requestSubmit(); // let the field show its own typeMismatch error
-      return;
-    }
-    setSaving(true);
-    setFormError("");
-    try {
-      const me = await actions.upgradeGuest({ username: nextUsername, password, email: email.trim() || null });
-      toast.success(tf("guestSave.saved", { username: me.username }));
-      // This section turns into the regular Account section; land on its heading.
-      goToSection("account");
-    } catch (err) {
-      if (isStatus(err, 409)) {
-        const message = err instanceof Error ? err.message : "";
-        if (/email/i.test(message)) {
-          setEmailTaken(t("val.emailTaken"));
-          emailInput.current?.focus();
-        } else {
-          setUsernameTaken(t("val.usernameTaken"));
-          usernameInput.current?.focus();
-        }
-      } else {
-        setFormError(messageOf(err, t("common.saveError")));
-      }
-    } finally {
-      setSaving(false);
-    }
-  }
-
   return (
     <div className="flex flex-col gap-6">
-      <form onSubmit={onSubmit} className="flex flex-col gap-4">
-        <Field name="username" invalid={usernameError ? true : undefined}>
-          <FieldLabel className="text-sm font-medium">{t("profile.username", locale)}</FieldLabel>
-          <div className="relative sm:max-w-sm">
-            <span aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-muted-foreground">
-              @
-            </span>
-            <Input
-              ref={usernameInput}
-              value={username}
-              onChange={(e) => {
-                setUsername(e.currentTarget.value);
-                setUsernameTouched(true);
-                setUsernameTaken(null);
-              }}
-              required
-              autoComplete="username"
-              autoCapitalize="none"
-              spellCheck={false}
-              maxLength={USERNAME_MAX}
-              className="h-9 w-full pl-7 text-base sm:text-sm"
-            />
-          </div>
-          {usernameError && (
-            <FieldError match aria-live="polite" className="text-sm text-destructive">
-              {usernameError}
-            </FieldError>
-          )}
-        </Field>
-        <Field name="password" invalid={passwordError ? true : undefined}>
-          <FieldLabel className="text-sm font-medium">{t("auth.password", locale)}</FieldLabel>
-          <PasswordInput value={password} onValueChange={setPassword} required autoComplete="new-password" className="sm:max-w-sm">
-            <PasswordInputControl
-              ref={passwordInput}
-              onBlur={() => password && setPasswordTouched(true)}
-              className="h-9 text-base sm:text-sm"
-            />
-            <PasswordInputToggle aria-label={t("password.show")} />
-          </PasswordInput>
-          <FieldDescription className="text-xs text-muted-foreground">
-            {tf("val.passwordMin", { min: PASSWORD_MIN }, locale)}
-          </FieldDescription>
-          {passwordError && (
-            <FieldError match aria-live="polite" className="text-sm text-destructive">
-              {passwordError}
-            </FieldError>
-          )}
-        </Field>
-        <Field name="email" invalid={emailTaken ? true : undefined}>
-          <FieldLabel className="text-sm font-medium">{t("account.email", locale)}</FieldLabel>
-          <Input
-            ref={emailInput}
-            type="email"
-            value={email}
-            onChange={(e) => {
-              setEmail(e.currentTarget.value);
-              setEmailTaken(null);
-            }}
-            autoComplete="email"
-            autoCapitalize="none"
-            spellCheck={false}
-            placeholder="name@example.com"
-            maxLength={254}
-            className="h-9 text-base sm:max-w-sm sm:text-sm"
-          />
-          <FieldDescription className="text-xs text-muted-foreground">{t("account.emailHint", locale)}</FieldDescription>
-          <FieldError match="typeMismatch" className="text-sm text-destructive">
-            {t("val.emailInvalid", locale)}
-          </FieldError>
-          {emailTaken && (
-            <FieldError match role="alert" className="text-sm text-destructive">
-              {emailTaken}
-            </FieldError>
-          )}
-        </Field>
-        {formError && (
-          <p role="alert" className="text-sm text-destructive">
-            {formError}
-          </p>
-        )}
-        <div>
-          <Button type="submit" disabled={saving} focusableWhenDisabled>
-            {t("guestSave.submit", locale)}
-          </Button>
-        </div>
-      </form>
+      {/* This section turns into the regular Account section; land on its heading. */}
+      <GuestUpgradeForm onSaved={() => goToSection("account")} />
       <div className="flex flex-col gap-2 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-col gap-0.5">
           <span className="text-sm font-medium">{t("guestSave.existing", locale)}</span>

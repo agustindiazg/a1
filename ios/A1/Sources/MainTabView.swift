@@ -144,7 +144,7 @@ struct AppPresentations: ViewModifier {
     case let .leaveList(id): "¿Salir de “\(store.lists[id]?.name ?? "")”?"
     case let .clearCompleted(id):
       store.completedTasks(in: id).count == 1 ? "¿Limpiar 1 tarea completada?" : "¿Limpiar \(store.completedTasks(in: id).count) tareas completadas?"
-    case .guestSignOut: "¿Cerrar sesión de esta cuenta de invitado?"
+    case .guestSignOut: "¿Cerrar sesión y borrar esta cuenta de invitado?"
     case nil: ""
     }
   }
@@ -161,7 +161,7 @@ struct AppPresentations: ViewModifier {
         ? "Las tareas completadas se van a quitar de esta lista para todos."
         : "Las tareas completadas se van a quitar de esta lista."
     case .guestSignOut:
-      "@\(store.me?.username ?? "") todavía no tiene contraseña, así que no vas a poder volver a entrar. Guardá la cuenta primero para conservar tus listas."
+      "@\(store.me?.username ?? "") no tiene contraseña, así que al cerrar sesión se borra junto con sus listas y tareas. Las listas que compartiste quedan para los demás. Guardá la cuenta para conservar todo."
     }
   }
 
@@ -181,7 +181,7 @@ struct AppPresentations: ViewModifier {
       Button("Limpiar completadas", role: .destructive) { store.clearCompleted(in: id) }
     case .guestSignOut:
       Button("Guardar cuenta") { nav.showProfile(.saveAccount) }
-      Button("Cerrar sesión igual", role: .destructive) { Task { await store.logout() } }
+      Button("Borrar y cerrar sesión", role: .destructive) { Task { await store.logout() } }
     }
     Button("Cancelar", role: .cancel) {}
   }
