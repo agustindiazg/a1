@@ -1606,7 +1606,7 @@ function renderMcpBrowserGuide(endpointUrl: string, origin: string, readonlyMode
     </div>
     <ol>
       <li>Copy the URL above.</li>
-      <li>In <strong>Claude</strong>, open <strong>Settings &rarr; Connectors &rarr; Add custom connector</strong> and paste the URL (leave Client ID &amp; Secret empty). In <strong>ChatGPT</strong>: Settings &rarr; Apps &amp; Connectors. In <strong>Cursor</strong>: Settings &rarr; Tools &amp; MCP.</li>
+      <li>In <strong>Claude</strong>, open <strong>Settings &rarr; Plugins &rarr; Connectors &rarr; Add custom connector</strong> and paste the URL (leave Client ID &amp; Secret empty). In <strong>ChatGPT</strong>: Settings &rarr; Apps &amp; Connectors. In <strong>Cursor</strong>: Settings &rarr; Tools &amp; MCP.</li>
       <li>Click <strong>Connect</strong> to approve permissions in A1 Todo with one click (OAuth 2.1).</li>
     </ol>
     <a class="cta" href="${settingsUrl}">Open A1 Todo Settings &rarr; AI Assistants</a>

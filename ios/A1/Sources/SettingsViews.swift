@@ -252,7 +252,7 @@ struct AiAssistantsSettingsView: View {
       Section("Cómo conectar") {
         Label("1. Copiá la URL MCP de arriba.", systemImage: "1.circle")
           .font(.subheadline)
-        Label("2. En Claude: Configuración → Conectores → Agregar conector personalizado (sin Client ID ni Secret). En ChatGPT: Apps y conectores. En Cursor: Tools & MCP.", systemImage: "2.circle")
+        Label("2. En Claude: Configuración → Plugins → Connectors → Agregar conector personalizado (sin Client ID ni Secret). En ChatGPT: Apps y conectores. En Cursor: Tools & MCP.", systemImage: "2.circle")
           .font(.subheadline)
         Label("3. Tocá Conectar para aprobar los permisos y (opcionalmente) limitar a listas específicas.", systemImage: "3.circle")
           .font(.subheadline)
