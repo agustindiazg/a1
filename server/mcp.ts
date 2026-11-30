@@ -1599,15 +1599,15 @@ function renderMcpBrowserGuide(endpointUrl: string, origin: string, readonlyMode
   <main>
     <span class="badge">${badge}</span>
     <h1>Connect A1 Todo to your AI assistant</h1>
-    <p>This URL is an <strong>MCP (Model Context Protocol)</strong> server endpoint — it isn&rsquo;t meant to be opened directly in a browser. Paste it into Claude, ChatGPT, Cursor, or Claude Code instead.</p>
+    <p>This URL is a remote <strong>MCP (Model Context Protocol)</strong> server endpoint &mdash; don&rsquo;t open it in a browser or paste it into a chat message. Add it in your AI app&rsquo;s <strong>Connectors / MCP settings</strong> instead.</p>
     <div class="url-box">
       <code id="u">${safeUrl}</code>
       <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('u').textContent).then(()=>{this.textContent='Copied!'})">Copy URL</button>
     </div>
     <ol>
       <li>Copy the URL above.</li>
-      <li>In <strong>Claude</strong>, <strong>ChatGPT</strong>, or <strong>Cursor</strong>, add a new remote MCP server / connector and paste the URL.</li>
-      <li>Your assistant will send you back to A1 Todo to approve access in one click (OAuth 2.1).</li>
+      <li>In <strong>Claude</strong>, open <strong>Settings &rarr; Connectors &rarr; Add custom connector</strong> and paste the URL (leave Client ID &amp; Secret empty). In <strong>ChatGPT</strong>: Settings &rarr; Apps &amp; Connectors. In <strong>Cursor</strong>: Settings &rarr; Tools &amp; MCP.</li>
+      <li>Click <strong>Connect</strong> to approve permissions in A1 Todo with one click (OAuth 2.1).</li>
     </ol>
     <a class="cta" href="${settingsUrl}">Open A1 Todo Settings &rarr; AI Assistants</a>
   </main>
