@@ -1,4 +1,4 @@
-# Uploads the iOS app to TestFlight. Manual only: Actions › TestFlight › Run workflow (on main).
+# Uploads the iOS and/or macOS app to TestFlight. Manual only: Actions › TestFlight › Run workflow (on main).
 # The repo is public, so everything private comes from repository secrets (masked in the logs) and is
 # written only to the runner's temp files, never to the repo, artifacts or caches:
 #   A1_TEAM_ID, A1_BUNDLE_ID, A1_PROD_HOST   the values in ios/Config/Local.xcconfig
@@ -7,6 +7,15 @@
 name: TestFlight
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Platform to archive and upload"
+        type: choice
+        default: ios
+        options:
+          - ios
+          - macos
+          - both
 
 concurrency:
   group: testflight
@@ -46,7 +55,13 @@ jobs:
             "$A1_TEAM_ID" "$A1_BUNDLE_ID" "$A1_PROD_HOST" > ios/Config/Local.xcconfig
           export ASC_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
           printf '%s\n' "$ASC_KEY_P8" > "$ASC_KEY_PATH"
-          ios/scripts/testflight.sh
+          PLATFORM="${{ inputs.platform || 'ios' }}"
+          if [ "$PLATFORM" = "both" ]; then
+            ios/scripts/testflight.sh ios
+            ios/scripts/testflight.sh macos
+          else
+            ios/scripts/testflight.sh "$PLATFORM"
+          fi
 
       - name: Remove credentials
         if: always()
