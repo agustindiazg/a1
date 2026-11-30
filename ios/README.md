@@ -18,7 +18,13 @@ cd ios && xcodegen && open A1.xcodeproj
 npm run dev:server        # in the repo root: API on :3000
 ```
 
-Pick an iPhone simulator and run. Debug builds use `http://localhost:3000`. Release builds use `A1_SERVER_URL` from `project.yml`, so set it to the droplet's HTTPS domain. To run on a real iPhone, set `DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER` in `project.yml`, then point a Debug build at the HTTPS domain (or at your Mac's LAN IP).
+Pick an iPhone simulator and run. Debug builds use `http://localhost:3000`. Release builds use production (`A1_SERVER_URL` in `project.yml`).
+
+## TestFlight
+
+Releases go out by hand, not on every deploy: in GitHub, **Actions › TestFlight › Run workflow** on `main` runs the A1Kit tests and then `scripts/testflight.sh` on a macOS runner. The script archives a Release build (pointed at `https://a1.cientocincostudio.com`), signs it for team `966JXT3848` and uploads it to App Store Connect. On CI it signs in with an App Store Connect API key (secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`; see the workflow header). Locally it uses the account signed in to Xcode.
+
+The build number is the commit count, so each upload needs a new commit. Commits that only touch `ios/` don't redeploy the server.
 
 ## Tests
 

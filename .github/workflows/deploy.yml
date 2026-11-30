@@ -5,6 +5,7 @@ name: Deploy
 on:
   push:
     branches: [main]
+    paths-ignore: ["ios/**", ".github/workflows/testflight.yml"]
   workflow_dispatch:
 
 concurrency:

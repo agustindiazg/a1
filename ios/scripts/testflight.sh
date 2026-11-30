@@ -1,0 +1,46 @@
+#!/bin/sh
+# Builds a Release archive (pointed at production) and uploads it to App Store Connect / TestFlight.
+# Needs DEVELOPMENT_TEAM and PRODUCT_BUNDLE_IDENTIFIER in project.yml and the app created in App Store
+# Connect. Signs in with one of:
+#   - Xcode signed in to the developer account (Settings › Accounts), when run locally;
+#   - an App Store Connect API key: ASC_KEY_PATH (.p8 file), ASC_KEY_ID and ASC_ISSUER_ID (CI does this).
+# Each upload needs a new build number. It defaults to the commit count, so commit before uploading;
+# BUILD_NUMBER overrides it.
+#   ios/scripts/testflight.sh
+set -eu
+set -o pipefail  # keep xcodebuild failures visible through `| tail`
+cd "$(dirname "$0")/.."
+[ -n "${CI:-}" ] || export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+
+team=$(sed -n 's/^ *DEVELOPMENT_TEAM: *"\{0,1\}\([A-Z0-9]*\)"\{0,1\}$/\1/p' project.yml | head -1)
+[ -n "$team" ] || { echo "Set DEVELOPMENT_TEAM in project.yml first." >&2; exit 1; }
+
+build="${BUILD_NUMBER:-$(git rev-list --count HEAD)}"
+out=build/testflight
+rm -rf "$out" && mkdir -p "$out"
+
+set -- -allowProvisioningUpdates
+if [ -n "${ASC_KEY_PATH:-}" ]; then
+  set -- "$@" -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" \
+    -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+fi
+
+xcodegen --quiet
+cat > "$out/ExportOptions.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>method</key><string>app-store-connect</string>
+  <key>destination</key><string>upload</string>
+  <key>signingStyle</key><string>automatic</string>
+  <key>teamID</key><string>$team</string>
+</dict></plist>
+EOF
+
+xcodebuild archive -project A1.xcodeproj -scheme A1 -configuration Release \
+  -destination 'generic/platform=iOS' -archivePath "$out/A1.xcarchive" \
+  "$@" CURRENT_PROJECT_VERSION="$build" | tail -3
+xcodebuild -exportArchive -archivePath "$out/A1.xcarchive" -exportPath "$out" \
+  -exportOptionsPlist "$out/ExportOptions.plist" "$@" | tail -3
+
+echo "Uploaded build $build. It shows up in TestFlight after Apple finishes processing (usually 5–15 min)."

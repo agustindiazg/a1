@@ -3,7 +3,7 @@
 # A1.xcodeproj and A1/Info.plist are generated (git-ignored): edit this file, not them.
 name: A1
 options:
-  bundleIdPrefix: com.example
+  bundleIdPrefix: com.cientocincostudio
   deploymentTarget:
     iOS: "26.0"
   createIntermediateGroups: true
@@ -40,9 +40,9 @@ targets:
           NSAllowsLocalNetworking: true
     settings:
       base:
-        # TODO: your own reverse-DNS id and Apple Developer team.
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.a1
-        DEVELOPMENT_TEAM: ""
+        # DEVELOPMENT_TEAM: the 10-character Team ID from developer.apple.com › Membership.
+        PRODUCT_BUNDLE_IDENTIFIER: com.cientocincostudio.a1
+        DEVELOPMENT_TEAM: 966JXT3848
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -51,8 +51,8 @@ targets:
         Debug:
           A1_SERVER_URL: http://localhost:3000
         Release:
-          # TODO: the droplet's HTTPS domain (A1_DOMAIN in /srv/a1/.env).
-          A1_SERVER_URL: https://a1.example.com
+          # Production (A1_DOMAIN on the droplet).
+          A1_SERVER_URL: https://a1.cientocincostudio.com
   A1UITests:
     type: bundle.ui-testing
     platform: iOS
@@ -61,7 +61,7 @@ targets:
       - target: A1
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.a1.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: com.cientocincostudio.a1.uitests
         GENERATE_INFOPLIST_FILE: YES
         TARGETED_DEVICE_FAMILY: "1"
 schemes:
