@@ -93,6 +93,12 @@ Every list, including a user's default "My tasks", is shared through `list_membe
 
 ## Deploy
 
+**Before starting the server**, configure `TRUST_PROXY` so per-IP rate limits use the client’s address. Choose the setting that matches how requests reach the app.
+
+- Behind one trusted proxy that appends the client IP to `X-Forwarded-For` (for example, a single Fly.io or Railway proxy), set `TRUST_PROXY=1`.
+- If all requests reach the origin through Cloudflare, set `TRUST_PROXY=cloudflare` to use `CF-Connecting-IP`.
+- If clients connect directly to the server, leave `TRUST_PROXY` unset.
+
 ```sh
 docker build -t a1-todo .
 docker run -p 3000:3000 -v a1data:/data a1-todo

@@ -1,0 +1,231 @@
+import A1Kit
+import SwiftUI
+
+/// "Nueva tarea" (web: MobileCapture): × | Nueva tarea | ✓, title + notes, then List, Date chips and
+/// "Asignar a" for shared lists. Starts on the list on screen, and with today's date from "Hoy".
+struct CaptureSheet: View {
+  @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
+  @Environment(\.dismiss) private var dismiss
+
+  @State private var title = ""
+  @State private var notes = ""
+  @State private var listId: ListID?
+  @State private var date: String?
+  @State private var customDate = false
+  @State private var assignee: UserID?
+  @State private var ready = false
+  @FocusState private var titleFocused: Bool
+
+  private var draftKey: String { "a1.capture.\(store.me?.id ?? 0)" }
+
+  var body: some View {
+    let available = store.orderedLists
+    let selected = listId.flatMap { store.lists[$0] } ?? available.first
+    let shared = (selected?.members.count ?? 0) > 1
+    let today = DueDates.today(), tomorrow = DueDates.addingDays(1)
+    let isCustom = date != nil && date != today && date != tomorrow
+
+    NavigationStack {
+      Form {
+        Section {
+          TextField("¿Qué querés hacer?", text: $title)
+            .font(.body.weight(.medium))
+            .focused($titleFocused)
+            .submitLabel(.done)
+            .onSubmit(submit)
+          TextField("Agregá notas, detalles o enlaces…", text: $notes, axis: .vertical)
+            .lineLimit(3...8)
+            .font(.subheadline)
+        }
+
+        Section {
+          if let selected {
+            NavigationLink {
+              ListPicker(selection: Binding(get: { selected.id }, set: { listId = $0; assignee = nil }))
+            } label: {
+              LabeledContent("Lista") {
+                HStack(spacing: 8) {
+                  ListBadge(list: selected, size: 22)
+                  Text(selected.name).foregroundStyle(.primary)
+                }
+              }
+            }
+            .disabled(available.count <= 1)
+          }
+
+          VStack(alignment: .leading, spacing: 10) {
+            HStack {
+              Label("Fecha límite", systemImage: "calendar").foregroundStyle(.secondary)
+              Spacer()
+              if date != nil {
+                Button("Limpiar") { date = nil; customDate = false }.font(.footnote.weight(.medium))
+              }
+            }
+            HStack(spacing: 8) {
+              Chip("Hoy", active: date == today) { customDate = false; date = date == today ? nil : today }
+                .accessibilityIdentifier("chip.today")
+              Chip("Mañana", active: date == tomorrow) { customDate = false; date = date == tomorrow ? nil : tomorrow }
+              Chip(isCustom ? date.map(shortDate) ?? "" : "Elegir fecha…", active: customDate || isCustom) {
+                customDate.toggle()
+                if customDate && date == nil { date = today }
+              }
+            }
+            if customDate {
+              DatePicker("Fecha", selection: Binding(
+                get: { date.flatMap(DueDates.date) ?? .now },
+                set: { date = DueDates.iso($0) }
+              ), displayedComponents: .date)
+              .datePickerStyle(.graphical)
+            }
+          }
+          .buttonStyle(.borderless)
+
+          if shared, let selected {
+            NavigationLink {
+              AssigneePicker(members: selected.members, selection: $assignee)
+            } label: {
+              LabeledContent {
+                if let a = assignee.flatMap({ id in selected.members.first { $0.id == id } }) {
+                  HStack(spacing: 6) { Avatar(profile: a, size: 20); Text(a.name).foregroundStyle(.primary) }
+                } else {
+                  Text("Sin asignar")
+                }
+              } label: {
+                Label("Asignar a", systemImage: "person.crop.circle.badge.checkmark")
+              }
+            }
+          }
+        }
+      }
+      .navigationTitle("Nueva tarea")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(role: .cancel) { dismiss() } label: { Image(systemName: "xmark") }
+            .accessibilityLabel("Cancelar")
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button(role: .confirm, action: submit) { Image(systemName: "checkmark") }
+            .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || selected == nil)
+            .accessibilityLabel("Agregar")
+        }
+      }
+      .onAppear {
+        guard !ready else { return }
+        ready = true
+        listId = nav.currentListId ?? store.inboxListId
+        date = nav.tab == .today && nav.todayPath.isEmpty ? today : nil
+        title = UserDefaults.standard.string(forKey: draftKey) ?? ""
+        titleFocused = true
+      }
+      .onChange(of: title) { _, t in UserDefaults.standard.set(t, forKey: draftKey) }
+    }
+    .presentationDetents([.medium, .large])
+  }
+
+  private func submit() {
+    let selected = listId.flatMap { store.lists[$0] } ?? store.orderedLists.first
+    guard let selected, !title.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+    let shared = selected.members.count > 1
+    let cleanNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+    store.addTask(title: title, to: selected.id, dueDate: date, notes: cleanNotes.isEmpty ? nil : cleanNotes,
+                  assignedTo: shared ? assignee : nil)
+    UserDefaults.standard.removeObject(forKey: draftKey)
+    title = ""
+    dismiss()
+  }
+
+  private func shortDate(_ iso: String) -> String {
+    DueDates.date(iso)?.formatted(.dateTime.day().month(.abbreviated).locale(.app)) ?? iso
+  }
+}
+
+struct Chip: View {
+  let title: String
+  let active: Bool
+  let action: () -> Void
+
+  init(_ title: String, active: Bool, action: @escaping () -> Void) {
+    self.title = title
+    self.active = active
+    self.action = action
+  }
+
+  var body: some View {
+    Button(action: action) {
+      Text(title)
+        .font(.subheadline.weight(.medium))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .foregroundStyle(active ? Color.white : Color.primary)
+        .background(active ? Color.accentColor : Color(.tertiarySystemFill), in: Capsule())
+    }
+    .accessibilityAddTraits(active ? .isSelected : [])
+  }
+}
+
+struct ListPicker: View {
+  @Environment(AppStore.self) private var store
+  @Environment(\.dismiss) private var dismiss
+  @Binding var selection: ListID
+
+  var body: some View {
+    List(store.orderedLists) { list in
+      Button {
+        selection = list.id
+        dismiss()
+      } label: {
+        HStack(spacing: 12) {
+          ListBadge(list: list)
+          Text(list.name).fontWeight(list.id == selection ? .semibold : .regular)
+          Spacer()
+          if list.id == selection { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).fontWeight(.semibold) }
+        }
+      }
+      .tint(.primary)
+    }
+    .navigationTitle("Elegir lista")
+    .navigationBarTitleDisplayMode(.inline)
+  }
+}
+
+struct AssigneePicker: View {
+  @Environment(\.dismiss) private var dismiss
+  let members: [Profile]
+  @Binding var selection: UserID?
+
+  var body: some View {
+    List {
+      Button {
+        selection = nil
+        dismiss()
+      } label: {
+        HStack {
+          Text("Sin asignar")
+          Spacer()
+          if selection == nil { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+        }
+      }
+      ForEach(members) { m in
+        Button {
+          selection = m.id
+          dismiss()
+        } label: {
+          HStack(spacing: 12) {
+            Avatar(profile: m, size: 28)
+            VStack(alignment: .leading) {
+              Text(m.name)
+              Text("@\(m.username)").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if selection == m.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+          }
+        }
+      }
+    }
+    .tint(.primary)
+    .navigationTitle("Asignar a")
+    .navigationBarTitleDisplayMode(.inline)
+  }
+}

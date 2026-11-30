@@ -1,0 +1,125 @@
+import A1Kit
+import SwiftUI
+
+/// "Buscar" tab (web: SearchView): go to a list or view, find tasks (title and notes), run an action.
+struct SearchView: View {
+  @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
+
+  var body: some View {
+    let query = nav.searchQuery
+    let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+    let matches: (String) -> Bool = { q.isEmpty || $0.lowercased().contains(q) }
+    let views = viewResults.filter { matches($0.keywords) }
+    let lists = (store.orderedLists + store.archivedLists).filter {
+      matches($0.name + ((store.prefs[$0.id]?.archived ?? false) ? " archived archivada" : ""))
+    }
+    let tasks = q.isEmpty ? [] : store.tasks.values
+      .filter { $0.id > 0 && matches("\($0.title) \($0.notes ?? "")") }
+      .sorted { ($0.done ? 1 : 0, -$0.updatedAt) < ($1.done ? 1 : 0, -$1.updatedAt) }
+      .prefix(20)
+    let actions = actionResults.filter { matches($0.keywords) }
+
+    List {
+      if !views.isEmpty {
+        Section("Vistas") {
+          ForEach(views, id: \.title) { v in
+            Button { v.run() } label: { Label(v.title, systemImage: v.symbol) }
+          }
+        }
+      }
+      if !lists.isEmpty {
+        Section("Listas") {
+          ForEach(lists) { list in
+            let archived = store.prefs[list.id]?.archived ?? false
+            Button { nav.searchPath.append(.list(list.id)) } label: {
+              HStack(spacing: 12) {
+                ListBadge(list: list, size: 28)
+                Text(list.name).foregroundStyle(archived ? .secondary : .primary)
+                Spacer()
+                if archived {
+                  Text("Archivadas").font(.caption).foregroundStyle(.secondary)
+                } else if list.members.count > 1 {
+                  Text("\(list.members.count) personas").font(.caption).foregroundStyle(.secondary)
+                }
+              }
+            }
+            .tint(.primary)
+          }
+        }
+      }
+      if !tasks.isEmpty {
+        Section("Tareas") {
+          ForEach(Array(tasks)) { task in
+            Button { nav.searchPath.append(.list(task.listId)) } label: {
+              HStack(spacing: 12) {
+                Image(systemName: task.done ? "checkmark.circle.fill" : "circle").foregroundStyle(.secondary)
+                VStack(alignment: .leading) {
+                  Text(task.title).foregroundStyle(task.done ? .secondary : .primary)
+                  if let list = store.lists[task.listId] {
+                    Text(list.displayName).font(.caption).foregroundStyle(.secondary)
+                  }
+                }
+              }
+            }
+            .tint(.primary)
+          }
+        }
+      }
+      if !actions.isEmpty {
+        Section("Acciones") {
+          ForEach(actions, id: \.title) { a in
+            Button(role: a.destructive ? .destructive : nil) { a.run() } label: { Label(a.title, systemImage: a.symbol) }
+          }
+        }
+      }
+    }
+    .overlay {
+      if !q.isEmpty && views.isEmpty && lists.isEmpty && tasks.isEmpty && actions.isEmpty {
+        ContentUnavailableView.search(text: query)
+      }
+    }
+    .navigationTitle("Buscar")
+    .searchable(text: Bindable(nav).searchQuery, placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Listas, tareas o acciones")
+  }
+
+  private struct Result {
+    let title: String
+    let symbol: String
+    let keywords: String
+    var destructive = false
+    let run: () -> Void
+  }
+
+  private var viewResults: [Result] {
+    var r = [
+      Result(title: "Hoy", symbol: "calendar", keywords: "today hoy due overdue vencidas") { nav.tab = .today },
+      Result(title: "Próximos", symbol: "calendar.badge.clock", keywords: "upcoming proximos próximos week semana") {
+        nav.searchPath.append(.upcoming)
+      },
+    ]
+    if store.hasSharedList {
+      r.append(Result(title: "Asignadas a mí", symbol: "person.crop.circle.badge.checkmark", keywords: "assigned asignadas to me mine") {
+        nav.searchPath.append(.assigned)
+      })
+    }
+    return r
+  }
+
+  private var actionResults: [Result] {
+    [
+      Result(title: "Nueva tarea", symbol: "plus.circle", keywords: "new task nueva tarea agregar") { nav.sheet = .capture },
+      Result(title: "Nueva lista", symbol: "plus.rectangle.on.rectangle", keywords: "new list nueva lista crear") { nav.creatingList = true },
+      Result(title: "Perfil", symbol: "person.crop.circle", keywords: "profile perfil nombre") { nav.tab = .profile; nav.profilePath = [] },
+      Result(title: "Configuración", symbol: "gearshape", keywords: "settings configuración ajustes preferencias") {
+        nav.tab = .profile
+        nav.profilePath = [.settings]
+      },
+      Result(title: "Cerrar sesión", symbol: "rectangle.portrait.and.arrow.right", keywords: "logout salir cerrar sesión",
+             destructive: true) {
+        if store.me?.guest == true { nav.confirm = .guestSignOut } else { Task { await store.logout() } }
+      },
+    ]
+  }
+}

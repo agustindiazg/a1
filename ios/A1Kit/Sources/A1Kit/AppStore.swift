@@ -1,0 +1,547 @@
+import Foundation
+import Observation
+
+public enum ConnectionStatus: Sendable { case connecting, live, offline }
+
+/// Client state + live sync, the native counterpart of web/src/lib/store.ts.
+///
+/// Writes are optimistic (the UI changes at once and rolls back on failure). Every time the event
+/// stream (re)connects, a full snapshot is loaded from /api/state, so a device that was offline or
+/// suspended never misses changes.
+@MainActor @Observable
+public final class AppStore {
+  public enum Phase: Equatable { case loading, signedOut, ready }
+
+  public private(set) var phase: Phase = .loading
+  public private(set) var connection: ConnectionStatus = .connecting
+  public private(set) var me: Me?
+  public private(set) var lists: [ListID: TaskList] = [:]
+  public private(set) var tasks: [TaskID: TaskItem] = [:]
+  public private(set) var prefs: [ListID: ListPrefs] = [:]
+  public private(set) var users: [UserID: Profile] = [:]
+  public private(set) var lastSeen: [ListID: Double] = [:]
+  public private(set) var onlineUsers: Set<UserID> = []
+  /// The last failed write, for the UI to show as a toast/alert. Set it to nil once shown.
+  public var lastError: String?
+  /// A peer just changed this task (highlight it briefly in the UI).
+  public private(set) var recentlyChangedByOthers: [TaskID: Date] = [:]
+  /// "Ana completed “Milk”" on a shared, unmuted list: the UI shows it as a toast.
+  public private(set) var peerActivity: PeerActivity?
+
+  public let api: APIClient
+  private var liveTask: Task<Void, Never>?
+  /// Optimistic tasks waiting for their POST: temp (negative) id → client op id.
+  private var pendingCreates: [TaskID: String] = [:]
+  private var nextTempId = -1
+
+  public init(api: APIClient) {
+    self.api = api
+  }
+
+  // MARK: derived
+
+  /// Sidebar order: this user's own list positions.
+  public var orderedLists: [TaskList] {
+    lists.values.filter { !(prefs[$0.id]?.archived ?? false) }
+      .sorted { ($0.position, $0.id) < ($1.position, $1.id) }
+  }
+
+  public var archivedLists: [TaskList] {
+    lists.values.filter { prefs[$0.id]?.archived ?? false }.sorted { ($0.position, $0.id) < ($1.position, $1.id) }
+  }
+
+  public var hasSharedList: Bool { lists.values.contains { $0.members.count > 1 } }
+
+  public func isOwner(_ listId: ListID) -> Bool { lists[listId]?.ownerId == me?.id }
+
+  /// Whether this user may invite people to the list (the owner, or anyone when invitePolicy is "members").
+  public func canInvite(_ listId: ListID) -> Bool {
+    guard let list = lists[listId] else { return false }
+    return list.ownerId == me?.id || list.invitePolicy == .members
+  }
+
+  /// Open tasks due in the next 7 days (after today): the "Próximos" tile count.
+  public var upcomingWeekCount: Int {
+    let today = DueDates.today(), weekEnd = DueDates.addingDays(7)
+    return tasks.values.filter { !$0.done && ($0.dueDate.map { $0 > today && $0 <= weekEnd } ?? false) }.count
+  }
+
+  /// Newest first, like the web app.
+  public func openTasks(in listId: ListID) -> [TaskItem] {
+    tasks.values.filter { $0.listId == listId && !$0.done }
+      .sorted { ($0.position, $0.createdAt) > ($1.position, $1.createdAt) }
+  }
+
+  /// Most recently completed first.
+  public func completedTasks(in listId: ListID) -> [TaskItem] {
+    tasks.values.filter { $0.listId == listId && $0.done }.sorted { $0.updatedAt > $1.updatedAt }
+  }
+
+  public func completedMode(for listId: ListID) -> CompletedMode {
+    prefs[listId]?.completed ?? me?.defaultCompleted ?? .section
+  }
+
+  /// Open tasks due today or earlier, across all visible lists.
+  public var todayTasks: [TaskItem] {
+    let visible = Set(orderedLists.map(\.id))
+    return tasks.values.filter { !$0.done && visible.contains($0.listId) && DueDates.isDueByToday($0.dueDate) }
+      .sorted { ($0.dueDate ?? "", -$0.position) < ($1.dueDate ?? "", -$1.position) }
+  }
+
+  public var upcomingTasks: [TaskItem] {
+    let visible = Set(orderedLists.map(\.id))
+    let today = DueDates.today()
+    return tasks.values.filter { !$0.done && visible.contains($0.listId) && ($0.dueDate.map { $0 > today } ?? false) }
+      .sorted { ($0.dueDate ?? "", -$0.position) < ($1.dueDate ?? "", -$1.position) }
+  }
+
+  public var assignedToMe: [TaskItem] {
+    guard let me else { return [] }
+    return tasks.values.filter { !$0.done && $0.assignedTo == me.id }
+      .sorted { ($0.dueDate ?? "9999", -$0.position) < ($1.dueDate ?? "9999", -$1.position) }
+  }
+
+  public func profile(_ id: UserID?) -> Profile? { id.flatMap { users[$0] } }
+
+  /// The default "My tasks" list (the user's oldest owned list), used for quick capture.
+  public var inboxListId: ListID? {
+    guard let me else { return orderedLists.first?.id }
+    return lists.values.filter { $0.ownerId == me.id }.min { $0.id < $1.id }?.id ?? orderedLists.first?.id
+  }
+
+  // MARK: lifecycle
+
+  /// Call once at launch: loads the snapshot if a session cookie exists, then stays live.
+  public func start() async {
+    do {
+      apply(try await api.state())
+      phase = .ready
+      goLive()
+    } catch APIError.unauthorized {
+      phase = .signedOut
+    } catch {
+      // Server unreachable: stay on the loading screen state but keep retrying through the stream.
+      phase = .ready
+      connection = .offline
+      goLive()
+    }
+  }
+
+  /// The app came back to the foreground: iOS may have killed the stream while suspended.
+  public func resume() {
+    guard phase == .ready else { return }
+    if connection != .live { goLive() }
+  }
+
+  public func suspend() {
+    liveTask?.cancel()
+    liveTask = nil
+    connection = .offline
+  }
+
+  private func goLive() {
+    liveTask?.cancel()
+    liveTask = Task { [weak self] in
+      var delay: Duration = .seconds(1)
+      while !Task.isCancelled {
+        guard let self else { return }
+        self.connection = .connecting
+        do {
+          for try await message in self.api.events() {
+            switch message {
+            case .open:
+              self.apply(try await self.api.state())
+              self.connection = .live
+              delay = .seconds(1)
+            case let .event(event):
+              self.handle(event)
+            }
+          }
+        } catch APIError.unauthorized {
+          self.signedOutLocally()
+          return
+        } catch {
+          // Network error or the server restarted: back off and reconnect.
+        }
+        if Task.isCancelled { return }
+        self.connection = .offline
+        try? await Task.sleep(for: delay)
+        delay = min(delay * 2, .seconds(30))
+      }
+    }
+  }
+
+  // MARK: auth
+
+  public func login(username: String, password: String) async throws {
+    try await api.login(username: username, password: password)
+    await start()
+  }
+
+  public func signup(username: String, password: String) async throws {
+    try await api.signup(username: username, password: password)
+    await start()
+  }
+
+  public func continueAsGuest() async throws {
+    try await api.guest()
+    await start()
+  }
+
+  public func logout() async {
+    try? await api.logout()
+    signedOutLocally()
+  }
+
+  private func signedOutLocally() {
+    liveTask?.cancel()
+    liveTask = nil
+    phase = .signedOut
+    me = nil
+    lists = [:]; tasks = [:]; prefs = [:]; users = [:]; lastSeen = [:]; onlineUsers = []
+    pendingCreates = [:]
+  }
+
+  // MARK: writes (optimistic)
+
+  @discardableResult
+  public func addTask(title: String, to listId: ListID, dueDate: String? = nil, notes: String? = nil, assignedTo: UserID? = nil) -> TaskID? {
+    let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !title.isEmpty, let me else { return nil }
+    let tempId = nextTempId
+    nextTempId -= 1
+    let opId = UUID().uuidString
+    let now = Date.now.timeIntervalSince1970 * 1000
+    let maxPos = tasks.values.filter { $0.listId == listId }.map(\.position).max() ?? 0
+    tasks[tempId] = TaskItem(
+      id: tempId, listId: listId, title: title, done: false, position: max(maxPos + 1024, now), dueDate: dueDate,
+      assignedTo: assignedTo, notes: notes, createdBy: me.id, completedBy: nil, createdVia: nil, createdAt: now, updatedAt: now)
+    pendingCreates[tempId] = opId
+    Task {
+      do {
+        let task = try await api.createTask(
+          listId: listId, title: title, dueDate: dueDate, notes: notes, assignedTo: assignedTo, clientOpId: opId)
+        pendingCreates[tempId] = nil
+        tasks[tempId] = nil
+        tasks[task.id] = task
+      } catch {
+        pendingCreates[tempId] = nil
+        tasks[tempId] = nil
+        fail(error)
+      }
+    }
+    return tempId
+  }
+
+  public func toggle(_ id: TaskID) {
+    guard let task = tasks[id] else { return }
+    update(id, TaskPatch(done: !task.done)) { t in
+      t.done.toggle()
+      t.completedBy = t.done ? self.me?.id : nil
+      t.updatedAt = Date.now.timeIntervalSince1970 * 1000
+    }
+  }
+
+  public func rename(_ id: TaskID, to title: String) {
+    let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !title.isEmpty, tasks[id]?.title != title else { return }
+    update(id, TaskPatch(title: title)) { $0.title = title }
+  }
+
+  public func setDueDate(_ id: TaskID, _ iso: String?) {
+    update(id, TaskPatch(dueDate: .some(iso))) { $0.dueDate = iso }
+  }
+
+  public func setNotes(_ id: TaskID, _ notes: String?) {
+    let notes = notes?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let value = (notes?.isEmpty ?? true) ? nil : notes
+    guard tasks[id]?.notes != value else { return }
+    update(id, TaskPatch(notes: .some(value))) { $0.notes = value }
+  }
+
+  public func move(_ id: TaskID, to listId: ListID) {
+    update(id, TaskPatch(listId: listId)) { $0.listId = listId }
+  }
+
+  /// Deletes now; returns a closure that undoes it (the server keeps deleted tasks restorable).
+  @discardableResult
+  public func delete(_ id: TaskID) -> (@MainActor () -> Void)? {
+    guard id > 0, let task = tasks[id] else { return nil }
+    tasks[id] = nil
+    Task {
+      do { try await api.deleteTask(id: id) } catch {
+        tasks[id] = task
+        fail(error)
+      }
+    }
+    return { [weak self] in
+      guard let self else { return }
+      self.tasks[id] = task
+      Task {
+        do { self.tasks[id] = try await self.api.restoreTask(id: id) } catch {
+          self.tasks[id] = nil
+          self.fail(error)
+        }
+      }
+    }
+  }
+
+  public func createList(name: String) async -> TaskList? {
+    do {
+      let list = try await api.createList(name: name)
+      lists[list.id] = list
+      return list
+    } catch {
+      fail(error)
+      return nil
+    }
+  }
+
+  public func markSeen(_ listId: ListID) {
+    lastSeen[listId] = Date.now.timeIntervalSince1970 * 1000
+    Task { try? await api.markSeen(listId: listId) }
+  }
+
+  /// Unread dot: someone else changed a task in this list since this user last opened it.
+  public func hasUnread(_ listId: ListID) -> Bool {
+    guard let me, let seen = lastSeen[listId], (lists[listId]?.members.count ?? 0) > 1 else { return false }
+    return tasks.values.contains { $0.listId == listId && $0.updatedAt > seen && ($0.done ? $0.completedBy : $0.createdBy) != me.id }
+  }
+
+  public func setAssignee(_ id: TaskID, _ userId: UserID?) {
+    update(id, TaskPatch(assignedTo: .some(userId))) { $0.assignedTo = userId }
+  }
+
+  /// "Pasar todas a Hoy": every overdue open task gets today's date.
+  @discardableResult
+  public func moveOverdueToToday() -> Int {
+    let today = DueDates.today()
+    let overdue = tasks.values.filter { !$0.done && ($0.dueDate.map { $0 < today } ?? false) }
+    for t in overdue { setDueDate(t.id, today) }
+    return overdue.count
+  }
+
+  public func uncheckAll(in listId: ListID) {
+    let before = tasks
+    for (id, t) in tasks where t.listId == listId && t.done { tasks[id]?.done = false; tasks[id]?.completedBy = nil }
+    Task {
+      do { try await api.uncheckAll(listId: listId) } catch { tasks = before; fail(error) }
+    }
+  }
+
+  public func clearCompleted(in listId: ListID) {
+    let removed = tasks.filter { $0.value.listId == listId && $0.value.done && $0.key > 0 }
+    for id in removed.keys { tasks[id] = nil }
+    Task {
+      do { try await api.clearCompleted(listId: listId) } catch {
+        tasks.merge(removed) { a, _ in a }
+        fail(error)
+      }
+    }
+  }
+
+  // MARK: lists
+
+  @discardableResult
+  public func updateList(_ id: ListID, _ update: ListUpdate) async -> Bool {
+    do {
+      var list = try await api.updateList(id: id, update)
+      list.position = lists[id]?.position ?? list.position
+      lists[id] = list
+      return true
+    } catch {
+      fail(error)
+      return false
+    }
+  }
+
+  public func deleteList(_ id: ListID) async {
+    do {
+      try await api.deleteList(id: id)
+      removeListLocally(id)
+    } catch { fail(error) }
+  }
+
+  /// Leave a list you don't own; as the owner of a shared list, pass who takes it over.
+  public func leaveList(_ id: ListID, transferTo: UserID? = nil) async {
+    guard let me else { return }
+    do {
+      try await api.removeMember(listId: id, userId: me.id, transferTo: transferTo)
+      removeListLocally(id)
+    } catch { fail(error) }
+  }
+
+  public func removeMember(_ userId: UserID, from listId: ListID) async {
+    do { try await api.removeMember(listId: listId, userId: userId) } catch { fail(error) }
+  }
+
+  @discardableResult
+  public func addMember(_ userId: UserID, to listId: ListID) async -> Bool {
+    do {
+      var list = try await api.addMember(listId: listId, userId: userId)
+      list.position = lists[listId]?.position ?? list.position
+      lists[listId] = list
+      for m in list.members { users[m.id] = m }
+      return true
+    } catch {
+      fail(error)
+      return false
+    }
+  }
+
+  /// This user's own display prefs for a list (completed mode, mute, archive). Optimistic.
+  public func setPrefs(_ listId: ListID, _ patch: ListPrefsPatch) {
+    let before = prefs[listId]
+    var next = before ?? ListPrefs()
+    if let completed = patch.completed { next.completed = completed }
+    if let muted = patch.muted { next.muted = muted ? true : nil }
+    if let archived = patch.archived { next.archived = archived ? true : nil }
+    prefs[listId] = next
+    Task {
+      do { prefs[listId] = try await api.setListPrefs(id: listId, patch) } catch {
+        prefs[listId] = before
+        fail(error)
+      }
+    }
+  }
+
+  private func removeListLocally(_ id: ListID) {
+    lists[id] = nil
+    tasks = tasks.filter { $0.value.listId != id }
+  }
+
+  /// The list as Markdown checkboxes, like the web's "Copy as Markdown".
+  public func markdown(for listId: ListID) -> String {
+    guard let list = lists[listId] else { return "" }
+    let mine = tasks.values.filter { $0.listId == listId && $0.id > 0 }
+      .sorted { ($0.done ? 1 : 0, -$0.position) < ($1.done ? 1 : 0, -$1.position) }
+    var lines = ["# \(list.name)", ""]
+    for t in mine {
+      var meta: [String] = []
+      if let a = profile(t.assignedTo) { meta.append("@\(a.username)") }
+      if let d = t.dueDate { meta.append("due \(d)") }
+      lines.append("- [\(t.done ? "x" : " ")] \(t.title)\(meta.isEmpty ? "" : " (\(meta.joined(separator: ", ")))")")
+      for n in (t.notes ?? "").split(separator: "\n", omittingEmptySubsequences: false) where t.notes != nil {
+        lines.append("  \(n)")
+      }
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  // MARK: account
+
+  public func updateMe(_ update: MeUpdate) async throws {
+    let me = try await api.updateMe(update)
+    self.me = me
+    users[me.id] = me.profile
+  }
+
+  public func upgradeGuest(username: String, password: String) async throws {
+    let me = try await api.upgradeGuest(username: username, password: password)
+    self.me = me
+    users[me.id] = me.profile
+  }
+
+  public func changePassword(current: String, new: String) async throws {
+    try await api.changePassword(current: current, new: new)
+  }
+
+  public func deleteAccount(password: String?, planToken: String) async throws {
+    try await api.deleteAccount(password: password, planToken: planToken)
+    signedOutLocally()
+  }
+
+  private func update(_ id: TaskID, _ patch: TaskPatch, optimistic: (inout TaskItem) -> Void) {
+    guard id > 0, var task = tasks[id] else { return }
+    let before = task
+    optimistic(&task)
+    tasks[id] = task
+    Task {
+      do { tasks[id] = try await api.updateTask(id: id, patch) } catch {
+        if tasks[id] != nil { tasks[id] = before }
+        fail(error)
+      }
+    }
+  }
+
+  private func fail(_ error: Error) {
+    if case APIError.unauthorized = error { signedOutLocally(); return }
+    lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+  }
+
+  // MARK: sync
+
+  func apply(_ s: Snapshot) {
+    me = s.user
+    users = s.users
+    users[s.user.id] = s.user.profile
+    lists = Dictionary(uniqueKeysWithValues: s.lists.map { ($0.id, $0) })
+    var next = Dictionary(uniqueKeysWithValues: s.tasks.map { ($0.id, $0) })
+    // Keep optimistic creates that haven't been confirmed yet.
+    for tempId in pendingCreates.keys { next[tempId] = tasks[tempId] }
+    tasks = next
+    prefs = s.prefs
+    lastSeen = s.lastSeen
+    onlineUsers = Set(s.onlineUserIds)
+  }
+
+  func handle(_ event: ServerEvent) {
+    switch event {
+    case let .task(task):
+      upsert(task)
+    case let .tasksBatch(_, batch):
+      batch.forEach(upsert)
+    case let .taskRemoved(taskId, _):
+      tasks[taskId] = nil
+    case let .tasksRemoved(_, ids):
+      ids.forEach { tasks[$0] = nil }
+    case let .list(list, newTasks):
+      // Keep this user's own sidebar position for lists we already have.
+      var list = list
+      if let existing = lists[list.id] { list.position = existing.position }
+      lists[list.id] = list
+      for m in list.members { users[m.id] = m }
+      newTasks?.forEach(upsert)
+    case let .listRemoved(listId):
+      lists[listId] = nil
+      tasks = tasks.filter { $0.value.listId != listId }
+    case let .listsOrder(ids):
+      for (i, id) in ids.enumerated() { lists[id]?.position = Double(i) * 1024 }
+    case let .prefs(listId, p):
+      prefs[listId] = p
+    case let .listSeen(listId, at):
+      lastSeen[listId] = at
+    case let .presence(userId, online):
+      if online { onlineUsers.insert(userId) } else { onlineUsers.remove(userId) }
+    case let .user(profile):
+      users[profile.id] = profile
+      for (id, list) in lists {
+        if let i = list.members.firstIndex(where: { $0.id == profile.id }) { lists[id]?.members[i] = profile }
+      }
+    case let .me(me):
+      self.me = me
+      users[me.id] = me.profile
+    }
+  }
+
+  private func upsert(_ task: TaskItem) {
+    // Our own create echoed back before its POST answered: drop the optimistic copy.
+    if task.createdBy == me?.id,
+       let tempId = pendingCreates.keys.first(where: { tasks[$0]?.listId == task.listId && tasks[$0]?.title == task.title }) {
+      tasks[tempId] = nil
+    }
+    let completedByPeer = task.done && task.completedBy != me?.id && tasks[task.id]?.done == false
+    tasks[task.id] = task
+    if completedByPeer {
+      recentlyChangedByOthers[task.id] = .now
+      if !(prefs[task.listId]?.muted ?? false), let who = profile(task.completedBy) {
+        peerActivity = PeerActivity(message: "\(who.name) completó “\(task.title)”")
+      }
+    }
+  }
+}
+
+public struct PeerActivity: Identifiable, Equatable, Sendable {
+  public let id = UUID()
+  public let message: String
+}

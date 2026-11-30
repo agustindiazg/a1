@@ -1,0 +1,113 @@
+import Foundation
+import Testing
+@testable import A1Kit
+
+@Suite struct SSEParserTests {
+  func parse(_ text: String) -> [(String, String)] {
+    var p = SSEParser()
+    return text.utf8.compactMap { p.feed($0) }.map { ($0.name, $0.data) }
+  }
+
+  @Test func parsesEventsPingsAndLineEndings() {
+    let out = parse("retry: 2000\n\n: ping\n\nid: 3\nevent: task\ndata: {\"a\":1}\n\nevent: x\r\ndata: one\r\ndata: two\r\n\r\n")
+    #expect(out.count == 2)
+    #expect(out[0] == ("task", "{\"a\":1}"))
+    #expect(out[1] == ("x", "one\ntwo"))
+  }
+}
+
+@Suite struct ModelTests {
+  @Test func taskPatchSendsExplicitNullToClear() throws {
+    let json = String(decoding: try JSONEncoder().encode(TaskPatch(dueDate: .some(nil))), as: UTF8.self)
+    #expect(json == #"{"dueDate":null}"#)
+    let untouched = String(decoding: try JSONEncoder().encode(TaskPatch(done: true)), as: UTF8.self)
+    #expect(untouched == #"{"done":true}"#)
+  }
+
+  @Test func decodesNumericKeyedRecords() throws {
+    let json = #"{"user":{"id":1,"username":"a","displayName":null,"avatarVersion":null,"guest":false,"email":null,"defaultCompleted":"section","startView":"last"},"lists":[],"tasks":[],"prefs":{"7":{"muted":true}},"users":{"1":{"id":1,"username":"a","displayName":null,"avatarVersion":null}},"lastSeen":{"7":123},"onlineUserIds":[]}"#
+    let s = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
+    #expect(s.prefs[7]?.muted == true)
+    #expect(s.users[1]?.username == "a")
+    #expect(s.lastSeen[7] == 123)
+  }
+}
+
+/// Runs against a real server: `A1_TEST_SERVER=http://localhost:3000 swift test`.
+/// Two "devices" (separate cookie jars) sign in as the same user; writes on one show up live on the other.
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["A1_TEST_SERVER"] != nil))
+@MainActor struct LiveSyncTests {
+  let base = URL(string: ProcessInfo.processInfo.environment["A1_TEST_SERVER"] ?? "http://localhost:3000")!
+
+  func device() -> AppStore { AppStore(api: APIClient(baseURL: base, configuration: .ephemeral)) }
+
+  func eventually(_ what: String, timeout: Duration = .seconds(5), _ check: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while !check() {
+      if ContinuousClock.now > deadline { Issue.record("Timed out waiting for: \(what)"); return }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+  }
+
+  @Test func guestSignInLoadsStarterTasks() async throws {
+    let phone = device()
+    try await phone.continueAsGuest()
+    #expect(phone.phase == .ready)
+    #expect(phone.me?.guest == true)
+    let inbox = try #require(phone.inboxListId)
+    #expect(phone.openTasks(in: inbox).count == 3)
+    await phone.logout()
+    #expect(phone.phase == .signedOut)
+  }
+
+  @Test func badPasswordIsRejected() async throws {
+    let phone = device()
+    await #expect(throws: APIError.self) { try await phone.login(username: "nobody_\(UUID().uuidString.prefix(6))", password: "wrong-password") }
+    await phone.start()
+    #expect(phone.phase == .signedOut)
+  }
+
+  @Test func writesShowUpLiveOnAnotherDevice() async throws {
+    let username = "ios_\(UUID().uuidString.prefix(8).lowercased())"
+    let phone = device(), laptop = device()
+    try await phone.signup(username: username, password: "correct horse")
+    try await laptop.login(username: username, password: "correct horse")
+    try await eventually("both live") { phone.connection == .live && laptop.connection == .live }
+    let inbox = try #require(phone.inboxListId)
+
+    // Add on the phone → appears on the laptop with the real id.
+    phone.addTask(title: "Buy milk", to: inbox, dueDate: DueDates.today())
+    try await eventually("task reaches laptop") { laptop.openTasks(in: inbox).contains { $0.title == "Buy milk" } }
+    try await eventually("phone has one confirmed copy") {
+      phone.openTasks(in: inbox).filter { $0.title == "Buy milk" }.map(\.id) == laptop.openTasks(in: inbox).filter { $0.title == "Buy milk" }.map(\.id)
+    }
+    let id = try #require(laptop.openTasks(in: inbox).first { $0.title == "Buy milk" }?.id)
+    #expect(id > 0)
+    #expect(laptop.todayTasks.contains { $0.id == id })
+
+    // Complete on the laptop → done on the phone.
+    laptop.toggle(id)
+    try await eventually("done reaches phone") { phone.tasks[id]?.done == true }
+    #expect(phone.completedTasks(in: inbox).first?.id == id)
+
+    // Clear the due date (explicit null) and rename.
+    phone.setDueDate(id, nil)
+    phone.rename(id, to: "Buy oat milk")
+    try await eventually("edits reach laptop") { laptop.tasks[id]?.dueDate == nil && laptop.tasks[id]?.title == "Buy oat milk" }
+
+    // Delete, then undo.
+    let undo = try #require(phone.delete(id))
+    try await eventually("delete reaches laptop") { laptop.tasks[id] == nil }
+    undo()
+    try await eventually("restore reaches laptop") { laptop.tasks[id] != nil }
+
+    // A new list shows up on the other device.
+    let list = try #require(await phone.createList(name: "Groceries"))
+    try await eventually("list reaches laptop") { laptop.lists[list.id]?.name == "Groceries" }
+
+    // Signing out on one device doesn't affect the other.
+    await phone.logout()
+    #expect(laptop.phase == .ready)
+    await laptop.logout()
+  }
+}

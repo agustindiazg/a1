@@ -1,0 +1,57 @@
+# A1 for iOS
+
+A native SwiftUI app that uses the same server as the web app: same API, same session cookie, and the same live sync over Server-Sent Events. Requires iOS 26 or later (Liquid Glass). The screens and menus follow the web app's mobile layout: tabs for Listas, Hoy, Perfil and Buscar (navigation only), "Nueva tarea" as the "+" action in the top bar, "Nueva lista" at the end of "Mis listas", settings under Perfil, and the same ⋯ list menu and task menu.
+
+```
+ios/
+  project.yml      XcodeGen spec (the .xcodeproj is generated, not committed)
+  A1Kit/           Swift package with no UI: models, API client, SSE stream, AppStore. Builds on macOS too
+  A1/Sources/      SwiftUI screens
+  A1/Resources/    Asset catalog (app icon, accent color)
+```
+
+## Run it
+
+```sh
+brew install xcodegen
+cd ios && xcodegen && open A1.xcodeproj
+npm run dev:server        # in the repo root: API on :3000
+```
+
+Pick an iPhone simulator and run. Debug builds use `http://localhost:3000`. Release builds use `A1_SERVER_URL` from `project.yml`, so set it to the droplet's HTTPS domain. To run on a real iPhone, set `DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER` in `project.yml`, then point a Debug build at the HTTPS domain (or at your Mac's LAN IP).
+
+## Tests
+
+`A1Kit` builds and tests with SwiftPM. If `xcode-select` still points at the Command Line Tools, prefix the commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`:
+
+```sh
+cd ios/A1Kit
+swift test                                            # parser and model tests
+PORT=3917 DATABASE_PATH=:memory: npm start &          # from the repo root
+A1_TEST_SERVER=http://localhost:3917 swift test       # adds live tests against a real server
+```
+
+End-to-end UI tests (`A1UITests`) drive the real app in a simulator against the dev server on `:3000`. They cover the guest flow (lists home, "+" new task, tap to complete, the task and list menus, delete and undo, list settings, share and invite link, Today, Search), the Perfil tab and settings, and a task written from "another device" over HTTP showing up live in the app:
+
+```sh
+cd ios
+# TEST_RUNNER_SHOTS is optional: it also saves the screenshots to that folder.
+TEST_RUNNER_SHOTS=/tmp/a1-shots xcodebuild test -project A1.xcodeproj -scheme A1 \
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro'
+```
+
+The `A1Kit` live tests sign in two "devices" as the same user, each with its own cookie jar. They check that adding, completing, editing, deleting, undoing and creating lists on one device all reach the other one live.
+
+## How it fits the server
+
+- **Auth:** `POST /api/login`, `/api/signup` and `/api/guest` set the `sid` cookie. URLSession stores it, HttpOnly included, and sends it on every request, `/api/events` too. A `401` from any request returns the app to the sign-in screen.
+- **Live sync:** `AppStore` keeps `/api/events` open. Each time it connects, it loads `/api/state` first, the same as the web client. iOS suspends sockets in the background, so the stream closes when the app goes to the background and reconnects, with a fresh snapshot, when it comes back.
+- **Writes** are optimistic and roll back on error. A new task gets a negative temporary id plus a `clientOpId`, so retries are idempotent and the SSE echo doesn't create duplicates.
+- **Wire types** in `A1Kit/Sources/A1Kit/Models.swift` mirror `shared/types.ts`. Change both together.
+
+## Not done yet
+
+- Native push (APNs). The server only sends Web Push (VAPID) today. It needs a device-token table, a registration endpoint and an APNs sender (`node:http2` + ES256 JWT, still dependency-free).
+- Profile photo, devices, notifications, API tokens and data export. For now those are done on the web.
+- Offline outbox: writes made without a connection fail and roll back instead of being queued.
+- English UI strings. The UI is only in Spanish for now.

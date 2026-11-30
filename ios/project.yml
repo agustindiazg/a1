@@ -1,0 +1,77 @@
+# XcodeGen spec for the native iOS app. Generate the Xcode project with:
+#   brew install xcodegen && cd ios && xcodegen
+# A1.xcodeproj and A1/Info.plist are generated (git-ignored): edit this file, not them.
+name: A1
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+packages:
+  A1Kit:
+    path: A1Kit
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  A1:
+    type: application
+    platform: iOS
+    sources:
+      - A1/Sources
+      - A1/Resources
+    dependencies:
+      - package: A1Kit
+    info:
+      path: A1/Info.plist
+      properties:
+        CFBundleDisplayName: A1
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Which server the app talks to; set per configuration below.
+        A1ServerURL: $(A1_SERVER_URL)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        ITSAppUsesNonExemptEncryption: false
+        NSAppTransportSecurity:
+          # Plain http://localhost for the simulator during development. Production is HTTPS.
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        # TODO: your own reverse-DNS id and Apple Developer team.
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.a1
+        DEVELOPMENT_TEAM: ""
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+      configs:
+        Debug:
+          A1_SERVER_URL: http://localhost:3000
+        Release:
+          # TODO: the droplet's HTTPS domain (A1_DOMAIN in /srv/a1/.env).
+          A1_SERVER_URL: https://a1.example.com
+  A1UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [A1UITests]
+    dependencies:
+      - target: A1
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.a1.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
+schemes:
+  A1:
+    build:
+      targets:
+        A1: all
+        A1UITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets: [A1UITests]

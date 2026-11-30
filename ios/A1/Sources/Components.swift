@@ -1,0 +1,131 @@
+import A1Kit
+import SwiftUI
+
+extension ListColor {
+  var color: Color {
+    switch self {
+    case .gray: .gray
+    case .red: .red
+    case .orange: .orange
+    case .yellow: .yellow
+    case .green: .green
+    case .blue: .blue
+    case .purple: .purple
+    case .pink: .pink
+    }
+  }
+}
+
+struct ListIcon: View {
+  let list: TaskList
+  var body: some View {
+    if let icon = list.icon {
+      Text(icon).frame(width: 28)
+    } else {
+      Image(systemName: "list.bullet.circle.fill")
+        .font(.title2)
+        .foregroundStyle(list.color?.color ?? .accentColor)
+        .frame(width: 28)
+    }
+  }
+}
+
+/// The user's photo, or their initials on a stable color.
+struct Avatar: View {
+  @Environment(AppStore.self) private var store
+  let profile: Profile
+  var size: CGFloat = 24
+
+  var body: some View {
+    Group {
+      if let path = profile.avatarPath, let url = URL(string: path, relativeTo: store.api.baseURL) {
+        // URLSession.shared shares the default cookie storage, so the session cookie goes along.
+        AsyncImage(url: url) { image in
+          image.resizable().scaledToFill()
+        } placeholder: {
+          initials
+        }
+      } else {
+        initials
+      }
+    }
+    .frame(width: size, height: size)
+    .clipShape(Circle())
+    .accessibilityLabel(profile.name)
+  }
+
+  private var initials: some View {
+    let palette: [Color] = [.blue, .green, .orange, .purple, .pink, .teal, .indigo, .red]
+    return ZStack {
+      palette[abs(profile.id) % palette.count].opacity(0.85)
+      Text(String(profile.name.prefix(1)).uppercased())
+        .font(.system(size: size * 0.45, weight: .semibold))
+        .foregroundStyle(.white)
+    }
+  }
+}
+
+extension Locale {
+  /// The UI is in Spanish (like the web's "es"), so dates are too, whatever the device language.
+  static let app = Locale(identifier: "es_AR")
+}
+
+struct DueLabel: View {
+  let iso: String
+  var body: some View {
+    Label(text, systemImage: "calendar")
+      .font(.caption)
+      .foregroundStyle(DueDates.isOverdue(iso) ? Color.red : DueDates.isToday(iso) ? Color.orange : Color.secondary)
+  }
+
+  private var text: String {
+    if DueDates.isToday(iso) { return "Hoy" }
+    guard let date = DueDates.date(iso) else { return iso }
+    let cal = Calendar.current
+    if cal.isDateInTomorrow(date) { return "Mañana" }
+    if cal.isDateInYesterday(date) { return "Ayer" }
+    let sameYear = cal.component(.year, from: date) == cal.component(.year, from: .now)
+    return date.formatted(
+      sameYear ? .dateTime.day().month(.abbreviated).weekday(.abbreviated).locale(.app) : .dateTime.day().month(.abbreviated).year().locale(.app))
+  }
+}
+
+/// Colored circle with the list's glyph, or its emoji on a neutral circle (web: HomeListRow badge).
+struct ListBadge: View {
+  let list: TaskList
+  var size: CGFloat = 32
+
+  var body: some View {
+    ZStack {
+      if let icon = list.icon {
+        Circle().fill(Color(.tertiarySystemFill))
+        Text(icon).font(.system(size: size * 0.5))
+      } else {
+        Circle().fill(list.color?.color ?? .accentColor)
+        Image(systemName: list.members.count > 1 ? "person.2.fill" : "list.bullet")
+          .font(.system(size: size * 0.42, weight: .semibold))
+          .foregroundStyle(.white)
+      }
+    }
+    .frame(width: size, height: size)
+    .accessibilityHidden(true)
+  }
+}
+
+struct ConnectionBadge: View {
+  let status: ConnectionStatus
+  var body: some View {
+    switch status {
+    case .live: EmptyView()
+    case .connecting: ProgressView().controlSize(.small)
+    case .offline:
+      Image(systemName: "wifi.slash")
+        .foregroundStyle(.secondary)
+        .accessibilityLabel("Sin conexión")
+    }
+  }
+}
+
+extension TaskList {
+  var displayName: String { [icon, name].compactMap { $0 }.joined(separator: " ") }
+}
