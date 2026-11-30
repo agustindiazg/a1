@@ -58,6 +58,8 @@ type Props = {
   onAssigneeClick?: (userId: number) => void;
   listBadge?: List;
   draggable?: boolean;
+  /** Reserve the left drag-handle column even when this single row cannot be dragged (keeps checkboxes aligned). */
+  reserveDragSpace?: boolean;
   dragState?: "dragging" | "drop-before" | "drop-after" | null;
   onDragHandlePointerDown?: (event: PointerEvent<HTMLButtonElement>) => void;
   onMoveByKey?: (direction: -1 | 1) => void;
@@ -83,6 +85,7 @@ export function TaskItem({
   onAssigneeClick,
   listBadge,
   draggable = false,
+  reserveDragSpace = false,
   dragState = null,
   onDragHandlePointerDown,
   onMoveByKey,
@@ -318,6 +321,7 @@ export function TaskItem({
         : 0;
 
   const showSwipeLayer = isSwiping || swipeAction !== null;
+  const hasDragSlot = draggable || reserveDragSpace;
 
   return (
     <li
@@ -448,12 +452,12 @@ export function TaskItem({
           selected && "task-row-selected",
           onSelect && !editing && "pointer-fine:cursor-pointer",
           compact ? "py-2.5 md:py-2" : "py-3.5 md:py-2.5",
-          draggable && "md:pl-1",
+          hasDragSlot && "pointer-fine:md:pl-1",
           flashing && "bg-[var(--app-accent-soft)] duration-0",
         )}
       >
         <div className="flex items-start gap-3">
-          {draggable && (
+          {draggable ? (
             <button
               type="button"
               tabIndex={-1}
@@ -464,7 +468,9 @@ export function TaskItem({
             >
               <GripVerticalIcon className="size-4" />
             </button>
-          )}
+          ) : reserveDragSpace ? (
+            <span aria-hidden="true" className="hidden size-5 shrink-0 pointer-fine:block" />
+          ) : null}
 
           <div className="-m-2 mt-[-6px] flex shrink-0 items-center justify-center p-2 md:m-0 md:mt-[2px] md:p-0">
             <Checkbox
@@ -606,7 +612,7 @@ export function TaskItem({
         </div>
 
         {(notesOpen || editingNotes) && (
-          <div className={cn("mt-2.5 pl-8.5", draggable && "md:pl-14")}>
+          <div className={cn("mt-2.5 pl-8.5", hasDragSlot && "pointer-fine:md:pl-14")}>
             {editingNotes ? (
               <div className="flex flex-col gap-2">
                 <textarea

@@ -71,10 +71,10 @@ export function ResponsiveSheet({
           finalFocus={finalFocus}
           className={cn("ios-sheet ios-modal-sheet", drawerClassName)}
         >
-          <div className="flex flex-col items-center pt-2.5 pb-1.5">
+          <div className="flex shrink-0 flex-col items-center pt-2.5 pb-1.5">
             <DrawerHandle aria-label={handleLabel ?? doneLabel} />
           </div>
-          <div className="flex items-start justify-between gap-3 px-5 pt-1 pb-3">
+          <div className="flex shrink-0 items-start justify-between gap-3 px-5 pt-1 pb-3">
             <div className="min-w-0 flex-1">
               <DrawerTitle className="text-[20px] leading-snug font-bold tracking-[-0.02em]">{title}</DrawerTitle>
               {description && <DrawerDescription className="mt-1 text-[13px] leading-snug text-muted-foreground">{description}</DrawerDescription>}

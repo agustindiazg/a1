@@ -101,14 +101,14 @@ export function MobileCapture({ userId }: { userId: number }) {
     <Drawer side="bottom" open={captureOpen} onOpenChange={changeOpen}>
       <DrawerBackdrop className="bg-black/35" />
       <DrawerContent className="ios-sheet ios-capture-sheet">
-        <div className="flex flex-col items-center pt-2.5 pb-1.5">
+        <div className="flex shrink-0 flex-col items-center pt-2.5 pb-1.5">
           <DrawerHandle aria-label={t("task.new", locale)} />
         </div>
 
         {step === "form" ? (
           <>
             {/* Native iOS Reminders-style sheet header: × close | Title | ✓ confirm */}
-            <div className="flex items-center justify-between gap-3 px-5 pt-1 pb-3">
+            <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-1 pb-3">
               <DrawerClose className="ios-sheet-close" disabled={pending} aria-label={t("common.cancel", locale)}>
                 <XIcon aria-hidden="true" />
               </DrawerClose>
@@ -127,7 +127,7 @@ export function MobileCapture({ userId }: { userId: number }) {
             <form
               id="mobile-capture-form"
               onSubmit={submit}
-              className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-6"
+              className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-5"
             >
               {/* Grouped Title + Notes card */}
               <div className="ios-grouped-card flex flex-col">
@@ -140,7 +140,7 @@ export function MobileCapture({ userId }: { userId: number }) {
                   enterKeyHint="done"
                   aria-label={t("task.new", locale)}
                   placeholder={t("capture.placeholder", locale)}
-                  className="w-full border-0 bg-transparent px-4 py-3.5 text-[17px] leading-snug font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
+                  className="w-full border-0 bg-transparent px-4 py-3 text-[17px] leading-snug font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
                   onChange={(e) => {
                     setTitle(e.target.value);
                     storageSet(key, e.target.value);
@@ -148,13 +148,13 @@ export function MobileCapture({ userId }: { userId: number }) {
                 />
                 <div className="ml-4 h-[0.5px] bg-[var(--app-separator)]" />
                 <textarea
-                  rows={3}
+                  rows={2}
                   maxLength={4000}
                   value={notes}
                   disabled={pending}
                   aria-label={t("task.note", locale)}
                   placeholder={t("task.notePlaceholder", locale)}
-                  className="w-full resize-none border-0 bg-transparent px-4 py-3 text-[15px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
+                  className="w-full resize-none border-0 bg-transparent px-4 py-2.5 text-[15px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
                   onChange={(e) => setNotes(e.target.value)}
                 />
               </div>
@@ -281,7 +281,7 @@ export function MobileCapture({ userId }: { userId: number }) {
         ) : step === "list" ? (
           <>
             {/* In-sheet List picker subview */}
-            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 pt-1 pb-3">
+            <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 pt-1 pb-3">
               <button
                 type="button"
                 onClick={() => setStep("form")}
@@ -335,7 +335,7 @@ export function MobileCapture({ userId }: { userId: number }) {
         ) : (
           <>
             {/* In-sheet Assignee picker subview */}
-            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 pt-1 pb-3">
+            <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 pt-1 pb-3">
               <button
                 type="button"
                 onClick={() => setStep("form")}

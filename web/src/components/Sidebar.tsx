@@ -273,6 +273,7 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
               count={openCounts.get(l.id) ?? 0}
               unread={unreadLists.has(l.id)}
               canReorder={activeLists.length > 1}
+              reserveDragSpace={activeLists.length > 1}
               dragState={
                 draggingListId === l.id
                   ? "dragging"
@@ -310,6 +311,7 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
                   count={openCounts.get(l.id) ?? 0}
                   unread={false}
                   canReorder={false}
+                  reserveDragSpace={activeLists.length > 1}
                   dragState={null}
                   onSelect={() => {
                     actions.selectList(l.id);
@@ -385,6 +387,7 @@ type ListRowProps = {
   count: number;
   unread: boolean;
   canReorder: boolean;
+  reserveDragSpace: boolean;
   dragState: "dragging" | "drop-before" | "drop-after" | null;
   onDragHandlePointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void;
   onMoveByKey?: (direction: -1 | 1) => void;
@@ -399,6 +402,7 @@ function ListRow({
   count,
   unread,
   canReorder,
+  reserveDragSpace,
   dragState,
   onDragHandlePointerDown,
   onMoveByKey,
@@ -435,7 +439,7 @@ function ListRow({
           aria-label={`Reorder ${list.name}`}
           title="Drag to reorder (or Alt+↑/↓)"
           onPointerDown={onDragHandlePointerDown}
-          className="absolute left-0.5 z-10 hidden size-5 touch-none cursor-grab items-center justify-center rounded text-muted-foreground/60 opacity-0 transition-opacity hover:text-foreground active:cursor-grabbing pointer-fine:flex pointer-fine:group-hover:opacity-100"
+          className="absolute left-0.5 z-10 hidden size-5 touch-none cursor-grab items-center justify-center rounded text-muted-foreground/60 opacity-0 transition-opacity hover:text-foreground active:cursor-grabbing pointer-fine:flex pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100"
         >
           <GripVerticalIcon className="size-3.5" />
         </button>
@@ -447,7 +451,7 @@ function ListRow({
         onKeyDown={onKeyDown}
         className={cn(
           "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 pr-9 text-left text-[13.5px] outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
-          canReorder && "pointer-fine:group-hover:pl-6",
+          reserveDragSpace && "pointer-fine:pl-6",
           active ? "sidebar-nav-active" : "text-foreground/90",
         )}
       >

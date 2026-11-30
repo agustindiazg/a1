@@ -120,7 +120,6 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   const shared = list.members.length > 1;
   const compact = density === "compact";
   const addInput = useRef<HTMLInputElement>(null);
-  const openListRef = useRef<HTMLUListElement>(null);
   const [draft, setDraft] = useState("");
   const [draftDue, setDraftDue] = useState<string | null>(null);
   const [assigneeFilter, setAssigneeFilter] = useState<number | null>(null);
@@ -175,7 +174,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
     return {
       all: mine.toSorted(byPos),
       open: mine.filter(isOpen).sort(byPos),
-      done: mine.filter((task) => !isOpen(task)).sort((a, b) => b.updatedAt - a.updatedAt),
+      done: mine.filter((task) => !isOpen(task)).sort(byPos),
     };
   }, [tasks, settling, list.id, activeFilter]);
 
@@ -285,14 +284,14 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
 
   function startTaskDrag(task: Task, event: ReactPointerEvent<HTMLButtonElement>, sourceList: Task[]) {
     if (event.button !== 0 || sourceList.length < 2) return;
+    const ul = event.currentTarget.closest("ul");
+    if (!ul) return;
     event.preventDefault();
     setDraggingId(task.id);
     setDropIndicator(null);
 
     const onMove = (e: PointerEvent) => {
-      const ul = openListRef.current;
-      if (!ul) return;
-      const rows = [...ul.querySelectorAll<HTMLLIElement>("li[data-task-id]")];
+      const rows = [...ul.querySelectorAll<HTMLLIElement>(":scope > li[data-task-id]")];
       let hit: { id: number; edge: "before" | "after" } | null = null;
       for (const li of rows) {
         const rect = li.getBoundingClientRect();
@@ -337,8 +336,11 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
     setAnnouncement(`Moved "${task.title}" ${direction < 0 ? "up" : "down"}.`);
   }
 
+  const reserveDragSpace =
+    activeFilter === null && (mode === "inline" ? all.length > 1 : open.length > 1 || done.length > 1);
+
   const renderRow = (task: Task, reorderableList?: Task[]) => {
-    const canDrag = Boolean(reorderableList && reorderableList.length > 1 && !task.done && activeFilter === null);
+    const canDrag = Boolean(reorderableList && reorderableList.length > 1 && activeFilter === null);
     const dragState =
       draggingId === task.id
         ? "dragging"
@@ -368,6 +370,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
         onOpenDueDate={() => setDueDateTaskId(task.id)}
         onAssigneeClick={(uid) => setAssigneeFilter((cur) => (cur === uid ? null : uid))}
         draggable={canDrag}
+        reserveDragSpace={reserveDragSpace}
         dragState={dragState}
         onDragHandlePointerDown={canDrag ? (e) => startTaskDrag(task, e, reorderableList!) : undefined}
         onMoveByKey={canDrag ? (dir) => moveTaskByKey(task, dir, reorderableList!) : undefined}
@@ -673,13 +676,13 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
             {activeFilter === null && <p className="text-[14px] text-muted-foreground">{t("task.emptyHint", locale)}</p>}
           </div>
         ) : mode === "inline" ? (
-          <TaskCard listRef={openListRef} label="Tasks">
+          <TaskCard label="Tasks">
             {all.map((task) => renderRow(task, all))}
           </TaskCard>
         ) : (
           <>
             {open.length > 0 ? (
-              <TaskCard listRef={openListRef} label="Open tasks">
+              <TaskCard label="Open tasks">
                 {open.map((task) => renderRow(task, open))}
               </TaskCard>
             ) : (
@@ -688,11 +691,11 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
             {done.length > 0 &&
               (mode === "section" ? (
                 <CompletedSection listId={list.id} count={done.length} onClear={() => void clearCompleted()}>
-                  {done.map((task) => renderRow(task))}
+                  {done.map((task) => renderRow(task, done))}
                 </CompletedSection>
               ) : (
                 <HiddenCompleted count={done.length} revealed={revealed} onRevealedChange={setRevealed}>
-                  {done.map((task) => renderRow(task))}
+                  {done.map((task) => renderRow(task, done))}
                 </HiddenCompleted>
               ))}
           </>

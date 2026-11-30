@@ -1064,6 +1064,7 @@
     gap: 0;
     width: 100%;
     max-width: none;
+    max-height: calc(var(--visual-viewport-height, 100dvh) - env(safe-area-inset-top) - 12px);
     margin: 0;
     padding: 0;
     padding-bottom: env(safe-area-inset-bottom);
@@ -1073,6 +1074,9 @@
     background: var(--app-sheet-bg);
     box-shadow: 0 -10px 36px var(--glass-shadow-far);
     overscroll-behavior-y: contain;
+  }
+  [data-slot="drawer-viewport"][data-keyboard] .ios-sheet {
+    padding-bottom: 0;
   }
   .ios-sheet [class*="overflow-y-auto"] {
     overscroll-behavior-y: contain;
@@ -1088,18 +1092,19 @@
 
   .ios-lists-sheet {
     height: 86dvh;
-    max-height: calc(100dvh - env(safe-area-inset-top) - 12px);
+    max-height: calc(var(--visual-viewport-height, 100dvh) - env(safe-area-inset-top) - 12px);
   }
 
   .ios-modal-sheet {
     height: auto;
-    max-height: calc(100dvh - env(safe-area-inset-top) - 24px);
+    max-height: calc(var(--visual-viewport-height, 100dvh) - env(safe-area-inset-top) - 16px);
   }
 
   .ios-capture-sheet {
     background: var(--app-sheet-bg);
-    min-height: 54dvh;
-    max-height: calc(100dvh - env(safe-area-inset-top) - 16px);
+    height: auto;
+    min-height: 0;
+    max-height: calc(var(--visual-viewport-height, 100dvh) - env(safe-area-inset-top) - 12px);
   }
 
   .ios-capture-input {

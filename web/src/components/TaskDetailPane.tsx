@@ -163,7 +163,7 @@ export function TaskDetailPane() {
         }}
       >
         <DrawerBackdrop className="bg-black/35" />
-        <DrawerContent className="ios-sheet h-[84dvh] max-h-[calc(100dvh-env(safe-area-inset-top)-12px)] overflow-hidden">
+        <DrawerContent className="ios-sheet h-[84dvh] max-h-[calc(var(--visual-viewport-height,100dvh)-env(safe-area-inset-top)-12px)] overflow-hidden">
           <DrawerTitle className="sr-only">{drawerTask?.title ?? t("task.details", locale)}</DrawerTitle>
           <div className="flex flex-col items-center bg-[var(--app-detail-header)] pt-2.5 pb-1">
             <DrawerHandle aria-label={t("task.closeDetails", locale)} />
