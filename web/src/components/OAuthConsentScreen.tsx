@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Checkbox } from "@ui-sdk/react/checkbox";
+import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { ShieldCheckIcon, ExternalLinkIcon, AlertCircleIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -55,21 +55,21 @@ export function OAuthConsentScreen() {
   const allLists = [...lists.values()];
   const listSelectionInvalid = listMode === "selected" && selectedListIds.size === 0;
 
-  function toggleScope(scope: TokenScope) {
+  function setScopeChecked(scope: TokenScope, checked: boolean) {
     if (scope === "read") return;
     setSelectedScopes((cur) => {
       const next = new Set(cur);
-      if (next.has(scope)) next.delete(scope);
-      else next.add(scope);
+      if (checked) next.add(scope);
+      else next.delete(scope);
       return next;
     });
   }
 
-  function toggleList(id: number) {
+  function setListChecked(id: number, checked: boolean) {
     setSelectedListIds((cur) => {
       const next = new Set(cur);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (checked) next.add(id);
+      else next.delete(id);
       return next;
     });
   }
@@ -177,9 +177,11 @@ export function OAuthConsentScreen() {
                         <Checkbox
                           checked={checked}
                           disabled={locked}
-                          onCheckedChange={() => toggleScope(scope)}
-                          className="mt-0.5"
-                        />
+                          onCheckedChange={(value) => setScopeChecked(scope, value === true)}
+                          className="mt-0.5 size-4 shrink-0 rounded-[0.25rem]"
+                        >
+                          <CheckboxIndicator />
+                        </Checkbox>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <span className="font-medium">{t(meta.label, locale)}</span>
@@ -213,7 +215,13 @@ export function OAuthConsentScreen() {
                       <div className="max-h-40 divide-y overflow-y-auto rounded-lg border">
                         {allLists.map((l) => (
                           <label key={l.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm">
-                            <Checkbox checked={selectedListIds.has(l.id)} onCheckedChange={() => toggleList(l.id)} />
+                            <Checkbox
+                              checked={selectedListIds.has(l.id)}
+                              onCheckedChange={(value) => setListChecked(l.id, value === true)}
+                              className="size-4 shrink-0 rounded-[0.25rem]"
+                            >
+                              <CheckboxIndicator />
+                            </Checkbox>
                             <span className="truncate">
                               {l.icon ? `${l.icon} ` : ""}
                               {l.name}

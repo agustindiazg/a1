@@ -197,9 +197,52 @@ struct DevicesSettingsView: View {
 
 /// Settings › Asistentes de IA: remote MCP URLs, step-by-step guide, and connected OAuth apps.
 struct AiAssistantsSettingsView: View {
+  private enum GuideClient: String, CaseIterable, Identifiable {
+    case claude, codex, chatgpt, cursor
+    var id: String { rawValue }
+    var label: String {
+      switch self {
+      case .claude: "Claude"
+      case .codex: "Codex"
+      case .chatgpt: "ChatGPT"
+      case .cursor: "Cursor"
+      }
+    }
+    var steps: [String] {
+      switch self {
+      case .claude:
+        [
+          "Copiá la URL MCP de arriba.",
+          "Abrí Plugins en la barra lateral izquierda de Claude (o Configuración → Plugins → Browse plugins), entrá a Connectors y tocá + → Add custom connector.",
+          "Pegá la URL (dejá vacíos Client ID y Client Secret) y tocá Connect: se va a abrir A1 Todo para aprobar permisos y elegir listas.",
+          "En un chat, tocá + → Connectors para activar A1 Todo si no se habilita solo.",
+        ]
+      case .codex:
+        [
+          "Copiá la URL MCP de arriba.",
+          "Abrí Settings → Plugins → Add y elegí servidor remoto Streamable HTTP / URL (no STDIO / Command to launch).",
+          "Poné un nombre corto (ej. A1 Todo), pegá la URL y guardá: va a abrir A1 Todo para autorizar por OAuth.",
+        ]
+      case .chatgpt:
+        [
+          "Copiá la URL MCP de arriba.",
+          "En ChatGPT web abrí Configuración → Apps y conectores y agregá un conector personalizado con esta URL MCP.",
+          "Completá la autorización en A1 Todo para aprobar permisos y (opcionalmente) limitar a listas específicas.",
+        ]
+      case .cursor:
+        [
+          "Copiá la URL MCP de arriba.",
+          "Abrí Settings → Tools & MCP → Add custom MCP (remoto HTTP) y pegá la URL.",
+          "Tocá Connect y aprobá el acceso en A1 Todo.",
+        ]
+      }
+    }
+  }
+
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
 
+  @State private var guideClient: GuideClient = .claude
   @State private var oauthApps: [OAuthAppGrant] = []
   @State private var loading = true
   @State private var error: String?
@@ -250,12 +293,17 @@ struct AiAssistantsSettingsView: View {
       }
 
       Section("Cómo conectar") {
-        Label("1. Copiá la URL MCP de arriba.", systemImage: "1.circle")
-          .font(.subheadline)
-        Label("2. En Claude: Configuración → Plugins → Connectors → Agregar conector personalizado (sin Client ID ni Secret). En ChatGPT: Apps y conectores. En Cursor: Tools & MCP.", systemImage: "2.circle")
-          .font(.subheadline)
-        Label("3. Tocá Conectar para aprobar los permisos y (opcionalmente) limitar a listas específicas.", systemImage: "3.circle")
-          .font(.subheadline)
+        Picker("Cliente", selection: $guideClient) {
+          ForEach(GuideClient.allCases) { client in
+            Text(client.label).tag(client)
+          }
+        }
+        .pickerStyle(.segmented)
+
+        ForEach(Array(guideClient.steps.enumerated()), id: \.offset) { idx, step in
+          Label(step, systemImage: "\(idx + 1).circle")
+            .font(.subheadline)
+        }
         NavigationLink(value: Nav.ProfileRoute.apiTokens) {
           Label("¿Tu cliente no soporta OAuth? Creá un Token de API", systemImage: "key.horizontal")
             .font(.subheadline)

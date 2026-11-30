@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Checkbox } from "@ui-sdk/react/checkbox";
+import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
@@ -60,11 +60,11 @@ export function ApiTokensSection() {
   const allLists = [...lists.values()];
   const listSelectionInvalid = listMode === "selected" && selectedListIds.size === 0;
 
-  function toggleListId(id: number) {
+  function setListChecked(id: number, checked: boolean) {
     setSelectedListIds((cur) => {
       const next = new Set(cur);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (checked) next.add(id);
+      else next.delete(id);
       return next;
     });
   }
@@ -240,7 +240,13 @@ export function ApiTokensSection() {
                 <div className="max-h-36 divide-y overflow-y-auto rounded-lg border">
                   {allLists.map((l) => (
                     <label key={l.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm">
-                      <Checkbox checked={selectedListIds.has(l.id)} onCheckedChange={() => toggleListId(l.id)} />
+                      <Checkbox
+                        checked={selectedListIds.has(l.id)}
+                        onCheckedChange={(value) => setListChecked(l.id, value === true)}
+                        className="size-4 shrink-0 rounded-[0.25rem]"
+                      >
+                        <CheckboxIndicator />
+                      </Checkbox>
                       <span className="truncate">
                         {l.icon ? `${l.icon} ` : ""}
                         {l.name}

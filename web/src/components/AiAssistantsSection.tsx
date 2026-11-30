@@ -1,18 +1,29 @@
 import { useEffect, useId, useState } from "react";
+import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { CopyIcon, EyeIcon, SparklesIcon, TerminalIcon, Trash2Icon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toaster";
-import { t, tf, useLocale } from "@/lib/i18n";
+import { t, tf, useLocale, type I18nKey } from "@/lib/i18n";
 import { actions, useStore } from "@/lib/store";
 import type { OAuthAppGrant } from "../../../shared/types.ts";
+
+type GuideClient = "claude" | "codex" | "chatgpt" | "cursor";
+
+const CLIENT_STEPS: Record<GuideClient, I18nKey[]> = {
+  claude: ["ai.claude.step1", "ai.claude.step2", "ai.claude.step3", "ai.claude.step4"],
+  codex: ["ai.codex.step1", "ai.codex.step2", "ai.codex.step3"],
+  chatgpt: ["ai.chatgpt.step1", "ai.chatgpt.step2", "ai.chatgpt.step3"],
+  cursor: ["ai.cursor.step1", "ai.cursor.step2", "ai.cursor.step3"],
+};
 
 /** Settings › AI assistants: remote MCP URLs, clear step-by-step setup, and OAuth connected apps. */
 export function AiAssistantsSection() {
   const locale = useLocale();
   const { lists } = useStore();
   const appsHeadingId = useId();
+  const [guideClient, setGuideClient] = useState<GuideClient>("claude");
   const [oauthApps, setOauthApps] = useState<OAuthAppGrant[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -61,6 +72,7 @@ export function AiAssistantsSection() {
   const mcpUrl = `${location.origin}/mcp`;
   const readonlyUrl = `${location.origin}/mcp/readonly`;
   const claudeCodeOAuthCmd = `claude mcp add --transport http a1-todo ${mcpUrl}`;
+  const isLocalhost = location.hostname === "localhost" || location.hostname === "127.0.0.1";
 
   const formatDate = (ts: number) =>
     new Date(ts).toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
@@ -100,12 +112,31 @@ export function AiAssistantsSection() {
           </Button>
         </div>
 
-        <div className="flex flex-col gap-1.5 pt-1">
-          <p className="font-medium text-foreground">{t("ai.howToTitle", locale)}</p>
-          <ol className="list-decimal space-y-1 pl-4 text-muted-foreground">
-            <li>{t("ai.step1", locale)}</li>
-            <li>{t("ai.step2", locale)}</li>
-            <li>{t("ai.step3", locale)}</li>
+        {isLocalhost && (
+          <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+            {t("ai.localhostHint", locale)}
+          </p>
+        )}
+
+        <div className="flex flex-col gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-medium text-foreground">{t("ai.howToTitle", locale)}</p>
+            <SegmentedControl
+              value={guideClient}
+              onValueChange={(v) => v && setGuideClient(v as GuideClient)}
+              className="text-[11px]"
+            >
+              <SegmentedControlIndicator />
+              <SegmentedControlItem value="claude">Claude</SegmentedControlItem>
+              <SegmentedControlItem value="codex">Codex</SegmentedControlItem>
+              <SegmentedControlItem value="chatgpt">ChatGPT</SegmentedControlItem>
+              <SegmentedControlItem value="cursor">Cursor</SegmentedControlItem>
+            </SegmentedControl>
+          </div>
+          <ol className="list-decimal space-y-1 pl-4 leading-relaxed text-muted-foreground">
+            {CLIENT_STEPS[guideClient].map((stepKey) => (
+              <li key={stepKey}>{t(stepKey, locale)}</li>
+            ))}
           </ol>
         </div>
 

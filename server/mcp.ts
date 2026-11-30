@@ -1606,8 +1606,10 @@ function renderMcpBrowserGuide(endpointUrl: string, origin: string, readonlyMode
     </div>
     <ol>
       <li>Copy the URL above.</li>
-      <li>In <strong>Claude</strong>, open <strong>Settings &rarr; Plugins &rarr; Connectors &rarr; Add custom connector</strong> and paste the URL (leave Client ID &amp; Secret empty). In <strong>ChatGPT</strong>: Settings &rarr; Apps &amp; Connectors. In <strong>Cursor</strong>: Settings &rarr; Tools &amp; MCP.</li>
-      <li>Click <strong>Connect</strong> to approve permissions in A1 Todo with one click (OAuth 2.1).</li>
+      <li><strong>Claude:</strong> open <strong>Plugins</strong> in the left sidebar (or <strong>Settings &rarr; Plugins &rarr; Browse plugins</strong>), go to <strong>Connectors</strong>, click <strong>+ &rarr; Add custom connector</strong>, and paste the URL (leave Client ID &amp; Secret empty).</li>
+      <li><strong>Codex:</strong> open <strong>Settings &rarr; Plugins &rarr; Add</strong>, pick <strong>Streamable HTTP / URL</strong> (not STDIO / Command to launch), name it <code>A1 Todo</code>, and paste the URL.</li>
+      <li><strong>ChatGPT / Cursor:</strong> add it under <strong>Settings &rarr; Apps &amp; Connectors</strong> (ChatGPT) or <strong>Settings &rarr; Tools &amp; MCP</strong> (Cursor).</li>
+      <li>Click <strong>Connect</strong> to approve permissions and (optionally) pick specific lists in A1 Todo (OAuth 2.1).</li>
     </ol>
     <a class="cta" href="${settingsUrl}">Open A1 Todo Settings &rarr; AI Assistants</a>
   </main>
