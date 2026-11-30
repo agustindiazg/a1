@@ -357,8 +357,15 @@
     opacity: 0;
   }
 
-  .task-row-selected {
-    background: var(--app-row-selected);
+  @media (hover: hover) {
+    .task-list-ul > li:hover::before,
+    .task-list-ul > li:hover + li::before {
+      opacity: 0;
+    }
+  }
+
+  .task-row-foreground.task-row-selected {
+    background-color: var(--app-row-selected);
   }
   .task-row-selected::after {
     content: "";
@@ -508,7 +515,6 @@
 .task-row-foreground {
   position: relative;
   z-index: 1;
-  background: transparent;
   will-change: transform;
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
 }
