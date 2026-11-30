@@ -7,3 +7,4 @@ A1Kit/.swiftpm/
 xcuserdata/
 DerivedData/
 build/
+Config/Local.xcconfig

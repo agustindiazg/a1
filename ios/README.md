@@ -22,7 +22,9 @@ Pick an iPhone simulator and run. Debug builds use `http://localhost:3000`. Rele
 
 ## TestFlight
 
-Releases go out by hand, not on every deploy: in GitHub, **Actions › TestFlight › Run workflow** on `main` runs the A1Kit tests and then `scripts/testflight.sh` on a macOS runner. The script archives a Release build (pointed at `https://a1.cientocincostudio.com`), signs it for team `966JXT3848` and uploads it to App Store Connect. On CI it signs in with an App Store Connect API key (secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`; see the workflow header). Locally it uses the account signed in to Xcode.
+Releases go out by hand, not on every deploy: in GitHub, **Actions › TestFlight › Run workflow** on `main` runs the A1Kit tests and then `scripts/testflight.sh` on a macOS runner. The script archives a Release build pointed at production, signs it and uploads it to App Store Connect.
+
+The repo is public, so the Apple team, bundle id and production host are not in it. They live in `Config/Local.xcconfig`, which is git-ignored: copy `Config/Local.xcconfig.example` and fill it in. On CI the workflow writes that file from repository secrets and signs in with an App Store Connect API key (see the workflow header). Locally the script uses the account signed in to Xcode. Without the file, builds use placeholder values, which is enough for the simulator.
 
 The build number is the commit count, so each upload needs a new commit. Commits that only touch `ios/` don't redeploy the server.
 

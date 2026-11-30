@@ -1,0 +1,7 @@
+// Public defaults. The real Apple team, bundle id and production host go in Local.xcconfig, which is
+// git-ignored (copy Local.xcconfig.example). CI writes it from repository secrets.
+A1_TEAM_ID =
+A1_BUNDLE_ID = com.example.a1
+A1_PROD_HOST = localhost
+
+#include? "Local.xcconfig"

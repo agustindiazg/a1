@@ -1,7 +1,6 @@
 #!/bin/sh
 # Builds a Release archive (pointed at production) and uploads it to App Store Connect / TestFlight.
-# Needs DEVELOPMENT_TEAM and PRODUCT_BUNDLE_IDENTIFIER in project.yml and the app created in App Store
-# Connect. Signs in with one of:
+# Needs Config/Local.xcconfig filled in and the app created in App Store Connect. Signs in with one of:
 #   - Xcode signed in to the developer account (Settings › Accounts), when run locally;
 #   - an App Store Connect API key: ASC_KEY_PATH (.p8 file), ASC_KEY_ID and ASC_ISSUER_ID (CI does this).
 # Each upload needs a new build number. It defaults to the commit count, so commit before uploading;
@@ -12,8 +11,10 @@ set -o pipefail  # keep xcodebuild failures visible through `| tail`
 cd "$(dirname "$0")/.."
 [ -n "${CI:-}" ] || export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 
-team=$(sed -n 's/^ *DEVELOPMENT_TEAM: *"\{0,1\}\([A-Z0-9]*\)"\{0,1\}$/\1/p' project.yml | head -1)
-[ -n "$team" ] || { echo "Set DEVELOPMENT_TEAM in project.yml first." >&2; exit 1; }
+# Team, bundle id and production host live in Config/Local.xcconfig (git-ignored; CI writes it from
+# secrets), so nothing private is in the repo or printed in public CI logs.
+team=$(sed -n 's/^A1_TEAM_ID *= *\([A-Z0-9]*\).*/\1/p' Config/Local.xcconfig 2>/dev/null | head -1)
+[ -n "$team" ] || { echo "Fill in Config/Local.xcconfig first (see Local.xcconfig.example)." >&2; exit 1; }
 
 build="${BUILD_NUMBER:-$(git rev-list --count HEAD)}"
 out=build/testflight
