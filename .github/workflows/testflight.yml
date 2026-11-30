@@ -14,7 +14,8 @@ concurrency:
 
 jobs:
   upload:
-    runs-on: macos-26
+    # App Store Connect requires the iOS 27 SDK (Xcode 27) from April 2027; macos-26 only has Xcode 26.
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -23,7 +24,7 @@ jobs:
 
       - uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: latest-stable
+          xcode-version: "27.2" # same as local builds
 
       - run: brew install xcodegen
 
