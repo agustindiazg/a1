@@ -40,6 +40,7 @@ public struct Me: Codable, Hashable, Sendable {
   public var email: String?
   public var defaultCompleted: CompletedMode
   public var startView: StartView
+  public var timezone: String?
 
   public var profile: Profile { Profile(id: id, username: username, displayName: displayName, avatarVersion: avatarVersion) }
 }
@@ -64,6 +65,153 @@ public struct TaskList: Codable, Hashable, Sendable, Identifiable {
   public var members: [Profile]
 }
 
+public typealias SubtaskID = Int
+public typealias ReminderID = Int
+
+public enum TaskPriority: Int, Codable, Hashable, Sendable, CaseIterable, Comparable {
+  case none = 0
+  case low = 1
+  case medium = 2
+  case high = 3
+
+  public static func < (lhs: TaskPriority, rhs: TaskPriority) -> Bool {
+    lhs.rawValue < rhs.rawValue
+  }
+
+  public var bangs: String {
+    switch self {
+    case .none: ""
+    case .low: "!"
+    case .medium: "!!"
+    case .high: "!!!"
+    }
+  }
+
+  public var label: String {
+    switch self {
+    case .none: "Ninguna"
+    case .low: "Baja"
+    case .medium: "Media"
+    case .high: "Alta"
+    }
+  }
+}
+
+public enum RecurrenceFreq: String, Codable, Hashable, Sendable, CaseIterable {
+  case daily, weekly, monthly, yearly
+}
+
+public enum RecurrenceMode: String, Codable, Hashable, Sendable, CaseIterable {
+  case schedule, completion
+}
+
+public struct RecurrenceRule: Codable, Hashable, Sendable {
+  public var freq: RecurrenceFreq
+  public var interval: Int
+  public var mode: RecurrenceMode
+  public var byWeekday: [Int]?
+  public var byMonthDay: Int?
+  public var endDate: String?
+  public var remainingCount: Int?
+
+  public init(
+    freq: RecurrenceFreq,
+    interval: Int = 1,
+    mode: RecurrenceMode = .schedule,
+    byWeekday: [Int]? = nil,
+    byMonthDay: Int? = nil,
+    endDate: String? = nil,
+    remainingCount: Int? = nil
+  ) {
+    self.freq = freq
+    self.interval = interval
+    self.mode = mode
+    self.byWeekday = byWeekday
+    self.byMonthDay = byMonthDay
+    self.endDate = endDate
+    self.remainingCount = remainingCount
+  }
+
+  public var summary: String {
+    let suffix = mode == .completion ? " al completar" : ""
+    switch freq {
+    case .daily:
+      return (interval == 1 ? "Todos los días" : "Cada \(interval) días") + suffix
+    case .weekly:
+      if let days = byWeekday, !days.isEmpty {
+        if interval == 1 && days.sorted() == [1, 2, 3, 4, 5] {
+          return "Días hábiles (L–V)" + suffix
+        }
+        let names = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"]
+        let monOrder: (Int) -> Int = { ($0 + 6) % 7 }
+        let ordered = days.sorted { monOrder($0) < monOrder($1) }.compactMap { (0..<7).contains($0) ? names[$0] : nil }
+        let joined = ordered.count > 1
+          ? ordered.dropLast().joined(separator: ", ") + " y " + ordered.last!
+          : (ordered.first ?? "")
+        let prefix = interval == 1 ? "Cada" : "Cada \(interval) sem ·"
+        return "\(prefix) \(joined)\(suffix)"
+      }
+      return (interval == 1 ? "Cada semana" : "Cada \(interval) semanas") + suffix
+    case .monthly:
+      return (interval == 1 ? "Cada mes" : "Cada \(interval) meses") + suffix
+    case .yearly:
+      return (interval == 1 ? "Cada año" : "Cada \(interval) años") + suffix
+    }
+  }
+}
+
+public struct Subtask: Codable, Hashable, Sendable, Identifiable {
+  public var id: SubtaskID
+  public var taskId: TaskID
+  public var title: String
+  public var done: Bool
+  public var position: Double
+
+  public init(id: SubtaskID, taskId: TaskID, title: String, done: Bool, position: Double) {
+    self.id = id
+    self.taskId = taskId
+    self.title = title
+    self.done = done
+    self.position = position
+  }
+}
+
+public struct TaskReminder: Codable, Hashable, Sendable, Identifiable {
+  public var id: ReminderID
+  public var taskId: TaskID
+  public var offsetMinutes: Int?
+  public var remindAt: Double
+  public var sentAt: Double?
+
+  public init(id: ReminderID, taskId: TaskID, offsetMinutes: Int?, remindAt: Double, sentAt: Double?) {
+    self.id = id
+    self.taskId = taskId
+    self.offsetMinutes = offsetMinutes
+    self.remindAt = remindAt
+    self.sentAt = sentAt
+  }
+}
+
+public struct ReminderInput: Encodable, Hashable, Sendable {
+  public var offsetMinutes: Int?
+  public var remindAt: Double?
+
+  public init(offsetMinutes: Int? = 0, remindAt: Double? = nil) {
+    self.offsetMinutes = offsetMinutes
+    self.remindAt = remindAt
+  }
+}
+
+public struct ReminderEventPayload: Codable, Hashable, Sendable {
+  public var reminderId: ReminderID
+  public var taskId: TaskID
+  public var listId: ListID
+  public var title: String
+  public var dueDate: String?
+  public var dueTime: String?
+  public var remindAt: Double
+}
+
 public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
   public var id: TaskID
   public var listId: ListID
@@ -72,6 +220,14 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
   public var position: Double
   /// Calendar day, "YYYY-MM-DD".
   public var dueDate: String?
+  /// Optional 24h local wall-clock time "HH:MM".
+  public var dueTime: String?
+  /// Optional IANA timezone for resolving dueTime/reminders.
+  public var dueTz: String?
+  public var priority: TaskPriority
+  public var recurrence: RecurrenceRule?
+  public var subtasks: [Subtask]
+  public var reminders: [TaskReminder]
   public var assignedTo: UserID?
   public var notes: String?
   public var createdBy: UserID?
@@ -80,6 +236,93 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
   public var createdVia: String?
   public var createdAt: Double
   public var updatedAt: Double
+
+  public init(
+    id: TaskID,
+    listId: ListID,
+    title: String,
+    done: Bool,
+    position: Double,
+    dueDate: String? = nil,
+    dueTime: String? = nil,
+    dueTz: String? = nil,
+    priority: TaskPriority = .none,
+    recurrence: RecurrenceRule? = nil,
+    subtasks: [Subtask] = [],
+    reminders: [TaskReminder] = [],
+    assignedTo: UserID? = nil,
+    notes: String? = nil,
+    createdBy: UserID? = nil,
+    completedBy: UserID? = nil,
+    createdVia: String? = nil,
+    createdAt: Double,
+    updatedAt: Double
+  ) {
+    self.id = id
+    self.listId = listId
+    self.title = title
+    self.done = done
+    self.position = position
+    self.dueDate = dueDate
+    self.dueTime = dueTime
+    self.dueTz = dueTz
+    self.priority = priority
+    self.recurrence = recurrence
+    self.subtasks = subtasks
+    self.reminders = reminders
+    self.assignedTo = assignedTo
+    self.notes = notes
+    self.createdBy = createdBy
+    self.completedBy = completedBy
+    self.createdVia = createdVia
+    self.createdAt = createdAt
+    self.updatedAt = updatedAt
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case id, listId, title, done, position, dueDate, dueTime, dueTz, priority, recurrence, subtasks, reminders
+    case assignedTo, notes, createdBy, completedBy, createdVia, createdAt, updatedAt
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(TaskID.self, forKey: .id)
+    listId = try c.decode(ListID.self, forKey: .listId)
+    title = try c.decode(String.self, forKey: .title)
+    done = try c.decode(Bool.self, forKey: .done)
+    position = try c.decode(Double.self, forKey: .position)
+    dueDate = try c.decodeIfPresent(String.self, forKey: .dueDate)
+    dueTime = try c.decodeIfPresent(String.self, forKey: .dueTime)
+    dueTz = try c.decodeIfPresent(String.self, forKey: .dueTz)
+    priority = try c.decodeIfPresent(TaskPriority.self, forKey: .priority) ?? .none
+    recurrence = try c.decodeIfPresent(RecurrenceRule.self, forKey: .recurrence)
+    subtasks = try c.decodeIfPresent([Subtask].self, forKey: .subtasks) ?? []
+    reminders = try c.decodeIfPresent([TaskReminder].self, forKey: .reminders) ?? []
+    assignedTo = try c.decodeIfPresent(UserID.self, forKey: .assignedTo)
+    notes = try c.decodeIfPresent(String.self, forKey: .notes)
+    createdBy = try c.decodeIfPresent(UserID.self, forKey: .createdBy)
+    completedBy = try c.decodeIfPresent(UserID.self, forKey: .completedBy)
+    createdVia = try c.decodeIfPresent(String.self, forKey: .createdVia)
+    createdAt = try c.decode(Double.self, forKey: .createdAt)
+    updatedAt = try c.decode(Double.self, forKey: .updatedAt)
+  }
+
+  public var hasPendingReminder: Bool {
+    !done && reminders.contains { $0.sentAt == nil }
+  }
+}
+
+public struct TaskPatchResponse: Decodable, Sendable {
+  public var task: TaskItem
+  public var nextTask: TaskItem?
+
+  enum ExtraKeys: String, CodingKey { case nextTask }
+
+  public init(from decoder: Decoder) throws {
+    self.task = try TaskItem(from: decoder)
+    let c = try decoder.container(keyedBy: ExtraKeys.self)
+    self.nextTask = try c.decodeIfPresent(TaskItem.self, forKey: .nextTask)
+  }
 }
 
 public struct ListPrefs: Codable, Hashable, Sendable {
@@ -137,6 +380,7 @@ public enum ServerEvent: Sendable {
   case presence(userId: UserID, online: Bool)
   case user(Profile)
   case me(Me)
+  case reminder(ReminderEventPayload)
 
   /// Decodes one SSE message. Unknown event names return nil so newer servers don't break old apps.
   public static func decode(name: String, data: Data) throws -> ServerEvent? {
@@ -185,6 +429,8 @@ public enum ServerEvent: Sendable {
     case "me":
       struct P: Decodable { var me: Me }
       return .me(try d.decode(P.self, from: data).me)
+    case "reminder":
+      return .reminder(try d.decode(ReminderEventPayload.self, from: data))
     default:
       return nil
     }

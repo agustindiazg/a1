@@ -2,15 +2,28 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, ty
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Input } from "@ui-sdk/react/input";
 import { type createMenuController, MenuTrigger } from "@ui-sdk/react/menu";
-import { AlignLeftIcon, CalendarIcon, CheckIcon, FileTextIcon, GripVerticalIcon, MoreHorizontalIcon, RotateCcwIcon } from "lucide-react";
+import {
+  AlignLeftIcon,
+  BellIcon,
+  CalendarIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  FileTextIcon,
+  GripVerticalIcon,
+  MoreHorizontalIcon,
+  RepeatIcon,
+  RotateCcwIcon,
+} from "lucide-react";
 import { ListGlyph } from "@/components/ListGlyph";
 import { Button } from "@/components/ui/button";
 import { UserAvatar } from "@/components/ui/user-avatar";
-import { formatDueDate } from "@/lib/dates";
+import { formatDueDateTime } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { actions, displayName, displayNameOf, getState, profileOf } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import type { List, Task } from "../../../shared/types.ts";
+import { formatRecurrenceSummary } from "../../../shared/recurrence.ts";
+import type { List, Task, TaskPriority } from "../../../shared/types.ts";
 
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
 const SWIPE_WIDTH = 92;
@@ -44,7 +57,7 @@ type Props = {
   /** Optional accent CSS color for the selected-row edge bar (defaults to --app-tint). */
   accentColor?: string;
   /** Opens this task in the Task Detail Inspector. */
-  onSelect?: (opts?: { focus?: "title" | "notes" }) => void;
+  onSelect?: (opts?: { focus?: "title" | "notes" | "subtasks" }) => void;
   /** Fading out and collapsing, on its way to the Completed section or out of view. */
   leaving?: boolean;
   menu: ReturnType<typeof createMenuController<Task>>;
@@ -114,6 +127,7 @@ export function TaskItem({
 
   const [notesOpen, setNotesOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState(task.notes ?? "");
+  const [subtasksExpanded, setSubtasksExpanded] = useState(false);
 
   useEffect(() => {
     if (editingNotes) {
@@ -261,9 +275,19 @@ export function TaskItem({
       if (onSelect) onSelect({ focus: "notes" });
       else if (task.notes) setNotesOpen((v) => !v);
       else onStartEditNotes?.();
-    } else if (event.key === "d" && onOpenDueDate) {
+    } else if ((event.key === "d" || event.key === "r") && onOpenDueDate) {
       event.preventDefault();
       onOpenDueDate();
+    } else if (event.key === "s" && onSelect) {
+      event.preventDefault();
+      onSelect({ focus: "subtasks" });
+    } else if (event.key === "1" || event.key === "2" || event.key === "3" || event.key === "0") {
+      event.preventDefault();
+      void actions.updateTask(task.id, { priority: Number(event.key) as TaskPriority });
+    } else if (event.key === "p") {
+      event.preventDefault();
+      const nextPrio: TaskPriority = task.priority === 0 ? 3 : task.priority === 3 ? 2 : task.priority === 2 ? 1 : 0;
+      void actions.updateTask(task.id, { priority: nextPrio });
     } else if (event.key === "Backspace" || event.key === "Delete") {
       event.preventDefault();
       void actions.deleteTask(task.id);
@@ -297,10 +321,21 @@ export function TaskItem({
 
   const due =
     task.dueDate && !task.done
-      ? formatDueDate(task.dueDate, locale)
+      ? formatDueDateTime(task.dueDate, task.dueTime, locale)
       : task.dueDate
-        ? { label: formatDueDate(task.dueDate, locale).label, tone: "normal" as const }
+        ? { label: formatDueDateTime(task.dueDate, task.dueTime, locale).label, tone: "normal" as const }
         : null;
+  const hasPendingReminder = !task.done && task.reminders.some((r) => r.sentAt === null);
+  const subtaskTotal = task.subtasks.length;
+  const subtaskDone = subtaskTotal > 0 ? task.subtasks.filter((s) => s.done).length : 0;
+  const prioLabel =
+    task.priority === 3
+      ? t("prio.high", locale)
+      : task.priority === 2
+        ? t("prio.medium", locale)
+        : task.priority === 1
+          ? t("prio.low", locale)
+          : "";
 
   // Assigned to an id we no longer know: that account was deleted.
   const assigneeKnown = task.assignedTo !== null ? profileOf(task.assignedTo) : undefined;
@@ -473,12 +508,20 @@ export function TaskItem({
             <span aria-hidden="true" className="hidden size-5 shrink-0 pointer-fine:block" />
           ) : null}
 
-          <div className="-m-2 mt-[-6px] flex shrink-0 items-center justify-center p-2 md:m-0 md:mt-[2px] md:p-0">
+          <div
+            data-priority={task.priority > 0 ? task.priority : undefined}
+            className="-m-2 mt-[-6px] flex shrink-0 items-center justify-center p-2 md:m-0 md:mt-[2px] md:p-0"
+          >
             <Checkbox
               checked={task.done}
               onCheckedChange={(checked) => actions.checkTask(task.id, checked === true)}
-              aria-label={task.title}
-              className="size-5 rounded-full md:size-[18px] md:rounded-[5px]"
+              aria-label={prioLabel ? `${task.title} (${t("prio.label", locale)}: ${prioLabel})` : task.title}
+              className={cn(
+                "size-5 rounded-full md:size-[18px] md:rounded-[5px]",
+                task.priority === 1 && "cb-priority-1",
+                task.priority === 2 && "cb-priority-2",
+                task.priority === 3 && "cb-priority-3",
+              )}
             >
               <CheckboxIndicator />
             </Checkbox>
@@ -514,23 +557,58 @@ export function TaskItem({
                 )}
               >
                 {task.title}
+                {task.priority > 0 && !task.done && (
+                  <span
+                    aria-label={`${t("prio.label", locale)}: ${prioLabel}`}
+                    title={`${t("prio.label", locale)}: ${prioLabel}`}
+                    className={cn(
+                      "ml-1.5 inline-block text-[11px] font-bold tracking-tighter align-baseline",
+                      task.priority === 3 && "text-[var(--list-red)]",
+                      task.priority === 2 && "text-[var(--list-orange)]",
+                      task.priority === 1 && "text-[var(--list-blue)]",
+                    )}
+                  >
+                    {"!".repeat(task.priority)}
+                  </span>
+                )}
               </button>
             )}
-            {!editing && (meta || due || listBadge || task.notes) && (
+            {!editing && (meta || due || task.recurrence || hasPendingReminder || subtaskTotal > 0 || listBadge || task.notes) && (
               <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] leading-snug text-muted-foreground md:mt-0.5 md:text-[12px]">
-                {due && (
+                {(due || task.recurrence || hasPendingReminder) && (
                   <button
                     type="button"
                     tabIndex={-1}
                     onClick={onOpenDueDate}
+                    title={task.recurrence ? formatRecurrenceSummary(task.recurrence, locale) : undefined}
                     className={cn(
                       "inline-flex items-center gap-1 rounded-sm hover:underline",
-                      due.tone === "overdue" && "font-medium text-destructive",
-                      due.tone === "today" && "font-medium text-[var(--app-tint)]",
+                      due?.tone === "overdue" && "font-medium text-destructive",
+                      due?.tone === "today" && "font-medium text-[var(--app-tint)]",
                     )}
                   >
                     <CalendarIcon aria-hidden="true" className="size-3.5 md:size-3" />
-                    {due.label}
+                    {due ? due.label : task.recurrence ? formatRecurrenceSummary(task.recurrence, locale) : ""}
+                    {hasPendingReminder && <BellIcon aria-label={t("reminder.label", locale)} className="size-3 shrink-0 opacity-85" />}
+                    {task.recurrence && <RepeatIcon aria-label={t("repeat.label", locale)} className="size-3 shrink-0 opacity-85" />}
+                  </button>
+                )}
+                {subtaskTotal > 0 && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-expanded={subtasksExpanded}
+                    onClick={() => setSubtasksExpanded((v) => !v)}
+                    className="inline-flex items-center gap-0.5 rounded-full border border-border/80 bg-muted/55 px-1.5 py-0.5 text-[11px] font-medium text-foreground/85 transition-colors hover:bg-muted"
+                  >
+                    {subtasksExpanded ? (
+                      <ChevronDownIcon aria-hidden="true" className="size-3" />
+                    ) : (
+                      <ChevronRightIcon aria-hidden="true" className="size-3" />
+                    )}
+                    <span>
+                      {subtaskDone}/{subtaskTotal}
+                    </span>
                   </button>
                 )}
                 {listBadge && (
@@ -622,6 +700,32 @@ export function TaskItem({
             </div>
           </div>
         </div>
+
+        {subtasksExpanded && subtaskTotal > 0 && (
+          <ul
+            aria-label={t("subtask.heading", locale)}
+            className={cn(
+              "mt-2 ml-4 flex flex-col gap-1.5 border-l border-border/80 pl-3.5",
+              hasDragSlot && "pointer-fine:md:ml-9",
+            )}
+          >
+            {task.subtasks.map((sub) => (
+              <li key={sub.id} className="flex items-center gap-2 text-[13.5px] md:text-[13px]">
+                <Checkbox
+                  checked={sub.done}
+                  onCheckedChange={(checked) => void actions.updateSubtask(task.id, sub.id, { done: checked === true })}
+                  aria-label={sub.title}
+                  className="size-4 rounded-full md:size-3.5 md:rounded-[4px]"
+                >
+                  <CheckboxIndicator />
+                </Checkbox>
+                <span className={cn("min-w-0 flex-1 break-words", sub.done && "text-muted-foreground line-through")}>
+                  {sub.title}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
 
         {(notesOpen || editingNotes) && (
           <div className={cn("mt-2.5 pl-8.5", hasDragSlot && "pointer-fine:md:pl-14")}>

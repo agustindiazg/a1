@@ -54,22 +54,25 @@ public struct MeUpdate: Encodable, Sendable {
   public var email: String??
   public var defaultCompleted: CompletedMode?
   public var startView: StartView?
+  public var timezone: String??
 
   public init(
     username: String? = nil,
     displayName: String?? = nil,
     email: String?? = nil,
     defaultCompleted: CompletedMode? = nil,
-    startView: StartView? = nil
+    startView: StartView? = nil,
+    timezone: String?? = nil
   ) {
     self.username = username
     self.displayName = displayName
     self.email = email
     self.defaultCompleted = defaultCompleted
     self.startView = startView
+    self.timezone = timezone
   }
 
-  enum CodingKeys: String, CodingKey { case username, displayName, email, defaultCompleted, startView }
+  enum CodingKeys: String, CodingKey { case username, displayName, email, defaultCompleted, startView, timezone }
 
   public func encode(to encoder: Encoder) throws {
     var c = encoder.container(keyedBy: CodingKeys.self)
@@ -78,6 +81,7 @@ public struct MeUpdate: Encodable, Sendable {
     if let email { try c.encode(email, forKey: .email) }
     try c.encodeIfPresent(defaultCompleted, forKey: .defaultCompleted)
     try c.encodeIfPresent(startView, forKey: .startView)
+    if let timezone { try c.encode(timezone, forKey: .timezone) }
   }
 }
 
@@ -178,13 +182,80 @@ extension APIClient {
   // MARK: tasks
 
   public func createTask(
-    listId: ListID, title: String, dueDate: String?, notes: String?, assignedTo: UserID?, clientOpId: String
+    listId: ListID,
+    title: String,
+    dueDate: String?,
+    dueTime: String? = nil,
+    dueTz: String? = nil,
+    priority: TaskPriority = .none,
+    recurrence: RecurrenceRule? = nil,
+    subtasks: [String]? = nil,
+    reminders: [ReminderInput]? = nil,
+    notes: String?,
+    assignedTo: UserID?,
+    clientOpId: String
   ) async throws -> TaskItem {
     struct Body: Encodable {
-      var title: String; var dueDate: String?; var notes: String?; var assignedTo: UserID?; var clientOpId: String
+      var title: String
+      var dueDate: String?
+      var dueTime: String?
+      var dueTz: String?
+      var priority: TaskPriority
+      var recurrence: RecurrenceRule?
+      var subtasks: [String]?
+      var reminders: [ReminderInput]?
+      var notes: String?
+      var assignedTo: UserID?
+      var clientOpId: String
     }
-    return try await send("POST", "/api/lists/\(listId)/tasks",
-                          body: Body(title: title, dueDate: dueDate, notes: notes, assignedTo: assignedTo, clientOpId: clientOpId))
+    return try await send(
+      "POST",
+      "/api/lists/\(listId)/tasks",
+      body: Body(
+        title: title, dueDate: dueDate, dueTime: dueTime, dueTz: dueTz,
+        priority: priority, recurrence: recurrence, subtasks: subtasks, reminders: reminders,
+        notes: notes, assignedTo: assignedTo, clientOpId: clientOpId
+      )
+    )
+  }
+
+  public func undoRecurrence(taskId: TaskID, nextTaskId: TaskID?, recurrence: RecurrenceRule) async throws -> (task: TaskItem, removedTaskId: TaskID?) {
+    struct Body: Encodable { var nextTaskId: TaskID?; var recurrence: RecurrenceRule }
+    struct Resp: Decodable { var task: TaskItem; var removedTaskId: TaskID? }
+    let r: Resp = try await send("POST", "/api/tasks/\(taskId)/undo-recurrence", body: Body(nextTaskId: nextTaskId, recurrence: recurrence))
+    return (r.task, r.removedTaskId)
+  }
+
+  public func addSubtask(taskId: TaskID, title: String) async throws -> TaskItem {
+    struct Resp: Decodable { var task: TaskItem }
+    let r: Resp = try await send("POST", "/api/tasks/\(taskId)/subtasks", body: ["title": title])
+    return r.task
+  }
+
+  public func updateSubtask(id: SubtaskID, title: String? = nil, done: Bool? = nil) async throws -> TaskItem {
+    struct Body: Encodable { var title: String?; var done: Bool? }
+    struct Resp: Decodable { var task: TaskItem }
+    let r: Resp = try await send("PATCH", "/api/subtasks/\(id)", body: Body(title: title, done: done))
+    return r.task
+  }
+
+  public func deleteSubtask(id: SubtaskID) async throws -> TaskItem {
+    struct Resp: Decodable { var task: TaskItem }
+    let r: Resp = try await send("DELETE", "/api/subtasks/\(id)")
+    return r.task
+  }
+
+  public func promoteSubtask(id: SubtaskID) async throws -> (parentTask: TaskItem, task: TaskItem) {
+    struct Resp: Decodable { var parentTask: TaskItem; var task: TaskItem }
+    let r: Resp = try await send("POST", "/api/subtasks/\(id)/promote")
+    return (r.parentTask, r.task)
+  }
+
+  public func snoozeReminder(id: ReminderID, minutes: Int = 15) async throws -> TaskItem {
+    struct Body: Encodable { var minutes: Int }
+    struct Resp: Decodable { var task: TaskItem }
+    let r: Resp = try await send("POST", "/api/reminders/\(id)/snooze", body: Body(minutes: minutes))
+    return r.task
   }
 
   /// Resolves the user's default inbox list from `/api/state` and creates a task in it.

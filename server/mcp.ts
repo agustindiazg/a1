@@ -3,7 +3,16 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash } from "node:crypto";
-import { LIST_COLORS, type InvitePolicy, type ListColor, type TokenScope } from "../shared/types.ts";
+import {
+  LIST_COLORS,
+  RECURRENCE_FREQS,
+  RECURRENCE_MODES,
+  type InvitePolicy,
+  type ListColor,
+  type RecurrenceRule,
+  type TaskPriority,
+  type TokenScope,
+} from "../shared/types.ts";
 
 export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] as const;
 const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
@@ -45,6 +54,19 @@ export type McpListSummary = {
   members: McpPerson[];
 };
 
+export type McpSubtask = {
+  id: number;
+  title: string;
+  done: boolean;
+};
+
+export type McpReminder = {
+  id: number;
+  offsetMinutes: number | null;
+  remindAt: string;
+  sentAt: string | null;
+};
+
 export type McpTask = {
   id: number;
   listId: number;
@@ -52,6 +74,12 @@ export type McpTask = {
   title: string;
   done: boolean;
   dueDate: string | null;
+  dueTime: string | null;
+  dueTz: string | null;
+  priority: TaskPriority;
+  recurrence: RecurrenceRule | null;
+  subtasks: McpSubtask[];
+  reminders: McpReminder[];
   notes: string | null;
   createdBy: McpPerson | null;
   completedBy: McpPerson | null;
@@ -78,6 +106,12 @@ export type McpTaskUpdateInput = {
   title?: unknown;
   done?: unknown;
   dueDate?: unknown;
+  dueTime?: unknown;
+  dueTz?: unknown;
+  priority?: unknown;
+  recurrence?: unknown;
+  subtasks?: unknown;
+  reminders?: unknown;
   notes?: unknown;
   assignedTo?: unknown;
   listId?: unknown;
@@ -99,6 +133,8 @@ export type McpService = {
       dueAfter?: string;
       hasDueDate?: boolean;
       today?: string;
+      priority?: TaskPriority;
+      hasRecurrence?: boolean;
       assignedToMe: boolean;
       assignedTo?: number | string;
       includeArchived: boolean;
@@ -125,6 +161,12 @@ export type McpService = {
       tasks: {
         title: unknown;
         dueDate?: unknown;
+        dueTime?: unknown;
+        dueTz?: unknown;
+        priority?: unknown;
+        recurrence?: unknown;
+        subtasks?: unknown;
+        reminders?: unknown;
         notes?: unknown;
         assignedTo?: unknown;
       }[];
@@ -321,6 +363,51 @@ const LIST_SUMMARY_SCHEMA = {
   required: ["id", "name", "icon", "color", "role", "invitePolicy", "archived", "muted", "openCount", "completedCount", "members"],
 };
 
+const RECURRENCE_SCHEMA = {
+  type: "object",
+  properties: {
+    freq: { type: "string", enum: [...RECURRENCE_FREQS] },
+    interval: { type: "integer", minimum: 1, maximum: 365 },
+    mode: { type: "string", enum: [...RECURRENCE_MODES] },
+    byWeekday: { type: "array", items: { type: "integer", minimum: 0, maximum: 6 } },
+    byMonthDay: { type: "integer", minimum: -1, maximum: 31 },
+    endDate: { type: ["string", "null"], pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+    remainingCount: { type: ["integer", "null"], minimum: 1, maximum: 9999 },
+  },
+  required: ["freq"],
+  additionalProperties: false,
+};
+
+const SUBTASK_SCHEMA = {
+  type: "object",
+  properties: {
+    id: { type: "integer" },
+    title: { type: "string" },
+    done: { type: "boolean" },
+  },
+  required: ["id", "title", "done"],
+};
+
+const REMINDER_SCHEMA = {
+  type: "object",
+  properties: {
+    id: { type: "integer" },
+    offsetMinutes: { type: ["integer", "null"] },
+    remindAt: { type: "string" },
+    sentAt: { type: ["string", "null"] },
+  },
+  required: ["id", "offsetMinutes", "remindAt", "sentAt"],
+};
+
+const REMINDER_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    offsetMinutes: { type: ["integer", "null"], minimum: 0, maximum: 43200, description: "Minutes before due date/time (0 = at time, 15 = 15 min before)." },
+    remindAt: { type: "integer", description: "Optional explicit UTC epoch ms timestamp." },
+  },
+  additionalProperties: false,
+};
+
 const TASK_SCHEMA = {
   type: "object",
   properties: {
@@ -330,6 +417,12 @@ const TASK_SCHEMA = {
     title: { type: "string" },
     done: { type: "boolean" },
     dueDate: { type: ["string", "null"] },
+    dueTime: { type: ["string", "null"] },
+    dueTz: { type: ["string", "null"] },
+    priority: { type: "integer", enum: [0, 1, 2, 3] },
+    recurrence: { oneOf: [RECURRENCE_SCHEMA, { type: "null" }] },
+    subtasks: { type: "array", items: SUBTASK_SCHEMA },
+    reminders: { type: "array", items: REMINDER_SCHEMA },
     notes: { type: ["string", "null"] },
     createdBy: NULLABLE_PERSON_SCHEMA,
     completedBy: NULLABLE_PERSON_SCHEMA,
@@ -339,7 +432,8 @@ const TASK_SCHEMA = {
     updatedAt: { type: "string" },
   },
   required: [
-    "id", "listId", "listName", "title", "done", "dueDate", "notes",
+    "id", "listId", "listName", "title", "done", "dueDate", "dueTime", "dueTz",
+    "priority", "recurrence", "subtasks", "reminders", "notes",
     "createdBy", "completedBy", "assignedTo", "createdVia", "createdAt", "updatedAt",
   ],
 };
@@ -351,6 +445,30 @@ const TASK_UPDATE_ITEM_SCHEMA = {
     title: { type: "string", minLength: 1, maxLength: 500 },
     done: { type: "boolean" },
     dueDate: { type: ["string", "null"], pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+    dueTime: { type: ["string", "null"], pattern: "^([01]\\d|2[0-3]):[0-5]\\d$", description: "Optional 24h local time HH:MM or null." },
+    dueTz: { type: ["string", "null"], description: "Optional IANA timezone (e.g. America/Argentina/Buenos_Aires)." },
+    priority: { type: "integer", enum: [0, 1, 2, 3], description: "0=none, 1=low, 2=medium, 3=high." },
+    recurrence: { oneOf: [RECURRENCE_SCHEMA, { type: "null" }], description: "Recurrence rule or null to clear." },
+    subtasks: {
+      type: "array",
+      maxItems: 50,
+      description: "Replace checklist subtasks (strings or { title, done }).",
+      items: {
+        oneOf: [
+          { type: "string", minLength: 1, maxLength: 500 },
+          {
+            type: "object",
+            properties: {
+              title: { type: "string", minLength: 1, maxLength: 500 },
+              done: { type: "boolean" },
+            },
+            required: ["title"],
+            additionalProperties: false,
+          },
+        ],
+      },
+    },
+    reminders: { type: "array", maxItems: 5, items: REMINDER_INPUT_SCHEMA, description: "Replace personal reminders for this task." },
     notes: { type: ["string", "null"], maxLength: 4000 },
     assignedTo: { type: ["integer", "string", "null"], description: "Member user id, username, or null to unassign." },
     listId: { type: "integer", minimum: 1, description: "Move the task to this list id." },
@@ -370,6 +488,12 @@ function parseTaskUpdateItem(raw: unknown, label: string): McpTaskUpdateInput {
     ...(args.title !== undefined ? { title: args.title } : {}),
     ...(args.done !== undefined ? { done: args.done } : {}),
     ...(args.dueDate !== undefined ? { dueDate: args.dueDate } : {}),
+    ...(args.dueTime !== undefined ? { dueTime: args.dueTime } : {}),
+    ...(args.dueTz !== undefined ? { dueTz: args.dueTz } : {}),
+    ...(args.priority !== undefined ? { priority: args.priority } : {}),
+    ...(args.recurrence !== undefined ? { recurrence: args.recurrence } : {}),
+    ...(args.subtasks !== undefined ? { subtasks: args.subtasks } : {}),
+    ...(args.reminders !== undefined ? { reminders: args.reminders } : {}),
     ...(args.notes !== undefined ? { notes: args.notes } : {}),
     ...(args.assignedTo !== undefined ? { assignedTo: args.assignedTo } : {}),
     ...(args.listId !== undefined ? { listId: args.listId } : {}),
@@ -506,6 +630,15 @@ const TOOLS: readonly ToolDef[] = [
           pattern: "^\\d{4}-\\d{2}-\\d{2}$",
           description: "Optional local date (YYYY-MM-DD) used for overdue/dueToday comparisons; defaults to server UTC date.",
         },
+        priority: {
+          type: "integer",
+          enum: [0, 1, 2, 3],
+          description: "Filter by exact priority (0=none, 1=low, 2=medium, 3=high).",
+        },
+        hasRecurrence: {
+          type: "boolean",
+          description: "true = only recurring tasks; false = only non-recurring tasks.",
+        },
         assignedToMe: { type: "boolean", description: "Only return tasks assigned to the authenticated user." },
         assignedTo: {
           type: ["integer", "string"],
@@ -539,6 +672,9 @@ const TOOLS: readonly ToolDef[] = [
       ) {
         throw new McpValidationError('assignedTo must be a user id, username, "me", or "unassigned"');
       }
+      if (args.priority !== undefined && (typeof args.priority !== "number" || ![0, 1, 2, 3].includes(args.priority))) {
+        throw new McpValidationError("priority must be 0, 1, 2, or 3");
+      }
       return svc.getTasks(user, {
         listId: optInt(args.listId, "listId"),
         status: optStatus(args.status, "open"),
@@ -548,6 +684,8 @@ const TOOLS: readonly ToolDef[] = [
         dueAfter: optDateStr(args.dueAfter, "dueAfter"),
         hasDueDate: optTriBool(args.hasDueDate, "hasDueDate"),
         today: optDateStr(args.today, "today"),
+        priority: args.priority as TaskPriority | undefined,
+        hasRecurrence: optTriBool(args.hasRecurrence, "hasRecurrence"),
         assignedToMe: optBool(args.assignedToMe, "assignedToMe", false),
         assignedTo: args.assignedTo as number | string | undefined,
         includeArchived: optBool(args.includeArchived, "includeArchived", false),
@@ -638,6 +776,36 @@ const TOOLS: readonly ToolDef[] = [
                 pattern: "^\\d{4}-\\d{2}-\\d{2}$",
                 description: "Optional due date in YYYY-MM-DD format.",
               },
+              dueTime: {
+                type: ["string", "null"],
+                pattern: "^([01]\\d|2[0-3]):[0-5]\\d$",
+                description: "Optional 24h local time HH:MM.",
+              },
+              dueTz: {
+                type: ["string", "null"],
+                description: "Optional IANA timezone.",
+              },
+              priority: {
+                type: "integer",
+                enum: [0, 1, 2, 3],
+                description: "0=none, 1=low, 2=medium, 3=high.",
+              },
+              recurrence: {
+                oneOf: [RECURRENCE_SCHEMA, { type: "null" }],
+                description: "Optional recurrence rule.",
+              },
+              subtasks: {
+                type: "array",
+                maxItems: 50,
+                items: { type: "string", minLength: 1, maxLength: 500 },
+                description: "Optional checklist subtask titles.",
+              },
+              reminders: {
+                type: "array",
+                maxItems: 5,
+                items: REMINDER_INPUT_SCHEMA,
+                description: "Optional personal reminders for this task.",
+              },
               notes: { type: ["string", "null"], maxLength: 4000, description: "Optional multi-line notes or links." },
               assignedTo: {
                 type: ["integer", "string", "null"],
@@ -678,6 +846,12 @@ const TOOLS: readonly ToolDef[] = [
         return {
           title: obj.title,
           ...(obj.dueDate !== undefined ? { dueDate: obj.dueDate } : {}),
+          ...(obj.dueTime !== undefined ? { dueTime: obj.dueTime } : {}),
+          ...(obj.dueTz !== undefined ? { dueTz: obj.dueTz } : {}),
+          ...(obj.priority !== undefined ? { priority: obj.priority } : {}),
+          ...(obj.recurrence !== undefined ? { recurrence: obj.recurrence } : {}),
+          ...(obj.subtasks !== undefined ? { subtasks: obj.subtasks } : {}),
+          ...(obj.reminders !== undefined ? { reminders: obj.reminders } : {}),
           ...(obj.notes !== undefined ? { notes: obj.notes } : {}),
           ...(obj.assignedTo !== undefined ? { assignedTo: obj.assignedTo } : {}),
         };

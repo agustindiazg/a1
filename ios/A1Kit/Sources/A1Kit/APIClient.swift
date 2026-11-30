@@ -23,23 +23,37 @@ public struct TaskPatch: Encodable, Sendable {
   public var position: Double?
   public var listId: ListID?
   public var dueDate: String??
+  public var dueTime: String??
+  public var dueTz: String??
+  public var priority: TaskPriority?
+  public var recurrence: RecurrenceRule??
+  public var reminders: [ReminderInput]?
   public var assignedTo: UserID??
   public var notes: String??
 
   public init(
     title: String? = nil, done: Bool? = nil, position: Double? = nil, listId: ListID? = nil,
-    dueDate: String?? = nil, assignedTo: UserID?? = nil, notes: String?? = nil
+    dueDate: String?? = nil, dueTime: String?? = nil, dueTz: String?? = nil,
+    priority: TaskPriority? = nil, recurrence: RecurrenceRule?? = nil, reminders: [ReminderInput]? = nil,
+    assignedTo: UserID?? = nil, notes: String?? = nil
   ) {
     self.title = title
     self.done = done
     self.position = position
     self.listId = listId
     self.dueDate = dueDate
+    self.dueTime = dueTime
+    self.dueTz = dueTz
+    self.priority = priority
+    self.recurrence = recurrence
+    self.reminders = reminders
     self.assignedTo = assignedTo
     self.notes = notes
   }
 
-  enum CodingKeys: String, CodingKey { case title, done, position, listId, dueDate, assignedTo, notes }
+  enum CodingKeys: String, CodingKey {
+    case title, done, position, listId, dueDate, dueTime, dueTz, priority, recurrence, reminders, assignedTo, notes
+  }
 
   public func encode(to encoder: Encoder) throws {
     var c = encoder.container(keyedBy: CodingKeys.self)
@@ -49,6 +63,11 @@ public struct TaskPatch: Encodable, Sendable {
     try c.encodeIfPresent(listId, forKey: .listId)
     // Double optionals: present-but-nil must go out as an explicit JSON null.
     if let dueDate { try c.encode(dueDate, forKey: .dueDate) }
+    if let dueTime { try c.encode(dueTime, forKey: .dueTime) }
+    if let dueTz { try c.encode(dueTz, forKey: .dueTz) }
+    try c.encodeIfPresent(priority, forKey: .priority)
+    if let recurrence { try c.encode(recurrence, forKey: .recurrence) }
+    try c.encodeIfPresent(reminders, forKey: .reminders)
     if let assignedTo { try c.encode(assignedTo, forKey: .assignedTo) }
     if let notes { try c.encode(notes, forKey: .notes) }
   }
@@ -105,6 +124,10 @@ public final class APIClient: Sendable {
   }
 
   public func updateTask(id: TaskID, _ patch: TaskPatch) async throws -> TaskItem {
+    try await updateTaskWithResult(id: id, patch).task
+  }
+
+  public func updateTaskWithResult(id: TaskID, _ patch: TaskPatch) async throws -> TaskPatchResponse {
     try await send("PATCH", "/api/tasks/\(id)", body: patch)
   }
 

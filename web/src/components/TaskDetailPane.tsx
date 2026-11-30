@@ -4,6 +4,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent as ReactClipboardEvent,
+  type FormEvent as ReactFormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -18,10 +20,15 @@ import {
   MenuTrigger,
 } from "@ui-sdk/react/menu";
 import {
+  ArrowUpRightIcon,
+  BellIcon,
   CalendarIcon,
   CheckIcon,
   ExternalLinkIcon,
+  FlagIcon,
   MoreHorizontalIcon,
+  PlusIcon,
+  RepeatIcon,
   Trash2Icon,
   UserRoundIcon,
   XIcon,
@@ -32,14 +39,15 @@ import { ListGlyph } from "@/components/ListGlyph";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { UserAvatar } from "@/components/ui/user-avatar";
-import { addDaysIso, formatDueDate, todayIso } from "@/lib/dates";
+import { addDaysIso, formatDueDateTime, todayIso } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { useCanSplitDetail, useIsMobile } from "@/lib/media";
 import { useSidebarCollapsed } from "@/lib/sidebar";
 import { storageGet, storageSet } from "@/lib/storage";
 import { actions, displayName, displayNameOf, prefsOf, profileOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import type { List, Task } from "../../../shared/types.ts";
+import { formatRecurrenceSummary } from "../../../shared/recurrence.ts";
+import type { List, Task, TaskPriority } from "../../../shared/types.ts";
 
 const URL_EXTRACT_RE = /https?:\/\/[^\s<>"')]+/g;
 const DETAIL_WIDTH_KEY = "detailPaneWidth";
@@ -237,10 +245,12 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
 
   const [titleDraft, setTitleDraft] = useState(task.title);
   const [notesDraft, setNotesDraft] = useState(task.notes ?? "");
+  const [subtaskDraft, setSubtaskDraft] = useState("");
   const [dueDateOpen, setDueDateOpen] = useState(false);
 
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const notesRef = useRef<HTMLTextAreaElement>(null);
+  const subtaskInputRef = useRef<HTMLInputElement>(null);
   const titleFocusedRef = useRef(false);
   const notesFocusedRef = useRef(false);
   const titleDirtyRef = useRef(false);
@@ -277,9 +287,14 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
     autoResizeTextarea(notesRef.current);
   }, [notesDraft]);
 
-  // Honor one-shot focus requests (e.g. pressing `o` or clicking a note icon opens details & focuses notes).
+  // Honor one-shot focus requests (e.g. pressing `o` focuses notes, `s` focuses subtasks).
   useEffect(() => {
     if (!detailFocus || detailFocus.taskId !== task.id) return;
+    if (detailFocus.field === "subtasks") {
+      requestAnimationFrame(() => subtaskInputRef.current?.focus());
+      actions.clearDetailFocus();
+      return;
+    }
     const target = detailFocus.field === "notes" ? notesRef.current : titleRef.current;
     if (target) {
       requestAnimationFrame(() => {
@@ -373,10 +388,45 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
 
   const due =
     task.dueDate && !task.done
-      ? formatDueDate(task.dueDate, locale)
+      ? formatDueDateTime(task.dueDate, task.dueTime, locale)
       : task.dueDate
-        ? { label: formatDueDate(task.dueDate, locale).label, tone: "normal" as const }
+        ? { label: formatDueDateTime(task.dueDate, task.dueTime, locale).label, tone: "normal" as const }
         : null;
+  const hasPendingReminder = !task.done && task.reminders.some((r) => r.sentAt === null);
+  const subtaskTotal = task.subtasks.length;
+  const subtaskDone = subtaskTotal > 0 ? task.subtasks.filter((s) => s.done).length : 0;
+  const subtaskPct = subtaskTotal > 0 ? Math.round((subtaskDone / subtaskTotal) * 100) : 0;
+  const prioText =
+    task.priority === 3
+      ? `!!! ${t("prio.high", locale)}`
+      : task.priority === 2
+        ? `!! ${t("prio.medium", locale)}`
+        : task.priority === 1
+          ? `! ${t("prio.low", locale)}`
+          : t("prio.label", locale);
+
+  async function submitSubtask(e: ReactFormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const cleaned = subtaskDraft.trim();
+    if (!cleaned) return;
+    setSubtaskDraft("");
+    const ok = await actions.addSubtask(task.id, cleaned);
+    if (!ok) setSubtaskDraft(cleaned);
+    subtaskInputRef.current?.focus();
+  }
+
+  async function onSubtaskPaste(e: ReactClipboardEvent<HTMLInputElement>) {
+    const raw = e.clipboardData.getData("text");
+    if (!raw.includes("\n")) return;
+    const lines = raw
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^\s*(?:[-*•]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/, "").trim())
+      .filter(Boolean)
+      .slice(0, 50);
+    if (lines.length < 2) return;
+    e.preventDefault();
+    await actions.addSubtasksBulk(task.id, lines);
+  }
 
   const assigneeKnown = task.assignedTo !== null ? profileOf(task.assignedTo) : undefined;
   const assigneeGone = task.assignedTo !== null && !assigneeKnown;
@@ -423,7 +473,12 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
     else if (value === "tomorrow") void actions.updateTask(task.id, { dueDate: addDaysIso(1) });
     else if (value === "next-week") void actions.updateTask(task.id, { dueDate: addDaysIso(7) });
     else if (value === "pick") setDueDateOpen(true);
-    else if (value === "clear") void actions.updateTask(task.id, { dueDate: null });
+    else if (value === "clear") void actions.updateTask(task.id, { dueDate: null, dueTime: null, recurrence: null, reminders: [] });
+  }
+
+  function handlePriorityAction(value: string) {
+    const prio = Number(value) as TaskPriority;
+    if ([0, 1, 2, 3].includes(prio)) void actions.updateTask(task.id, { priority: prio });
   }
 
   function handleListMove(targetId: number) {
@@ -528,12 +583,17 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
 
         {/* Large checkbox + multiline editable title */}
         <div className="flex items-start gap-3">
-          <div className="mt-[3px] flex shrink-0 items-center justify-center">
+          <div data-priority={task.priority > 0 ? task.priority : undefined} className="mt-[3px] flex shrink-0 items-center justify-center">
             <Checkbox
               checked={task.done}
               onCheckedChange={(checked) => actions.checkTask(task.id, checked === true)}
               aria-label={task.title}
-              className="size-[22px] rounded-full border-muted-foreground/45 md:rounded-[6px]"
+              className={cn(
+                "size-[22px] rounded-full border-muted-foreground/45 md:rounded-[6px]",
+                task.priority === 1 && "cb-priority-1",
+                task.priority === 2 && "cb-priority-2",
+                task.priority === 3 && "cb-priority-3",
+              )}
             >
               <CheckboxIndicator />
             </Checkbox>
@@ -585,26 +645,31 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
             </MenuContent>
           </Menu>
 
-          {/* Due date chip */}
+          {/* Unified Temporal chip (Date + Time + Reminder + Repeat) */}
           <Menu presentation="auto" onAction={handleDueAction}>
             <MenuTrigger
               aria-label={due ? `${t("task.dueDate", locale)}: ${due.label}` : t("task.dueDate", locale)}
+              title={task.recurrence ? formatRecurrenceSummary(task.recurrence, locale) : undefined}
               className={cn(
                 "task-detail-chip",
-                due ? "task-detail-chip-filled" : "task-detail-chip-empty",
+                due || task.recurrence ? "task-detail-chip-filled" : "task-detail-chip-empty",
                 due?.tone === "overdue" && "text-destructive",
                 due?.tone === "today" && "text-[var(--app-tint)]",
               )}
             >
               <CalendarIcon aria-hidden="true" className="size-3.5 shrink-0" />
               <span>{due ? due.label : t("task.dueDate", locale)}</span>
+              {hasPendingReminder && <BellIcon aria-hidden="true" className="size-3 shrink-0 opacity-85" />}
+              {task.recurrence && <RepeatIcon aria-hidden="true" className="size-3 shrink-0 opacity-85" />}
             </MenuTrigger>
             <MenuContent align="start" collisionPadding={8}>
               <MenuItem value="today">{t("task.dueToday", locale)}</MenuItem>
               <MenuItem value="tomorrow">{t("task.dueTomorrow", locale)}</MenuItem>
               <MenuItem value="next-week">{t("task.dueNextWeek", locale)}</MenuItem>
-              <MenuItem value="pick">{t("task.duePick", locale)}</MenuItem>
-              {task.dueDate && (
+              <MenuItem value="pick">
+                {locale === "es" ? "Hora, aviso y repetir…" : "Time, reminder & repeat…"}
+              </MenuItem>
+              {(task.dueDate || task.recurrence) && (
                 <>
                   <MenuSeparator />
                   <MenuItem value="clear">
@@ -612,6 +677,48 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
                       <XIcon />
                     </MenuItemIcon>
                     {t("task.dueClear", locale)}
+                  </MenuItem>
+                </>
+              )}
+            </MenuContent>
+          </Menu>
+
+          {/* Priority chip */}
+          <Menu presentation="auto" onAction={handlePriorityAction}>
+            <MenuTrigger
+              aria-label={`${t("prio.label", locale)}: ${prioText}`}
+              className={cn(
+                "task-detail-chip",
+                task.priority > 0 ? "task-detail-chip-filled" : "task-detail-chip-empty",
+                task.priority === 3 && "text-[var(--list-red)]",
+                task.priority === 2 && "text-[var(--list-orange)]",
+                task.priority === 1 && "text-[var(--list-blue)]",
+              )}
+            >
+              {task.priority === 0 && <FlagIcon aria-hidden="true" className="size-3.5 shrink-0" />}
+              <span>{prioText}</span>
+            </MenuTrigger>
+            <MenuContent align="start" collisionPadding={8}>
+              <MenuItem value="3" className="text-[var(--list-red)]">
+                !!! {t("prio.high", locale)}
+                {task.priority === 3 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
+              </MenuItem>
+              <MenuItem value="2" className="text-[var(--list-orange)]">
+                !! {t("prio.medium", locale)}
+                {task.priority === 2 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
+              </MenuItem>
+              <MenuItem value="1" className="text-[var(--list-blue)]">
+                ! {t("prio.low", locale)}
+                {task.priority === 1 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
+              </MenuItem>
+              {task.priority > 0 && (
+                <>
+                  <MenuSeparator />
+                  <MenuItem value="0">
+                    <MenuItemIcon>
+                      <XIcon />
+                    </MenuItemIcon>
+                    {t("prio.none", locale)}
                   </MenuItem>
                 </>
               )}
@@ -670,13 +777,110 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
         </div>
       </div>
 
-      {/* Spacious notes & details body */}
+      {/* Spacious subtasks + notes body */}
       <div
         className="flex min-h-0 flex-1 cursor-text flex-col overflow-y-auto overscroll-y-contain bg-[var(--app-surface)] px-5 py-5 md:px-6"
         onClick={(e) => {
           if (e.target === e.currentTarget) notesRef.current?.focus();
         }}
       >
+        {/* Lightweight 1-level checklist subtasks */}
+        <section
+          aria-label={t("subtask.heading", locale)}
+          className={cn("mb-4 flex flex-col", subtaskTotal > 0 ? "gap-2 border-b border-border/60 pb-4" : "border-b border-border/45 pb-3")}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {subtaskTotal > 0 && (
+            <>
+              <div className="flex items-center justify-between text-[11px] font-semibold tracking-wider text-muted-foreground/85 uppercase">
+                <span>{t("subtask.heading", locale)}</span>
+                <span>{tf("subtask.progress", { done: subtaskDone, total: subtaskTotal }, locale)}</span>
+              </div>
+              <div className="h-[3px] w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-success transition-[width] duration-200"
+                  style={{ width: `${subtaskPct}%` }}
+                />
+              </div>
+              <ul className="flex flex-col gap-0.5">
+                {task.subtasks.map((sub) => (
+                  <li
+                    key={sub.id}
+                    className="group/sub flex items-center gap-2.5 rounded-lg px-1 py-1.5 transition-colors hover:bg-muted/50"
+                  >
+                    <Checkbox
+                      checked={sub.done}
+                      onCheckedChange={(checked) => void actions.updateSubtask(task.id, sub.id, { done: checked === true })}
+                      aria-label={sub.title}
+                      className="size-[17px] shrink-0 rounded-full md:size-4 md:rounded-[4px]"
+                    >
+                      <CheckboxIndicator />
+                    </Checkbox>
+                    <input
+                      type="text"
+                      defaultValue={sub.title}
+                      maxLength={500}
+                      aria-label={sub.title}
+                      onBlur={(e) => {
+                        const nextTitle = e.currentTarget.value.trim();
+                        if (!nextTitle) {
+                          e.currentTarget.value = sub.title;
+                        } else if (nextTitle !== sub.title) {
+                          void actions.updateSubtask(task.id, sub.id, { title: nextTitle });
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") e.currentTarget.blur();
+                        if (e.key === "Escape") {
+                          e.currentTarget.value = sub.title;
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      className={cn(
+                        "min-w-0 flex-1 bg-transparent text-[14px] leading-snug outline-none",
+                        sub.done && "text-muted-foreground line-through",
+                      )}
+                    />
+                    <button
+                      type="button"
+                      title={t("subtask.promote", locale)}
+                      aria-label={t("subtask.promote", locale)}
+                      onClick={() => void actions.promoteSubtask(task.id, sub.id)}
+                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 transition-opacity hover:bg-muted hover:text-foreground pointer-fine:opacity-0 pointer-fine:group-hover/sub:opacity-100 pointer-fine:focus-visible:opacity-100"
+                    >
+                      <ArrowUpRightIcon className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title={t("task.delete", locale)}
+                      aria-label={`${t("task.delete", locale)} "${sub.title}"`}
+                      onClick={() => void actions.deleteSubtask(task.id, sub.id)}
+                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 transition-opacity hover:bg-destructive/10 hover:text-destructive pointer-fine:opacity-0 pointer-fine:group-hover/sub:opacity-100 pointer-fine:focus-visible:opacity-100"
+                    >
+                      <XIcon className="size-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+
+          <form onSubmit={(e) => void submitSubtask(e)} className="flex items-center gap-2 px-1">
+            <PlusIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            <input
+              ref={subtaskInputRef}
+              type="text"
+              value={subtaskDraft}
+              maxLength={500}
+              onChange={(e) => setSubtaskDraft(e.currentTarget.value)}
+              onPaste={(e) => void onSubtaskPaste(e)}
+              placeholder={t("subtask.addPlaceholder", locale)}
+              aria-label={t("subtask.addPlaceholder", locale)}
+              className="min-w-0 flex-1 bg-transparent py-1 text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground/70"
+            />
+          </form>
+        </section>
+
         <textarea
           ref={notesRef}
           rows={5}

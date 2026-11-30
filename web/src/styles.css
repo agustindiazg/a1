@@ -312,6 +312,23 @@
   outline-offset: 2px;
 }
 
+/* Subtle semantic priority tint on checkboxes (zero change for priority 0) */
+[data-priority="1"] > [data-slot="checkbox"]:not([data-checked]),
+.cb-priority-1:not([data-checked]) {
+  border-color: var(--list-blue) !important;
+  background-color: color-mix(in srgb, var(--list-blue) 10%, transparent);
+}
+[data-priority="2"] > [data-slot="checkbox"]:not([data-checked]),
+.cb-priority-2:not([data-checked]) {
+  border-color: var(--list-orange) !important;
+  background-color: color-mix(in srgb, var(--list-orange) 11%, transparent);
+}
+[data-priority="3"] > [data-slot="checkbox"]:not([data-checked]),
+.cb-priority-3:not([data-checked]) {
+  border-color: var(--list-red) !important;
+  background-color: color-mix(in srgb, var(--list-red) 12%, transparent);
+}
+
 /* Quiet loading placeholder */
 .loading-view {
   width: min(100%, 720px);

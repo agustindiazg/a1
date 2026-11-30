@@ -388,6 +388,51 @@ if (!hasColumn("tasks", "created_via_name")) {
   db.exec("ALTER TABLE tasks ADD COLUMN created_via_name TEXT");
 }
 
+// ---------- Power features: priorities, subtasks, due_time/reminders, recurrence ----------
+
+if (!hasColumn("tasks", "priority")) {
+  db.exec("ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 0");
+}
+db.exec("CREATE INDEX IF NOT EXISTS tasks_priority ON tasks(priority) WHERE priority > 0 AND deleted_at IS NULL");
+
+if (!hasColumn("tasks", "due_time")) {
+  db.exec("ALTER TABLE tasks ADD COLUMN due_time TEXT");
+}
+if (!hasColumn("tasks", "due_tz")) {
+  db.exec("ALTER TABLE tasks ADD COLUMN due_tz TEXT");
+}
+if (!hasColumn("tasks", "recurrence")) {
+  db.exec("ALTER TABLE tasks ADD COLUMN recurrence TEXT");
+}
+if (!hasColumn("users", "timezone")) {
+  db.exec("ALTER TABLE users ADD COLUMN timezone TEXT");
+}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS subtasks (
+    id         INTEGER PRIMARY KEY,
+    task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    title      TEXT NOT NULL,
+    done       INTEGER NOT NULL DEFAULT 0,
+    position   REAL NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS subtasks_task ON subtasks(task_id);
+
+  CREATE TABLE IF NOT EXISTS task_reminders (
+    id             INTEGER PRIMARY KEY,
+    task_id        INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    offset_minutes INTEGER,
+    remind_at      INTEGER NOT NULL,
+    sent_at        INTEGER,
+    created_at     INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS reminders_pending ON task_reminders(remind_at) WHERE sent_at IS NULL;
+  CREATE INDEX IF NOT EXISTS reminders_task_user ON task_reminders(task_id, user_id);
+`);
+
 // ---------- row types (snake_case, as stored) ----------
 
 export type UserRow = {
@@ -401,6 +446,7 @@ export type UserRow = {
   password_changed_at: number | null;
   default_completed: CompletedMode;
   start_view: StartView;
+  timezone: string | null;
 };
 export type ListRow = {
   id: number;
@@ -478,6 +524,24 @@ export type PushSubscriptionRow = {
   auth: string;
   created_at: number;
 };
+export type SubtaskRow = {
+  id: number;
+  task_id: number;
+  title: string;
+  done: 0 | 1;
+  position: number;
+  created_at: number;
+  updated_at: number;
+};
+export type TaskReminderRow = {
+  id: number;
+  task_id: number;
+  user_id: number;
+  offset_minutes: number | null;
+  remind_at: number;
+  sent_at: number | null;
+  created_at: number;
+};
 export type TaskRow = {
   id: number;
   list_id: number;
@@ -485,6 +549,10 @@ export type TaskRow = {
   done: 0 | 1;
   position: number;
   due_date: string | null;
+  due_time: string | null;
+  due_tz: string | null;
+  priority: number;
+  recurrence: string | null;
   assigned_to: number | null;
   notes: string | null;
   created_by: number | null;

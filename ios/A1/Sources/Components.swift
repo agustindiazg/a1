@@ -70,14 +70,37 @@ extension Locale {
   static let app = Locale(identifier: "es_AR")
 }
 
+extension TaskPriority {
+  var color: Color {
+    switch self {
+    case .none: .secondary
+    case .low: .blue
+    case .medium: .orange
+    case .high: .red
+    }
+  }
+}
+
 struct DueLabel: View {
   let iso: String
+  var dueTime: String? = nil
+  var hasReminder: Bool = false
+  var hasRecurrence: Bool = false
+
   var body: some View {
     HStack(spacing: 4) {
       Image(systemName: "calendar")
         .font(.caption.weight(.medium))
-      Text(text)
+      Text(dueTime.map { "\(text) · \($0)" } ?? text)
         .font(.caption)
+      if hasReminder {
+        Image(systemName: "bell.fill")
+          .font(.system(size: 9.5))
+      }
+      if hasRecurrence {
+        Image(systemName: "repeat")
+          .font(.system(size: 9.5, weight: .semibold))
+      }
     }
     .foregroundStyle(DueDates.isOverdue(iso) ? Color.red : DueDates.isToday(iso) ? Color.orange : Color.secondary)
   }

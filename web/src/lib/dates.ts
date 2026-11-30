@@ -70,6 +70,31 @@ export function formatDueDate(iso: string, locale: Locale = getLocale()): { labe
   return { label, tone: "normal" };
 }
 
+export function formatDueDateTime(
+  iso: string,
+  dueTime: string | null,
+  locale: Locale = getLocale(),
+): { label: string; tone: DueTone } {
+  const base = formatDueDate(iso, locale);
+  if (!dueTime) return base;
+  // If due today and the local wall-clock time has already passed, mark overdue.
+  let tone = base.tone;
+  if (tone === "today") {
+    const now = new Date();
+    const cur = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    if (dueTime < cur) tone = "overdue";
+  }
+  return { label: `${base.label} · ${dueTime}`, tone };
+}
+
+export function localTimezone(): string | null {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+  } catch {
+    return null;
+  }
+}
+
 export function formatDayHeading(iso: string, locale: Locale = getLocale()): string {
   const today = todayIso();
   const tomorrow = addDaysIso(1);

@@ -5,7 +5,7 @@ import { join, normalize, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual, type BinaryLike } from "node:crypto";
 import { promisify } from "node:util";
-import { db, tx, one, all, type ApiTokenRow, type ListPrefsRow, type ListRow, type TaskRow, type UserRow } from "./db.ts";
+import { db, tx, one, all, type ApiTokenRow, type ListPrefsRow, type ListRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow } from "./db.ts";
 import {
   dispatchMcpRequest,
   type McpListSummary,
@@ -27,14 +27,22 @@ import {
   revokeOAuthApp,
   type OAuthDeps,
 } from "./oauth.ts";
-import { getVapidPublicKey, notifyListPush } from "./push.ts";
+import { getVapidPublicKey, notifyListPush, notifyReminderPush } from "./push.ts";
+import {
+  computeNextOccurrence,
+  computeReminderEpochMs,
+  isValidDueTime,
+  isValidIanaTimezone,
+  validateRecurrenceRule,
+} from "../shared/recurrence.ts";
 import {
   AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_LIST_PREFS, DISPLAY_NAME_MAX, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX, INVITE_POLICIES,
-  LIST_COLORS, LIST_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
+  LIST_COLORS, LIST_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
 } from "../shared/types.ts";
 import type {
   AccountExport, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, List, ListColor, ListPrefs, Me, Profile,
-  ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Task, TokenScope, UserSearchResponse, UserSearchResult,
+  RecurrenceRule, ReminderInput, ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Subtask, Task, TaskPatchResponse,
+  TaskPriority, TaskReminder, TokenScope, UserSearchResponse, UserSearchResult,
 } from "../shared/types.ts";
 
 const scrypt = promisify(scryptCb) as (password: BinaryLike, salt: BinaryLike, keylen: number) => Promise<Buffer>;
@@ -331,7 +339,7 @@ const q = {
     ORDER BY COALESCE(last_used_at, created_at) DESC, id DESC`),
   sessionById: db.prepare("SELECT token FROM sessions WHERE id = ? AND user_id = ?"),
   otherSessionTokens: db.prepare("SELECT token FROM sessions WHERE user_id = ? AND token != ?"),
-  me: db.prepare(`SELECT ${PROFILE_COLS}, u.is_guest, u.email, u.default_completed, u.start_view FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id = ?`),
+  me: db.prepare(`SELECT ${PROFILE_COLS}, u.is_guest, u.email, u.default_completed, u.start_view, u.timezone FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id = ?`),
   userById: db.prepare("SELECT * FROM users WHERE id = ?"),
   sharesList: db.prepare(`
     SELECT 1 FROM list_members a JOIN list_members b ON b.list_id = a.list_id
@@ -379,6 +387,41 @@ const q = {
   tasksForList: db.prepare("SELECT * FROM tasks WHERE list_id = ? AND deleted_at IS NULL ORDER BY position DESC, created_at DESC"),
   task: db.prepare("SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL"),
   taskAny: db.prepare("SELECT * FROM tasks WHERE id = ?"),
+  subtasksForTask: db.prepare("SELECT * FROM subtasks WHERE task_id = ? ORDER BY position ASC, id ASC"),
+  subtasksForList: db.prepare(`
+    SELECT s.* FROM subtasks s JOIN tasks t ON t.id = s.task_id
+    WHERE t.list_id = ? AND t.deleted_at IS NULL
+    ORDER BY s.position ASC, s.id ASC`),
+  subtasksForUser: db.prepare(`
+    SELECT s.* FROM subtasks s
+    JOIN tasks t ON t.id = s.task_id
+    JOIN list_members m ON m.list_id = t.list_id
+    WHERE m.user_id = ? AND t.deleted_at IS NULL
+    ORDER BY s.position ASC, s.id ASC`),
+  subtaskById: db.prepare("SELECT * FROM subtasks WHERE id = ?"),
+  maxSubtaskPosition: db.prepare("SELECT COALESCE(MAX(position), 0) AS maxPos FROM subtasks WHERE task_id = ?"),
+  remindersForTaskUser: db.prepare("SELECT * FROM task_reminders WHERE task_id = ? AND user_id = ? ORDER BY remind_at ASC, id ASC"),
+  remindersForTaskAll: db.prepare("SELECT * FROM task_reminders WHERE task_id = ? ORDER BY remind_at ASC, id ASC"),
+  remindersForUser: db.prepare(`
+    SELECT r.* FROM task_reminders r
+    JOIN tasks t ON t.id = r.task_id
+    JOIN list_members m ON m.list_id = t.list_id AND m.user_id = r.user_id
+    WHERE r.user_id = ? AND t.deleted_at IS NULL
+    ORDER BY r.remind_at ASC, r.id ASC`),
+  remindersForListUser: db.prepare(`
+    SELECT r.* FROM task_reminders r
+    JOIN tasks t ON t.id = r.task_id
+    WHERE t.list_id = ? AND r.user_id = ? AND t.deleted_at IS NULL
+    ORDER BY r.remind_at ASC, r.id ASC`),
+  reminderById: db.prepare("SELECT * FROM task_reminders WHERE id = ?"),
+  pendingRemindersDue: db.prepare(`
+    SELECT r.*, t.list_id, t.title, t.due_date, t.due_time
+    FROM task_reminders r
+    JOIN tasks t ON t.id = r.task_id
+    JOIN list_members m ON m.list_id = t.list_id AND m.user_id = r.user_id
+    WHERE r.sent_at IS NULL AND r.remind_at <= ? AND t.done = 0 AND t.deleted_at IS NULL
+    ORDER BY r.remind_at ASC
+    LIMIT 100`),
   userByName: db.prepare("SELECT * FROM users WHERE username = ?"),
   addMember: db.prepare("INSERT OR IGNORE INTO list_members (list_id, user_id, joined_at, position, last_seen_at) VALUES (?, ?, ?, ?, ?)"),
   markSeen: db.prepare("UPDATE list_members SET last_seen_at = ? WHERE list_id = ? AND user_id = ?"),
@@ -487,9 +530,16 @@ function toProfile(r: ProfileRow): Profile {
 }
 
 function getMe(userId: number): Me {
-  const r = one<ProfileRow & { is_guest: 0 | 1; email: string | null; default_completed: CompletedMode; start_view: StartView }>(q.me, userId);
+  const r = one<ProfileRow & { is_guest: 0 | 1; email: string | null; default_completed: CompletedMode; start_view: StartView; timezone: string | null }>(q.me, userId);
   if (!r) throw new HttpError(401, "Not signed in");
-  return { ...toProfile(r), guest: r.is_guest === 1, email: r.email, defaultCompleted: r.default_completed, startView: r.start_view };
+  return {
+    ...toProfile(r),
+    guest: r.is_guest === 1,
+    email: r.email,
+    defaultCompleted: r.default_completed,
+    startView: r.start_view,
+    timezone: r.timezone ?? null,
+  };
 }
 
 /** Everything in Me except the private fields, i.e. what peers may see. */
@@ -497,13 +547,77 @@ function profileOf(me: Me): Profile {
   return { id: me.id, username: me.username, displayName: me.displayName, avatarVersion: me.avatarVersion };
 }
 
-function toTask(t: TaskRow): Task {
+function parseStoredRecurrence(raw: string | null): RecurrenceRule | null {
+  if (!raw) return null;
+  try {
+    return validateRecurrenceRule(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+function toSubtask(r: SubtaskRow): Subtask {
+  return { id: r.id, taskId: r.task_id, title: r.title, done: r.done === 1, position: r.position };
+}
+
+function toReminder(r: TaskReminderRow): TaskReminder {
+  return { id: r.id, taskId: r.task_id, offsetMinutes: r.offset_minutes, remindAt: r.remind_at, sentAt: r.sent_at };
+}
+
+function groupSubtasks(rows: SubtaskRow[]): Map<number, Subtask[]> {
+  const map = new Map<number, Subtask[]>();
+  for (const r of rows) {
+    const arr = map.get(r.task_id) ?? [];
+    arr.push(toSubtask(r));
+    map.set(r.task_id, arr);
+  }
+  return map;
+}
+
+function groupReminders(rows: TaskReminderRow[]): Map<number, TaskReminder[]> {
+  const map = new Map<number, TaskReminder[]>();
+  for (const r of rows) {
+    const arr = map.get(r.task_id) ?? [];
+    arr.push(toReminder(r));
+    map.set(r.task_id, arr);
+  }
+  return map;
+}
+
+function toTask(
+  t: TaskRow,
+  forUserId?: number,
+  preloaded?: { subtasks?: Map<number, Subtask[]>; reminders?: Map<number, TaskReminder[]> },
+): Task {
+  const subtasks = preloaded?.subtasks
+    ? (preloaded.subtasks.get(t.id) ?? [])
+    : all<SubtaskRow>(q.subtasksForTask, t.id).map(toSubtask);
+  const reminders = preloaded?.reminders
+    ? (preloaded.reminders.get(t.id) ?? [])
+    : forUserId !== undefined
+      ? all<TaskReminderRow>(q.remindersForTaskUser, t.id, forUserId).map(toReminder)
+      : [];
+  const prio = (TASK_PRIORITIES as readonly number[]).includes(t.priority) ? (t.priority as TaskPriority) : 0;
   return {
-    id: t.id, listId: t.list_id, title: t.title, done: t.done === 1, position: t.position, dueDate: t.due_date,
-    assignedTo: t.assigned_to, notes: t.notes,
-    createdBy: t.created_by, completedBy: t.completed_by,
+    id: t.id,
+    listId: t.list_id,
+    title: t.title,
+    done: t.done === 1,
+    position: t.position,
+    dueDate: t.due_date,
+    dueTime: t.due_time ?? null,
+    dueTz: t.due_tz ?? null,
+    priority: prio,
+    recurrence: parseStoredRecurrence(t.recurrence ?? null),
+    subtasks,
+    reminders,
+    assignedTo: t.assigned_to,
+    notes: t.notes,
+    createdBy: t.created_by,
+    completedBy: t.completed_by,
     createdVia: t.created_via_name ?? null,
-    createdAt: t.created_at, updatedAt: t.updated_at,
+    createdAt: t.created_at,
+    updatedAt: t.updated_at,
   };
 }
 
@@ -533,8 +647,12 @@ function nextTaskPosition(listId: number): number {
   return Math.max(maxPos + 1024, Date.now());
 }
 
-function tasksOf(listId: number): Task[] {
-  return all<TaskRow>(q.tasksForList, listId).map(toTask);
+function tasksOf(listId: number, forUserId?: number): Task[] {
+  const rows = all<TaskRow>(q.tasksForList, listId);
+  if (rows.length === 0) return [];
+  const subtasks = groupSubtasks(all<SubtaskRow>(q.subtasksForList, listId));
+  const reminders = forUserId !== undefined ? groupReminders(all<TaskReminderRow>(q.remindersForListUser, listId, forUserId)) : undefined;
+  return rows.map((r) => toTask(r, forUserId, { subtasks, reminders }));
 }
 
 function getTask(id: number): TaskRow {
@@ -693,6 +811,7 @@ function listIdOfEvent<K extends ServerEventName>(type: K, data: ServerEvents[K]
   if (type === "list-removed") return (data as ServerEvents["list-removed"]).listId;
   if (type === "prefs") return (data as ServerEvents["prefs"]).listId;
   if (type === "list-seen") return (data as ServerEvents["list-seen"]).listId;
+  if (type === "reminder") return (data as ServerEvents["reminder"]).listId;
   return null;
 }
 
@@ -720,6 +839,24 @@ function sendTo<K extends ServerEventName>(userIds: number[], type: K, data: Ser
 
 function broadcast<K extends ServerEventName>(listId: number, type: K, data: ServerEvents[K]): void {
   sendTo(memberIds(listId), type, data);
+}
+
+/** Sends a task event to every list member, attaching only each member's own personal reminders. */
+function broadcastTaskRow(listId: number, row: TaskRow, recipients = memberIds(listId)): void {
+  const subtasks = groupSubtasks(all<SubtaskRow>(q.subtasksForTask, row.id));
+  for (const uid of recipients) {
+    sendTo([uid], "task", { task: toTask(row, uid, { subtasks }) });
+  }
+}
+
+/** Sends a tasks-batch event to every list member, attaching only each member's own personal reminders. */
+function broadcastTaskRows(listId: number, rows: TaskRow[], recipients = memberIds(listId)): void {
+  if (rows.length === 0) return;
+  const subtasks = groupSubtasks(all<SubtaskRow>(q.subtasksForList, listId));
+  for (const uid of recipients) {
+    const reminders = groupReminders(all<TaskReminderRow>(q.remindersForListUser, listId, uid));
+    sendTo([uid], "tasks-batch", { listId, tasks: rows.map((r) => toTask(r, uid, { subtasks, reminders })) });
+  }
 }
 
 function peersOf(userId: number): number[] {
@@ -965,6 +1102,259 @@ function parseAssignee(value: unknown, listId: number): number | null {
   return uid;
 }
 
+function parsePriority(value: unknown): TaskPriority {
+  if (value === null || value === undefined) return 0;
+  const n = Number(value);
+  if (!Number.isInteger(n) || !(TASK_PRIORITIES as readonly number[]).includes(n)) {
+    throw new HttpError(400, "priority must be 0, 1, 2, or 3");
+  }
+  return n as TaskPriority;
+}
+
+function parseDueTime(value: unknown): string | null {
+  if (value === null || value === "") return null;
+  if (typeof value !== "string" || !isValidDueTime(value)) {
+    throw new HttpError(400, "dueTime must be HH:MM (24h) or null");
+  }
+  return value;
+}
+
+function parseDueTz(value: unknown): string | null {
+  if (value === null || value === "") return null;
+  if (typeof value !== "string" || !isValidIanaTimezone(value.trim())) {
+    throw new HttpError(400, "dueTz must be a valid IANA timezone or null");
+  }
+  return value.trim();
+}
+
+function parseRecurrence(value: unknown): RecurrenceRule | null {
+  try {
+    return validateRecurrenceRule(value);
+  } catch (err) {
+    throw new HttpError(400, err instanceof Error ? err.message : "Invalid recurrence rule");
+  }
+}
+
+function parseSubtaskInputs(value: unknown): { title: string; done: boolean }[] {
+  if (!Array.isArray(value)) throw new HttpError(400, "subtasks must be an array");
+  if (value.length > 50) throw new HttpError(400, "At most 50 subtasks per task");
+  return value.map((item) => {
+    if (typeof item === "string") return { title: text(item, "Subtask title"), done: false };
+    if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+      const obj = item as Record<string, unknown>;
+      return { title: text(obj.title, "Subtask title"), done: obj.done === true };
+    }
+    throw new HttpError(400, "Each subtask must be a string or { title, done? }");
+  });
+}
+
+function parseReminderInputs(value: unknown): ReminderInput[] {
+  if (!Array.isArray(value)) throw new HttpError(400, "reminders must be an array");
+  if (value.length > 5) throw new HttpError(400, "At most 5 reminders per task");
+  return value.map((item) => {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      throw new HttpError(400, "Each reminder must be an object");
+    }
+    const obj = item as Record<string, unknown>;
+    const out: ReminderInput = {};
+    if (obj.offsetMinutes !== undefined && obj.offsetMinutes !== null) {
+      const n = Number(obj.offsetMinutes);
+      if (!Number.isInteger(n) || n < 0 || n > 43200) {
+        throw new HttpError(400, "reminder.offsetMinutes must be an integer between 0 and 43200");
+      }
+      out.offsetMinutes = n;
+    } else if (obj.offsetMinutes === null) {
+      out.offsetMinutes = null;
+    }
+    if (obj.remindAt !== undefined) {
+      const ts = Number(obj.remindAt);
+      if (!Number.isFinite(ts) || ts <= 0) throw new HttpError(400, "reminder.remindAt must be a positive timestamp");
+      out.remindAt = Math.round(ts);
+    }
+    if (out.offsetMinutes === undefined && out.remindAt === undefined) {
+      out.offsetMinutes = 0;
+    }
+    return out;
+  });
+}
+
+function userTimezone(userId: number): string | null {
+  const row = one<{ timezone: string | null }>(db.prepare("SELECT timezone FROM users WHERE id = ?"), userId);
+  return row?.timezone ?? null;
+}
+
+function localTodayInTz(tz: string | null): string {
+  const safeTz = tz && isValidIanaTimezone(tz) ? tz : "UTC";
+  return new Intl.DateTimeFormat("en-CA", { timeZone: safeTz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+
+function resolveReminderAt(
+  dueDate: string | null,
+  dueTime: string | null,
+  dueTz: string | null,
+  userId: number,
+  input: ReminderInput,
+): { offsetMinutes: number | null; remindAt: number } {
+  if (input.offsetMinutes !== undefined && input.offsetMinutes !== null) {
+    if (!dueDate) throw new HttpError(400, "A due date is required for offset-based reminders");
+    const tz = dueTz ?? userTimezone(userId) ?? "UTC";
+    return {
+      offsetMinutes: input.offsetMinutes,
+      remindAt: computeReminderEpochMs(dueDate, dueTime, tz, input.offsetMinutes),
+    };
+  }
+  if (input.remindAt !== undefined) {
+    return { offsetMinutes: null, remindAt: input.remindAt };
+  }
+  throw new HttpError(400, "Reminder requires offsetMinutes or remindAt");
+}
+
+function replaceSubtasksForTask(taskId: number, items: { title: string; done: boolean }[], now: number): void {
+  db.prepare("DELETE FROM subtasks WHERE task_id = ?").run(taskId);
+  const ins = db.prepare(
+    "INSERT INTO subtasks (task_id, title, done, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+  );
+  items.forEach((s, i) => {
+    ins.run(taskId, s.title, s.done ? 1 : 0, (i + 1) * 1024, now, now);
+  });
+}
+
+function replaceRemindersForTask(
+  taskId: number,
+  userId: number,
+  dueDate: string | null,
+  dueTime: string | null,
+  dueTz: string | null,
+  inputs: ReminderInput[],
+  now: number,
+): void {
+  db.prepare("DELETE FROM task_reminders WHERE task_id = ? AND user_id = ?").run(taskId, userId);
+  const ins = db.prepare(
+    "INSERT INTO task_reminders (task_id, user_id, offset_minutes, remind_at, sent_at, created_at) VALUES (?, ?, ?, ?, NULL, ?)",
+  );
+  for (const input of inputs) {
+    const { offsetMinutes, remindAt } = resolveReminderAt(dueDate, dueTime, dueTz, userId, input);
+    ins.run(taskId, userId, offsetMinutes, remindAt, now);
+  }
+}
+
+function recalculateOffsetReminders(taskId: number, dueDate: string | null, dueTime: string | null, dueTz: string | null): void {
+  const rows = all<TaskReminderRow>(q.remindersForTaskAll, taskId);
+  if (rows.length === 0) return;
+  if (!dueDate) {
+    db.prepare("DELETE FROM task_reminders WHERE task_id = ? AND offset_minutes IS NOT NULL").run(taskId);
+    return;
+  }
+  const upd = db.prepare("UPDATE task_reminders SET remind_at = ?, sent_at = NULL WHERE id = ?");
+  for (const r of rows) {
+    if (r.offset_minutes === null) continue;
+    const tz = dueTz ?? userTimezone(r.user_id) ?? "UTC";
+    const nextAt = computeReminderEpochMs(dueDate, dueTime, tz, r.offset_minutes);
+    upd.run(nextAt, r.id);
+  }
+}
+
+function spawnNextRecurrence(
+  completedRow: TaskRow,
+  rule: RecurrenceRule,
+  actorId: number,
+  now: number,
+): TaskRow | null {
+  const tz = completedRow.due_tz ?? userTimezone(actorId) ?? "UTC";
+  const completedIso = localTodayInTz(tz);
+  const next = computeNextOccurrence(rule, completedRow.due_date, completedIso);
+  // Clear recurrence from the completed historical row so it stays cleanly in Completed.
+  db.prepare("UPDATE tasks SET recurrence = NULL, updated_at = ? WHERE id = ?").run(now, completedRow.id);
+  if (!next) return null;
+
+  const nextPos = nextTaskPosition(completedRow.list_id);
+  const { lastInsertRowid } = db
+    .prepare(
+      `INSERT INTO tasks
+        (list_id, title, done, position, due_date, due_time, due_tz, priority, recurrence, assigned_to, notes,
+         created_by, completed_by, created_via_token_id, created_via_name, created_at, updated_at)
+       VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+    )
+    .run(
+      completedRow.list_id,
+      completedRow.title,
+      nextPos,
+      next.nextDueDate,
+      completedRow.due_time,
+      completedRow.due_tz,
+      completedRow.priority,
+      JSON.stringify(next.nextRule),
+      completedRow.assigned_to,
+      completedRow.notes,
+      completedRow.created_by,
+      completedRow.created_via_token_id,
+      completedRow.created_via_name,
+      now,
+      now,
+    );
+  const nextId = Number(lastInsertRowid);
+
+  // Clone checklist subtasks reset to undone.
+  const subs = all<SubtaskRow>(q.subtasksForTask, completedRow.id);
+  if (subs.length > 0) {
+    const insSub = db.prepare(
+      "INSERT INTO subtasks (task_id, title, done, position, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)",
+    );
+    for (const s of subs) insSub.run(nextId, s.title, s.position, now, now);
+  }
+
+  // Clone offset-based personal reminders for the next occurrence's due date.
+  const rems = all<TaskReminderRow>(q.remindersForTaskAll, completedRow.id);
+  if (rems.length > 0) {
+    const insRem = db.prepare(
+      "INSERT INTO task_reminders (task_id, user_id, offset_minutes, remind_at, sent_at, created_at) VALUES (?, ?, ?, ?, NULL, ?)",
+    );
+    for (const r of rems) {
+      if (r.offset_minutes === null) continue;
+      const rTz = completedRow.due_tz ?? userTimezone(r.user_id) ?? "UTC";
+      const nextRemindAt = computeReminderEpochMs(next.nextDueDate, completedRow.due_time, rTz, r.offset_minutes);
+      insRem.run(nextId, r.user_id, r.offset_minutes, nextRemindAt, now);
+    }
+  }
+
+  return getTask(nextId);
+}
+
+type DueReminderRow = TaskReminderRow & {
+  list_id: number;
+  title: string;
+  due_date: string | null;
+  due_time: string | null;
+};
+
+function processDueReminders(): void {
+  const now = Date.now();
+  const due = all<DueReminderRow>(q.pendingRemindersDue, now);
+  if (due.length === 0) return;
+  const markSent = db.prepare("UPDATE task_reminders SET sent_at = ? WHERE id = ? AND sent_at IS NULL");
+  for (const r of due) {
+    const info = markSent.run(now, r.id);
+    if (info.changes === 0) continue;
+    sendTo([r.user_id], "reminder", {
+      reminderId: r.id,
+      taskId: r.task_id,
+      listId: r.list_id,
+      title: r.title,
+      dueDate: r.due_date,
+      dueTime: r.due_time,
+      remindAt: r.remind_at,
+    });
+    const listRow = one<ListRow>(q.list, r.list_id);
+    const body = r.due_time ? `${r.title} (${r.due_time})` : r.title;
+    notifyReminderPush(r.user_id, {
+      title: listRow ? `Reminder · ${listRow.name}` : "Reminder · A1 Todo",
+      body,
+      listId: r.list_id,
+    });
+  }
+}
+setInterval(processDueReminders, 15_000).unref();
+
 // ---------- list settings validation (rules in shared/types.ts) ----------
 
 
@@ -1115,9 +1505,11 @@ route("GET", "/api/state", (_req, res, { user }) => {
     users[m.id] = profile;
   }
   const lists: List[] = listRows.map((l) => toList(l, l.position, membersByList.get(l.id) ?? []));
+  const subtasksByTask = groupSubtasks(all<SubtaskRow>(q.subtasksForUser, user.id));
+  const remindersByTask = groupReminders(all<TaskReminderRow>(q.remindersForUser, user.id));
   const tasks = all<TaskRow>(q.stateTasks, user.id)
     .filter((t) => isListAllowed(user, t.list_id))
-    .map(toTask);
+    .map((t) => toTask(t, user.id, { subtasks: subtasksByTask, reminders: remindersByTask }));
   // Resolve historical usernames (e.g. former members referenced by createdBy/completedBy/assignedTo).
   const missingIds = new Set<number>();
   for (const t of tasks) {
@@ -1194,6 +1586,10 @@ route("PATCH", "/api/me", async (req, res, { user }) => {
     }
     sets.push("start_view = ?");
     values.push(body.startView as StartView);
+  }
+  if (body.timezone !== undefined) {
+    sets.push("timezone = ?");
+    values.push(parseDueTz(body.timezone));
   }
   if (sets.length > 0) {
     uniqueWrite(() => db.prepare(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`).run(...values, user.id));
@@ -1380,6 +1776,7 @@ const qLife = {
     "DELETE FROM sessions WHERE user_id = ?",
     "DELETE FROM api_tokens WHERE user_id = ?",
     "DELETE FROM push_subscriptions WHERE user_id = ?",
+    "DELETE FROM task_reminders WHERE user_id = ?",
     "DELETE FROM list_prefs WHERE user_id = ?",
     "DELETE FROM avatars WHERE user_id = ?",
     "DELETE FROM idempotency_keys WHERE user_id = ?",
@@ -1532,7 +1929,7 @@ route("GET", "/api/me/export", (_req, res, { user }) => {
     lists: all<ListRow & { position: number }>(q.stateLists, user.id).map((l) => ({
       ...toList(l, l.position, all<ProfileRow>(q.members, l.id).map(toProfile)),
       myPrefs: prefsOf(user.id, l.id),
-      tasks: tasksOf(l.id),
+      tasks: tasksOf(l.id, user.id),
     })),
     apiTokens: all<ApiTokenRow>(q.tokensForUser, user.id).map((t) => ({ name: t.name, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
   };
@@ -1936,28 +2333,57 @@ route("POST", "/api/lists/:id/tasks", async (req, res, { user, params }) => {
     const seen = one<{ task_id: number }>(q.idempotency, user.id, clientOpId);
     if (seen) {
       const existing = one<TaskRow>(q.taskAny, seen.task_id);
-      if (existing) return json(res, 200, toTask(existing));
+      if (existing) return json(res, 200, toTask(existing, user.id));
     }
   }
   const title = text(body.title, "Title");
   const dueDate = body.dueDate === undefined ? null : parseDueDate(body.dueDate);
+  const dueTime = body.dueTime === undefined ? null : parseDueTime(body.dueTime);
+  const dueTz = body.dueTz === undefined ? (dueTime ? userTimezone(user.id) : null) : parseDueTz(body.dueTz);
+  if (dueTime && !dueDate) throw new HttpError(400, "dueDate is required when dueTime is set");
+  const priority = body.priority === undefined ? 0 : parsePriority(body.priority);
+  const recurrence = body.recurrence === undefined ? null : parseRecurrence(body.recurrence);
+  const subtasks = body.subtasks === undefined ? [] : parseSubtaskInputs(body.subtasks);
+  const reminders = body.reminders === undefined ? [] : parseReminderInputs(body.reminders);
   const assignedTo = body.assignedTo === undefined ? null : parseAssignee(body.assignedTo, listId);
   const notes = body.notes === undefined ? null : parseNotes(body.notes);
   const viaTokenId = user.via === "token" ? user.tokenId : null;
   const viaTokenName = user.via === "token" ? user.tokenName : null;
   const now = Date.now();
-  const task = tx(() => {
+  const row = tx(() => {
     const position = nextTaskPosition(listId);
     const { lastInsertRowid } = db
       .prepare(
-        "INSERT INTO tasks (list_id, title, position, due_date, assigned_to, notes, created_by, created_via_token_id, created_via_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        `INSERT INTO tasks
+          (list_id, title, position, due_date, due_time, due_tz, priority, recurrence, assigned_to, notes,
+           created_by, created_via_token_id, created_via_name, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(listId, title, position, dueDate, assignedTo, notes, user.id, viaTokenId, viaTokenName, now, now);
+      .run(
+        listId,
+        title,
+        position,
+        dueDate,
+        dueTime,
+        dueTz,
+        priority,
+        recurrence ? JSON.stringify(recurrence) : null,
+        assignedTo,
+        notes,
+        user.id,
+        viaTokenId,
+        viaTokenName,
+        now,
+        now,
+      );
     const id = Number(lastInsertRowid);
+    if (subtasks.length > 0) replaceSubtasksForTask(id, subtasks, now);
+    if (reminders.length > 0) replaceRemindersForTask(id, user.id, dueDate, dueTime, dueTz, reminders, now);
     if (clientOpId) q.insertIdempotency.run(clientOpId, user.id, id, now);
-    return toTask(getTask(id));
+    return getTask(id);
   });
-  broadcast(listId, "task", { task });
+  const task = toTask(row, user.id);
+  broadcastTaskRow(listId, row);
   const listRow = one<ListRow>(q.list, listId);
   if (listRow) {
     notifyListPush(listId, user.id, { action: "added to", listName: listRow.name, body: task.title });
@@ -2038,6 +2464,15 @@ route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
   const done = body.done === undefined ? existing.done === 1 : body.done === true;
   const completedBy = done ? (existing.done ? existing.completed_by : user.id) : null;
   const dueDate = body.dueDate === undefined ? existing.due_date : parseDueDate(body.dueDate);
+  let dueTime = body.dueTime === undefined ? (existing.due_time ?? null) : parseDueTime(body.dueTime);
+  if (dueDate === null) dueTime = null;
+  let dueTz = body.dueTz === undefined ? (existing.due_tz ?? null) : parseDueTz(body.dueTz);
+  if (dueTime && !dueTz) dueTz = userTimezone(user.id);
+  const priority = body.priority === undefined ? parsePriority(existing.priority) : parsePriority(body.priority);
+  const recurrence =
+    body.recurrence === undefined ? parseStoredRecurrence(existing.recurrence ?? null) : parseRecurrence(body.recurrence);
+  const subtasksInput = body.subtasks === undefined ? undefined : parseSubtaskInputs(body.subtasks);
+  const remindersInput = body.reminders === undefined ? undefined : parseReminderInputs(body.reminders);
   const notes = body.notes === undefined ? existing.notes : parseNotes(body.notes);
   let nextListId = existing.list_id;
   if (body.listId !== undefined) {
@@ -2064,19 +2499,58 @@ route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
     position = nextTaskPosition(nextListId);
   }
   const now = Date.now();
-  db.prepare(
-    "UPDATE tasks SET list_id = ?, title = ?, done = ?, position = ?, due_date = ?, assigned_to = ?, notes = ?, completed_by = ?, updated_at = ? WHERE id = ?",
-  ).run(nextListId, title, done ? 1 : 0, position, dueDate, assignedTo, notes, completedBy, now, existing.id);
-  const task = toTask(getTask(existing.id));
+  const dueChanged = dueDate !== existing.due_date || dueTime !== (existing.due_time ?? null) || dueTz !== (existing.due_tz ?? null);
+
+  const { updatedRow, nextRow } = tx(() => {
+    db.prepare(
+      `UPDATE tasks SET list_id = ?, title = ?, done = ?, position = ?, due_date = ?, due_time = ?, due_tz = ?,
+         priority = ?, recurrence = ?, assigned_to = ?, notes = ?, completed_by = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(
+      nextListId,
+      title,
+      done ? 1 : 0,
+      position,
+      dueDate,
+      dueTime,
+      dueTz,
+      priority,
+      recurrence ? JSON.stringify(recurrence) : null,
+      assignedTo,
+      notes,
+      completedBy,
+      now,
+      existing.id,
+    );
+    if (subtasksInput !== undefined) replaceSubtasksForTask(existing.id, subtasksInput, now);
+    if (remindersInput !== undefined) {
+      replaceRemindersForTask(existing.id, user.id, dueDate, dueTime, dueTz, remindersInput, now);
+    } else if (dueChanged) {
+      recalculateOffsetReminders(existing.id, dueDate, dueTime, dueTz);
+    }
+
+    let spawned: TaskRow | null = null;
+    if (!existing.done && done && recurrence) {
+      spawned = spawnNextRecurrence(getTask(existing.id), recurrence, user.id, now);
+    }
+    return { updatedRow: getTask(existing.id), nextRow: spawned };
+  });
+
+  const task = toTask(updatedRow, user.id);
+  const nextTask = nextRow ? toTask(nextRow, user.id) : undefined;
+  const rowsToSend = nextRow ? [updatedRow, nextRow] : [updatedRow];
+
   if (nextListId !== existing.list_id) {
     const oldMembers = memberIds(existing.list_id);
     const newMembers = memberIds(nextListId);
     const newSet = new Set(newMembers);
     const removedFor = oldMembers.filter((uid) => !newSet.has(uid));
     if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: task.id, listId: existing.list_id });
-    sendTo(newMembers, "task", { task });
+    if (rowsToSend.length === 1) broadcastTaskRow(nextListId, updatedRow, newMembers);
+    else broadcastTaskRows(nextListId, rowsToSend, newMembers);
   } else {
-    broadcast(task.listId, "task", { task });
+    if (rowsToSend.length === 1) broadcastTaskRow(task.listId, updatedRow);
+    else broadcastTaskRows(task.listId, rowsToSend);
   }
   if (!existing.done && task.done) {
     const listRow = one<ListRow>(q.list, task.listId);
@@ -2084,7 +2558,189 @@ route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
       notifyListPush(task.listId, user.id, { action: "completed in", listName: listRow.name, body: task.title });
     }
   }
-  json(res, 200, task);
+  const response: TaskPatchResponse = nextTask ? { ...task, nextTask } : task;
+  json(res, 200, response);
+}, { scope: "tasks:write" });
+
+route("POST", "/api/tasks/:id/undo-recurrence", async (req, res, { user, params }) => {
+  const existing = getTask(Number(params.id));
+  requireCan(user, existing.list_id, "edit-tasks");
+  const body = await readJson(req);
+  const recurrence = parseRecurrence(body.recurrence);
+  if (!recurrence) throw new HttpError(400, "recurrence is required to undo recurring completion");
+  const nextTaskId = body.nextTaskId === undefined || body.nextTaskId === null ? null : Number(body.nextTaskId);
+  if (nextTaskId !== null && (!Number.isInteger(nextTaskId) || nextTaskId < 1)) {
+    throw new HttpError(400, "Invalid nextTaskId");
+  }
+  const now = Date.now();
+  const { restoredRow, removedNextId } = tx(() => {
+    let removedId: number | null = null;
+    if (nextTaskId !== null) {
+      const spawned = one<TaskRow>(q.task, nextTaskId);
+      if (spawned && spawned.list_id === existing.list_id) {
+        db.prepare("DELETE FROM tasks WHERE id = ?").run(spawned.id);
+        removedId = spawned.id;
+      }
+    }
+    db.prepare("UPDATE tasks SET done = 0, completed_by = NULL, recurrence = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(recurrence), now, existing.id);
+    return { restoredRow: getTask(existing.id), removedNextId: removedId };
+  });
+  if (removedNextId !== null) broadcast(existing.list_id, "task-removed", { taskId: removedNextId, listId: existing.list_id });
+  broadcastTaskRow(existing.list_id, restoredRow);
+  json(res, 200, { task: toTask(restoredRow, user.id), removedTaskId: removedNextId });
+}, { scope: "tasks:write" });
+
+// ---------- subtasks (lightweight 1-level checklist) ----------
+
+route("POST", "/api/tasks/:id/subtasks", async (req, res, { user, params }) => {
+  const parent = getTask(Number(params.id));
+  requireCan(user, parent.list_id, "edit-tasks");
+  const body = await readJson(req);
+  const titles: string[] = Array.isArray(body.titles)
+    ? body.titles.map((t) => text(t, "Subtask title"))
+    : [text(body.title, "Subtask title")];
+  if (titles.length === 0) throw new HttpError(400, "At least one subtask title is required");
+  const existingCount = all<SubtaskRow>(q.subtasksForTask, parent.id).length;
+  if (existingCount + titles.length > 50) throw new HttpError(400, "At most 50 subtasks per task");
+  const now = Date.now();
+  const { updatedParent, created } = tx(() => {
+    const basePos = one<{ maxPos: number }>(q.maxSubtaskPosition, parent.id)?.maxPos ?? 0;
+    const ins = db.prepare(
+      "INSERT INTO subtasks (task_id, title, done, position, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)",
+    );
+    const added: Subtask[] = titles.map((t, i) => {
+      const pos = basePos + (i + 1) * 1024;
+      const { lastInsertRowid } = ins.run(parent.id, t, pos, now, now);
+      return toSubtask(one<SubtaskRow>(q.subtaskById, Number(lastInsertRowid))!);
+    });
+    db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now, parent.id);
+    return { updatedParent: getTask(parent.id), created: added };
+  });
+  broadcastTaskRow(parent.list_id, updatedParent);
+  json(res, 201, { task: toTask(updatedParent, user.id), subtasks: created });
+}, { scope: "tasks:write" });
+
+route("PATCH", "/api/subtasks/:id", async (req, res, { user, params }) => {
+  const existing = one<SubtaskRow>(q.subtaskById, Number(params.id));
+  if (!existing) throw new HttpError(404, "Subtask not found");
+  const parent = getTask(existing.task_id);
+  requireCan(user, parent.list_id, "edit-tasks");
+  const body = await readJson(req);
+  const title = body.title === undefined ? existing.title : text(body.title, "Subtask title");
+  const done = body.done === undefined ? existing.done === 1 : body.done === true;
+  let position = existing.position;
+  if (body.position !== undefined) {
+    if (typeof body.position !== "number" || !Number.isFinite(body.position)) {
+      throw new HttpError(400, "position must be a finite number");
+    }
+    position = body.position;
+  }
+  const now = Date.now();
+  const { updatedParent, updatedSub } = tx(() => {
+    db.prepare("UPDATE subtasks SET title = ?, done = ?, position = ?, updated_at = ? WHERE id = ?")
+      .run(title, done ? 1 : 0, position, now, existing.id);
+    db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now, parent.id);
+    return { updatedParent: getTask(parent.id), updatedSub: toSubtask(one<SubtaskRow>(q.subtaskById, existing.id)!) };
+  });
+  broadcastTaskRow(parent.list_id, updatedParent);
+  json(res, 200, { task: toTask(updatedParent, user.id), subtask: updatedSub });
+}, { scope: "tasks:write" });
+
+route("DELETE", "/api/subtasks/:id", (_req, res, { user, params }) => {
+  const existing = one<SubtaskRow>(q.subtaskById, Number(params.id));
+  if (!existing) throw new HttpError(404, "Subtask not found");
+  const parent = getTask(existing.task_id);
+  requireCan(user, parent.list_id, "edit-tasks");
+  const now = Date.now();
+  const updatedParent = tx(() => {
+    db.prepare("DELETE FROM subtasks WHERE id = ?").run(existing.id);
+    db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now, parent.id);
+    return getTask(parent.id);
+  });
+  broadcastTaskRow(parent.list_id, updatedParent);
+  json(res, 200, { task: toTask(updatedParent, user.id) });
+}, { scope: "tasks:write" });
+
+route("POST", "/api/subtasks/:id/promote", (_req, res, { user, params }) => {
+  const existing = one<SubtaskRow>(q.subtaskById, Number(params.id));
+  if (!existing) throw new HttpError(404, "Subtask not found");
+  const parent = getTask(existing.task_id);
+  requireCan(user, parent.list_id, "edit-tasks");
+  const now = Date.now();
+  const { updatedParent, promotedRow } = tx(() => {
+    const pos = nextTaskPosition(parent.list_id);
+    const { lastInsertRowid } = db
+      .prepare(
+        `INSERT INTO tasks (list_id, title, done, position, created_by, completed_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(parent.list_id, existing.title, existing.done, pos, user.id, existing.done ? user.id : null, now, now);
+    db.prepare("DELETE FROM subtasks WHERE id = ?").run(existing.id);
+    db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now, parent.id);
+    return { updatedParent: getTask(parent.id), promotedRow: getTask(Number(lastInsertRowid)) };
+  });
+  broadcastTaskRows(parent.list_id, [updatedParent, promotedRow]);
+  json(res, 201, { parentTask: toTask(updatedParent, user.id), task: toTask(promotedRow, user.id) });
+}, { scope: "tasks:write" });
+
+// ---------- personal task reminders ----------
+
+route("POST", "/api/tasks/:id/reminders", async (req, res, { user, params }) => {
+  const parent = getTask(Number(params.id));
+  requireCan(user, parent.list_id, "view");
+  const body = await readJson(req);
+  const [input] = parseReminderInputs([body]);
+  const existingCount = all<TaskReminderRow>(q.remindersForTaskUser, parent.id, user.id).length;
+  if (existingCount >= 5) throw new HttpError(400, "At most 5 reminders per task");
+  const { offsetMinutes, remindAt } = resolveReminderAt(parent.due_date, parent.due_time, parent.due_tz, user.id, input!);
+  const now = Date.now();
+  const reminder = tx(() => {
+    const { lastInsertRowid } = db
+      .prepare(
+        "INSERT INTO task_reminders (task_id, user_id, offset_minutes, remind_at, sent_at, created_at) VALUES (?, ?, ?, ?, NULL, ?)",
+      )
+      .run(parent.id, user.id, offsetMinutes, remindAt, now);
+    return toReminder(one<TaskReminderRow>(q.reminderById, Number(lastInsertRowid))!);
+  });
+  const task = toTask(parent, user.id);
+  sendTo([user.id], "task", { task });
+  json(res, 201, { task, reminder });
+}, { scope: "tasks:write" });
+
+route("DELETE", "/api/reminders/:id", (_req, res, { user, params }) => {
+  const existing = one<TaskReminderRow>(q.reminderById, Number(params.id));
+  if (!existing || existing.user_id !== user.id) throw new HttpError(404, "Reminder not found");
+  const parent = getTask(existing.task_id);
+  requireCan(user, parent.list_id, "view");
+  db.prepare("DELETE FROM task_reminders WHERE id = ? AND user_id = ?").run(existing.id, user.id);
+  const task = toTask(parent, user.id);
+  sendTo([user.id], "task", { task });
+  json(res, 200, { task });
+}, { scope: "tasks:write" });
+
+route("POST", "/api/reminders/:id/snooze", async (req, res, { user, params }) => {
+  const existing = one<TaskReminderRow>(q.reminderById, Number(params.id));
+  if (!existing || existing.user_id !== user.id) throw new HttpError(404, "Reminder not found");
+  const parent = getTask(existing.task_id);
+  requireCan(user, parent.list_id, "view");
+  const body = await readJson(req);
+  let nextAt: number;
+  if (body.until !== undefined) {
+    const ts = Number(body.until);
+    if (!Number.isFinite(ts) || ts <= Date.now() - 60_000) throw new HttpError(400, "until must be a valid future timestamp");
+    nextAt = Math.round(ts);
+  } else {
+    const mins = body.minutes === undefined ? 15 : Number(body.minutes);
+    if (!Number.isFinite(mins) || mins < 1 || mins > 43200) throw new HttpError(400, "minutes must be between 1 and 43200");
+    nextAt = Date.now() + Math.round(mins * 60_000);
+  }
+  db.prepare("UPDATE task_reminders SET remind_at = ?, sent_at = NULL, offset_minutes = NULL WHERE id = ? AND user_id = ?")
+    .run(nextAt, existing.id, user.id);
+  const reminder = toReminder(one<TaskReminderRow>(q.reminderById, existing.id)!);
+  const task = toTask(parent, user.id);
+  sendTo([user.id], "task", { task });
+  json(res, 200, { task, reminder });
 }, { scope: "tasks:write" });
 
 route("DELETE", "/api/tasks/:id", (_req, res, { user, params }) => {
@@ -2103,8 +2759,9 @@ route("POST", "/api/tasks/:id/restore", (_req, res, { user, params }) => {
   if (existing.deleted_at === null) throw new HttpError(409, "Task is not deleted");
   const now = Date.now();
   db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?").run(now, existing.id);
-  const task = toTask(getTask(existing.id));
-  broadcast(task.listId, "task", { task });
+  const row = getTask(existing.id);
+  const task = toTask(row, user.id);
+  broadcastTaskRow(task.listId, row);
   json(res, 200, task);
 }, { scope: "tasks:write" });
 
@@ -2130,7 +2787,7 @@ function resolvePeopleMap(userIds: Iterable<number>): Map<number, McpPerson> {
   return map;
 }
 
-function toMcpTasks(rows: TaskRow[], listNames: Map<number, string>): McpTask[] {
+function toMcpTasks(rows: TaskRow[], listNames: Map<number, string>, forUserId?: number): McpTask[] {
   const ids = new Set<number>();
   for (const r of rows) {
     if (r.created_by !== null) ids.add(r.created_by);
@@ -2138,21 +2795,44 @@ function toMcpTasks(rows: TaskRow[], listNames: Map<number, string>): McpTask[] 
     if (r.assigned_to !== null) ids.add(r.assigned_to);
   }
   const people = resolvePeopleMap(ids);
-  return rows.map((r) => ({
-    id: r.id,
-    listId: r.list_id,
-    listName: listNames.get(r.list_id) ?? "",
-    title: r.title,
-    done: r.done === 1,
-    dueDate: r.due_date,
-    notes: r.notes,
-    createdBy: r.created_by !== null ? (people.get(r.created_by) ?? null) : null,
-    completedBy: r.completed_by !== null ? (people.get(r.completed_by) ?? null) : null,
-    assignedTo: r.assigned_to !== null ? (people.get(r.assigned_to) ?? null) : null,
-    createdVia: r.created_via_name ?? null,
-    createdAt: new Date(r.created_at).toISOString(),
-    updatedAt: new Date(r.updated_at).toISOString(),
-  }));
+  return rows.map((r) => {
+    const subtasks = all<SubtaskRow>(q.subtasksForTask, r.id).map((s) => ({
+      id: s.id,
+      title: s.title,
+      done: s.done === 1,
+    }));
+    const reminders =
+      forUserId !== undefined
+        ? all<TaskReminderRow>(q.remindersForTaskUser, r.id, forUserId).map((rem) => ({
+            id: rem.id,
+            offsetMinutes: rem.offset_minutes,
+            remindAt: new Date(rem.remind_at).toISOString(),
+            sentAt: rem.sent_at !== null ? new Date(rem.sent_at).toISOString() : null,
+          }))
+        : [];
+    const prio = (TASK_PRIORITIES as readonly number[]).includes(r.priority) ? (r.priority as TaskPriority) : 0;
+    return {
+      id: r.id,
+      listId: r.list_id,
+      listName: listNames.get(r.list_id) ?? "",
+      title: r.title,
+      done: r.done === 1,
+      dueDate: r.due_date,
+      dueTime: r.due_time ?? null,
+      dueTz: r.due_tz ?? null,
+      priority: prio,
+      recurrence: parseStoredRecurrence(r.recurrence ?? null),
+      subtasks,
+      reminders,
+      notes: r.notes,
+      createdBy: r.created_by !== null ? (people.get(r.created_by) ?? null) : null,
+      completedBy: r.completed_by !== null ? (people.get(r.completed_by) ?? null) : null,
+      assignedTo: r.assigned_to !== null ? (people.get(r.assigned_to) ?? null) : null,
+      createdVia: r.created_via_name ?? null,
+      createdAt: new Date(r.created_at).toISOString(),
+      updatedAt: new Date(r.updated_at).toISOString(),
+    };
+  });
 }
 
 function buildMcpListSummary(userId: number, listId: number): McpListSummary {
@@ -2222,6 +2902,15 @@ function applySingleTaskUpdate(user: McpPrincipal, input: McpTaskUpdateInput, no
   const done = input.done === undefined ? existing.done === 1 : input.done === true;
   const completedBy = done ? (existing.done ? existing.completed_by : user.id) : null;
   const dueDate = input.dueDate === undefined ? existing.due_date : parseDueDate(input.dueDate);
+  let dueTime = input.dueTime === undefined ? (existing.due_time ?? null) : parseDueTime(input.dueTime);
+  if (dueDate === null) dueTime = null;
+  let dueTz = input.dueTz === undefined ? (existing.due_tz ?? null) : parseDueTz(input.dueTz);
+  if (dueTime && !dueTz) dueTz = userTimezone(user.id);
+  const priority = input.priority === undefined ? parsePriority(existing.priority) : parsePriority(input.priority);
+  const recurrence =
+    input.recurrence === undefined ? parseStoredRecurrence(existing.recurrence ?? null) : parseRecurrence(input.recurrence);
+  const subtasksInput = input.subtasks === undefined ? undefined : parseSubtaskInputs(input.subtasks);
+  const remindersInput = input.reminders === undefined ? undefined : parseReminderInputs(input.reminders);
   const notes = input.notes === undefined ? existing.notes : parseNotes(input.notes);
   let nextListId = existing.list_id;
   if (input.listId !== undefined) {
@@ -2239,11 +2928,47 @@ function applySingleTaskUpdate(user: McpPrincipal, input: McpTaskUpdateInput, no
     assignedTo = existing.assigned_to;
   }
   const position = nextListId !== existing.list_id ? nextTaskPosition(nextListId) : existing.position;
+  const dueChanged = dueDate !== existing.due_date || dueTime !== (existing.due_time ?? null) || dueTz !== (existing.due_tz ?? null);
+
   db.prepare(
-    "UPDATE tasks SET list_id = ?, title = ?, done = ?, position = ?, due_date = ?, assigned_to = ?, notes = ?, completed_by = ?, updated_at = ? WHERE id = ?",
-  ).run(nextListId, title, done ? 1 : 0, position, dueDate, assignedTo, notes, completedBy, now, existing.id);
+    `UPDATE tasks SET list_id = ?, title = ?, done = ?, position = ?, due_date = ?, due_time = ?, due_tz = ?,
+       priority = ?, recurrence = ?, assigned_to = ?, notes = ?, completed_by = ?, updated_at = ?
+     WHERE id = ?`,
+  ).run(
+    nextListId,
+    title,
+    done ? 1 : 0,
+    position,
+    dueDate,
+    dueTime,
+    dueTz,
+    priority,
+    recurrence ? JSON.stringify(recurrence) : null,
+    assignedTo,
+    notes,
+    completedBy,
+    now,
+    existing.id,
+  );
+  if (subtasksInput !== undefined) replaceSubtasksForTask(existing.id, subtasksInput, now);
+  if (remindersInput !== undefined) {
+    replaceRemindersForTask(existing.id, user.id, dueDate, dueTime, dueTz, remindersInput, now);
+  } else if (dueChanged) {
+    recalculateOffsetReminders(existing.id, dueDate, dueTime, dueTz);
+  }
+
+  let nextRow: TaskRow | null = null;
+  if (!existing.done && done && recurrence) {
+    nextRow = spawnNextRecurrence(getTask(existing.id), recurrence, user.id, now);
+  }
   const updatedRow = getTask(existing.id);
-  return { existing, updatedRow, task: toTask(updatedRow), movedFrom: nextListId !== existing.list_id ? existing.list_id : null };
+  return {
+    existing,
+    updatedRow,
+    nextRow,
+    task: toTask(updatedRow, user.id),
+    movedFrom: nextListId !== existing.list_id ? existing.list_id : null,
+  };
 }
 
 const mcpService: McpService = {
@@ -2319,7 +3044,7 @@ const mcpService: McpService = {
     const row = getTask(taskId);
     requireCan(user, row.list_id, "view");
     const listRow = one<ListRow>(q.list, row.list_id);
-    return toMcpTasks([row], new Map([[row.list_id, listRow?.name ?? ""]]))[0]!;
+    return toMcpTasks([row], new Map([[row.list_id, listRow?.name ?? ""]]), user.id)[0]!;
   },
 
   getTasks(user, opts) {
@@ -2356,6 +3081,9 @@ const mcpService: McpService = {
       if (opts.hasDueDate === false && r.due_date !== null) return false;
       if (dueBefore !== undefined && (r.due_date === null || r.due_date > dueBefore)) return false;
       if (dueAfter !== undefined && (r.due_date === null || r.due_date < dueAfter)) return false;
+      if (opts.priority !== undefined && (r.priority ?? 0) !== opts.priority) return false;
+      if (opts.hasRecurrence === true && !r.recurrence) return false;
+      if (opts.hasRecurrence === false && Boolean(r.recurrence)) return false;
       if (opts.assignedToMe && r.assigned_to !== user.id) return false;
       if (assigneeFilter) {
         if (assigneeFilter.kind === "none") return false;
@@ -2367,7 +3095,7 @@ const mcpService: McpService = {
     const slice = filtered.slice(opts.offset, opts.offset + opts.limit);
     const nextOffset = opts.offset + slice.length < filtered.length ? opts.offset + slice.length : null;
     return {
-      tasks: toMcpTasks(slice, listNames),
+      tasks: toMcpTasks(slice, listNames, user.id),
       total: filtered.length,
       offset: opts.offset,
       nextOffset,
@@ -2406,7 +3134,7 @@ const mcpService: McpService = {
     const nextOffset = opts.offset + slice.length < filtered.length ? opts.offset + slice.length : null;
     return {
       query: opts.query,
-      tasks: toMcpTasks(slice, listNames),
+      tasks: toMcpTasks(slice, listNames, user.id),
       total: filtered.length,
       offset: opts.offset,
       nextOffset,
@@ -2427,15 +3155,30 @@ const mcpService: McpService = {
         return { tasks: cachedTasks, deduplicated: true };
       }
     }
-    const parsed = rawTasks.map((item) => ({
-      title: text(item.title, "Title"),
-      dueDate: item.dueDate === undefined ? null : parseDueDate(item.dueDate),
-      notes: item.notes === undefined ? null : parseNotes(item.notes),
-      assignedTo: item.assignedTo === undefined ? null : parseMcpAssignee(item.assignedTo, listId),
-    }));
+    const parsed = rawTasks.map((item) => {
+      const dueDate = item.dueDate === undefined ? null : parseDueDate(item.dueDate);
+      const dueTime = item.dueTime === undefined ? null : parseDueTime(item.dueTime);
+      if (dueTime && !dueDate) throw new HttpError(400, "dueDate is required when dueTime is set");
+      const dueTz = item.dueTz === undefined ? (dueTime ? userTimezone(user.id) : null) : parseDueTz(item.dueTz);
+      return {
+        title: text(item.title, "Title"),
+        dueDate,
+        dueTime,
+        dueTz,
+        priority: item.priority === undefined ? 0 : parsePriority(item.priority),
+        recurrence: item.recurrence === undefined ? null : parseRecurrence(item.recurrence),
+        subtasks: item.subtasks === undefined ? [] : parseSubtaskInputs(item.subtasks),
+        reminders: item.reminders === undefined ? [] : parseReminderInputs(item.reminders),
+        notes: item.notes === undefined ? null : parseNotes(item.notes),
+        assignedTo: item.assignedTo === undefined ? null : parseMcpAssignee(item.assignedTo, listId),
+      };
+    });
     const base = Date.now();
     const insert = db.prepare(
-      "INSERT INTO tasks (list_id, title, position, due_date, assigned_to, notes, created_by, created_via_token_id, created_via_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      `INSERT INTO tasks
+        (list_id, title, position, due_date, due_time, due_tz, priority, recurrence, assigned_to, notes,
+         created_by, created_via_token_id, created_via_name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const listRow = one<ListRow>(q.list, listId);
     const createdRows = tx(() => {
@@ -2448,6 +3191,10 @@ const mcpService: McpService = {
           item.title,
           pos,
           item.dueDate,
+          item.dueTime,
+          item.dueTz,
+          item.priority,
+          item.recurrence ? JSON.stringify(item.recurrence) : null,
           item.assignedTo,
           item.notes,
           user.id,
@@ -2456,74 +3203,81 @@ const mcpService: McpService = {
           ts,
           ts,
         );
-        return getTask(Number(lastInsertRowid));
+        const taskId = Number(lastInsertRowid);
+        if (item.subtasks.length > 0) replaceSubtasksForTask(taskId, item.subtasks, ts);
+        if (item.reminders.length > 0) replaceRemindersForTask(taskId, user.id, item.dueDate, item.dueTime, item.dueTz, item.reminders, ts);
+        return getTask(taskId);
       });
       if (idempotencyKey) {
-        const mcpResult = toMcpTasks(rows, new Map([[listId, listRow?.name ?? ""]]));
+        const mcpResult = toMcpTasks(rows, new Map([[listId, listRow?.name ?? ""]]), user.id);
         db.prepare("INSERT OR IGNORE INTO mcp_idempotency_keys (op_key, user_id, response_json, created_at) VALUES (?, ?, ?, ?)")
           .run(idempotencyKey, user.id, JSON.stringify(mcpResult), base);
       }
       return rows;
     });
-    const wireTasks = createdRows.map(toTask);
-    if (wireTasks.length === 1) {
-      broadcast(listId, "task", { task: wireTasks[0]! });
+    if (createdRows.length === 1) {
+      broadcastTaskRow(listId, createdRows[0]!);
     } else {
-      broadcast(listId, "tasks-batch", { listId, tasks: wireTasks });
+      broadcastTaskRows(listId, createdRows);
     }
-    if (listRow && wireTasks.length === 1) {
-      notifyListPush(listId, user.id, { action: "added to", listName: listRow.name, body: wireTasks[0]!.title });
+    if (listRow && createdRows.length === 1) {
+      notifyListPush(listId, user.id, { action: "added to", listName: listRow.name, body: createdRows[0]!.title });
     }
-    return { tasks: toMcpTasks(createdRows, new Map([[listId, listRow?.name ?? ""]])), deduplicated: false };
+    return { tasks: toMcpTasks(createdRows, new Map([[listId, listRow?.name ?? ""]]), user.id), deduplicated: false };
   },
 
   updateTask(user, input) {
     const now = Date.now();
-    const { existing, updatedRow, task, movedFrom } = applySingleTaskUpdate(user, input, now);
+    const { existing, updatedRow, nextRow, task, movedFrom } = tx(() => applySingleTaskUpdate(user, input, now));
+    const rowsToSend = nextRow ? [updatedRow, nextRow] : [updatedRow];
     if (movedFrom !== null) {
       const oldMembers = memberIds(movedFrom);
       const newMembers = memberIds(task.listId);
       const newSet = new Set(newMembers);
       const removedFor = oldMembers.filter((uid) => !newSet.has(uid));
       if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: task.id, listId: movedFrom });
-      sendTo(newMembers, "task", { task });
+      if (rowsToSend.length === 1) broadcastTaskRow(task.listId, updatedRow, newMembers);
+      else broadcastTaskRows(task.listId, rowsToSend, newMembers);
     } else {
-      broadcast(task.listId, "task", { task });
+      if (rowsToSend.length === 1) broadcastTaskRow(task.listId, updatedRow);
+      else broadcastTaskRows(task.listId, rowsToSend);
     }
     const listRow = one<ListRow>(q.list, task.listId);
     if (!existing.done && task.done && listRow) {
       notifyListPush(task.listId, user.id, { action: "completed in", listName: listRow.name, body: task.title });
     }
-    return toMcpTasks([updatedRow], new Map([[task.listId, listRow?.name ?? ""]]))[0]!;
+    return toMcpTasks([updatedRow], new Map([[task.listId, listRow?.name ?? ""]]), user.id)[0]!;
   },
 
   updateTasks(user, updates) {
     const now = Date.now();
     const applied = tx(() => updates.map((u, i) => applySingleTaskUpdate(user, u, now + i)));
     const listNames = new Map<number, string>();
-    const byList = new Map<number, Task[]>();
+    const byList = new Map<number, TaskRow[]>();
     for (const item of applied) {
       if (!listNames.has(item.task.listId)) {
         listNames.set(item.task.listId, one<ListRow>(q.list, item.task.listId)?.name ?? "");
       }
+      const rowsForItem = item.nextRow ? [item.updatedRow, item.nextRow] : [item.updatedRow];
       if (item.movedFrom !== null) {
         const oldMembers = memberIds(item.movedFrom);
         const newMembers = memberIds(item.task.listId);
         const newSet = new Set(newMembers);
         const removedFor = oldMembers.filter((uid) => !newSet.has(uid));
         if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: item.task.id, listId: item.movedFrom });
-        sendTo(newMembers, "task", { task: item.task });
+        if (rowsForItem.length === 1) broadcastTaskRow(item.task.listId, item.updatedRow, newMembers);
+        else broadcastTaskRows(item.task.listId, rowsForItem, newMembers);
       } else {
         const arr = byList.get(item.task.listId) ?? [];
-        arr.push(item.task);
+        arr.push(...rowsForItem);
         byList.set(item.task.listId, arr);
       }
     }
-    for (const [lid, listTasks] of byList) {
-      if (listTasks.length === 1) broadcast(lid, "task", { task: listTasks[0]! });
-      else broadcast(lid, "tasks-batch", { listId: lid, tasks: listTasks });
+    for (const [lid, listRows] of byList) {
+      if (listRows.length === 1) broadcastTaskRow(lid, listRows[0]!);
+      else broadcastTaskRows(lid, listRows);
     }
-    return toMcpTasks(applied.map((a) => a.updatedRow), listNames);
+    return toMcpTasks(applied.map((a) => a.updatedRow), listNames, user.id);
   },
 
   deleteTask(user, taskId) {
@@ -2577,10 +3331,9 @@ const mcpService: McpService = {
     const now = Date.now();
     db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?").run(now, existing.id);
     const restoredRow = getTask(existing.id);
-    const task = toTask(restoredRow);
-    broadcast(task.listId, "task", { task });
-    const listRow = one<ListRow>(q.list, task.listId);
-    return toMcpTasks([restoredRow], new Map([[task.listId, listRow?.name ?? ""]]))[0]!;
+    broadcastTaskRow(restoredRow.list_id, restoredRow);
+    const listRow = one<ListRow>(q.list, restoredRow.list_id);
+    return toMcpTasks([restoredRow], new Map([[restoredRow.list_id, listRow?.name ?? ""]]), user.id)[0]!;
   },
 
   uncheckAllTasks(user, listId) {
@@ -2596,10 +3349,9 @@ const mcpService: McpService = {
         .run(now, listId);
       return ids.map((id) => getTask(id));
     });
-    const wireTasks = rows.map(toTask);
-    if (wireTasks.length > 0) broadcast(listId, "tasks-batch", { listId, tasks: wireTasks });
+    if (rows.length > 0) broadcastTaskRows(listId, rows);
     const listRow = one<ListRow>(q.list, listId);
-    const mcpTasks = toMcpTasks(rows, new Map([[listId, listRow?.name ?? ""]]));
+    const mcpTasks = toMcpTasks(rows, new Map([[listId, listRow?.name ?? ""]]), user.id);
     return { listId, count: mcpTasks.length, tasks: mcpTasks };
   },
 

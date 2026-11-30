@@ -85,6 +85,7 @@ const qSubsForUsers = db.prepare(`
   JOIN list_prefs p ON p.user_id = s.user_id AND p.list_id = ?1
   WHERE p.push = 1 AND p.muted = 0 AND s.user_id != ?2
 `);
+const qSubsForSingleUser = db.prepare("SELECT * FROM push_subscriptions WHERE user_id = ?");
 const qDeleteSub = db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?");
 const qActor = db.prepare(`
   SELECT u.username, u.display_name, a.version AS avatar_version
@@ -107,11 +108,9 @@ export function buildPushPayload(listId: number, actorId: number, event: PushEve
   };
 }
 
-/** Fire-and-forget Web Push delivery to subscribed list members (other than actor). */
-export function notifyListPush(listId: number, actorId: number, event: PushEvent): void {
-  const subs = all<PushSubscriptionRow>(qSubsForUsers, listId, actorId);
+function deliverPush(subs: PushSubscriptionRow[], payload: PushPayload): void {
   if (subs.length === 0) return;
-  const raw = Buffer.from(JSON.stringify(buildPushPayload(listId, actorId, event)), "utf8");
+  const raw = Buffer.from(JSON.stringify(payload), "utf8");
   for (const sub of subs) {
     void (async () => {
       try {
@@ -133,4 +132,18 @@ export function notifyListPush(listId: number, actorId: number, event: PushEvent
       }
     })();
   }
+}
+
+/** Fire-and-forget Web Push delivery to subscribed list members (other than actor). */
+export function notifyListPush(listId: number, actorId: number, event: PushEvent): void {
+  const subs = all<PushSubscriptionRow>(qSubsForUsers, listId, actorId);
+  if (subs.length === 0) return;
+  deliverPush(subs, buildPushPayload(listId, actorId, event));
+}
+
+/** Fire-and-forget Web Push delivery for a personal task reminder. */
+export function notifyReminderPush(userId: number, payload: PushPayload): void {
+  const subs = all<PushSubscriptionRow>(qSubsForSingleUser, userId);
+  if (subs.length === 0) return;
+  deliverPush(subs, payload);
 }

@@ -20,6 +20,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   FileTextIcon,
+  FlagIcon,
   FolderInputIcon,
   PanelLeftOpenIcon,
   PanelRightIcon,
@@ -37,17 +38,19 @@ import { MobileTopActions } from "@/components/MobileTopActions";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { TaskItem } from "@/components/TaskItem";
-import { addDaysIso, formatDayHeading, formatTodaySubtitle, todayIso } from "@/lib/dates";
+import { addDaysIso, formatDayHeading, formatTodaySubtitle, localTimezone, todayIso } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { listColorVar } from "@/lib/list-style";
 import { useCanSplitDetail } from "@/lib/media";
+import { ensurePushSubscription } from "@/lib/push";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import type { Task } from "../../../shared/types.ts";
+import { parseQuickInput } from "../../../shared/quick-parse.ts";
+import type { Task, TaskPriority } from "../../../shared/types.ts";
 
 export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | "assigned"; onOpenLists: () => void }) {
-  const { lists, tasks, user, flashing, settling, density, status, pendingOps, selectedTaskId } = useStore();
+  const { lists, tasks, user, flashing, settling, density, smartCapture, status, pendingOps, selectedTaskId } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
   const canSplit = useCanSplitDetail(sidebarCollapsed);
@@ -75,7 +78,16 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
 
     const dated = open
       .filter((task) => task.dueDate !== null)
-      .sort((a, b) => (a.dueDate! < b.dueDate! ? -1 : a.dueDate! > b.dueDate! ? 1 : b.position - a.position));
+      .sort((a, b) => {
+        if (a.dueDate! !== b.dueDate!) return a.dueDate! < b.dueDate! ? -1 : 1;
+        if (a.dueTime !== b.dueTime) {
+          if (a.dueTime && !b.dueTime) return -1;
+          if (!a.dueTime && b.dueTime) return 1;
+          return a.dueTime! < b.dueTime! ? -1 : 1;
+        }
+        if (b.priority !== a.priority) return b.priority - a.priority;
+        return b.position - a.position;
+      });
 
     const overdueList: Task[] = [];
     const todayList: Task[] = [];
@@ -117,11 +129,32 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
 
   async function addTodayTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const title = draft.trim();
-    if (!title || !defaultList) return;
+    if (!draft.trim() || !defaultList) return;
+    const raw = draft;
+    const parsed = parseQuickInput(raw, {
+      members: defaultList.members,
+      todayIso: today,
+      locale,
+      enableSmartTokens: smartCapture,
+    });
+    if (!parsed.title) return;
+    const dueDate = parsed.dueDate ?? today;
+    const dueTime = parsed.dueTime;
+    const reminderOffset = parsed.reminderOffsetMinutes ?? (dueTime ? 0 : null);
+    const dueTz = dueTime || reminderOffset !== null ? localTimezone() : null;
+    const reminders = reminderOffset !== null ? [{ offsetMinutes: reminderOffset }] : undefined;
+    if (reminders) void ensurePushSubscription().catch(() => {});
     setDraft("");
-    const ok = await actions.addTask(defaultList.id, title, { dueDate: today });
-    if (!ok) setDraft((cur) => (cur === "" ? title : cur));
+    const ok = await actions.addTask(defaultList.id, parsed.title, {
+      dueDate,
+      dueTime,
+      dueTz,
+      priority: parsed.priority ?? 0,
+      recurrence: parsed.recurrence,
+      reminders,
+      assignedTo: parsed.assignee?.id ?? null,
+    });
+    if (!ok) setDraft((cur) => (cur === "" ? raw : cur));
   }
 
   function rescheduleOverdueToToday() {
@@ -144,6 +177,10 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
     if (value === "due:next-week") return void actions.updateTask(task.id, { dueDate: addDaysIso(7) });
     if (value === "due:clear") return void actions.updateTask(task.id, { dueDate: null });
     if (value === "due:pick") return setDueDateTaskId(task.id);
+    if (value.startsWith("prio:")) {
+      const p = Number(value.slice(5)) as TaskPriority;
+      if ([0, 1, 2, 3].includes(p)) return void actions.updateTask(task.id, { priority: p });
+    }
     if (value === "assign:clear") return void actions.updateTask(task.id, { assignedTo: null });
     if (value.startsWith("assign:")) {
       const uid = Number(value.slice(7));
@@ -472,6 +509,42 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
                             <XIcon />
                           </MenuItemIcon>
                           {t("task.dueClear", locale)}
+                        </MenuItem>
+                      </>
+                    )}
+                  </MenuSubContent>
+                </MenuSub>
+                <MenuSub>
+                  <MenuSubTrigger className="after:hidden">
+                    <MenuItemIcon>
+                      <FlagIcon />
+                    </MenuItemIcon>
+                    {t("prio.label", locale)}
+                    <MenuItemIcon mirror className="ml-auto text-muted-foreground">
+                      <ChevronRightIcon />
+                    </MenuItemIcon>
+                  </MenuSubTrigger>
+                  <MenuSubContent collisionPadding={8}>
+                    <MenuItem value="prio:3" className="text-[var(--list-red)]">
+                      !!! {t("prio.high", locale)}
+                      {live.priority === 3 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
+                    </MenuItem>
+                    <MenuItem value="prio:2" className="text-[var(--list-orange)]">
+                      !! {t("prio.medium", locale)}
+                      {live.priority === 2 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
+                    </MenuItem>
+                    <MenuItem value="prio:1" className="text-[var(--list-blue)]">
+                      ! {t("prio.low", locale)}
+                      {live.priority === 1 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
+                    </MenuItem>
+                    {live.priority > 0 && (
+                      <>
+                        <MenuSeparator />
+                        <MenuItem value="prio:0">
+                          <MenuItemIcon>
+                            <XIcon />
+                          </MenuItemIcon>
+                          {t("prio.none", locale)}
                         </MenuItem>
                       </>
                     )}

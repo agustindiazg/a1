@@ -33,17 +33,24 @@ struct TaskRow: View {
       Button { store.toggle(task.id) } label: {
         Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
           .font(.system(size: 17))
-          .foregroundStyle(task.done ? Color.accentColor : Color.secondary)
+          .foregroundStyle(task.done ? Color.accentColor : (task.priority == .none ? Color.secondary : task.priority.color))
           .contentTransition(.symbolEffect(.replace))
       }
       .buttonStyle(.plain)
       .accessibilityLabel(task.done ? "Reabrir" : "Completar")
 
       VStack(alignment: .leading, spacing: 3) {
-        Text(task.title)
-          .font(.system(size: 14))
-          .strikethrough(task.done)
-          .foregroundStyle(task.done ? .secondary : .primary)
+        HStack(spacing: 5) {
+          Text(task.title)
+            .font(.system(size: 14))
+            .strikethrough(task.done)
+            .foregroundStyle(task.done ? .secondary : .primary)
+          if task.priority != .none && !task.done {
+            Text(task.priority.bangs)
+              .font(.system(size: 11, weight: .bold))
+              .foregroundStyle(task.priority.color)
+          }
+        }
         meta
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -142,11 +149,18 @@ struct TaskRow: View {
         }
 
         VStack(alignment: .leading, spacing: 3) {
-          Text(task.title)
-            .font(.body)
-            .strikethrough(task.done)
-            .foregroundStyle(task.done ? .secondary : .primary)
-            .fixedSize(horizontal: false, vertical: true)
+          HStack(spacing: 5) {
+            Text(task.title)
+              .font(.body)
+              .strikethrough(task.done)
+              .foregroundStyle(task.done ? .secondary : .primary)
+              .fixedSize(horizontal: false, vertical: true)
+            if task.priority != .none && !task.done {
+              Text(task.priority.bangs)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(task.priority.color)
+            }
+          }
           if !nav.split, let notes = task.notes {
             Text(notes)
               .font(.footnote)
@@ -248,7 +262,7 @@ struct TaskRow: View {
   private func checkboxGlyph(accent: Color) -> some View {
     Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
       .font(.system(size: 22, weight: .regular))
-      .foregroundStyle(task.done ? accent : Color(.tertiaryLabel))
+      .foregroundStyle(task.done ? accent : (task.priority == .none ? Color(.tertiaryLabel) : task.priority.color))
       .contentTransition(.symbolEffect(.replace))
       .frame(width: 24, height: 24)
       .contentShape(Circle())
@@ -263,14 +277,28 @@ struct TaskRow: View {
   @ViewBuilder private var meta: some View {
     let list = showList ? store.lists[task.listId] : nil
     let doneBy = task.done ? store.profile(task.completedBy).flatMap { $0.id == store.me?.id ? nil : $0 } : nil
-    let showDue = !task.done && task.dueDate.map { !(hideTodayDue && DueDates.isToday($0)) } == true
-    if showDue || list != nil || doneBy != nil {
+    let showDue = !task.done && (task.dueDate.map { !(hideTodayDue && DueDates.isToday($0) && task.dueTime == nil && !task.hasPendingReminder && task.recurrence == nil) } == true)
+    let subTotal = task.subtasks.count
+    let subDone = task.subtasks.filter(\.done).count
+    if showDue || subTotal > 0 || list != nil || doneBy != nil {
       HStack(spacing: 6) {
         if showDue, let due = task.dueDate {
-          DueLabel(iso: due)
+          DueLabel(iso: due, dueTime: task.dueTime, hasReminder: task.hasPendingReminder, hasRecurrence: task.recurrence != nil)
+        }
+        if subTotal > 0 {
+          if showDue {
+            Text("·").font(.caption).foregroundStyle(.tertiary)
+          }
+          HStack(spacing: 3) {
+            Image(systemName: "checklist")
+              .font(.system(size: 10))
+            Text("\(subDone)/\(subTotal)")
+              .font(.caption.monospacedDigit())
+          }
+          .foregroundStyle(.secondary)
         }
         if let list {
-          if showDue {
+          if showDue || subTotal > 0 {
             Text("·").font(.caption).foregroundStyle(.tertiary)
           }
           HStack(spacing: 4) {
@@ -288,7 +316,7 @@ struct TaskRow: View {
           }
         }
         if let doneBy {
-          if showDue || list != nil {
+          if showDue || subTotal > 0 || list != nil {
             Text("·").font(.caption).foregroundStyle(.tertiary)
           }
           Text("Completada por \(doneBy.name)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -328,6 +356,22 @@ struct TaskMenuItems: View {
         }
       } label: {
         Label("Fecha límite", systemImage: "calendar")
+      }
+      Menu {
+        ForEach([TaskPriority.high, .medium, .low, .none], id: \.rawValue) { p in
+          Button {
+            store.setPriority(task.id, p)
+          } label: {
+            let lbl = p == .none ? "Ninguna" : "\(p.bangs) \(p.label)"
+            if task.priority == p {
+              Label(lbl, systemImage: "checkmark")
+            } else {
+              Text(lbl)
+            }
+          }
+        }
+      } label: {
+        Label("Prioridad", systemImage: "flag")
       }
       if let list, list.members.count > 1 {
         Menu {

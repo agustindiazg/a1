@@ -57,7 +57,18 @@ export function SearchView() {
     const taskResults: SearchResult[] = [];
     if (q) {
       const matched = [...tasks.values()]
-        .filter((task) => matches(`${task.title} ${task.notes ?? ""}`))
+        .filter((task) => {
+          const subText = (task.subtasks ?? []).map((s) => s.title).join(" ");
+          const prioText =
+            task.priority === 3
+              ? "p1 !!! alta high"
+              : task.priority === 2
+                ? "p2 !! media medium"
+                : task.priority === 1
+                  ? "p3 ! baja low"
+                  : "";
+          return matches(`${task.title} ${task.notes ?? ""} ${subText} ${prioText}`);
+        })
         .sort((a, b) => Number(a.done) - Number(b.done) || b.updatedAt - a.updatedAt)
         .slice(0, 20);
       for (const task of matched) {

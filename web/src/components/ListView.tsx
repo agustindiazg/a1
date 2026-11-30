@@ -26,17 +26,23 @@ import {
   MenuTrigger,
 } from "@ui-sdk/react/menu";
 import {
+  ArrowUpDownIcon,
+  BellIcon,
   CalendarIcon,
+  CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ClockIcon,
   EllipsisIcon,
   FileTextIcon,
+  FlagIcon,
   FolderInputIcon,
   MoreHorizontalIcon,
   PanelLeftOpenIcon,
   PanelRightIcon,
   PencilIcon,
   PlusIcon,
+  RepeatIcon,
   RotateCcwIcon,
   ShareIcon,
   Trash2Icon,
@@ -55,15 +61,17 @@ import { ListMenuItems, runListAction } from "@/components/ListMenu";
 import { MobileTopActions } from "@/components/MobileTopActions";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { TaskItem } from "@/components/TaskItem";
-import { addDaysIso, formatDueDate, todayIso } from "@/lib/dates";
+import { addDaysIso, formatDueDate, localTimezone, todayIso } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { listColorVar } from "@/lib/list-style";
 import { useCanSplitDetail } from "@/lib/media";
+import { ensurePushSubscription } from "@/lib/push";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { storageGet, storageSet } from "@/lib/storage";
 import { actions, completedModeOf, displayName, displayNameOf, getState, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import type { CompletedMode, List, Member, Task } from "../../../shared/types.ts";
+import { parseQuickInput, type QuickTokenKind } from "../../../shared/quick-parse.ts";
+import type { CompletedMode, List, ListSortMode, Task, TaskPriority } from "../../../shared/types.ts";
 
 const INLINE_DURATION = 24 * 60 * 60 * 1000;
 
@@ -84,24 +92,6 @@ function parsePastedLines(raw: string): string[] {
   return items.length >= 2 ? items.slice(0, 50) : [];
 }
 
-/** Extract an `@username` mention matching a member of a shared list, returning the clean title + member. */
-function parseMention(raw: string, members: Member[]): { title: string; assignee: Member | null } {
-  if (members.length < 2) return { title: raw.trim(), assignee: null };
-  const matches = [...raw.matchAll(/(?:^|\s)@([a-zA-Z0-9_.-]+)\b/g)];
-  for (let i = matches.length - 1; i >= 0; i--) {
-    const m = matches[i]!;
-    const handle = m[1]!.toLowerCase();
-    const member = members.find((u) => u.username.toLowerCase() === handle);
-    if (member) {
-      const start = m.index!;
-      const end = start + m[0].length;
-      const cleaned = `${raw.slice(0, start)} ${raw.slice(end)}`.replace(/\s+/g, " ").trim();
-      if (cleaned) return { title: cleaned, assignee: member };
-    }
-  }
-  return { title: raw.trim(), assignee: null };
-}
-
 function positionForInsert(orderedDesc: Task[], draggedId: number, insertIndex: number): number {
   const rest = orderedDesc.filter((task) => task.id !== draggedId);
   if (rest.length === 0) return Date.now();
@@ -113,7 +103,7 @@ function positionForInsert(orderedDesc: Task[], draggedId: number, insertIndex: 
 }
 
 export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () => void }) {
-  const { lists, tasks, user, onlineUsers, flashing, settling, density, status, pendingOps, selectedTaskId } = useStore();
+  const { lists, tasks, user, onlineUsers, flashing, settling, density, smartCapture, status, pendingOps, selectedTaskId } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
   const canSplit = useCanSplitDetail(sidebarCollapsed);
@@ -124,6 +114,12 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   const addInput = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState("");
   const [draftDue, setDraftDue] = useState<string | null>(null);
+  const [dismissedTokens, setDismissedTokens] = useState<ReadonlySet<QuickTokenKind>>(() => new Set());
+  const sortKey = `listSort:${list.id}`;
+  const [sortMode, setSortMode] = useState<ListSortMode>(() => {
+    const saved = storageGet(sortKey);
+    return saved === "priority" || saved === "due" ? saved : "manual";
+  });
   const [assigneeFilter, setAssigneeFilter] = useState<number | null>(null);
   const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
   const [editingNotesId, setEditingNotesId] = useState<number | null>(null);
@@ -178,6 +174,11 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  function changeSortMode(next: ListSortMode) {
+    setSortMode(next);
+    storageSet(sortKey, next === "manual" ? "" : next);
+  }
+
   const { all, open, done } = useMemo(() => {
     const mine = [...tasks.values()].filter(
       (task) => task.listId === list.id && (activeFilter === null || task.assignedTo === activeFilter),
@@ -185,12 +186,22 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
     // A task the local user just checked stays with the open ones for a moment.
     const isOpen = (task: Task) => !task.done || settling.has(task.id);
     const byPos = (a: Task, b: Task) => b.position - a.position || b.createdAt - a.createdAt;
+    const bySelectedSort = (a: Task, b: Task) => {
+      if (sortMode === "priority") {
+        if (b.priority !== a.priority) return b.priority - a.priority;
+      } else if (sortMode === "due") {
+        const ak = a.dueDate ? `${a.dueDate} ${a.dueTime ?? "99:99"}` : "9999-99-99 99:99";
+        const bk = b.dueDate ? `${b.dueDate} ${b.dueTime ?? "99:99"}` : "9999-99-99 99:99";
+        if (ak !== bk) return ak < bk ? -1 : 1;
+      }
+      return byPos(a, b);
+    };
     return {
-      all: mine.toSorted(byPos),
-      open: mine.filter(isOpen).sort(byPos),
+      all: mine.toSorted(bySelectedSort),
+      open: mine.filter(isOpen).sort(bySelectedSort),
       done: mine.filter((task) => !isOpen(task)).sort(byPos),
     };
-  }, [tasks, settling, list.id, activeFilter]);
+  }, [tasks, settling, list.id, activeFilter, sortMode]);
 
   const now = Date.now();
   const keepInline = mode === "inline" && !expanded;
@@ -215,14 +226,24 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
 
   const otherLists = useMemo(() => [...lists.values()].filter((l) => l.id !== list.id), [lists, list.id]);
 
-  const parsedMention = useMemo(() => parseMention(draft, list.members), [draft, list.members]);
+  const parsedDraft = useMemo(
+    () =>
+      parseQuickInput(draft, {
+        members: list.members,
+        todayIso: todayIso(),
+        locale,
+        dismissed: dismissedTokens,
+        enableSmartTokens: smartCapture,
+      }),
+    [draft, list.members, locale, dismissedTokens, smartCapture],
+  );
 
   // If the user is typing something already sitting in Completed (e.g. groceries), offer 1-tap restore.
   const completedMatch = useMemo(() => {
-    const q = parsedMention.title.toLowerCase();
+    const q = parsedDraft.title.toLowerCase();
     if (!q) return null;
     return done.find((task) => task.title.toLowerCase() === q) ?? null;
-  }, [parsedMention.title, done]);
+  }, [parsedDraft.title, done]);
 
   const sharedSubtitle = useMemo(() => {
     if (!shared) return null;
@@ -247,14 +268,30 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
 
   async function addTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const { title, assignee } = parseMention(draft, list.members);
-    if (!title) return;
+    const parsed = parsedDraft;
+    if (!parsed.title) return;
     const raw = draft;
-    const due = draftDue;
-    const assignedTo = assignee?.id ?? activeFilter;
+    const due = draftDue ?? parsed.dueDate;
+    const dueTime = due ? parsed.dueTime : null;
+    const reminderOffset = parsed.reminderOffsetMinutes ?? (dueTime ? 0 : null);
+    const dueTz = due && (dueTime || reminderOffset !== null) ? localTimezone() : null;
+    const reminders = due && reminderOffset !== null ? [{ offsetMinutes: reminderOffset }] : undefined;
+    const assignedTo = parsed.assignee?.id ?? activeFilter;
+    const priority = parsed.priority ?? 0;
+    const recurrence = parsed.recurrence;
+    if (reminders) void ensurePushSubscription().catch(() => {});
     setDraft("");
     setDraftDue(null);
-    const ok = await actions.addTask(list.id, title, { dueDate: due, assignedTo });
+    setDismissedTokens(new Set());
+    const ok = await actions.addTask(list.id, parsed.title, {
+      dueDate: due,
+      dueTime,
+      dueTz,
+      priority,
+      recurrence,
+      reminders,
+      assignedTo,
+    });
     // Restore the typed text if the request failed and the user hasn't started typing again.
     if (!ok) {
       setDraft((cur) => (cur === "" ? raw : cur));
@@ -303,6 +340,10 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
     if (value === "due:next-week") return void actions.updateTask(task.id, { dueDate: addDaysIso(7) });
     if (value === "due:clear") return void actions.updateTask(task.id, { dueDate: null });
     if (value === "due:pick") return setDueDateTaskId(task.id);
+    if (value.startsWith("prio:")) {
+      const p = Number(value.slice(5)) as TaskPriority;
+      if ([0, 1, 2, 3].includes(p)) return void actions.updateTask(task.id, { priority: p });
+    }
     if (value === "assign:clear") return void actions.updateTask(task.id, { assignedTo: null });
     if (value.startsWith("assign:")) {
       const uid = Number(value.slice(7));
@@ -373,10 +414,10 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   }
 
   const reserveDragSpace =
-    activeFilter === null && (mainRows.length > 1 || (expanded && done.length > 1));
+    sortMode === "manual" && activeFilter === null && (mainRows.length > 1 || (expanded && done.length > 1));
 
   const renderRow = (task: Task, reorderableList?: Task[]) => {
-    const canDrag = Boolean(reorderableList && reorderableList.length > 1 && activeFilter === null);
+    const canDrag = Boolean(sortMode === "manual" && reorderableList && reorderableList.length > 1 && activeFilter === null);
     const dragState =
       draggingId === task.id
         ? "dragging"
@@ -538,6 +579,30 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
 
           {/* Desktop-only header controls */}
           <div className="hidden items-center gap-2 md:flex">
+            <Menu presentation="auto" onAction={(v) => changeSortMode(v as ListSortMode)}>
+              <MenuTrigger
+                aria-label={t("sort.label", locale)}
+                title={t("sort.label", locale)}
+                className={buttonVariants({
+                  variant: sortMode === "manual" ? "ghost" : "outline",
+                  size: sortMode === "manual" ? "icon-sm" : "sm",
+                  className: sortMode === "manual" ? "text-muted-foreground" : "h-8 gap-1.5 text-xs",
+                })}
+              >
+                <ArrowUpDownIcon className="size-3.5" />
+                {sortMode !== "manual" && (
+                  <span>{sortMode === "priority" ? t("sort.priority", locale) : t("sort.due", locale)}</span>
+                )}
+              </MenuTrigger>
+              <MenuContent align="end" collisionPadding={8}>
+                {(["manual", "priority", "due"] as const).map((m) => (
+                  <MenuItem key={m} value={m}>
+                    <span>{m === "manual" ? t("sort.manual", locale) : m === "priority" ? t("sort.priority", locale) : t("sort.due", locale)}</span>
+                    {sortMode === m && <CheckIcon aria-hidden="true" className="ml-auto size-3.5 text-muted-foreground" />}
+                  </MenuItem>
+                ))}
+              </MenuContent>
+            </Menu>
             <Button variant="outline" size="sm" onClick={() => actions.openDialog("share", list.id)}>
               <UserPlusIcon />
               <span>{t("list.share", locale)}</span>
@@ -605,7 +670,10 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
             ref={addInput}
             name="title"
             value={draft}
-            onChange={(e) => setDraft(e.currentTarget.value)}
+            onChange={(e) => {
+              setDraft(e.currentTarget.value);
+              if (dismissedTokens.size > 0) setDismissedTokens(new Set());
+            }}
             onPaste={onPaste}
             placeholder={shared ? t("task.addPlaceholderShared", locale) : t("task.addPlaceholder", locale)}
             aria-label={t("task.new", locale)}
@@ -655,10 +723,10 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
           </div>
         </form>
 
-        {(draftDue || parsedMention.assignee) && (
+        {(draftDue || parsedDraft.tokens.length > 0) && (
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
             {draftDue && (
-              <span className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-foreground">
+              <span className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-2.5 py-0.5 text-foreground">
                 <CalendarIcon aria-hidden="true" className="size-3" />
                 {formatDueDate(draftDue, locale).label}
                 <button
@@ -671,12 +739,43 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
                 </button>
               </span>
             )}
-            {parsedMention.assignee && (
-              <span className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-foreground">
-                <UserCheckIcon aria-hidden="true" className="size-3" />
-                {tf("people.assignChip", { name: displayName(parsedMention.assignee) }, locale)}
-              </span>
-            )}
+            {parsedDraft.tokens.map((tok) => {
+              if (tok.kind === "date" && draftDue) return null;
+              const Icon =
+                tok.kind === "date"
+                  ? CalendarIcon
+                  : tok.kind === "time"
+                    ? ClockIcon
+                    : tok.kind === "reminder"
+                      ? BellIcon
+                      : tok.kind === "recurrence"
+                        ? RepeatIcon
+                        : tok.kind === "priority"
+                          ? FlagIcon
+                          : UserCheckIcon;
+              const toneCls =
+                tok.kind === "priority"
+                  ? parsedDraft.priority === 3
+                    ? "border-[var(--list-red)]/35 bg-[var(--list-red)]/10 text-[var(--list-red)]"
+                    : parsedDraft.priority === 2
+                      ? "border-[var(--list-orange)]/35 bg-[var(--list-orange)]/10 text-[var(--list-orange)]"
+                      : "border-[var(--list-blue)]/35 bg-[var(--list-blue)]/10 text-[var(--list-blue)]"
+                  : "border-border bg-muted/45 text-foreground";
+              return (
+                <span key={tok.kind} className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium", toneCls)}>
+                  <Icon aria-hidden="true" className="size-3" />
+                  <span>{tok.label}</span>
+                  <button
+                    type="button"
+                    aria-label={`${t("task.clear", locale)} ${tok.raw}`}
+                    onClick={() => setDismissedTokens((cur) => new Set(cur).add(tok.kind))}
+                    className="ml-0.5 rounded opacity-70 hover:opacity-100"
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </span>
+              );
+            })}
           </div>
         )}
 
@@ -781,6 +880,42 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
                             <XIcon />
                           </MenuItemIcon>
                           {t("task.dueClear", locale)}
+                        </MenuItem>
+                      </>
+                    )}
+                  </MenuSubContent>
+                </MenuSub>
+                <MenuSub>
+                  <MenuSubTrigger className="after:hidden">
+                    <MenuItemIcon>
+                      <FlagIcon />
+                    </MenuItemIcon>
+                    {t("prio.label", locale)}
+                    <MenuItemIcon mirror className="ml-auto text-muted-foreground">
+                      <ChevronRightIcon />
+                    </MenuItemIcon>
+                  </MenuSubTrigger>
+                  <MenuSubContent collisionPadding={8}>
+                    <MenuItem value="prio:3" className="text-[var(--list-red)]">
+                      !!! {t("prio.high", locale)}
+                      {live.priority === 3 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
+                    </MenuItem>
+                    <MenuItem value="prio:2" className="text-[var(--list-orange)]">
+                      !! {t("prio.medium", locale)}
+                      {live.priority === 2 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
+                    </MenuItem>
+                    <MenuItem value="prio:1" className="text-[var(--list-blue)]">
+                      ! {t("prio.low", locale)}
+                      {live.priority === 1 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
+                    </MenuItem>
+                    {live.priority > 0 && (
+                      <>
+                        <MenuSeparator />
+                        <MenuItem value="prio:0">
+                          <MenuItemIcon>
+                            <XIcon />
+                          </MenuItemIcon>
+                          {t("prio.none", locale)}
                         </MenuItem>
                       </>
                     )}

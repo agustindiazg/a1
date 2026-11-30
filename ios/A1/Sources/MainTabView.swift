@@ -1,5 +1,6 @@
 import A1Kit
 import SwiftUI
+import UserNotifications
 
 /// The signed-in app. iPhone (and narrow iPad windows): the tab bar (MainTabView). iPad at regular
 /// width and macOS: a sidebar with the views and every list, and the selected one beside it
@@ -130,6 +131,24 @@ struct AppPresentations: ViewModifier {
       .onChange(of: store.peerActivity) { _, activity in
         if let activity { nav.show(activity.message) }
       }
+      .onChange(of: store.recurringCompletion) { _, notice in
+        guard let notice else { return }
+        let nextLabel = notice.nextDueDate.flatMap { DueDates.date($0)?.formatted(.dateTime.day().month(.abbreviated).locale(.app)) } ?? ""
+        let msg = nextLabel.isEmpty ? "Completada" : "Completada · Próxima: \(nextLabel)"
+        nav.show(msg, actionTitle: "Deshacer") {
+          store.undoRecurrence(notice)
+        }
+      }
+      .onChange(of: store.reminderAlert) { _, alert in
+        guard let alert else { return }
+        let msg = alert.dueTime.map { "Recordatorio: \(alert.title) (\($0))" } ?? "Recordatorio: \(alert.title)"
+        nav.show(msg, actionTitle: "Posponer 15m") {
+          store.snoozeReminder(alert.reminderId, minutes: 15)
+        }
+      }
+      .onChange(of: store.tasks) { _, allTasks in
+        syncLocalReminders(tasks: Array(allTasks.values))
+      }
   }
 
   // MARK: confirmations (same wording as the web's confirm dialogs)
@@ -233,6 +252,52 @@ struct NewTaskToolbarItem: ToolbarContent {
         .accessibilityLabel("Nueva tarea")
         .accessibilityIdentifier("action.newTask")
       #endif
+    }
+  }
+}
+
+/// Keeps local UNUserNotificationCenter alerts in sync with pending personal task reminders.
+@MainActor
+private func syncLocalReminders(tasks: [TaskItem]) {
+  let center = UNUserNotificationCenter.current()
+  let nowMs = Date.now.timeIntervalSince1970 * 1000
+  let pending: [(id: String, title: String, body: String, fireDate: Date)] = tasks
+    .filter { !$0.done }
+    .flatMap { task in
+      task.reminders
+        .filter { $0.sentAt == nil && $0.remindAt > nowMs + 5000 }
+        .map { rem in
+          let body = task.dueTime.map { "\(task.title) (\($0))" } ?? task.title
+          return (
+            id: "a1.reminder.\(rem.id)",
+            title: "Recordatorio · A1",
+            body: body,
+            fireDate: Date(timeIntervalSince1970: rem.remindAt / 1000)
+          )
+        }
+    }
+    .sorted { $0.fireDate < $1.fireDate }
+    .prefix(48)
+    .map { $0 }
+
+  let desiredIds = Set(pending.map(\.id))
+  center.getPendingNotificationRequests { existing in
+    let stale = existing
+      .map(\.identifier)
+      .filter { $0.hasPrefix("a1.reminder.") && !desiredIds.contains($0) }
+    if !stale.isEmpty {
+      center.removePendingNotificationRequests(withIdentifiers: stale)
+    }
+    for item in pending {
+      let interval = item.fireDate.timeIntervalSinceNow
+      guard interval > 1 else { continue }
+      let content = UNMutableNotificationContent()
+      content.title = item.title
+      content.body = item.body
+      content.sound = .default
+      let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
+      let req = UNNotificationRequest(identifier: item.id, content: content, trigger: trigger)
+      center.add(req)
     }
   }
 }

@@ -87,6 +87,14 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "PATCH /api/tasks/:id": "tasks:write",
   "DELETE /api/tasks/:id": "tasks:write",
   "POST /api/tasks/:id/restore": "tasks:write",
+  "POST /api/tasks/:id/undo-recurrence": "tasks:write",
+  "POST /api/tasks/:id/subtasks": "tasks:write",
+  "PATCH /api/subtasks/:id": "tasks:write",
+  "DELETE /api/subtasks/:id": "tasks:write",
+  "POST /api/subtasks/:id/promote": "tasks:write",
+  "POST /api/tasks/:id/reminders": "tasks:write",
+  "DELETE /api/reminders/:id": "tasks:write",
+  "POST /api/reminders/:id/snooze": "tasks:write",
 
   "POST /api/lists": "lists:write",
   "PATCH /api/lists/order": "lists:write",
@@ -161,7 +169,20 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
 
   // Prepare real resources so authorized calls hit the handlers and return 2xx/expected non-auth statuses.
   const { body: extraList } = await alice.c<List>("POST", "/api/lists", { name: "Extra" });
-  const { body: task1 } = await alice.c<Task>("POST", `/api/lists/${alice.listId}/tasks`, { title: "Task 1" });
+  const { body: task1 } = await alice.c<Task>("POST", `/api/lists/${alice.listId}/tasks`, {
+    title: "Task 1",
+    dueDate: "2026-12-10",
+    dueTime: "10:00",
+    dueTz: "UTC",
+  });
+  const { body: taskSub } = await alice.c<Task>("POST", `/api/lists/${alice.listId}/tasks`, {
+    title: "Task Sub",
+    dueDate: "2026-12-10",
+    dueTime: "10:00",
+    dueTz: "UTC",
+    subtasks: ["Sub A", "Sub B", "Sub C"],
+    reminders: [{ offsetMinutes: 15 }, { offsetMinutes: 60 }],
+  });
   const { body: taskDeleted } = await alice.c<Task>("POST", `/api/lists/${alice.listId}/tasks`, { title: "Task 2" });
   await alice.c("DELETE", `/api/tasks/${taskDeleted.id}`);
   const { body: invite } = await bob.c<{ token: string }>("POST", `/api/lists/${bob.listId}/invite`);
@@ -273,6 +294,22 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
         return { path: `/api/tasks/${task1.id}` };
       case "POST /api/tasks/:id/restore":
         return { path: `/api/tasks/${taskDeleted.id}/restore` };
+      case "POST /api/tasks/:id/undo-recurrence":
+        return { path: `/api/tasks/${taskSub.id}/undo-recurrence`, body: { nextTaskId: taskDeleted.id } };
+      case "POST /api/tasks/:id/subtasks":
+        return { path: `/api/tasks/${taskSub.id}/subtasks`, body: { title: "New sub" } };
+      case "PATCH /api/subtasks/:id":
+        return { path: `/api/subtasks/${taskSub.subtasks![0]!.id}`, body: { done: true } };
+      case "DELETE /api/subtasks/:id":
+        return { path: `/api/subtasks/${taskSub.subtasks![1]!.id}` };
+      case "POST /api/subtasks/:id/promote":
+        return { path: `/api/subtasks/${taskSub.subtasks![2]!.id}/promote` };
+      case "POST /api/tasks/:id/reminders":
+        return { path: `/api/tasks/${taskSub.id}/reminders`, body: { offsetMinutes: 30 } };
+      case "DELETE /api/reminders/:id":
+        return { path: `/api/reminders/${taskSub.reminders![0]!.id}` };
+      case "POST /api/reminders/:id/snooze":
+        return { path: `/api/reminders/${taskSub.reminders![1]!.id}/snooze`, body: { minutes: 15 } };
       default:
         throw new Error(`No sample request defined for ${key}`);
     }

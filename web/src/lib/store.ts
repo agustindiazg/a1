@@ -3,7 +3,8 @@
 // and drains any queued offline writes before staying live over Server-Sent Events.
 
 import { useSyncExternalStore } from "react";
-import { t } from "./i18n";
+import { t, tf } from "./i18n";
+import { formatDueDate, localTimezone } from "./dates";
 import { toast } from "@/components/ui/toaster";
 import { api, ApiRequestError, setUnauthorizedHandler, UnauthorizedError } from "./api";
 import { normalizeList } from "./list-style";
@@ -50,13 +51,19 @@ import {
   type OAuthAuthorizePreview,
   type PasswordChange,
   type Profile,
+  type RecurrenceRule,
+  type ReminderInput,
   type SessionInfo,
   type ServerEventName,
   START_VIEWS,
   type StartView,
   type ServerEvents,
   type Snapshot,
+  type Subtask,
   type Task,
+  type TaskPatchResponse,
+  type TaskPriority,
+  type TaskReminder,
   type UserSearchResponse,
   type UserSearchResult,
 } from "../../../shared/types.ts";
@@ -80,7 +87,7 @@ export type ActiveView =
 /** A task the local user just checked: shown in place ("hold"), then animating out ("leave"). */
 export type Settling = "hold" | "leave";
 
-export type DetailFocusRequest = { taskId: number; field: "title" | "notes"; seq: number };
+export type DetailFocusRequest = { taskId: number; field: "title" | "notes" | "subtasks"; seq: number };
 
 const TASK_VIEWS: ReadonlySet<ActiveView> = new Set(["list", "today", "upcoming", "assigned"]);
 
@@ -122,6 +129,7 @@ export type State = {
   captureOpen: boolean;
   theme: Theme;
   density: Density;
+  smartCapture: boolean;
 };
 
 const initialRoute = parseRoute();
@@ -169,6 +177,7 @@ let state: State = {
   captureOpen: false,
   theme: savedTheme(),
   density: savedDensity(),
+  smartCapture: storageGet("smartCapture") !== "0",
 };
 
 const listeners = new Set<() => void>();
@@ -334,6 +343,19 @@ function applyProfile(s: State, profile: Profile): Partial<State> {
   };
 }
 
+/** Guarantees newly-added fields exist on tasks from older offline caches. */
+function normalizeTask(t: Task): Task {
+  return {
+    ...t,
+    dueTime: t.dueTime ?? null,
+    dueTz: t.dueTz ?? null,
+    priority: t.priority ?? 0,
+    recurrence: t.recurrence ?? null,
+    subtasks: Array.isArray(t.subtasks) ? t.subtasks : [],
+    reminders: Array.isArray(t.reminders) ? t.reminders : [],
+  };
+}
+
 /** The signed-in user from the server or an older offline cache (which lacks newer fields). */
 function normalizeMe(me: Me): Me {
   return {
@@ -342,6 +364,7 @@ function normalizeMe(me: Me): Me {
     avatarVersion: me.avatarVersion ?? null,
     email: me.email ?? null,
     startView: (START_VIEWS as readonly string[]).includes(me.startView) ? me.startView : "last",
+    timezone: me.timezone ?? null,
   };
 }
 
@@ -456,8 +479,8 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
   const undoCachedStart = !fromCache && startView === "last" && startViewFromCache !== null && startViewFromCache !== "last";
   set((s) => {
     // Keep any offline-created optimistic tasks (negative ids) until outbox finishes flushing.
-    const tasks = new Map(snap.tasks.map((t) => [t.id, t]));
-    for (const [id, t] of s.tasks) if (id < 0 && !tasks.has(id)) tasks.set(id, t);
+    const tasks = new Map(snap.tasks.map((t) => [t.id, normalizeTask(t)]));
+    for (const [id, t] of s.tasks) if (id < 0 && !tasks.has(id)) tasks.set(id, normalizeTask(t));
 
     const preferred = route.kind === "list" && lists.has(route.listId) ? route.listId : s.currentListId;
     const nextCurrent = preferred !== null && lists.has(preferred) ? preferred : firstListId(lists);
@@ -510,10 +533,17 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
   if (syncUrl) syncRouteUrl(currentRouteTarget(state), { replace: true });
 }
 
+let tzSyncedForUser: number | null = null;
+
 async function loadSnapshot(): Promise<void> {
   const snap = await api<Snapshot>("GET", "/api/state");
   applySnapshot(snap);
   void saveCachedSnapshot(snap);
+  const tz = localTimezone();
+  if (tz && snap.user.id !== tzSyncedForUser && snap.user.timezone !== tz) {
+    tzSyncedForUser = snap.user.id;
+    void api<Me>("PATCH", "/api/me", { timezone: tz }).then(applyMe).catch(() => {});
+  }
 }
 
 function on<K extends ServerEventName>(source: EventSource, type: K, handle: (data: ServerEvents[K]) => void): void {
@@ -580,7 +610,8 @@ function connect(): void {
     }
   };
 
-  on(source, "task", ({ task }) => {
+  on(source, "task", ({ task: raw }) => {
+    const task = normalizeTask(raw);
     const prev = state.tasks.get(task.id);
     if (prev && prev.updatedAt > task.updatedAt) return; // stale echo
     set((s) => ({ tasks: withEntry(s.tasks, task.id, task) }));
@@ -607,7 +638,8 @@ function connect(): void {
   on(source, "tasks-batch", ({ tasks }) => {
     set((s) => {
       const next = new Map(s.tasks);
-      for (const task of tasks) {
+      for (const raw of tasks) {
+        const task = normalizeTask(raw);
         const prev = next.get(task.id);
         if (prev && prev.updatedAt > task.updatedAt) continue;
         next.set(task.id, task);
@@ -658,6 +690,18 @@ function connect(): void {
   );
   on(source, "user", ({ user }) => set((s) => applyProfile(s, user)));
   on(source, "me", ({ me }) => applyMe(me));
+  on(source, "reminder", (ev) => {
+    const label = ev.dueTime ? `${ev.title} (${ev.dueTime})` : ev.title;
+    toast.info(`${t("reminder.fired")}: ${label}`, {
+      action: {
+        label: t("reminder.snooze15"),
+        onAction: () => void actions.snoozeReminder(ev.reminderId, 15),
+      },
+    });
+    if (document.visibilityState !== "visible") {
+      showLocalNotification(t("reminder.fired"), label, ev.listId);
+    }
+  });
 }
 
 function signedOut(): void {
@@ -882,7 +926,7 @@ export const actions = {
     syncRouteUrl({ kind: view });
   },
 
-  selectTask(id: number | null, opts?: { focus?: "title" | "notes" }): void {
+  selectTask(id: number | null, opts?: { focus?: "title" | "notes" | "subtasks" }): void {
     if (id !== null && !state.tasks.has(id)) return;
     set((s) => ({
       selectedTaskId: id,
@@ -1116,15 +1160,36 @@ export const actions = {
   async addTask(
     listId: number,
     title: string,
-    opts: { dueDate?: string | null; assignedTo?: number | null; notes?: string | null } = {},
+    opts: {
+      dueDate?: string | null;
+      dueTime?: string | null;
+      dueTz?: string | null;
+      priority?: TaskPriority;
+      recurrence?: RecurrenceRule | null;
+      subtasks?: string[];
+      reminders?: ReminderInput[];
+      assignedTo?: number | null;
+      notes?: string | null;
+    } = {},
   ): Promise<boolean> {
     const tempId = nextTempId--;
     const opId = newOpId();
     const now = Date.now();
     const position = nextLocalTaskPosition(listId);
     const dueDate = opts.dueDate ?? null;
+    const dueTime = dueDate ? (opts.dueTime ?? null) : null;
+    const dueTz = dueTime ? (opts.dueTz ?? localTimezone()) : (opts.dueTz ?? null);
+    const priority: TaskPriority = opts.priority ?? 0;
+    const recurrence = opts.recurrence ?? null;
     const assignedTo = opts.assignedTo ?? null;
     const notes = opts.notes ?? null;
+    const optimisticSubtasks: Subtask[] = (opts.subtasks ?? []).map((st, i) => ({
+      id: nextTempId--,
+      taskId: tempId,
+      title: st,
+      done: false,
+      position: (i + 1) * 1024,
+    }));
     const optimistic: Task = {
       id: tempId,
       listId,
@@ -1132,6 +1197,12 @@ export const actions = {
       done: false,
       position,
       dueDate,
+      dueTime,
+      dueTz,
+      priority,
+      recurrence,
+      subtasks: optimisticSubtasks,
+      reminders: [],
       assignedTo,
       notes,
       createdBy: state.user?.id ?? null,
@@ -1144,6 +1215,12 @@ export const actions = {
     const body = {
       title,
       ...(dueDate ? { dueDate } : {}),
+      ...(dueTime ? { dueTime } : {}),
+      ...(dueTz ? { dueTz } : {}),
+      ...(priority ? { priority } : {}),
+      ...(recurrence ? { recurrence } : {}),
+      ...(opts.subtasks && opts.subtasks.length > 0 ? { subtasks: opts.subtasks } : {}),
+      ...(opts.reminders && opts.reminders.length > 0 ? { reminders: opts.reminders } : {}),
       ...(assignedTo !== null ? { assignedTo } : {}),
       ...(notes ? { notes } : {}),
       clientOpId: opId,
@@ -1153,7 +1230,7 @@ export const actions = {
       return true;
     }
     try {
-      const task = await api<Task>("POST", `/api/lists/${listId}/tasks`, body);
+      const task = normalizeTask(await api<Task>("POST", `/api/lists/${listId}/tasks`, body));
       tempIdMap.set(tempId, task.id);
       set((s) => {
         const next = without(s.tasks, tempId);
@@ -1180,7 +1257,7 @@ export const actions = {
     const { tasks } = await api<{ tasks: Task[] }>("POST", `/api/lists/${listId}/tasks/bulk`, { titles });
     set((s) => {
       const next = new Map(s.tasks);
-      for (const task of tasks) next.set(task.id, task);
+      for (const task of tasks) next.set(task.id, normalizeTask(task));
       return { tasks: next };
     });
     return tasks.length;
@@ -1194,10 +1271,24 @@ export const actions = {
     const task = state.tasks.get(id);
     if (!task) return;
     const mode = completedModeOf(task.listId);
+    const originalRecurrence = task.recurrence;
     stopSettling(id);
     if (done && mode !== "inline" && !prefersReducedMotion()) startSettling(id);
-    void actions.updateTask(id, { done }).then((saved) => {
-      if (!saved || !done || mode !== "hide") return;
+    void actions.updateTaskWithResult(id, { done }).then((result) => {
+      if (!result || !done) return;
+      if (originalRecurrence && result.nextTask) {
+        const nextDueLabel = result.nextTask.dueDate ? formatDueDate(result.nextTask.dueDate).label : "";
+        const nextId = result.nextTask.id;
+        toast.success(tf("repeat.nextToast", { date: nextDueLabel }), {
+          description: task.title,
+          action: {
+            label: t("task.restore"),
+            onAction: () => void actions.undoRecurrence(id, nextId, originalRecurrence),
+          },
+        });
+        return;
+      }
+      if (mode !== "hide") return;
       toast("Task completed", {
         description: task.title,
         action: {
@@ -1206,6 +1297,25 @@ export const actions = {
         },
       });
     });
+  },
+
+  async undoRecurrence(taskId: number, nextTaskId: number | null, recurrence: RecurrenceRule): Promise<void> {
+    try {
+      const res = await api<{ task: Task; removedTaskId: number | null }>("POST", `/api/tasks/${taskId}/undo-recurrence`, {
+        nextTaskId,
+        recurrence,
+      });
+      const restored = normalizeTask(res.task);
+      set((s) => {
+        const next = new Map(s.tasks);
+        if (res.removedTaskId !== null) next.delete(res.removedTaskId);
+        next.set(restored.id, restored);
+        return { tasks: next };
+      });
+      toast.info(t("repeat.undone"));
+    } catch (err) {
+      fail(err);
+    }
   },
 
   /** Optimistic; queues offline on network error, rolls back on server 4xx. */
@@ -1217,34 +1327,209 @@ export const actions = {
       listId?: number;
       position?: number;
       dueDate?: string | null;
+      dueTime?: string | null;
+      dueTz?: string | null;
+      priority?: TaskPriority;
+      recurrence?: RecurrenceRule | null;
+      reminders?: ReminderInput[];
       assignedTo?: number | null;
       notes?: string | null;
     },
   ): Promise<boolean> {
+    const res = await actions.updateTaskWithResult(id, patch);
+    return res !== null;
+  },
+
+  async updateTaskWithResult(
+    id: number,
+    patch: {
+      done?: boolean;
+      title?: string;
+      listId?: number;
+      position?: number;
+      dueDate?: string | null;
+      dueTime?: string | null;
+      dueTz?: string | null;
+      priority?: TaskPriority;
+      recurrence?: RecurrenceRule | null;
+      reminders?: ReminderInput[];
+      assignedTo?: number | null;
+      notes?: string | null;
+    },
+  ): Promise<{ task: Task; nextTask?: Task } | null> {
     const prev = state.tasks.get(id);
-    if (!prev || !state.user) return false;
+    if (!prev || !state.user) return null;
     const completedBy = patch.done === undefined ? prev.completedBy : patch.done ? state.user.id : null;
-    const optimistic: Task = { ...prev, ...patch, completedBy, updatedAt: Date.now() };
+    const nextDueDate = patch.dueDate === undefined ? prev.dueDate : patch.dueDate;
+    const nextDueTime = nextDueDate === null ? null : patch.dueTime === undefined ? prev.dueTime : patch.dueTime;
+    const { reminders: _ignoredReminders, ...taskPatch } = patch;
+    const optimistic: Task = {
+      ...prev,
+      ...taskPatch,
+      dueDate: nextDueDate,
+      dueTime: nextDueTime,
+      completedBy,
+      updatedAt: Date.now(),
+    };
     set((s) => ({ tasks: withEntry(s.tasks, id, optimistic) }));
     const targetId = remapId(id);
     if (!navigator.onLine || targetId < 0) {
       await queueOfflineOp({ method: "PATCH", path: `/api/tasks/${targetId}`, body: patch });
-      return true;
+      return { task: optimistic };
     }
     try {
-      const saved = await api<Task>("PATCH", `/api/tasks/${targetId}`, patch);
-      const cur = state.tasks.get(saved.id);
-      if (!cur || cur.updatedAt <= saved.updatedAt) set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
-      return true;
+      const savedRaw = await api<TaskPatchResponse>("PATCH", `/api/tasks/${targetId}`, patch);
+      const { nextTask: rawNext, ...savedBase } = savedRaw;
+      const saved = normalizeTask(savedBase);
+      const nextTask = rawNext ? normalizeTask(rawNext) : undefined;
+      set((s) => {
+        const next = new Map(s.tasks);
+        const cur = next.get(saved.id);
+        if (!cur || cur.updatedAt <= saved.updatedAt) next.set(saved.id, saved);
+        if (nextTask) next.set(nextTask.id, nextTask);
+        return { tasks: next };
+      });
+      return { task: saved, ...(nextTask ? { nextTask } : {}) };
     } catch (err) {
       if (isNetworkError(err)) {
         await queueOfflineOp({ method: "PATCH", path: `/api/tasks/${targetId}`, body: patch });
-        return true;
+        return { task: optimistic };
       }
       set((s) => ({ tasks: withEntry(s.tasks, id, prev) }));
       if (!prev.done) stopSettling(id);
       fail(err);
+      return null;
+    }
+  },
+
+  // ---------- subtasks ----------
+
+  async addSubtask(taskId: number, title: string): Promise<boolean> {
+    const clean = title.trim();
+    if (!clean) return false;
+    const prev = state.tasks.get(taskId);
+    if (!prev) return false;
+    const tempSubId = nextTempId--;
+    const maxPos = prev.subtasks.reduce((m, s) => Math.max(m, s.position), 0);
+    const optimisticSub: Subtask = { id: tempSubId, taskId, title: clean, done: false, position: maxPos + 1024 };
+    set((s) => ({ tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: [...prev.subtasks, optimisticSub], updatedAt: Date.now() }) }));
+    try {
+      const res = await api<{ task: Task }>("POST", `/api/tasks/${remapId(taskId)}/subtasks`, { title: clean });
+      const saved = normalizeTask(res.task);
+      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      return true;
+    } catch (err) {
+      set((s) => ({ tasks: withEntry(s.tasks, taskId, prev) }));
+      fail(err);
       return false;
+    }
+  },
+
+  async addSubtasksBulk(taskId: number, titles: string[]): Promise<number> {
+    const clean = titles.map((x) => x.trim()).filter(Boolean);
+    if (clean.length === 0) return 0;
+    try {
+      const res = await api<{ task: Task; subtasks: Subtask[] }>("POST", `/api/tasks/${remapId(taskId)}/subtasks`, { titles: clean });
+      const saved = normalizeTask(res.task);
+      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      return res.subtasks.length;
+    } catch (err) {
+      fail(err);
+      return 0;
+    }
+  },
+
+  async updateSubtask(taskId: number, subtaskId: number, patch: { title?: string; done?: boolean; position?: number }): Promise<boolean> {
+    const prev = state.tasks.get(taskId);
+    if (!prev) return false;
+    const updatedSubs = prev.subtasks.map((st) => (st.id === subtaskId ? { ...st, ...patch } : st));
+    set((s) => ({ tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: updatedSubs, updatedAt: Date.now() }) }));
+    try {
+      const res = await api<{ task: Task }>("PATCH", `/api/subtasks/${subtaskId}`, patch);
+      const saved = normalizeTask(res.task);
+      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      if (patch.done === true && !saved.done && saved.subtasks.length > 0 && saved.subtasks.every((st) => st.done)) {
+        toast(t("subtask.allDone"), {
+          description: saved.title,
+          action: {
+            label: t("subtask.completeParent"),
+            onAction: () => actions.checkTask(saved.id, true),
+          },
+        });
+      }
+      return true;
+    } catch (err) {
+      set((s) => ({ tasks: withEntry(s.tasks, taskId, prev) }));
+      fail(err);
+      return false;
+    }
+  },
+
+  async deleteSubtask(taskId: number, subtaskId: number): Promise<void> {
+    const prev = state.tasks.get(taskId);
+    if (!prev) return;
+    set((s) => ({
+      tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: prev.subtasks.filter((st) => st.id !== subtaskId), updatedAt: Date.now() }),
+    }));
+    try {
+      const res = await api<{ task: Task }>("DELETE", `/api/subtasks/${subtaskId}`);
+      const saved = normalizeTask(res.task);
+      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+    } catch (err) {
+      set((s) => ({ tasks: withEntry(s.tasks, taskId, prev) }));
+      fail(err);
+    }
+  },
+
+  async promoteSubtask(taskId: number, subtaskId: number): Promise<void> {
+    try {
+      const res = await api<{ parentTask: Task; task: Task }>("POST", `/api/subtasks/${subtaskId}/promote`);
+      const parent = normalizeTask(res.parentTask);
+      const created = normalizeTask(res.task);
+      set((s) => {
+        const next = new Map(s.tasks);
+        next.set(parent.id, parent);
+        next.set(created.id, created);
+        return { tasks: next };
+      });
+      toast.success(t("subtask.promoted"), { description: created.title });
+    } catch (err) {
+      fail(err);
+    }
+  },
+
+  // ---------- personal reminders ----------
+
+  async addReminder(taskId: number, input: ReminderInput): Promise<TaskReminder | null> {
+    try {
+      const res = await api<{ task: Task; reminder: TaskReminder }>("POST", `/api/tasks/${remapId(taskId)}/reminders`, input);
+      const saved = normalizeTask(res.task);
+      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      return res.reminder;
+    } catch (err) {
+      fail(err);
+      return null;
+    }
+  },
+
+  async deleteReminder(reminderId: number): Promise<void> {
+    try {
+      const res = await api<{ task: Task }>("DELETE", `/api/reminders/${reminderId}`);
+      const saved = normalizeTask(res.task);
+      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+    } catch (err) {
+      fail(err);
+    }
+  },
+
+  async snoozeReminder(reminderId: number, minutes = 15): Promise<void> {
+    try {
+      const res = await api<{ task: Task }>("POST", `/api/reminders/${reminderId}/snooze`, { minutes });
+      const saved = normalizeTask(res.task);
+      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      toast.success(t("reminder.snoozed"));
+    } catch (err) {
+      fail(err);
     }
   },
 
@@ -1520,5 +1805,10 @@ export const actions = {
   setDensity(density: Density): void {
     storageSet(DENSITY_KEY, density);
     set({ density });
+  },
+
+  setSmartCapture(smartCapture: boolean): void {
+    storageSet("smartCapture", smartCapture ? "1" : "0");
+    set({ smartCapture });
   },
 };

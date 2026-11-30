@@ -1,5 +1,6 @@
 import A1Kit
 import SwiftUI
+import UserNotifications
 
 /// "Nueva tarea" (web: MobileCapture): × | Nueva tarea | ✓, title + notes, then List, Date chips and
 /// "Asignar a" for shared lists. Starts on the list on screen, and with today's date from "Hoy".
@@ -13,6 +14,12 @@ struct CaptureSheet: View {
   @State private var listId: ListID?
   @State private var date: String?
   @State private var customDate = false
+  @State private var moreExpanded = false
+  @State private var priority: TaskPriority = .none
+  @State private var hasTime = false
+  @State private var pickedTime = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: .now) ?? .now
+  @State private var reminderOffset: Int? = nil
+  @State private var repeatChoice = "none"
   @State private var assignee: UserID?
   @State private var ready = false
   @FocusState private var titleFocused: Bool
@@ -103,6 +110,65 @@ struct CaptureSheet: View {
             }
           }
         }
+
+        Section {
+          DisclosureGroup(isExpanded: $moreExpanded) {
+            Picker("Prioridad", selection: $priority) {
+              ForEach([TaskPriority.none, .low, .medium, .high], id: \.rawValue) { p in
+                Text(p == .none ? "Ninguna" : "\(p.bangs) \(p.label)").tag(p)
+              }
+            }
+            Toggle("Hora", isOn: Binding(
+              get: { hasTime },
+              set: { on in
+                hasTime = on
+                if on {
+                  if date == nil { date = today }
+                  if reminderOffset == nil { reminderOffset = 0 }
+                }
+              }
+            ))
+            if hasTime {
+              DatePicker("Horario", selection: $pickedTime, displayedComponents: .hourAndMinute)
+            }
+            Picker("Recordatorio", selection: Binding(
+              get: { reminderOffset ?? -1 },
+              set: { val in
+                reminderOffset = val < 0 ? nil : val
+                if reminderOffset != nil && date == nil { date = today }
+              }
+            )) {
+              Text("Ninguno").tag(-1)
+              Text("A la hora").tag(0)
+              Text("15 min antes").tag(15)
+              Text("1 hora antes").tag(60)
+            }
+            Picker("Repetir", selection: Binding(
+              get: { repeatChoice },
+              set: { val in
+                repeatChoice = val
+                if val != "none" && date == nil { date = today }
+              }
+            )) {
+              Text("No repetir").tag("none")
+              Text("Todos los días").tag("daily")
+              Text("Días hábiles (L–V)").tag("weekdays")
+              Text("Cada semana").tag("weekly")
+              Text("Cada mes").tag("monthly")
+            }
+          } label: {
+            HStack {
+              Label("Más opciones", systemImage: "slider.horizontal.3")
+                .foregroundStyle(Color.accentColor)
+              Spacer()
+              if !moreExpanded {
+                Text("Prioridad · Hora · Repetir")
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              }
+            }
+          }
+        }
       }
       .a1SheetFrame(minWidth: 460, minHeight: 360)
       .navigationTitle("Nueva tarea")
@@ -158,8 +224,34 @@ struct CaptureSheet: View {
     guard let selected, !title.trimmingCharacters(in: .whitespaces).isEmpty else { return }
     let shared = selected.members.count > 1
     let cleanNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-    store.addTask(title: title, to: selected.id, dueDate: date, notes: cleanNotes.isEmpty ? nil : cleanNotes,
-                  assignedTo: shared ? assignee : nil)
+    let timeStr: String? = (date != nil && hasTime) ? {
+      let c = Calendar.current.dateComponents([.hour, .minute], from: pickedTime)
+      return String(format: "%02d:%02d", c.hour ?? 9, c.minute ?? 0)
+    }() : nil
+    let rule: RecurrenceRule? = {
+      switch repeatChoice {
+      case "daily": RecurrenceRule(freq: .daily)
+      case "weekdays": RecurrenceRule(freq: .weekly, byWeekday: [1, 2, 3, 4, 5])
+      case "weekly": RecurrenceRule(freq: .weekly)
+      case "monthly": RecurrenceRule(freq: .monthly)
+      default: nil
+      }
+    }()
+    let reminders: [ReminderInput]? = (date != nil && reminderOffset != nil) ? [ReminderInput(offsetMinutes: reminderOffset)] : nil
+    if reminders != nil {
+      Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
+    }
+    store.addTask(
+      title: title,
+      to: selected.id,
+      dueDate: date,
+      dueTime: timeStr,
+      priority: priority,
+      recurrence: rule,
+      reminders: reminders,
+      notes: cleanNotes.isEmpty ? nil : cleanNotes,
+      assignedTo: shared ? assignee : nil
+    )
     UserDefaults.standard.removeObject(forKey: draftKey)
     title = ""
     dismiss()

@@ -11,6 +11,7 @@ struct TaskDetailView: View {
 
   @State private var titleDraft = ""
   @State private var notesDraft = ""
+  @State private var subtaskDraft = ""
   @State private var loaded = false
   @State private var dirtyTitle = false
   @State private var dirtyNotes = false
@@ -138,7 +139,7 @@ struct TaskDetailView: View {
           Button { store.toggle(task.id) } label: {
             Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
               .font(.system(size: 22))
-              .foregroundStyle(task.done ? Color.accentColor : Color.secondary.opacity(0.65))
+              .foregroundStyle(task.done ? Color.accentColor : (task.priority == .none ? Color.secondary.opacity(0.65) : task.priority.color))
               .contentTransition(.symbolEffect(.replace))
           }
           .buttonStyle(.plain)
@@ -171,6 +172,7 @@ struct TaskDetailView: View {
         DetailFlowLayout(spacing: 8) {
           listChip(task: task, currentList: list)
           dueDateChip(task: task)
+          priorityChip(task: task)
           if shared {
             assigneeChip(task: task, list: list)
           }
@@ -183,9 +185,13 @@ struct TaskDetailView: View {
 
       Divider()
 
-      // MARK: Spacious notes body
+      // MARK: Subtasks + spacious notes body
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
+          subtasksSection(task: task)
+
+          Divider()
+
           TextField("Agregá notas, detalles o enlaces…", text: $notesDraft, axis: .vertical)
             .textFieldStyle(.plain)
             .font(.system(size: 14.5))
@@ -309,8 +315,117 @@ struct TaskDetailView: View {
     .accessibilityLabel("Lista: \(currentList.name)")
   }
 
+  private func subtasksSection(task: TaskItem) -> some View {
+    let total = task.subtasks.count
+    let doneCount = task.subtasks.filter(\.done).count
+    return VStack(alignment: .leading, spacing: 8) {
+      if total > 0 {
+        HStack {
+          Text("SUBTAREAS")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+          Spacer()
+          Text("\(doneCount) de \(total)")
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.secondary)
+        }
+        ProgressView(value: Double(doneCount), total: Double(total))
+          .tint(.green)
+        ForEach(task.subtasks) { sub in
+          HStack(spacing: 9) {
+            Button { store.toggleSubtask(sub.id, in: task.id) } label: {
+              Image(systemName: sub.done ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 16))
+                .foregroundStyle(sub.done ? Color.accentColor : Color.secondary.opacity(0.65))
+            }
+            .buttonStyle(.plain)
+            Text(sub.title)
+              .font(.system(size: 14))
+              .strikethrough(sub.done)
+              .foregroundStyle(sub.done ? .secondary : .primary)
+              .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+              store.promoteSubtask(sub.id, from: task.id)
+              nav.show("Convertida en tarea")
+            } label: {
+              Image(systemName: "arrow.up.right")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Convertir en tarea")
+            Button(role: .destructive) {
+              store.deleteSubtask(sub.id, from: task.id)
+            } label: {
+              Image(systemName: "xmark")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Eliminar subtarea")
+          }
+          .padding(.vertical, 2)
+        }
+      }
+
+      HStack(spacing: 8) {
+        Image(systemName: "plus")
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(.secondary)
+        TextField("Agregar subtarea…", text: $subtaskDraft)
+          .textFieldStyle(.plain)
+          .font(.system(size: 13.5))
+          .onSubmit {
+            let clean = subtaskDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { return }
+            subtaskDraft = ""
+            store.addSubtask(clean, to: task.id)
+          }
+      }
+      .padding(.vertical, 2)
+    }
+  }
+
+  private func priorityChip(task: TaskItem) -> some View {
+    let active = task.priority != .none
+    return Menu {
+      ForEach([TaskPriority.high, .medium, .low, .none], id: \.rawValue) { p in
+        Button {
+          store.setPriority(task.id, p)
+        } label: {
+          let lbl = p == .none ? "Ninguna" : "\(p.bangs) \(p.label)"
+          if task.priority == p {
+            Label(lbl, systemImage: "checkmark")
+          } else {
+            Text(lbl)
+          }
+        }
+      }
+    } label: {
+      HStack(spacing: 5) {
+        if !active {
+          Image(systemName: "flag")
+            .font(.system(size: 11.5))
+        }
+        Text(active ? "\(task.priority.bangs) \(task.priority.label)" : "Prioridad")
+          .font(.system(size: 12.5, weight: .medium))
+          .lineLimit(1)
+      }
+      .modifier(DetailChipStyle(filled: active, tint: active ? task.priority.color : .secondary))
+    }
+    #if os(macOS)
+    .menuStyle(.borderlessButton)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    #endif
+    .accessibilityLabel("Prioridad: \(task.priority.label)")
+  }
+
   private func dueDateChip(task: TaskItem) -> some View {
-    let dueLabel = task.dueDate.map(formatDueShort)
+    let dueLabel: String? = task.dueDate.map { iso in
+      let base = formatDueShort(iso)
+      return task.dueTime.map { "\(base) · \($0)" } ?? base
+    }
     let tint: Color = {
       guard let due = task.dueDate, !task.done else { return dueLabel == nil ? .secondary : .primary }
       if DueDates.isOverdue(due) { return .red }
@@ -322,11 +437,11 @@ struct TaskDetailView: View {
       Button("Hoy") { store.setDueDate(task.id, DueDates.today()) }
       Button("Mañana") { store.setDueDate(task.id, DueDates.addingDays(1)) }
       Button("Próxima semana") { store.setDueDate(task.id, DueDates.addingDays(7)) }
-      Button("Elegir fecha…") { nav.sheet = .dueDate(task.id) }
-      if task.dueDate != nil {
+      Button("Hora, aviso y repetir…") { nav.sheet = .dueDate(task.id) }
+      if task.dueDate != nil || task.recurrence != nil {
         Divider()
         Button("Quitar fecha", systemImage: "xmark", role: .destructive) {
-          store.setDueDate(task.id, nil)
+          store.setSchedule(task.id, dueDate: nil, dueTime: nil, recurrence: nil, reminders: [])
         }
       }
     } label: {
@@ -336,8 +451,16 @@ struct TaskDetailView: View {
         Text(dueLabel ?? "Fecha límite")
           .font(.system(size: 12.5, weight: .medium))
           .lineLimit(1)
+        if task.hasPendingReminder {
+          Image(systemName: "bell.fill")
+            .font(.system(size: 10))
+        }
+        if task.recurrence != nil {
+          Image(systemName: "repeat")
+            .font(.system(size: 10, weight: .semibold))
+        }
       }
-      .modifier(DetailChipStyle(filled: dueLabel != nil, tint: tint))
+      .modifier(DetailChipStyle(filled: dueLabel != nil || task.recurrence != nil, tint: tint))
     }
     #if os(macOS)
     .menuStyle(.borderlessButton)

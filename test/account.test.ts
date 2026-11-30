@@ -51,6 +51,7 @@ test("PATCH /api/me: username, display name, email rules", async () => {
     email: null,
     defaultCompleted: "section",
     startView: "last",
+    timezone: null,
   });
   assert.equal((await client(BASE)("GET", "/api/me")).status, 401);
 
@@ -301,6 +302,7 @@ test("guest upgrade: same user, lists and session; then a normal account", async
     email: "gina@example.com",
     defaultCompleted: "section",
     startView: "last",
+    timezone: null,
   });
 
   // Live: peers see the new name; her own devices get `me`.

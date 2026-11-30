@@ -1239,7 +1239,7 @@ const completedOptions: { value: CompletedMode; key: I18nKey }[] = [
 ];
 
 function PreferencesSection() {
-  const { theme, density, user } = useStore();
+  const { theme, density, smartCapture, user } = useStore();
   const locale = useLocale();
   const defaultCompleted = user?.defaultCompleted ?? DEFAULT_COMPLETED_MODE;
   return (
@@ -1309,6 +1309,15 @@ function PreferencesSection() {
             </SegmentedControlItem>
           ))}
         </SegmentedControl>
+      </PreferenceRow>
+      <PreferenceRow label={t("prefs.smartCapture", locale)} hint={t("prefs.smartCaptureHint", locale)}>
+        <Switch
+          checked={smartCapture}
+          onCheckedChange={(checked) => actions.setSmartCapture(checked === true)}
+          aria-label={t("prefs.smartCapture", locale)}
+        >
+          <SwitchThumb />
+        </Switch>
       </PreferenceRow>
     </div>
   );

@@ -27,12 +27,17 @@ public final class AppStore {
   public private(set) var recentlyChangedByOthers: [TaskID: Date] = [:]
   /// "Ana completed “Milk”" on a shared, unmuted list: the UI shows it as a toast.
   public private(set) var peerActivity: PeerActivity?
+  /// Fired when a personal task reminder arrives over SSE.
+  public private(set) var reminderAlert: ReminderEventPayload?
+  /// Fired when completing a recurring task spawns the next occurrence (so the UI can offer Undo).
+  public private(set) var recurringCompletion: RecurringCompletionNotice?
 
   public let api: APIClient
   private var liveTask: Task<Void, Never>?
   /// Optimistic tasks waiting for their POST: temp (negative) id → client op id.
   private var pendingCreates: [TaskID: String] = [:]
   private var nextTempId = -1
+  private var tzSyncedUserId: UserID?
 
   public init(api: APIClient) {
     self.api = api
@@ -91,20 +96,29 @@ public final class AppStore {
         && ($0.assignedTo == nil || $0.assignedTo == myId)
         && DueDates.isDueByToday($0.dueDate)
     }
-    .sorted { ($0.dueDate ?? "", -$0.position) < ($1.dueDate ?? "", -$1.position) }
+    .sorted {
+      ($0.dueDate ?? "", $0.dueTime ?? "99:99", -$0.priority.rawValue, -$0.position)
+        < ($1.dueDate ?? "", $1.dueTime ?? "99:99", -$1.priority.rawValue, -$1.position)
+    }
   }
 
   public var upcomingTasks: [TaskItem] {
     let visible = Set(orderedLists.map(\.id))
     let today = DueDates.today()
     return tasks.values.filter { !$0.done && visible.contains($0.listId) && ($0.dueDate.map { $0 > today } ?? false) }
-      .sorted { ($0.dueDate ?? "", -$0.position) < ($1.dueDate ?? "", -$1.position) }
+      .sorted {
+        ($0.dueDate ?? "", $0.dueTime ?? "99:99", -$0.priority.rawValue, -$0.position)
+          < ($1.dueDate ?? "", $1.dueTime ?? "99:99", -$1.priority.rawValue, -$1.position)
+      }
   }
 
   public var assignedToMe: [TaskItem] {
     guard let me else { return [] }
     return tasks.values.filter { !$0.done && $0.assignedTo == me.id }
-      .sorted { ($0.dueDate ?? "9999", -$0.position) < ($1.dueDate ?? "9999", -$1.position) }
+      .sorted {
+        ($0.dueDate ?? "9999", -$0.priority.rawValue, -$0.position)
+          < ($1.dueDate ?? "9999", -$1.priority.rawValue, -$1.position)
+      }
   }
 
   public func profile(_ id: UserID?) -> Profile? { id.flatMap { users[$0] } }
@@ -219,7 +233,19 @@ public final class AppStore {
   // MARK: writes (optimistic)
 
   @discardableResult
-  public func addTask(title: String, to listId: ListID, dueDate: String? = nil, notes: String? = nil, assignedTo: UserID? = nil) -> TaskID? {
+  public func addTask(
+    title: String,
+    to listId: ListID,
+    dueDate: String? = nil,
+    dueTime: String? = nil,
+    dueTz: String? = nil,
+    priority: TaskPriority = .none,
+    recurrence: RecurrenceRule? = nil,
+    subtasks: [String]? = nil,
+    reminders: [ReminderInput]? = nil,
+    notes: String? = nil,
+    assignedTo: UserID? = nil
+  ) -> TaskID? {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !title.isEmpty, let me else { return nil }
     let tempId = nextTempId
@@ -227,14 +253,25 @@ public final class AppStore {
     let opId = UUID().uuidString
     let now = Date.now.timeIntervalSince1970 * 1000
     let maxPos = tasks.values.filter { $0.listId == listId }.map(\.position).max() ?? 0
+    let effectiveTime = dueDate != nil ? dueTime : nil
+    let effectiveTz = (dueDate != nil && (effectiveTime != nil || !(reminders ?? []).isEmpty)) ? (dueTz ?? TimeZone.current.identifier) : dueTz
+    let optimisticSubs = (subtasks ?? []).enumerated().map { idx, st in
+      Subtask(id: -(idx + 1), taskId: tempId, title: st, done: false, position: Double((idx + 1) * 1024))
+    }
     tasks[tempId] = TaskItem(
-      id: tempId, listId: listId, title: title, done: false, position: max(maxPos + 1024, now), dueDate: dueDate,
-      assignedTo: assignedTo, notes: notes, createdBy: me.id, completedBy: nil, createdVia: nil, createdAt: now, updatedAt: now)
+      id: tempId, listId: listId, title: title, done: false, position: max(maxPos + 1024, now),
+      dueDate: dueDate, dueTime: effectiveTime, dueTz: effectiveTz, priority: priority, recurrence: recurrence,
+      subtasks: optimisticSubs, reminders: [], assignedTo: assignedTo, notes: notes,
+      createdBy: me.id, completedBy: nil, createdVia: nil, createdAt: now, updatedAt: now
+    )
     pendingCreates[tempId] = opId
     Task {
       do {
         let task = try await api.createTask(
-          listId: listId, title: title, dueDate: dueDate, notes: notes, assignedTo: assignedTo, clientOpId: opId)
+          listId: listId, title: title, dueDate: dueDate, dueTime: effectiveTime, dueTz: effectiveTz,
+          priority: priority, recurrence: recurrence, subtasks: subtasks, reminders: reminders,
+          notes: notes, assignedTo: assignedTo, clientOpId: opId
+        )
         pendingCreates[tempId] = nil
         tasks[tempId] = nil
         tasks[task.id] = task
@@ -249,10 +286,50 @@ public final class AppStore {
 
   public func toggle(_ id: TaskID) {
     guard let task = tasks[id] else { return }
-    update(id, TaskPatch(done: !task.done)) { t in
-      t.done.toggle()
-      t.completedBy = t.done ? self.me?.id : nil
-      t.updatedAt = Date.now.timeIntervalSince1970 * 1000
+    let completingRecurring = !task.done && task.recurrence != nil
+    let originalRecurrence = task.recurrence
+    let before = task
+    var optimistic = task
+    optimistic.done.toggle()
+    optimistic.completedBy = optimistic.done ? self.me?.id : nil
+    optimistic.updatedAt = Date.now.timeIntervalSince1970 * 1000
+    tasks[id] = optimistic
+    Task {
+      do {
+        let res = try await api.updateTaskWithResult(id: id, TaskPatch(done: !before.done))
+        tasks[res.task.id] = res.task
+        if let next = res.nextTask {
+          tasks[next.id] = next
+          if completingRecurring, let rule = originalRecurrence {
+            recurringCompletion = RecurringCompletionNotice(
+              completedTaskId: res.task.id,
+              nextTaskId: next.id,
+              nextDueDate: next.dueDate,
+              title: res.task.title,
+              recurrence: rule
+            )
+          }
+        }
+      } catch {
+        if tasks[id] != nil { tasks[id] = before }
+        fail(error)
+      }
+    }
+  }
+
+  public func undoRecurrence(_ notice: RecurringCompletionNotice) {
+    Task {
+      do {
+        let res = try await api.undoRecurrence(
+          taskId: notice.completedTaskId,
+          nextTaskId: notice.nextTaskId,
+          recurrence: notice.recurrence
+        )
+        if let removed = res.removedTaskId { tasks[removed] = nil }
+        tasks[res.task.id] = res.task
+      } catch {
+        fail(error)
+      }
     }
   }
 
@@ -263,7 +340,108 @@ public final class AppStore {
   }
 
   public func setDueDate(_ id: TaskID, _ iso: String?) {
-    update(id, TaskPatch(dueDate: .some(iso))) { $0.dueDate = iso }
+    update(id, TaskPatch(dueDate: .some(iso))) {
+      $0.dueDate = iso
+      if iso == nil { $0.dueTime = nil }
+    }
+  }
+
+  public func setPriority(_ id: TaskID, _ priority: TaskPriority) {
+    guard tasks[id]?.priority != priority else { return }
+    update(id, TaskPatch(priority: priority)) { $0.priority = priority }
+  }
+
+  public func setSchedule(
+    _ id: TaskID,
+    dueDate: String?,
+    dueTime: String?,
+    recurrence: RecurrenceRule?,
+    reminders: [ReminderInput]
+  ) {
+    let effectiveTime = dueDate != nil ? dueTime : nil
+    let tz = (dueDate != nil && (effectiveTime != nil || !reminders.isEmpty)) ? TimeZone.current.identifier : nil
+    update(
+      id,
+      TaskPatch(
+        dueDate: .some(dueDate),
+        dueTime: .some(effectiveTime),
+        dueTz: .some(tz),
+        recurrence: .some(recurrence),
+        reminders: reminders
+      )
+    ) {
+      $0.dueDate = dueDate
+      $0.dueTime = effectiveTime
+      $0.dueTz = tz
+      $0.recurrence = recurrence
+    }
+  }
+
+  public func addSubtask(_ title: String, to taskId: TaskID) {
+    let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty, taskId > 0, var task = tasks[taskId] else { return }
+    let before = task
+    let maxPos = task.subtasks.map(\.position).max() ?? 0
+    let tempSub = Subtask(id: nextTempId, taskId: taskId, title: clean, done: false, position: maxPos + 1024)
+    nextTempId -= 1
+    task.subtasks.append(tempSub)
+    tasks[taskId] = task
+    Task {
+      do { tasks[taskId] = try await api.addSubtask(taskId: taskId, title: clean) } catch {
+        tasks[taskId] = before
+        fail(error)
+      }
+    }
+  }
+
+  public func toggleSubtask(_ subtaskId: SubtaskID, in taskId: TaskID) {
+    guard var task = tasks[taskId], let idx = task.subtasks.firstIndex(where: { $0.id == subtaskId }) else { return }
+    let before = task
+    let nextDone = !task.subtasks[idx].done
+    task.subtasks[idx].done = nextDone
+    tasks[taskId] = task
+    Task {
+      do { tasks[taskId] = try await api.updateSubtask(id: subtaskId, done: nextDone) } catch {
+        tasks[taskId] = before
+        fail(error)
+      }
+    }
+  }
+
+  public func deleteSubtask(_ subtaskId: SubtaskID, from taskId: TaskID) {
+    guard var task = tasks[taskId] else { return }
+    let before = task
+    task.subtasks.removeAll { $0.id == subtaskId }
+    tasks[taskId] = task
+    Task {
+      do { tasks[taskId] = try await api.deleteSubtask(id: subtaskId) } catch {
+        tasks[taskId] = before
+        fail(error)
+      }
+    }
+  }
+
+  public func promoteSubtask(_ subtaskId: SubtaskID, from taskId: TaskID) {
+    Task {
+      do {
+        let res = try await api.promoteSubtask(id: subtaskId)
+        tasks[res.parentTask.id] = res.parentTask
+        tasks[res.task.id] = res.task
+      } catch {
+        fail(error)
+      }
+    }
+  }
+
+  public func snoozeReminder(_ reminderId: ReminderID, minutes: Int = 15) {
+    Task {
+      do {
+        let updated = try await api.snoozeReminder(id: reminderId, minutes: minutes)
+        tasks[updated.id] = updated
+      } catch {
+        fail(error)
+      }
+    }
   }
 
   public func setNotes(_ id: TaskID, _ notes: String?) {
@@ -562,6 +740,11 @@ public final class AppStore {
     prefs = s.prefs
     lastSeen = s.lastSeen
     onlineUsers = Set(s.onlineUserIds)
+    let localTz = TimeZone.current.identifier
+    if tzSyncedUserId != s.user.id && s.user.timezone != localTz {
+      tzSyncedUserId = s.user.id
+      Task { _ = try? await api.updateMe(MeUpdate(timezone: .some(localTz))) }
+    }
   }
 
   func handle(_ event: ServerEvent) {
@@ -600,6 +783,8 @@ public final class AppStore {
     case let .me(me):
       self.me = me
       users[me.id] = me.profile
+    case let .reminder(payload):
+      reminderAlert = payload
     }
   }
 
@@ -623,4 +808,13 @@ public final class AppStore {
 public struct PeerActivity: Identifiable, Equatable, Sendable {
   public let id = UUID()
   public let message: String
+}
+
+public struct RecurringCompletionNotice: Identifiable, Equatable, Sendable {
+  public let id = UUID()
+  public let completedTaskId: TaskID
+  public let nextTaskId: TaskID
+  public let nextDueDate: String?
+  public let title: String
+  public let recurrence: RecurrenceRule
 }

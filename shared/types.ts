@@ -24,6 +24,8 @@ export type Me = Profile & {
   defaultCompleted: CompletedMode;
   /** What to open when the app starts (on any device). */
   startView: StartView;
+  /** Last known IANA timezone of this user (used as fallback when scheduling time reminders). */
+  timezone?: string | null;
 };
 
 /** "last" = the list or view you had open last on this device (today's behavior). */
@@ -74,6 +76,7 @@ export type MeUpdate = {
   email?: string | null;
   defaultCompleted?: CompletedMode;
   startView?: StartView;
+  timezone?: string | null;
 };
 export type PasswordChange = { currentPassword: string; newPassword: string };
 export type GuestUpgrade = { username: string; password: string; email?: string | null };
@@ -188,6 +191,59 @@ export type List = {
   members: Member[];
 };
 
+export const TASK_PRIORITIES = [0, 1, 2, 3] as const;
+/** 0 = none, 1 = low (!), 2 = medium (!!), 3 = high (!!!). */
+export type TaskPriority = (typeof TASK_PRIORITIES)[number];
+
+export const RECURRENCE_FREQS = ["daily", "weekly", "monthly", "yearly"] as const;
+export type RecurrenceFreq = (typeof RECURRENCE_FREQS)[number];
+
+export const RECURRENCE_MODES = ["schedule", "completion"] as const;
+export type RecurrenceMode = (typeof RECURRENCE_MODES)[number];
+
+export type RecurrenceRule = {
+  freq: RecurrenceFreq;
+  /** Positive integer >= 1 (e.g. 2 = every 2 weeks). */
+  interval: number;
+  /** "schedule" = anchored to calendar; "completion" = relative to completion date. */
+  mode: RecurrenceMode;
+  /** 0 = Sunday .. 6 = Saturday (optional for weekly). */
+  byWeekday?: number[];
+  /** 1..31 or -1 for last day of month (optional for monthly). */
+  byMonthDay?: number;
+  /** Optional inclusive YYYY-MM-DD end date. */
+  endDate?: string | null;
+  /** Optional remaining occurrence count (>= 1). */
+  remainingCount?: number | null;
+};
+
+export type Subtask = {
+  id: number;
+  taskId: number;
+  title: string;
+  done: boolean;
+  position: number;
+};
+
+export type TaskReminder = {
+  id: number;
+  taskId: number;
+  /** Minutes before due date/time (0 = at due time, 15 = 15 min before), or null for custom absolute timestamp. */
+  offsetMinutes: number | null;
+  /** Epoch ms UTC when the reminder fires. */
+  remindAt: number;
+  /** Epoch ms UTC when delivered, or null while pending. */
+  sentAt: number | null;
+};
+
+export type ReminderInput = {
+  offsetMinutes?: number | null;
+  remindAt?: number;
+};
+
+export const LIST_SORT_MODES = ["manual", "priority", "due"] as const;
+export type ListSortMode = (typeof LIST_SORT_MODES)[number];
+
 export type Task = {
   id: number;
   listId: number;
@@ -195,6 +251,15 @@ export type Task = {
   done: boolean;
   position: number;
   dueDate: string | null;
+  /** Optional local wall-clock time "HH:MM" (24h). */
+  dueTime: string | null;
+  /** Optional IANA timezone for resolving dueTime & reminders. */
+  dueTz: string | null;
+  priority: TaskPriority;
+  recurrence: RecurrenceRule | null;
+  subtasks: Subtask[];
+  /** Personal reminders for the currently signed-in user. */
+  reminders: TaskReminder[];
   assignedTo: number | null;
   notes: string | null;
   createdBy: number | null;
@@ -203,6 +268,11 @@ export type Task = {
   createdVia: string | null;
   createdAt: number;
   updatedAt: number;
+};
+
+/** PATCH /api/tasks/:id returns the updated task, plus `nextTask` when completing a recurring task spawns its next occurrence. */
+export type TaskPatchResponse = Task & {
+  nextTask?: Task;
 };
 
 export type InvitePreview = {
@@ -349,6 +419,16 @@ export type ServerEvents = {
   user: { user: Profile };
   /** The signed-in user's own account changed (email, guest upgrade...). Sent only to their own devices. */
   me: { me: Me };
+  /** A personal task reminder fired. Sent only to the reminder owner's connected devices. */
+  reminder: {
+    reminderId: number;
+    taskId: number;
+    listId: number;
+    title: string;
+    dueDate: string | null;
+    dueTime: string | null;
+    remindAt: number;
+  };
 };
 
 export type ServerEventName = keyof ServerEvents;

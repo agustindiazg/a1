@@ -1,14 +1,30 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
-import { CalendarIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, UserCheckIcon, XIcon } from "lucide-react";
+import {
+  BellIcon,
+  CalendarIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  FlagIcon,
+  PlusIcon,
+  RepeatIcon,
+  UserCheckIcon,
+  XIcon,
+} from "lucide-react";
 import { ListGlyph } from "@/components/ListGlyph";
 import { UserAvatar } from "@/components/ui/user-avatar";
-import { addDaysIso, formatDueDate, todayIso } from "@/lib/dates";
+import { addDaysIso, formatDueDate, localTimezone, todayIso } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
 import { listColorVar } from "@/lib/list-style";
+import { ensurePushSubscription } from "@/lib/push";
 import { storageGet, storageSet } from "@/lib/storage";
 import { actions, displayName, prefsOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { parseQuickInput, type QuickTokenKind } from "../../../shared/quick-parse.ts";
+import type { RecurrenceRule, TaskPriority } from "../../../shared/types.ts";
 
 type CaptureStep = "form" | "list" | "assignee";
 
@@ -18,7 +34,7 @@ type CaptureStep = "form" | "list" | "assignee";
  * Mounted per account (`key={user.id}`) so drafts never cross account boundaries.
  */
 export function MobileCapture({ userId }: { userId: number }) {
-  const { lists, currentListId, view, captureOpen } = useStore();
+  const { lists, currentListId, view, captureOpen, smartCapture } = useStore();
   const locale = useLocale();
   const es = locale === "es";
   const key = `capture:${userId}`;
@@ -27,6 +43,12 @@ export function MobileCapture({ userId }: { userId: number }) {
   const [listId, setListId] = useState<number | null>(null);
   const [date, setDate] = useState("");
   const [showCustomDate, setShowCustomDate] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [time, setTime] = useState("");
+  const [reminderOffset, setReminderOffset] = useState<number | null>(null);
+  const [repeatKey, setRepeatKey] = useState<"none" | "daily" | "weekdays" | "weekly" | "monthly">("none");
+  const [priority, setPriority] = useState<TaskPriority>(0);
+  const [dismissedTokens, setDismissedTokens] = useState<ReadonlySet<QuickTokenKind>>(() => new Set());
   const [assigneeId, setAssigneeId] = useState<number | null>(null);
   const [step, setStep] = useState<CaptureStep>("form");
   const [pending, setPending] = useState(false);
@@ -48,12 +70,30 @@ export function MobileCapture({ userId }: { userId: number }) {
   const tomorrow = addDaysIso(1);
   const isCustomDate = Boolean(date && date !== today && date !== tomorrow);
 
+  const parsedTitle = useMemo(
+    () =>
+      parseQuickInput(title, {
+        members: selected?.members ?? [],
+        todayIso: today,
+        locale,
+        dismissed: dismissedTokens,
+        enableSmartTokens: smartCapture,
+      }),
+    [title, selected?.members, today, locale, dismissedTokens, smartCapture],
+  );
+
   useEffect(() => {
     if (!captureOpen) return;
     // Always start on the currently viewed list instead of a stale previous selection.
     setListId(defaultList?.id ?? null);
     setDate(view === "today" ? todayIso() : "");
     setShowCustomDate(false);
+    setMoreOpen(false);
+    setTime("");
+    setReminderOffset(null);
+    setRepeatKey("none");
+    setPriority(0);
+    setDismissedTokens(new Set());
     setNotes("");
     setAssigneeId(null);
     setStep("form");
@@ -66,22 +106,45 @@ export function MobileCapture({ userId }: { userId: number }) {
     actions.setCaptureOpen(next);
   }
 
+  function buildMobileRecurrence(): RecurrenceRule | null {
+    if (repeatKey === "daily") return { freq: "daily", interval: 1, mode: "schedule" };
+    if (repeatKey === "weekdays") return { freq: "weekly", interval: 1, mode: "schedule", byWeekday: [1, 2, 3, 4, 5] };
+    if (repeatKey === "weekly") return { freq: "weekly", interval: 1, mode: "schedule" };
+    if (repeatKey === "monthly") return { freq: "monthly", interval: 1, mode: "schedule" };
+    return null;
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (sending.current || !selected || !title.trim()) return;
+    if (sending.current || !selected || !parsedTitle.title) return;
     sending.current = true;
     setPending(true);
     setError("");
     try {
-      const ok = await actions.addTask(selected.id, title.trim(), {
-        dueDate: date || null,
+      const effectiveDate = date || parsedTitle.dueDate || null;
+      const effectiveTime = effectiveDate ? (time || parsedTitle.dueTime || null) : null;
+      const effectiveRecurrence = buildMobileRecurrence() ?? parsedTitle.recurrence;
+      const effectivePriority: TaskPriority = priority || parsedTitle.priority || 0;
+      const effectiveRemOffset = reminderOffset ?? parsedTitle.reminderOffsetMinutes ?? (effectiveTime ? 0 : null);
+      const effectiveTz = effectiveDate && (effectiveTime || effectiveRemOffset !== null) ? localTimezone() : null;
+      const reminders = effectiveDate && effectiveRemOffset !== null ? [{ offsetMinutes: effectiveRemOffset }] : undefined;
+      if (reminders) void ensurePushSubscription().catch(() => {});
+
+      const ok = await actions.addTask(selected.id, parsedTitle.title, {
+        dueDate: effectiveDate,
+        dueTime: effectiveTime,
+        dueTz: effectiveTz,
+        priority: effectivePriority,
+        recurrence: effectiveRecurrence,
+        reminders,
         notes: notes.trim() || null,
-        assignedTo: effectiveAssignee,
+        assignedTo: effectiveAssignee ?? parsedTitle.assignee?.id ?? null,
       });
       if (ok) {
         setTitle("");
         setNotes("");
         setAssigneeId(null);
+        setDismissedTokens(new Set());
         storageSet(key, "");
         actions.setCaptureOpen(false);
       } else {
@@ -143,9 +206,30 @@ export function MobileCapture({ userId }: { userId: number }) {
                   className="w-full border-0 bg-transparent px-4 py-3 text-[17px] leading-snug font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
                   onChange={(e) => {
                     setTitle(e.target.value);
+                    if (dismissedTokens.size > 0) setDismissedTokens(new Set());
                     storageSet(key, e.target.value);
                   }}
                 />
+                {parsedTitle.tokens.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 px-4 pb-2.5">
+                    {parsedTitle.tokens.map((tok) => (
+                      <span
+                        key={tok.kind}
+                        className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-[12px] font-medium text-foreground"
+                      >
+                        <span>{tok.label}</span>
+                        <button
+                          type="button"
+                          aria-label={`${t("task.clear", locale)} ${tok.raw}`}
+                          onClick={() => setDismissedTokens((cur) => new Set(cur).add(tok.kind))}
+                          className="opacity-70 active:opacity-100"
+                        >
+                          <XIcon className="size-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <div className="ml-4 h-[0.5px] bg-[var(--app-separator)]" />
                 <textarea
                   rows={2}
@@ -267,6 +351,138 @@ export function MobileCapture({ userId }: { userId: number }) {
                         <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/50" />
                       </span>
                     </button>
+                  </>
+                )}
+              </div>
+
+              {/* Progressive disclosure: collapsed by default so casual capture stays minimal */}
+              <div className="ios-grouped-card flex flex-col">
+                <button
+                  type="button"
+                  disabled={pending}
+                  aria-expanded={moreOpen}
+                  onClick={() => setMoreOpen((v) => !v)}
+                  className="flex min-h-[48px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left active:bg-muted/40"
+                >
+                  <span className="inline-flex items-center gap-2 text-[15px] font-medium text-[var(--app-tint)]">
+                    {moreOpen ? <ChevronDownIcon aria-hidden="true" className="size-4" /> : <PlusIcon aria-hidden="true" className="size-4" />}
+                    <span>{moreOpen ? t("capture.lessOptions", locale) : t("capture.moreOptions", locale)}</span>
+                  </span>
+                  {!moreOpen && (
+                    <span className="truncate text-[13px] text-muted-foreground">{t("capture.moreHint", locale)}</span>
+                  )}
+                </button>
+
+                {moreOpen && (
+                  <>
+                    <div className="ml-4 h-[0.5px] bg-[var(--app-separator)]" />
+                    {/* Priority */}
+                    <div className="flex flex-col gap-2.5 px-4 py-3">
+                      <span className="inline-flex items-center gap-2 text-[14px] text-muted-foreground">
+                        <FlagIcon aria-hidden="true" className="size-4" />
+                        {t("prio.label", locale)}
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {(
+                          [
+                            [0, t("prio.none", locale)],
+                            [1, `! ${t("prio.low", locale)}`],
+                            [2, `!! ${t("prio.medium", locale)}`],
+                            [3, `!!! ${t("prio.high", locale)}`],
+                          ] as [TaskPriority, string][]
+                        ).map(([p, lbl]) => (
+                          <button
+                            key={p}
+                            type="button"
+                            className="ios-chip"
+                            data-active={priority === p}
+                            onClick={() => setPriority(p)}
+                          >
+                            <span>{lbl}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="ml-4 h-[0.5px] bg-[var(--app-separator)]" />
+                    {/* Time + Reminder */}
+                    <div className="flex flex-col gap-2.5 px-4 py-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-2 text-[14px] text-muted-foreground">
+                          <ClockIcon aria-hidden="true" className="size-4" />
+                          {t("time.label", locale)}
+                        </span>
+                        <input
+                          type="time"
+                          aria-label={t("time.label", locale)}
+                          value={time}
+                          onChange={(e) => {
+                            const val = e.currentTarget.value;
+                            setTime(val);
+                            if (val && !date) setDate(today);
+                            if (val && reminderOffset === null) setReminderOffset(0);
+                          }}
+                          className="h-9 rounded-lg bg-[var(--app-sheet-pill)] px-2.5 text-[15px] text-foreground outline-none"
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <BellIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+                        {(
+                          [
+                            [null, t("reminder.none", locale)],
+                            [0, t("reminder.atTime", locale)],
+                            [15, t("reminder.15m", locale)],
+                            [60, t("reminder.1h", locale)],
+                          ] as [number | null, string][]
+                        ).map(([off, lbl]) => (
+                          <button
+                            key={String(off)}
+                            type="button"
+                            className="ios-chip"
+                            data-active={reminderOffset === off}
+                            onClick={() => {
+                              setReminderOffset(off);
+                              if (off !== null && !date) setDate(today);
+                            }}
+                          >
+                            <span>{lbl}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="ml-4 h-[0.5px] bg-[var(--app-separator)]" />
+                    {/* Repeat */}
+                    <div className="flex flex-col gap-2.5 px-4 py-3">
+                      <span className="inline-flex items-center gap-2 text-[14px] text-muted-foreground">
+                        <RepeatIcon aria-hidden="true" className="size-4" />
+                        {t("repeat.label", locale)}
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {(
+                          [
+                            ["none", t("repeat.none", locale)],
+                            ["daily", t("repeat.daily", locale)],
+                            ["weekdays", t("repeat.weekdays", locale)],
+                            ["weekly", t("repeat.weekly", locale)],
+                            ["monthly", t("repeat.monthly", locale)],
+                          ] as const
+                        ).map(([rk, lbl]) => (
+                          <button
+                            key={rk}
+                            type="button"
+                            className="ios-chip"
+                            data-active={repeatKey === rk}
+                            onClick={() => {
+                              setRepeatKey(rk);
+                              if (rk !== "none" && !date) setDate(today);
+                            }}
+                          >
+                            <span>{lbl}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </>
                 )}
               </div>
