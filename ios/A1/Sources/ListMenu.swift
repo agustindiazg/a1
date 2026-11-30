@@ -104,7 +104,7 @@ extension CompletedMode {
   var label: String {
     switch self {
     case .section: "Mostrar en sección Completadas"
-    case .inline: "Dejar en su lugar, tachadas"
+    case .inline: "Dejar tachadas en su lugar por 24 horas"
     case .hide: "Ocultar tareas completadas"
     }
   }

@@ -217,9 +217,9 @@ export type InvitePreview = {
 /**
  * How a user wants completed tasks shown. Global default lives on `Me.defaultCompleted`;
  * per-list `ListPrefs.completed` optionally overrides it for one list (null/omitted = inherit).
- * - "inline":  stay in place, crossed out
+ * - "inline":  stay crossed out in place for 24 hours after the last task update
  * - "section": move to a collapsible "Completed" section (default)
- * - "hide":    hidden entirely
+ * - "hide":    collapsed until revealed for the current visit
  */
 export type CompletedMode = "inline" | "section" | "hide";
 export const DEFAULT_COMPLETED_MODE: CompletedMode = "section";

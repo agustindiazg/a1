@@ -10,7 +10,8 @@ struct ListDetailView: View {
 
   @State private var filter: UserID?
   @State private var completedOpen = false
-  @State private var revealHidden = false
+  @State private var temporaryOpen: CompletedMode?
+  @State private var clock = Date.now
   #if os(macOS)
   @State private var draft = ""
   @State private var draftDue: String?
@@ -24,20 +25,41 @@ struct ListDetailView: View {
     }
   }
 
+  private func toggleCompleted(_ mode: CompletedMode) {
+    if mode == .section {
+      completedOpen.toggle()
+    } else {
+      temporaryOpen = temporaryOpen == mode ? nil : mode
+    }
+  }
+
   private func content(_ list: TaskList) -> some View {
     let shared = list.members.count > 1
     let mode = store.completedMode(for: listId)
     let matches: (TaskItem) -> Bool = { filter == nil || $0.assignedTo == filter }
     let open = store.openTasks(in: listId).filter(matches)
     let done = store.completedTasks(in: listId).filter(matches)
-    let all = (open + done).sorted { ($0.position, $0.createdAt) > ($1.position, $1.createdAt) }
+    let expanded = mode == .section ? completedOpen : temporaryOpen == mode
+    let now = max(clock, Date.now).timeIntervalSince1970 * 1000
+    let duration = 24.0 * 60 * 60 * 1000
+    let recent = mode == .inline && !expanded ? done.filter { $0.updatedAt + duration > now } : []
+    let rows = recent.isEmpty ? open : (open + recent).sorted { ($0.position, $0.createdAt) > ($1.position, $1.createdAt) }
+    let expiry = recent.map { $0.updatedAt + duration }.min()
 
     return Group {
       #if os(macOS)
-      macContent(list: list, shared: shared, mode: mode, open: open, done: done, all: all)
+      macContent(list: list, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded)
       #else
-      iosContent(list: list, shared: shared, mode: mode, open: open, done: done, all: all)
+      iosContent(list: list, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded)
       #endif
+    }
+    .task(id: expiry) {
+      guard let expiry else { return }
+      let delay = max(0, expiry / 1000 - Date.now.timeIntervalSince1970)
+      do {
+        try await Task.sleep(for: .seconds(delay))
+        clock = .now
+      } catch { }
     }
     .animation(.default, value: open.map(\.id))
     .animation(.default, value: done.map(\.id))
@@ -82,7 +104,7 @@ struct ListDetailView: View {
   #if os(macOS)
   private func macContent(
     list: TaskList, shared: Bool, mode: CompletedMode,
-    open: [TaskItem], done: [TaskItem], all: [TaskItem]
+    open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool
   ) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
@@ -149,63 +171,45 @@ struct ListDetailView: View {
           }
           .frame(maxWidth: .infinity)
           .padding(.vertical, 48)
-        } else if mode == .inline {
-          macTaskStack(all)
         } else {
-          if open.isEmpty {
+          if rows.isEmpty {
             Text("Todo listo.")
               .foregroundStyle(.secondary)
               .frame(maxWidth: .infinity)
               .padding(.vertical, 24)
           } else {
-            macTaskStack(open)
+            macTaskStack(rows)
           }
 
           if !done.isEmpty {
-            if mode == .section {
-              VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                  Button {
-                    withAnimation(.easeInOut(duration: 0.15)) { completedOpen.toggle() }
-                  } label: {
-                    HStack(spacing: 6) {
-                      Image(systemName: completedOpen ? "chevron.down" : "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .frame(width: 12)
-                      Text("Completadas · \(done.count)")
-                        .font(.subheadline.weight(.semibold))
-                    }
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+              HStack {
+                Button {
+                  withAnimation(.easeInOut(duration: 0.15)) { toggleCompleted(mode) }
+                } label: {
+                  HStack(spacing: 6) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                      .font(.caption2.weight(.semibold))
+                      .frame(width: 12)
+                    Text("Completadas · \(done.count)")
+                      .font(.subheadline.weight(.semibold))
                   }
-                  .buttonStyle(.plain)
-                  Spacer()
-                  Button("Limpiar") { nav.confirm = .clearCompleted(listId) }
-                    .buttonStyle(.borderless)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
+                  .foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 4)
+                .buttonStyle(.plain)
+                Spacer()
+                Button("Limpiar") { nav.confirm = .clearCompleted(listId) }
+                  .buttonStyle(.borderless)
+                  .font(.caption.weight(.medium))
+                  .foregroundStyle(.secondary)
+              }
+              .padding(.horizontal, 4)
 
-                if completedOpen {
-                  macTaskStack(done)
-                }
+              if expanded {
+                macTaskStack(done)
               }
-              .padding(.top, 8)
-            } else {
-              VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                  Text("\(done.count) completadas")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                  Button(revealHidden ? "Ocultar" : "Mostrar") { revealHidden.toggle() }
-                    .buttonStyle(.borderless)
-                    .font(.caption.weight(.medium))
-                }
-                .padding(.horizontal, 4)
-                if revealHidden { macTaskStack(done) }
-              }
-              .padding(.top, 8)
             }
+            .padding(.top, 8)
           }
         }
       }
@@ -298,7 +302,7 @@ struct ListDetailView: View {
   #if os(iOS)
   private func iosContent(
     list: TaskList, shared: Bool, mode: CompletedMode,
-    open: [TaskItem], done: [TaskItem], all: [TaskItem]
+    open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool
   ) -> some View {
     List {
       if shared {
@@ -362,14 +366,9 @@ struct ListDetailView: View {
         .listRowInsets(EdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 24))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.a1SurfaceBackground)
-      } else if mode == .inline {
-        Section {
-          ForEach(all) { TaskRow(task: $0, showList: false) }
-        }
-        .listSectionSeparator(.hidden)
       } else {
         Section {
-          if open.isEmpty {
+          if rows.isEmpty {
             Text("Todo listo.")
               .font(.subheadline)
               .foregroundStyle(.secondary)
@@ -378,63 +377,41 @@ struct ListDetailView: View {
               .listRowSeparator(.hidden)
               .listRowBackground(Color.a1SurfaceBackground)
           }
-          ForEach(open) { TaskRow(task: $0, showList: false) }
+          ForEach(rows) { TaskRow(task: $0, showList: false) }
         }
         .listSectionSeparator(.hidden)
 
         if !done.isEmpty {
-          if mode == .section {
-            Section {
-              HStack(spacing: 8) {
-                Button {
-                  withAnimation(.easeInOut(duration: 0.2)) { completedOpen.toggle() }
-                } label: {
-                  HStack(spacing: 6) {
-                    Image(systemName: completedOpen ? "chevron.down" : "chevron.right")
-                      .font(.caption.weight(.semibold))
-                      .frame(width: 12)
-                    Text("Completadas · \(done.count)")
-                      .font(.subheadline.weight(.semibold))
-                  }
-                  .foregroundStyle(.secondary)
-                  .contentShape(Rectangle())
+          Section {
+            HStack(spacing: 8) {
+              Button {
+                withAnimation(.easeInOut(duration: 0.2)) { toggleCompleted(mode) }
+              } label: {
+                HStack(spacing: 6) {
+                  Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .frame(width: 12)
+                  Text("Completadas · \(done.count)")
+                    .font(.subheadline.weight(.semibold))
                 }
-                .buttonStyle(.plain)
-                Spacer()
-                Button("Limpiar") { nav.confirm = .clearCompleted(listId) }
-                  .buttonStyle(.borderless)
-                  .font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
               }
-              .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 6, trailing: 20))
-              .listRowSeparator(.hidden)
-              .listRowBackground(Color.a1SurfaceBackground)
-
-              if completedOpen {
-                ForEach(done) { TaskRow(task: $0, showList: false) }
-              }
+              .buttonStyle(.plain)
+              Spacer()
+              Button("Limpiar") { nav.confirm = .clearCompleted(listId) }
+                .buttonStyle(.borderless)
+                .font(.footnote.weight(.medium))
             }
-            .listSectionSeparator(.hidden)
-          } else {
-            Section {
-              HStack(spacing: 8) {
-                Text("\(done.count) completadas")
-                  .font(.subheadline.weight(.semibold))
-                  .foregroundStyle(.secondary)
-                Spacer()
-                Button(revealHidden ? "Ocultar" : "Mostrar") { revealHidden.toggle() }
-                  .buttonStyle(.borderless)
-                  .font(.footnote.weight(.medium))
-              }
-              .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 6, trailing: 20))
-              .listRowSeparator(.hidden)
-              .listRowBackground(Color.a1SurfaceBackground)
+            .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 6, trailing: 20))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.a1SurfaceBackground)
 
-              if revealHidden {
-                ForEach(done) { TaskRow(task: $0, showList: false) }
-              }
+            if expanded {
+              ForEach(done) { TaskRow(task: $0, showList: false) }
             }
-            .listSectionSeparator(.hidden)
           }
+          .listSectionSeparator(.hidden)
         }
       }
     }

@@ -65,6 +65,8 @@ import { actions, completedModeOf, displayName, displayNameOf, getState, useStor
 import { cn } from "@/lib/utils";
 import type { CompletedMode, List, Member, Task } from "../../../shared/types.ts";
 
+const INLINE_DURATION = 24 * 60 * 60 * 1000;
+
 const modeAnnouncement: Record<CompletedMode, string> = {
   section: "Completed tasks: in a section",
   inline: "Completed tasks: crossed out in place",
@@ -127,8 +129,20 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   const [editingNotesId, setEditingNotesId] = useState<number | null>(null);
   const [dueDateTaskId, setDueDateTaskId] = useState<number | null>(null);
   const [taskMenu] = useState(() => createMenuController<Task>());
-  /** "hide" mode: completed tasks shown anyway, for this visit (ListView is keyed by list). */
-  const [revealed, setRevealed] = useState(false);
+  const sectionKey = `completedOpen:${list.id}`;
+  const [sectionOpen, setSectionOpen] = useState(() => storageGet(sectionKey) === "1");
+  const [temporaryOpen, setTemporaryOpen] = useState<CompletedMode | null>(null);
+  const expanded = mode === "section" ? sectionOpen : temporaryOpen === mode;
+  const [, refreshTime] = useState(0);
+
+  function toggleCompleted(next: boolean) {
+    if (mode === "section") {
+      setSectionOpen(next);
+      storageSet(sectionKey, next ? "1" : "0");
+    } else {
+      setTemporaryOpen(next ? mode : null);
+    }
+  }
 
   // Drag-to-reorder state for open tasks.
   const [draggingId, setDraggingId] = useState<number | null>(null);
@@ -177,6 +191,27 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
       done: mine.filter((task) => !isOpen(task)).sort(byPos),
     };
   }, [tasks, settling, list.id, activeFilter]);
+
+  const now = Date.now();
+  const keepInline = mode === "inline" && !expanded;
+  const mainRows = keepInline
+    ? all.filter(task => !task.done || settling.has(task.id) || task.updatedAt + INLINE_DURATION > now)
+    : open;
+  const nextExpiry = keepInline ? done.reduce((next, task) => {
+    const expiry = task.updatedAt + INLINE_DURATION;
+    return expiry > now ? Math.min(next, expiry) : next;
+  }, Infinity) : Infinity;
+
+  useEffect(() => {
+    if (!Number.isFinite(nextExpiry)) return;
+    const refresh = () => refreshTime(value => value + 1);
+    const timer = window.setTimeout(refresh, Math.max(0, nextExpiry - Date.now()));
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [nextExpiry]);
 
   const otherLists = useMemo(() => [...lists.values()].filter((l) => l.id !== list.id), [lists, list.id]);
 
@@ -241,10 +276,11 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   }
 
   async function clearCompleted() {
-    if (done.length === 0) return;
+    const count = [...tasks.values()].filter(task => task.listId === list.id && task.done).length;
+    if (!count) return;
     if (
       await confirm({
-        title: `Clear ${done.length} completed ${done.length === 1 ? "task" : "tasks"}?`,
+        title: `Clear ${count} completed ${count === 1 ? "task" : "tasks"}?`,
         description: shared
           ? "Completed tasks will be removed from this list for everyone."
           : "Completed tasks will be removed from this list.",
@@ -337,7 +373,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   }
 
   const reserveDragSpace =
-    activeFilter === null && (mode === "inline" ? all.length > 1 : open.length > 1 || done.length > 1);
+    activeFilter === null && (mainRows.length > 1 || (expanded && done.length > 1));
 
   const renderRow = (task: Task, reorderableList?: Task[]) => {
     const canDrag = Boolean(reorderableList && reorderableList.length > 1 && activeFilter === null);
@@ -675,29 +711,20 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
             </p>
             {activeFilter === null && <p className="text-[14px] text-muted-foreground">{t("task.emptyHint", locale)}</p>}
           </div>
-        ) : mode === "inline" ? (
-          <TaskCard label="Tasks">
-            {all.map((task) => renderRow(task, all))}
-          </TaskCard>
         ) : (
           <>
-            {open.length > 0 ? (
-              <TaskCard label="Open tasks">
-                {open.map((task) => renderRow(task, open))}
+            {mainRows.length > 0 ? (
+              <TaskCard label="Tasks">
+                {mainRows.map((task) => renderRow(task, mainRows))}
               </TaskCard>
             ) : (
               <p className="py-6 text-center text-[15px] text-muted-foreground">{t("task.allDone", locale)}</p>
             )}
-            {done.length > 0 &&
-              (mode === "section" ? (
-                <CompletedSection listId={list.id} count={done.length} onClear={() => void clearCompleted()}>
-                  {done.map((task) => renderRow(task, done))}
-                </CompletedSection>
-              ) : (
-                <HiddenCompleted count={done.length} revealed={revealed} onRevealedChange={setRevealed}>
-                  {done.map((task) => renderRow(task, done))}
-                </HiddenCompleted>
-              ))}
+            {done.length > 0 && (
+              <CompletedSection open={expanded} onOpenChange={toggleCompleted} count={done.length} onClear={() => void clearCompleted()}>
+                {done.map((task) => renderRow(task, done))}
+              </CompletedSection>
+            )}
           </>
         )}
       </div>
@@ -853,29 +880,18 @@ function TaskCard({
   );
 }
 
-/** "section" mode: a collapsible Completed section, remembered open or closed per list on this device. */
 function CompletedSection({
-  listId,
-  count,
-  onClear,
-  children,
+  open, onOpenChange, count, onClear, children,
 }: {
-  listId: number;
+  open: boolean;
+  onOpenChange: (next: boolean) => void;
   count: number;
   onClear: () => void;
   children: ReactNode;
 }) {
   const locale = useLocale();
-  const key = `completedOpen:${listId}`;
-  const [open, setOpen] = useState(() => storageGet(key) === "1");
   return (
-    <Collapsible
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        storageSet(key, next ? "1" : "0");
-      }}
-    >
+    <Collapsible open={open} onOpenChange={onOpenChange}>
       <div className="flex items-center justify-between gap-2 px-1 md:px-0">
         <CollapsibleTrigger className="inline-flex items-center gap-1.5 py-1 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase hover:text-foreground">
           <ChevronRightIcon aria-hidden="true" className={cn("size-3.5 transition-transform", open && "rotate-90")} />
@@ -897,54 +913,6 @@ function CompletedSection({
         </TaskCard>
       </CollapsiblePanel>
     </Collapsible>
-  );
-}
-
-type HiddenCompletedProps = {
-  count: number;
-  /** Owned by ListView (keyed by list), so it lasts the whole visit even when the count drops to 0. */
-  revealed: boolean;
-  onRevealedChange: (revealed: boolean) => void;
-  children: ReactNode;
-};
-
-/** "hide" mode: a line that reveals the completed tasks for this visit only; the saved mode stays. */
-function HiddenCompleted({ count, revealed, onRevealedChange: setRevealed, children }: HiddenCompletedProps) {
-  const locale = useLocale();
-  if (!revealed) {
-    return (
-      <p className="flex items-center gap-1.5 px-1 text-[13px] text-muted-foreground md:px-0">
-        <span>
-          {count} {t("task.completed", locale).toLowerCase()}
-        </span>
-        ·
-        <button
-          type="button"
-          className="font-medium text-[var(--app-tint)] hover:underline"
-          onClick={() => setRevealed(true)}
-        >
-          {locale === "es" ? "Mostrar" : "Show"}
-        </button>
-      </p>
-    );
-  }
-  return (
-    <section aria-label={t("task.completed", locale)} className="flex flex-col gap-2">
-      <div className="flex items-center gap-1.5 px-1 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
-        <h2>
-          {t("task.completed", locale)} · {count}
-        </h2>
-        ·
-        <button
-          type="button"
-          className="font-medium text-[var(--app-tint)] normal-case hover:underline"
-          onClick={() => setRevealed(false)}
-        >
-          {locale === "es" ? "Ocultar" : "Hide"}
-        </button>
-      </div>
-      <TaskCard label={t("task.completed", locale)}>{children}</TaskCard>
-    </section>
   );
 }
 
