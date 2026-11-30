@@ -453,3 +453,102 @@ test("OAuth 2.1 CIMD (MCP 2025-11-25 Client ID Metadata Document) works and enfo
     cimdServer.close();
   }
 });
+
+test("OAuth 2.1 RFC 8252 §7.3 allows ephemeral ports on registered loopback redirect URIs", async () => {
+  const alice = await signup(BASE, "loopback_alice");
+  const reg = (await (
+    await fetch(`${BASE}/oauth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_name: "Codex Native",
+        redirect_uris: ["http://127.0.0.1/callback/abc123", "https://app.example/cb"],
+      }),
+    })
+  ).json()) as { client_id: string };
+
+  const pkce = makePkce();
+  const ephemeralUri = "http://127.0.0.1:52901/callback/abc123";
+
+  // Ephemeral port on registered loopback URI succeeds.
+  const prevOk = await alice.c<OAuthAuthorizePreview>(
+    "GET",
+    `/api/oauth/authorize/preview?${new URLSearchParams({
+      response_type: "code",
+      client_id: reg.client_id,
+      redirect_uri: ephemeralUri,
+      code_challenge: pkce.challenge,
+      code_challenge_method: "S256",
+    })}`,
+  );
+  assert.equal(prevOk.status, 200);
+  assert.equal(prevOk.body.redirectUri, ephemeralUri);
+  assert.equal(prevOk.body.redirectHost, "127.0.0.1:52901");
+
+  // Different path on loopback is rejected.
+  const badPath = await alice.c(
+    "GET",
+    `/api/oauth/authorize/preview?${new URLSearchParams({
+      response_type: "code",
+      client_id: reg.client_id,
+      redirect_uri: "http://127.0.0.1:52901/callback/other",
+      code_challenge: pkce.challenge,
+      code_challenge_method: "S256",
+    })}`,
+  );
+  assert.equal(badPath.status, 400);
+
+  // Different port on non-loopback https URI is still rejected.
+  const badHttpsPort = await alice.c(
+    "GET",
+    `/api/oauth/authorize/preview?${new URLSearchParams({
+      response_type: "code",
+      client_id: reg.client_id,
+      redirect_uri: "https://app.example:8443/cb",
+      code_challenge: pkce.challenge,
+      code_challenge_method: "S256",
+    })}`,
+  );
+  assert.equal(badHttpsPort.status, 400);
+
+  // Approval redirects to the exact ephemeral port, and token exchange requires that exact port.
+  const approved = await alice.c<{ redirectTo: string }>("POST", "/api/oauth/authorize", {
+    clientId: reg.client_id,
+    redirectUri: ephemeralUri,
+    codeChallenge: pkce.challenge,
+    codeChallengeMethod: "S256",
+    scopes: ["read"],
+  });
+  assert.equal(approved.status, 200);
+  const redirectOut = new URL(approved.body.redirectTo);
+  assert.equal(redirectOut.origin + redirectOut.pathname, ephemeralUri);
+  const code = redirectOut.searchParams.get("code")!;
+
+  // Wrong port at token endpoint is rejected (RFC 6749 §4.1.3 exact match).
+  const wrongPortTok = await fetch(`${BASE}/oauth/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: "http://127.0.0.1:52902/callback/abc123",
+      client_id: reg.client_id,
+      code_verifier: pkce.verifier,
+    }),
+  });
+  assert.equal(wrongPortTok.status, 400);
+
+  // Exact ephemeral port succeeds.
+  const goodTok = await fetch(`${BASE}/oauth/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: ephemeralUri,
+      client_id: reg.client_id,
+      code_verifier: pkce.verifier,
+    }),
+  });
+  assert.equal(goodTok.status, 200);
+});

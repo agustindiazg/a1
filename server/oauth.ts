@@ -286,6 +286,40 @@ function clientRedirectUris(client: OAuthClientRow): string[] {
   }
 }
 
+/**
+ * RFC 8252 Section 7.3: for loopback HTTP redirect URIs (127.0.0.1, [::1], localhost),
+ * authorization servers MUST allow any ephemeral port at authorization time while
+ * requiring exact scheme, loopback hostname, pathname, and query matching.
+ */
+function matchesRegisteredRedirectUri(requested: string, registeredUris: string[]): boolean {
+  if (registeredUris.includes(requested)) return true;
+  let reqUrl: URL;
+  try {
+    reqUrl = new URL(requested);
+  } catch {
+    return false;
+  }
+  if (reqUrl.hash || reqUrl.username || reqUrl.password) return false;
+  if (reqUrl.protocol !== "http:" || !isLoopbackHostname(reqUrl.hostname)) return false;
+  return registeredUris.some((reg) => {
+    try {
+      const regUrl = new URL(reg);
+      return (
+        regUrl.protocol === "http:" &&
+        isLoopbackHostname(regUrl.hostname) &&
+        regUrl.hostname === reqUrl.hostname &&
+        regUrl.pathname === reqUrl.pathname &&
+        regUrl.search === reqUrl.search &&
+        !regUrl.hash &&
+        !regUrl.username &&
+        !regUrl.password
+      );
+    } catch {
+      return false;
+    }
+  });
+}
+
 function parseScopeParam(raw: string | null | undefined): TokenScope[] {
   if (!raw || !raw.trim()) return ["read", "tasks:write"];
   const valid = new Set<string>(TOKEN_SCOPES);
@@ -779,7 +813,7 @@ export async function previewOAuthAuthorization(
 
   const client = await resolveClient(clientId);
   const allowedUris = clientRedirectUris(client);
-  if (!allowedUris.includes(redirectUri)) {
+  if (!matchesRegisteredRedirectUri(redirectUri, allowedUris)) {
     throw new OAuthError(400, "invalid_redirect_uri", "redirect_uri is not registered for this client");
   }
   const requestedScopes = parseScopeParam(query.get("scope"));
@@ -814,7 +848,7 @@ export async function approveOAuthAuthorization(
 
   const client = await resolveClient(clientId);
   const allowedUris = clientRedirectUris(client);
-  if (!allowedUris.includes(redirectUri)) {
+  if (!matchesRegisteredRedirectUri(redirectUri, allowedUris)) {
     throw new OAuthError(400, "invalid_redirect_uri", "redirect_uri is not registered for this client");
   }
   if (!Array.isArray(input.scopes)) {
