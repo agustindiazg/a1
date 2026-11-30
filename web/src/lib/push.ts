@@ -1,6 +1,7 @@
 // Client Web Push & Browser Notifications helper.
 
 import { api } from "./api";
+import { APP_ICON_URL } from "./env";
 
 function urlBase64ToUint8Array(base64Url: string): Uint8Array<ArrayBuffer> {
   const padding = "=".repeat((4 - (base64Url.length % 4)) % 4);
@@ -44,7 +45,7 @@ export async function ensurePushSubscription(): Promise<"subscribed" | "notifica
 export function showLocalNotification(title: string, body: string, listId: number): void {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
   try {
-    const n = new Notification(title, { body, icon: "/icon.svg", tag: `a1-list-${listId}` });
+    const n = new Notification(title, { body, icon: APP_ICON_URL, tag: `a1-list-${listId}` });
     n.onclick = () => {
       window.focus();
       n.close();

@@ -67,6 +67,10 @@ export type ActiveView = "lists" | "list" | "today" | "upcoming" | "assigned" | 
 /** A task the local user just checked: shown in place ("hold"), then animating out ("leave"). */
 export type Settling = "hold" | "leave";
 
+export type DetailFocusRequest = { taskId: number; field: "title" | "notes"; seq: number };
+
+const TASK_VIEWS: ReadonlySet<ActiveView> = new Set(["list", "today", "upcoming", "assigned"]);
+
 export type State = {
   phase: "loading" | "signed-out" | "ready";
   user: Me | null;
@@ -82,6 +86,10 @@ export type State = {
   onlineUsers: ReadonlySet<number>;
   view: ActiveView;
   currentListId: number | null;
+  /** Task currently open in the Task Detail Inspector (split pane on desktop, sheet on narrow viewports). */
+  selectedTaskId: number | null;
+  /** Optional one-shot focus request when opening details (e.g. `o` focuses the notes field). */
+  detailFocus: DetailFocusRequest | null;
   joinToken: string | null;
   /** The Settings section to scroll to (from /settings/:section), if any. */
   settingsSection: SettingsSection | null;
@@ -130,6 +138,8 @@ let state: State = {
       ? initialRoute.kind
       : "list",
   currentListId: initialRoute.kind === "list" ? initialRoute.listId : Number(storageGet("listId")) || null,
+  selectedTaskId: null,
+  detailFocus: null,
   joinToken: initialRoute.kind === "join" ? initialRoute.token : null,
   settingsSection: initialRoute.kind === "settings" ? initialRoute.section : null,
   status: navigator.onLine ? "connecting" : "offline",
@@ -170,6 +180,13 @@ function set(patch: Partial<State> | ((s: State) => Partial<State>)): void {
   state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
   // A dialog for a list that's gone (deleted, left, unshared) closes by itself.
   if (state.dialog && !state.lists.has(state.dialog.listId)) state = { ...state, dialog: null };
+  // Close the Task Detail Inspector if its task disappeared or we left task views.
+  if (
+    state.selectedTaskId !== null &&
+    (!TASK_VIEWS.has(state.view) || !state.tasks.has(state.selectedTaskId))
+  ) {
+    state = { ...state, selectedTaskId: null, detailFocus: null };
+  }
   if (state.currentListId !== null) storageSet("listId", String(state.currentListId));
   for (const l of listeners) l();
   schedulePersistSnapshot();
@@ -373,7 +390,10 @@ async function flushOutbox(): Promise<boolean> {
           set((s) => {
             const next = without(s.tasks, op.tempTaskId!);
             next.set(saved.id, saved);
-            return { tasks: next };
+            return {
+              tasks: next,
+              ...(s.selectedTaskId === op.tempTaskId ? { selectedTaskId: saved.id } : {}),
+            };
           });
         }
         await removeOutboxOp(op.opId);
@@ -645,6 +665,8 @@ function signedOut(): void {
     view: "list",
     settingsSection: null,
     currentListId: null,
+    selectedTaskId: null,
+    detailFocus: null,
   });
 }
 setUnauthorizedHandler(signedOut);
@@ -810,7 +832,16 @@ export const actions = {
     startViewPending = false;
     const kind = classifyNavTransition(state.view, state.currentListId, "list", id);
     runNavTransition(kind, () => {
-      set({ view: "list", currentListId: id, joinToken: null });
+      set((s) => {
+        const selectedTask = s.selectedTaskId !== null ? s.tasks.get(s.selectedTaskId) : undefined;
+        const keepSelected = selectedTask !== undefined && selectedTask.listId === id;
+        return {
+          view: "list",
+          currentListId: id,
+          joinToken: null,
+          ...(keepSelected ? {} : { selectedTaskId: null, detailFocus: null }),
+        };
+      });
     });
     syncRouteUrl({ kind: "list", listId: id });
     void actions.markListSeen(id);
@@ -820,9 +851,21 @@ export const actions = {
     startViewPending = false;
     const kind = classifyNavTransition(state.view, state.currentListId, view, state.currentListId);
     runNavTransition(kind, () => {
-      set({ view, joinToken: null });
+      set({ view, joinToken: null, selectedTaskId: null, detailFocus: null });
     });
     syncRouteUrl({ kind: view });
+  },
+
+  selectTask(id: number | null, opts?: { focus?: "title" | "notes" }): void {
+    if (id !== null && !state.tasks.has(id)) return;
+    set((s) => ({
+      selectedTaskId: id,
+      detailFocus: id !== null && opts?.focus ? { taskId: id, field: opts.focus, seq: (s.detailFocus?.seq ?? 0) + 1 } : null,
+    }));
+  },
+
+  clearDetailFocus(): void {
+    if (state.detailFocus !== null) set({ detailFocus: null });
   },
 
   setCommandOpen(commandOpen: boolean): void {
@@ -992,6 +1035,9 @@ export const actions = {
     const task = state.tasks.get(taskId);
     if (!task) return;
     actions.selectList(task.listId);
+    if (typeof matchMedia === "function" && !matchMedia("(max-width: 767px)").matches) {
+      actions.selectTask(taskId);
+    }
     flash(taskId);
     requestAnimationFrame(() => {
       const row = document.querySelector<HTMLElement>(`li[data-task-id="${taskId}"]`);
@@ -1065,7 +1111,10 @@ export const actions = {
         const next = without(s.tasks, tempId);
         const cur = next.get(task.id);
         if (!cur || cur.updatedAt <= task.updatedAt) next.set(task.id, task);
-        return { tasks: next };
+        return {
+          tasks: next,
+          ...(s.selectedTaskId === tempId ? { selectedTaskId: task.id } : {}),
+        };
       });
       return true;
     } catch (err) {

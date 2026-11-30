@@ -34,6 +34,7 @@ import {
   FolderInputIcon,
   MoreHorizontalIcon,
   PanelLeftOpenIcon,
+  PanelRightIcon,
   PencilIcon,
   PlusIcon,
   RotateCcwIcon,
@@ -56,6 +57,8 @@ import { ConnectionBadge } from "@/components/Sidebar";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, formatDueDate, todayIso } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
+import { listColorVar } from "@/lib/list-style";
+import { useCanSplitDetail } from "@/lib/media";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { storageGet, storageSet } from "@/lib/storage";
 import { actions, completedModeOf, displayName, displayNameOf, getState, useStore } from "@/lib/store";
@@ -108,9 +111,11 @@ function positionForInsert(orderedDesc: Task[], draggedId: number, insertIndex: 
 }
 
 export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () => void }) {
-  const { lists, tasks, user, onlineUsers, flashing, settling, density, status, pendingOps } = useStore();
+  const { lists, tasks, user, onlineUsers, flashing, settling, density, status, pendingOps, selectedTaskId } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
+  const canSplit = useCanSplitDetail(sidebarCollapsed);
+  const splitOpen = canSplit && selectedTaskId !== null && tasks.has(selectedTaskId);
   const mode = completedModeOf(list.id);
   const shared = list.members.length > 1;
   const compact = density === "compact";
@@ -254,8 +259,9 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
 
   function runTaskAction(task: Task | undefined, value: string) {
     if (!task) return;
+    if (value === "details") return actions.selectTask(task.id);
     if (value === "edit") return setEditingTaskId(task.id);
-    if (value === "notes") return setEditingNotesId(task.id);
+    if (value === "notes") return actions.selectTask(task.id, { focus: "notes" });
     if (value === "delete") return void actions.deleteTask(task.id);
     if (value === "due:today") return void actions.updateTask(task.id, { dueDate: todayIso() });
     if (value === "due:tomorrow") return void actions.updateTask(task.id, { dueDate: addDaysIso(1) });
@@ -347,6 +353,9 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
         task={task}
         shared={shared}
         compact={compact}
+        selected={selectedTaskId === task.id}
+        accentColor={list.color ? listColorVar(list.color) : undefined}
+        onSelect={(opts) => actions.selectTask(task.id, opts)}
         flashing={flashing.has(task.id)}
         leaving={mode !== "inline" && settling.get(task.id) === "leave"}
         menu={taskMenu}
@@ -423,7 +432,12 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   );
 
   return (
-    <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-10">
+    <div
+      className={cn(
+        "task-view mx-auto flex w-full flex-col gap-5 px-4 pt-0 pb-6 md:gap-6",
+        splitOpen ? "max-w-none md:px-7 md:py-7" : "max-w-[960px] md:px-10 md:py-8",
+      )}
+    >
       {/* Mobile iOS 26 fixed floating Liquid Glass top bar: < Lists on left, Share/Options + Create Task on right */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-3 md:hidden">
         <button
@@ -696,6 +710,12 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
             if (!live) return null;
             return (
               <>
+                <MenuItem value="details">
+                  <MenuItemIcon>
+                    <PanelRightIcon />
+                  </MenuItemIcon>
+                  {t("task.details", locale)}
+                </MenuItem>
                 <MenuItem value="edit">
                   <MenuItemIcon>
                     <PencilIcon />

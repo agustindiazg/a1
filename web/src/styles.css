@@ -24,10 +24,14 @@
   --ui-ring: light-dark(#007aff, #0a84ff);
 
   /* Layered app surfaces */
-  --app-canvas: light-dark(#f6f6f3, #111214);
-  --app-surface: light-dark(#ffffff, #1c1c1e);
+  --app-canvas: light-dark(#f2f3f6, #111214);
+  --app-surface: light-dark(#ffffff, #1b1c1f);
   --app-surface-elevated: light-dark(#ffffff, #2c2c2e);
+  --app-pane-border: light-dark(rgba(28, 29, 36, 0.08), rgba(255, 255, 255, 0.08));
+  --app-detail-header: light-dark(#f6f6f9, #222328);
+  --app-row-selected: light-dark(rgba(28, 29, 36, 0.06), rgba(255, 255, 255, 0.085));
   --app-tint: light-dark(#007aff, #0a84ff);
+  --app-tint-foreground: #ffffff;
   --app-accent-soft: light-dark(rgba(0, 122, 255, 0.1), rgba(10, 132, 255, 0.16));
   --app-accent-foreground: light-dark(#0062cc, #64b0ff);
   --app-separator: light-dark(rgba(60, 60, 67, 0.12), rgba(84, 84, 88, 0.48));
@@ -61,6 +65,28 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
+}
+
+/* Development environment differentiation: warm yellow accent palette + subtle top stripe */
+:root[data-env="dev"] {
+  --app-canvas: light-dark(#f8f4e3, #17150e);
+  --app-tint: light-dark(#ca8a04, #facc15);
+  --app-tint-foreground: light-dark(#ffffff, #1c1917);
+  --app-accent-soft: light-dark(rgba(234, 179, 8, 0.18), rgba(250, 204, 21, 0.16));
+  --app-accent-foreground: light-dark(#92400e, #fde047);
+  --ui-ring: light-dark(#d97706, #facc15);
+}
+
+:root[data-env="dev"]::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 70;
+  pointer-events: none;
+  background: linear-gradient(90deg, #eab308, #f59e0b);
 }
 
 @theme inline {
@@ -142,7 +168,7 @@
   border: 0;
   border-radius: 9999px;
   background: var(--app-tint);
-  color: #ffffff;
+  color: var(--app-tint-foreground);
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
@@ -208,7 +234,7 @@
 /* App shell */
 .app-shell {
   height: 100dvh;
-  background: var(--color-background);
+  background: var(--app-canvas);
 }
 
 .app-sidebar {
@@ -217,6 +243,62 @@
 
 .app-main {
   padding-bottom: max(24px, env(safe-area-inset-bottom));
+}
+
+/* Superlist-style expandable Task Detail Inspector */
+.task-detail-pane {
+  animation: task-detail-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes task-detail-in {
+  from {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.task-detail-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 9999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  box-shadow: none;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.task-detail-chip-filled {
+  border: 1px solid var(--app-pane-border);
+  background: var(--app-surface);
+  color: var(--color-foreground);
+}
+.task-detail-chip-filled:hover {
+  background: var(--color-muted);
+}
+
+.task-detail-chip-empty {
+  border: 1px dashed light-dark(rgba(28, 29, 36, 0.2), rgba(255, 255, 255, 0.2));
+  background: transparent;
+  color: var(--color-muted-foreground);
+}
+.task-detail-chip-empty:hover {
+  border-color: light-dark(rgba(28, 29, 36, 0.34), rgba(255, 255, 255, 0.34));
+  background: light-dark(rgba(28, 29, 36, 0.04), rgba(255, 255, 255, 0.06));
+  color: var(--color-foreground);
+}
+
+.task-detail-chip:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
 }
 
 /* Quiet loading placeholder */
@@ -267,6 +349,28 @@
   height: 1px;
   background: var(--app-separator);
   pointer-events: none;
+}
+
+@media (min-width: 768px) {
+  .task-list-ul > li[data-selected="true"]::before,
+  .task-list-ul > li[data-selected="true"] + li::before {
+    opacity: 0;
+  }
+
+  .task-row-selected {
+    background: var(--app-row-selected);
+  }
+  .task-row-selected::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    right: 0;
+    width: 3px;
+    border-radius: 9999px;
+    background: var(--row-accent, var(--app-tint));
+    pointer-events: none;
+  }
 }
 
 /* Desktop sidebar active pill */
@@ -325,7 +429,7 @@
   border: 0;
   border-radius: 9999px;
   background: var(--app-tint);
-  color: #ffffff;
+  color: var(--app-tint-foreground);
   flex-shrink: 0;
   touch-action: manipulation;
   transition: transform 150ms cubic-bezier(0.32, 0.72, 0, 1), opacity 140ms ease;
@@ -404,9 +508,9 @@
 .task-row-foreground {
   position: relative;
   z-index: 1;
-  background: var(--color-background);
+  background: transparent;
   will-change: transform;
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 300ms ease;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
 }
 .task-row-foreground[data-swiping="true"] {
   transition: none;
@@ -434,6 +538,10 @@
     --toast-divider: light-dark(rgba(60, 60, 67, 0.16), rgba(255, 255, 255, 0.16));
     --toast-action-ink: light-dark(#007aff, #409cff);
     --toast-error-border: light-dark(rgba(255, 59, 48, 0.28), rgba(255, 69, 58, 0.36));
+  }
+
+  :root[data-env="dev"] {
+    --toast-action-ink: light-dark(#b45309, #facc15);
   }
 
   /* Lock root viewport on mobile so only inner content scrolls (no full-page iOS bounce) */
@@ -521,7 +629,7 @@
   [data-task-id] [data-slot="checkbox"][aria-checked="true"] {
     background: var(--app-tint);
     border-color: var(--app-tint);
-    color: #ffffff;
+    color: var(--app-tint-foreground);
   }
   [data-task-id] [data-slot="checkbox"]:active {
     transform: scale(0.9);
@@ -1041,7 +1149,7 @@
     transform: scale(0.95);
   }
   .ios-chip[data-active="true"] {
-    color: #ffffff;
+    color: var(--app-tint-foreground);
     background: var(--app-tint);
   }
 
@@ -1055,7 +1163,7 @@
     padding: 0 16px;
     border-radius: 9999px;
     background: var(--app-tint);
-    color: #ffffff;
+    color: var(--app-tint-foreground);
     font-size: 14px;
     font-weight: 600;
     touch-action: manipulation;
@@ -1341,8 +1449,10 @@ html[data-nav-transition="tab"]::view-transition-new(page-content) {
   .ios-chip,
   .ios-send-btn,
   .task-row-foreground,
+  .task-detail-pane,
   [data-task-id] [data-slot="checkbox"] {
     transition: none;
+    animation: none;
   }
   .mobile-glass-tab:active,
   .mobile-glass-fab:active,

@@ -22,6 +22,7 @@ import {
   FileTextIcon,
   FolderInputIcon,
   PanelLeftOpenIcon,
+  PanelRightIcon,
   PencilIcon,
   PlusIcon,
   Trash2Icon,
@@ -38,15 +39,19 @@ import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, formatDayHeading, formatTodaySubtitle, todayIso } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
+import { listColorVar } from "@/lib/list-style";
+import { useCanSplitDetail } from "@/lib/media";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type { Task } from "../../../shared/types.ts";
 
 export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | "assigned"; onOpenLists: () => void }) {
-  const { lists, tasks, user, flashing, settling, density, status, pendingOps } = useStore();
+  const { lists, tasks, user, flashing, settling, density, status, pendingOps, selectedTaskId } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
+  const canSplit = useCanSplitDetail(sidebarCollapsed);
+  const splitOpen = canSplit && selectedTaskId !== null && tasks.has(selectedTaskId);
   const compact = density === "compact";
   const [draft, setDraft] = useState("");
   const [targetListId, setTargetListId] = useState<number | null>(null);
@@ -130,8 +135,9 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
 
   function runTaskAction(task: Task | undefined, value: string) {
     if (!task) return;
+    if (value === "details") return actions.selectTask(task.id);
     if (value === "edit") return setEditingTaskId(task.id);
-    if (value === "notes") return setEditingNotesId(task.id);
+    if (value === "notes") return actions.selectTask(task.id, { focus: "notes" });
     if (value === "delete") return void actions.deleteTask(task.id);
     if (value === "due:today") return void actions.updateTask(task.id, { dueDate: todayIso() });
     if (value === "due:tomorrow") return void actions.updateTask(task.id, { dueDate: addDaysIso(1) });
@@ -161,6 +167,9 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
         task={task}
         shared={(parent?.members.length ?? 0) > 1}
         compact={compact}
+        selected={selectedTaskId === task.id}
+        accentColor={parent?.color ? listColorVar(parent.color) : undefined}
+        onSelect={(opts) => actions.selectTask(task.id, opts)}
         flashing={flashing.has(task.id)}
         leaving={settling.get(task.id) === "leave"}
         menu={taskMenu}
@@ -184,7 +193,12 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
     mode === "today" ? t("nav.today", locale) : mode === "upcoming" ? t("nav.upcoming", locale) : t("nav.assigned", locale);
 
   return (
-    <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-10">
+    <div
+      className={cn(
+        "task-view mx-auto flex w-full flex-col gap-5 px-4 pt-0 pb-6 md:gap-6",
+        splitOpen ? "max-w-none md:px-7 md:py-7" : "max-w-[960px] md:px-10 md:py-8",
+      )}
+    >
       {/* Mobile iOS 26 sticky top bar: same top actions as Lists Home (+ / Settings / Avatar) */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
         <div className="flex min-w-0 items-center gap-2">
@@ -228,7 +242,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
               <PanelLeftOpenIcon />
             </Button>
           )}
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
             <h1
               tabIndex={-1}
               data-list-heading
@@ -237,7 +251,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
               {heading}
             </h1>
             {mode === "today" && (
-              <p className="mt-1 hidden text-[13px] text-muted-foreground md:block">{todaySubtitle}</p>
+              <span className="hidden text-[15px] font-medium text-muted-foreground md:inline">{todaySubtitle}</span>
             )}
           </div>
         </div>
@@ -417,6 +431,12 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
             const otherLists = allLists.filter((l) => l.id !== live.listId);
             return (
               <>
+                <MenuItem value="details">
+                  <MenuItemIcon>
+                    <PanelRightIcon />
+                  </MenuItemIcon>
+                  {t("task.details", locale)}
+                </MenuItem>
                 <MenuItem value="edit">
                   <MenuItemIcon>
                     <PencilIcon />

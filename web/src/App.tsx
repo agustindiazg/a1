@@ -20,6 +20,7 @@ import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { Sidebar } from "@/components/Sidebar";
 import { SearchView } from "@/components/SearchView";
 import { SmartView } from "@/components/SmartView";
+import { TaskDetailPane } from "@/components/TaskDetailPane";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { useShortcut } from "@ui-sdk/react/shortcuts";
 import { useIsMobile } from "@/lib/media";
@@ -39,6 +40,7 @@ export function App() {
   const { phase, lists, view, currentListId, joinToken, user } = useStore();
   const locale = useLocale();
   const isMobile = useIsMobile();
+  const sidebarCollapsed = useSidebarCollapsed();
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -114,27 +116,39 @@ export function App() {
           {/* Desktop: fixed sidebar */}
           <DesktopSidebar />
 
-          <main ref={mainRef} className="app-main relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain">
-            {view === "join" && joinToken ? (
-              <JoinScreen token={joinToken} />
-            ) : view === "settings" ? (
-              <Suspense fallback={<LoadingView />}>
-                <SettingsView />
-              </Suspense>
-            ) : view === "profile" ? (
-              <ProfileView />
-            ) : view === "lists" ? (
-              <ListsHomeView />
-            ) : view === "search" ? (
-              <SearchView />
-            ) : view === "today" || view === "upcoming" || view === "assigned" ? (
-              <SmartView mode={view} onOpenLists={() => actions.selectView("lists")} />
-            ) : list ? (
-              <ListView key={list.id} list={list} onOpenLists={() => actions.selectView("lists")} />
-            ) : (
-              <ListsHomeView />
+          <div
+            className={cn(
+              "app-workspace relative flex min-h-0 min-w-0 flex-1 overflow-hidden md:gap-2.5 md:p-2.5",
+              !sidebarCollapsed && "md:pl-0",
             )}
-          </main>
+          >
+            <main
+              ref={mainRef}
+              className="app-main relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain md:rounded-2xl md:border md:border-[var(--app-pane-border)] md:bg-[var(--app-surface)] md:shadow-[0_1px_3px_rgba(0,0,0,0.03)]"
+            >
+              {view === "join" && joinToken ? (
+                <JoinScreen token={joinToken} />
+              ) : view === "settings" ? (
+                <Suspense fallback={<LoadingView />}>
+                  <SettingsView />
+                </Suspense>
+              ) : view === "profile" ? (
+                <ProfileView />
+              ) : view === "lists" ? (
+                <ListsHomeView />
+              ) : view === "search" ? (
+                <SearchView />
+              ) : view === "today" || view === "upcoming" || view === "assigned" ? (
+                <SmartView mode={view} onOpenLists={() => actions.selectView("lists")} />
+              ) : list ? (
+                <ListView key={list.id} list={list} onOpenLists={() => actions.selectView("lists")} />
+              ) : (
+                <ListsHomeView />
+              )}
+            </main>
+
+            <TaskDetailPane />
+          </div>
 
           {/* Mobile: subtle edge veil + unified 4-tab Floating Liquid Glass Dock (Lists · Today · Search · Profile) */}
           <div aria-hidden="true" className="mobile-glass-dock-backdrop md:hidden" />
@@ -255,7 +269,7 @@ function DesktopSidebar() {
       aria-hidden={collapsed || undefined}
       className={cn(
         "app-sidebar relative hidden shrink-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none md:block",
-        collapsed ? "w-0" : "w-60 border-r",
+        collapsed ? "w-0" : "w-60",
       )}
     >
       <div className="h-full w-60">

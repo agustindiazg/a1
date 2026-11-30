@@ -36,6 +36,7 @@ import { ListMenuItems, runListAction } from "@/components/ListMenu";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { NameDialog } from "@/components/NameDialog";
 import { isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
+import { APP_ICON_URL } from "@/lib/env";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { toggleSidebarKeepingFocus } from "@/lib/sidebar";
 import { actions, displayName, prefsOf, useStore, type ConnectionStatus } from "@/lib/store";
@@ -188,7 +189,7 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
   return (
     <div className="flex h-full flex-col gap-3 p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
       <div className="flex items-center gap-2 px-2 pt-1">
-        <img src="/icon.svg" alt="" className="size-6" />
+        <img src={APP_ICON_URL} alt="" className="size-6" />
         <span className="font-semibold">A1 Todo</span>
         <ConnectionBadge status={status} pendingOps={pendingOps} />
         {collapsible && (

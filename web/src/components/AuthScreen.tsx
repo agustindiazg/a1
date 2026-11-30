@@ -6,6 +6,7 @@ import { UserRoundIcon, UsersIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getPendingInvite } from "@/lib/router";
+import { APP_ICON_URL } from "@/lib/env";
 import { t, useLocale } from "@/lib/i18n";
 import { actions } from "@/lib/store";
 import type { InvitePreview } from "../../../shared/types.ts";
@@ -48,7 +49,7 @@ export function AuthScreen() {
     <main className="relative flex h-full flex-col overflow-y-auto overscroll-y-contain touch-pan-y bg-[var(--app-canvas)] p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] [-webkit-overflow-scrolling:touch]">
       <Card className="m-auto w-full max-w-sm rounded-2xl border-border/60 bg-[var(--app-surface)] shadow-sm">
         <CardHeader className="items-center text-center">
-          <img src="/icon.svg" alt="" className="mb-2 size-10" />
+          <img src={APP_ICON_URL} alt="" className="mb-2 size-10" />
           <CardTitle className="text-xl tracking-tight">{signup ? t("auth.createAccount", locale) : t("auth.welcome", locale)}</CardTitle>
           <CardDescription>{t("auth.subtitle", locale)}</CardDescription>
         </CardHeader>

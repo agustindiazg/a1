@@ -207,7 +207,7 @@ export function SearchView() {
   }, [query, lists, tasks, hasSharedList, theme, density, locale, es, user]);
 
   return (
-    <div className="task-view mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-10">
+    <div className="task-view mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-8">
       {/* Sticky iOS 26 top bar: consistent Settings + User Avatar (Profile & Sign out) */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
         <div className="flex items-center">

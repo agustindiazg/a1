@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Input } from "@ui-sdk/react/input";
 import { type createMenuController, MenuTrigger } from "@ui-sdk/react/menu";
-import { CalendarIcon, CheckIcon, FileTextIcon, GripVerticalIcon, MoreHorizontalIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
+import { AlignLeftIcon, CalendarIcon, CheckIcon, FileTextIcon, GripVerticalIcon, MoreHorizontalIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { ListGlyph } from "@/components/ListGlyph";
 import { Button } from "@/components/ui/button";
 import { UserAvatar } from "@/components/ui/user-avatar";
@@ -39,6 +39,12 @@ type Props = {
   shared: boolean;
   flashing: boolean;
   compact: boolean;
+  /** Highlighted and currently open in the Task Detail Inspector. */
+  selected?: boolean;
+  /** Optional accent CSS color for the selected-row edge bar (defaults to --app-tint). */
+  accentColor?: string;
+  /** Opens this task in the Task Detail Inspector. */
+  onSelect?: (opts?: { focus?: "title" | "notes" }) => void;
   /** Fading out and collapsing, on its way to the Completed section or out of view. */
   leaving?: boolean;
   menu: ReturnType<typeof createMenuController<Task>>;
@@ -62,6 +68,9 @@ export function TaskItem({
   shared,
   flashing,
   compact,
+  selected = false,
+  accentColor,
+  onSelect,
   leaving = false,
   menu,
   editing,
@@ -168,12 +177,22 @@ export function TaskItem({
       return;
     }
     // On touch devices, tapping the title checks off the task (no accidental keyboard);
-    // editing lives in the ⋯ menu. On desktop, clicking the title edits inline.
+    // details & editing live in the ⋯ menu and note chip. On desktop, clicking opens the Task Detail Inspector.
     if (matchMedia("(pointer: coarse)").matches) {
       actions.checkTask(task.id, !task.done);
+    } else if (onSelect) {
+      onSelect();
     } else {
       onStartEdit();
     }
+  }
+
+  function onRowSurfaceClick(event: MouseEvent<HTMLDivElement>) {
+    if (editing || editingNotes || !onSelect) return;
+    if (matchMedia("(pointer: coarse)").matches) return;
+    const target = event.target as HTMLElement;
+    if (target.closest('button, a, input, textarea, select, [data-slot="checkbox"]')) return;
+    onSelect();
   }
 
   function onRowKeyDown(event: KeyboardEvent<HTMLLIElement>) {
@@ -201,6 +220,10 @@ export function TaskItem({
       if (next?.matches("li[data-task-id]")) {
         event.preventDefault();
         next.focus();
+        if (getState().selectedTaskId !== null) {
+          const nextId = Number(next.dataset.taskId);
+          if (Number.isFinite(nextId)) actions.selectTask(nextId);
+        }
       }
       return;
     }
@@ -209,6 +232,10 @@ export function TaskItem({
       if (prev?.matches("li[data-task-id]")) {
         event.preventDefault();
         prev.focus();
+        if (getState().selectedTaskId !== null) {
+          const prevId = Number(prev.dataset.taskId);
+          if (Number.isFinite(prevId)) actions.selectTask(prevId);
+        }
       }
       return;
     }
@@ -219,12 +246,17 @@ export function TaskItem({
     if (event.key === "x" || (event.key === " " && target === ref.current)) {
       event.preventDefault();
       actions.checkTask(task.id, !task.done);
-    } else if (event.key === "e" || (event.key === "Enter" && target === ref.current)) {
+    } else if (event.key === "e") {
       event.preventDefault();
       onStartEdit();
+    } else if (event.key === "Enter" && target === ref.current) {
+      event.preventDefault();
+      if (onSelect) onSelect();
+      else onStartEdit();
     } else if (event.key === "o") {
       event.preventDefault();
-      if (task.notes) setNotesOpen((v) => !v);
+      if (onSelect) onSelect({ focus: "notes" });
+      else if (task.notes) setNotesOpen((v) => !v);
       else onStartEditNotes?.();
     } else if (event.key === "d" && onOpenDueDate) {
       event.preventDefault();
@@ -292,6 +324,7 @@ export function TaskItem({
       ref={ref}
       tabIndex={0}
       data-task-id={task.id}
+      data-selected={selected ? "true" : undefined}
       onKeyDown={onRowKeyDown}
       onTouchStart={(e) => {
         suppressTap.current = false;
@@ -402,12 +435,19 @@ export function TaskItem({
       {/* Foreground task row */}
       <div
         data-swiping={isSwiping || undefined}
-        style={{
-          transform: currentTranslate ? `translate3d(${currentTranslate}px, 0, 0)` : undefined,
-        }}
+        onClick={onRowSurfaceClick}
+        style={
+          {
+            transform: currentTranslate ? `translate3d(${currentTranslate}px, 0, 0)` : undefined,
+            ...(accentColor ? { "--row-accent": accentColor } : {}),
+          } as CSSProperties
+        }
         className={cn(
-          "task-row-foreground flex flex-col px-4 md:rounded-lg md:px-2 md:hover:bg-muted/40",
-          compact ? "py-2.5 md:py-2" : "py-3.5 md:py-3",
+          "task-row-foreground flex flex-col px-4 md:rounded-lg md:px-2.5",
+          !selected && "md:hover:bg-muted/45",
+          selected && "task-row-selected",
+          onSelect && !editing && "pointer-fine:cursor-pointer",
+          compact ? "py-2.5 md:py-2" : "py-3.5 md:py-2.5",
           draggable && "md:pl-1",
           flashing && "bg-[var(--app-accent-soft)] duration-0",
         )}
@@ -455,10 +495,14 @@ export function TaskItem({
               <button
                 type="button"
                 tabIndex={-1}
-                title={t("task.edit", locale)}
+                title={onSelect ? t("task.details", locale) : t("task.edit", locale)}
                 onClick={onTitleClick}
+                onDoubleClick={() => {
+                  if (!matchMedia("(pointer: coarse)").matches) onStartEdit();
+                }}
                 className={cn(
-                  "block w-full text-left text-[16px] leading-[1.35] font-[450] break-words md:text-[14.5px] md:leading-[1.45] md:font-normal pointer-fine:cursor-text",
+                  "block w-full text-left text-[16px] leading-[1.35] font-[450] break-words md:text-[14.5px] md:leading-[1.45] md:font-normal",
+                  onSelect ? "pointer-fine:cursor-pointer" : "pointer-fine:cursor-text",
                   task.done && "text-muted-foreground line-through",
                 )}
               >
@@ -497,9 +541,9 @@ export function TaskItem({
                   <button
                     type="button"
                     tabIndex={-1}
-                    aria-expanded={notesOpen}
-                    onClick={() => setNotesOpen((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-sm hover:text-foreground hover:underline"
+                    aria-expanded={onSelect ? selected : notesOpen}
+                    onClick={() => (onSelect ? onSelect({ focus: "notes" }) : setNotesOpen((v) => !v))}
+                    className="inline-flex items-center gap-1 rounded-sm hover:text-foreground hover:underline md:hidden"
                   >
                     <FileTextIcon aria-hidden="true" className="size-3.5 md:size-3" />
                     {notesOpen ? t("task.hideNote", locale) : t("task.note", locale)}
@@ -511,6 +555,18 @@ export function TaskItem({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            {task.notes && (
+              <button
+                type="button"
+                tabIndex={-1}
+                title={t("task.note", locale)}
+                aria-label={t("task.note", locale)}
+                onClick={() => (onSelect ? onSelect({ focus: "notes" }) : setNotesOpen((v) => !v))}
+                className="hidden size-6 items-center justify-center rounded-full bg-muted/70 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:inline-flex"
+              >
+                <AlignLeftIcon aria-hidden="true" className="size-3.5" />
+              </button>
+            )}
             {assignee && (
               <button
                 type="button"
