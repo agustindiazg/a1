@@ -1,15 +1,22 @@
 import A1Kit
+import AppIntents
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 @main
 struct A1App: App {
+  #if os(iOS)
+  @UIApplicationDelegateAdaptor(A1AppDelegate.self) private var appDelegate
+  #endif
   @State private var store = AppStore(api: APIClient(baseURL: A1App.serverURL))
   @State private var nav = Nav()
   @AppStorage("a1.theme") private var themeRaw = AppTheme.system.rawValue
   @Environment(\.scenePhase) private var scenePhase
 
   /// Set per build configuration in project.yml (A1_SERVER_URL → Info.plist "A1ServerURL").
-  static let serverURL: URL = {
+  nonisolated static let serverURL: URL = {
     let raw = Bundle.main.object(forInfoDictionaryKey: "A1ServerURL") as? String ?? ""
     return URL(string: raw).flatMap { $0.scheme == nil ? nil : $0 } ?? URL(string: "http://localhost:3000")!
   }()
@@ -41,7 +48,12 @@ struct A1App: App {
         .environment(\.locale, .app)
         .tint(A1App.isDevEnvironment ? Color("AccentColorDev") : Color("AccentColor"))
         .preferredColorScheme((AppTheme(rawValue: themeRaw) ?? .system).colorScheme)
-        .task { await store.start() }
+        .task {
+          QuickCaptureCoordinator.shared.store = store
+          A1Shortcuts.updateAppShortcutParameters()
+          await store.start()
+        }
+        .onOpenURL(perform: handleDeepLink)
         #if os(macOS)
         .frame(minWidth: 720, minHeight: 480)
         #endif
@@ -100,12 +112,70 @@ struct A1App: App {
       }
     }
   }
+
+  private func handleDeepLink(_ url: URL) {
+    guard let link = AppDeepLink(url: url) else { return }
+    switch link {
+    case let .capture(draft):
+      QuickCaptureCoordinator.shared.requestCapture(draft)
+    case .today:
+      if store.phase == .ready { nav.go(.today) }
+    case .upcoming:
+      if store.phase == .ready { nav.go(.upcoming) }
+    case .assigned:
+      if store.phase == .ready, store.hasSharedList { nav.go(.assigned) }
+    case .search:
+      if store.phase == .ready { nav.go(.search) }
+    }
+  }
 }
+
+#if os(iOS)
+final class A1SceneDelegate: NSObject, UIWindowSceneDelegate {
+  func scene(
+    _ scene: UIScene,
+    willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions
+  ) {
+    if let item = connectionOptions.shortcutItem {
+      handleShortcut(item)
+    }
+  }
+
+  func windowScene(
+    _ windowScene: UIWindowScene,
+    performActionFor shortcutItem: UIApplicationShortcutItem,
+    completionHandler: @escaping (Bool) -> Void
+  ) {
+    completionHandler(handleShortcut(shortcutItem))
+  }
+
+  @discardableResult
+  private func handleShortcut(_ item: UIApplicationShortcutItem) -> Bool {
+    guard item.type == A1QuickAction.newTaskType else { return false }
+    QuickCaptureCoordinator.shared.requestCapture()
+    return true
+  }
+}
+
+final class A1AppDelegate: NSObject, UIApplicationDelegate {
+  func application(
+    _ application: UIApplication,
+    configurationForConnecting connectingSceneSession: UISceneSession,
+    options: UIScene.ConnectionOptions
+  ) -> UISceneConfiguration {
+    let config = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+    config.delegateClass = A1SceneDelegate.self
+    return config
+  }
+}
+#endif
 
 struct RootView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   @State private var appliedStartView = false
+  private var coordinator: QuickCaptureCoordinator { .shared }
 
   var body: some View {
     @Bindable var store = store
@@ -137,7 +207,13 @@ struct RootView: View {
       if phase == .signedOut {
         appliedStartView = false
         nav.reset()
+      } else if phase == .ready {
+        consumePendingCaptureIfReady()
       }
+    }
+    .onAppear { consumePendingCaptureIfReady() }
+    .onChange(of: coordinator.captureRequestID) { _, _ in
+      consumePendingCaptureIfReady()
     }
     .onChange(of: store.me?.id) { _, id in
       guard id != nil, !appliedStartView, let me = store.me else { return }
@@ -149,5 +225,11 @@ struct RootView: View {
     } message: {
       Text(store.lastError ?? "")
     }
+  }
+
+  private func consumePendingCaptureIfReady() {
+    guard store.phase == .ready, !store.orderedLists.isEmpty else { return }
+    guard let draft = coordinator.consumeCapture() else { return }
+    nav.openCapture(draft)
   }
 }

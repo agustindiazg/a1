@@ -381,7 +381,7 @@ struct SettingsView: View {
             get: { me.defaultCompleted },
             set: { mode in run(nil, message: $message, error: $error) { try await store.updateMe(MeUpdate(defaultCompleted: mode)) } }
           )) {
-            ForEach(CompletedMode.allCases, id: \.self) { Text($0.label).tag($0) }
+            ForEach(CompletedMode.allCases, id: \.self) { Text($0.shortLabel).tag($0) }
           }
           Picker("Abrir al iniciar", selection: Binding(
             get: { me.startView },

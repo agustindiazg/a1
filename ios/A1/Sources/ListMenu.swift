@@ -83,9 +83,10 @@ struct CompletedModePicker: View {
       get: { store.prefs[listId]?.completed ?? nil },
       set: { store.setPrefs(listId, ListPrefsPatch(completed: .some($0))) }
     )) {
-      Text("Usar predeterminado (\(defaultMode.shortLabel))").tag(CompletedMode?.none)
+      Text(inForm ? "Por defecto" : "Usar predeterminado (\(defaultMode.shortLabel))")
+        .tag(CompletedMode?.none)
       ForEach(CompletedMode.allCases, id: \.self) { mode in
-        Text(mode.label).tag(CompletedMode?.some(mode))
+        Text(inForm ? mode.shortLabel : mode.label).tag(CompletedMode?.some(mode))
       }
     } label: {
       if inForm {
@@ -110,7 +111,7 @@ extension CompletedMode {
 
   var shortLabel: String {
     switch self {
-    case .section: "Sección"
+    case .section: "En sección"
     case .inline: "Tachadas"
     case .hide: "Ocultas"
     }

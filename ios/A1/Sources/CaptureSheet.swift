@@ -56,19 +56,25 @@ struct CaptureSheet: View {
 
           VStack(alignment: .leading, spacing: 10) {
             HStack {
-              Label("Fecha límite", systemImage: "calendar").foregroundStyle(.secondary)
+              HStack(spacing: 6) {
+                Image(systemName: "calendar")
+                Text("Fecha límite")
+              }
+              .foregroundStyle(.secondary)
               Spacer()
               if date != nil {
                 Button("Limpiar") { date = nil; customDate = false }.font(.footnote.weight(.medium))
               }
             }
-            HStack(spacing: 8) {
-              Chip("Hoy", active: date == today) { customDate = false; date = date == today ? nil : today }
-                .accessibilityIdentifier("chip.today")
-              Chip("Mañana", active: date == tomorrow) { customDate = false; date = date == tomorrow ? nil : tomorrow }
-              Chip(isCustom ? date.map(shortDate) ?? "" : "Elegir fecha…", active: customDate || isCustom) {
-                customDate.toggle()
-                if customDate && date == nil { date = today }
+            ScrollView(.horizontal, showsIndicators: false) {
+              HStack(spacing: 8) {
+                Chip("Hoy", active: date == today) { customDate = false; date = date == today ? nil : today }
+                  .accessibilityIdentifier("chip.today")
+                Chip("Mañana", active: date == tomorrow) { customDate = false; date = date == tomorrow ? nil : tomorrow }
+                Chip(isCustom ? date.map(shortDate) ?? "" : "Elegir fecha…", active: customDate || isCustom) {
+                  customDate.toggle()
+                  if customDate && date == nil { date = today }
+                }
               }
             }
             if customDate {
@@ -115,9 +121,31 @@ struct CaptureSheet: View {
       .onAppear {
         guard !ready else { return }
         ready = true
-        listId = nav.currentListId ?? store.inboxListId
-        date = nav.onToday ? today : nil
-        title = UserDefaults.standard.string(forKey: draftKey) ?? ""
+        if let prefill = nav.capturePrefill {
+          nav.capturePrefill = nil
+          listId = store.inboxListId ?? nav.currentListId
+          if prefill.hasContent {
+            title = prefill.title ?? ""
+            notes = prefill.notes ?? ""
+            date = prefill.dueDate
+          } else {
+            date = nil
+            title = UserDefaults.standard.string(forKey: draftKey) ?? ""
+          }
+        } else {
+          listId = nav.currentListId ?? store.inboxListId
+          date = nav.onToday ? today : nil
+          title = UserDefaults.standard.string(forKey: draftKey) ?? ""
+        }
+        titleFocused = true
+      }
+      .onChange(of: nav.capturePrefill) { _, prefill in
+        guard let prefill else { return }
+        nav.capturePrefill = nil
+        listId = store.inboxListId ?? listId
+        if let t = prefill.title { title = t }
+        if let n = prefill.notes { notes = n }
+        if let d = prefill.dueDate { date = d }
         titleFocused = true
       }
       .onChange(of: title) { _, t in UserDefaults.standard.set(t, forKey: draftKey) }
@@ -157,6 +185,8 @@ struct Chip: View {
     Button(action: action) {
       Text(title)
         .font(.subheadline.weight(.medium))
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .foregroundStyle(active ? Color.white : Color.primary)

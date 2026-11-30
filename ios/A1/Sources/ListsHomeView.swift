@@ -34,10 +34,19 @@ struct ListsHomeView: View {
           HomeListRow(list: list, unread: store.hasUnread(list.id))
         }
         Button { nav.creatingList = true } label: {
-          Label("Nueva lista", systemImage: "plus.circle.fill")
-            .font(.body.weight(.medium))
+          HStack(spacing: 12) {
+            ZStack {
+              Circle().fill(Color.accentColor.opacity(0.14))
+              Image(systemName: "plus")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Color.accentColor)
+            }
+            .frame(width: 32, height: 32)
+            Text("Nueva lista")
+              .font(.body.weight(.medium))
+          }
+          .foregroundStyle(Color.accentColor)
         }
-        .foregroundStyle(Color.accentColor)
       }
 
       if !store.archivedLists.isEmpty {
@@ -76,27 +85,38 @@ struct SmartTile: View {
     Button(action: action) {
       Group {
         if wide {
-          HStack {
+          HStack(spacing: 12) {
             icon
-            Text(title).font(.subheadline.weight(.semibold))
+            Text(title)
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(.secondary)
             Spacer()
-            Text("\(count)").font(.title3.bold()).monospacedDigit()
+            Text("\(count)")
+              .font(.title2.bold())
+              .foregroundStyle(.primary)
+              .monospacedDigit()
           }
         } else {
           VStack(alignment: .leading, spacing: 10) {
             HStack {
               icon
               Spacer()
-              Text("\(count)").font(.title2.bold()).monospacedDigit()
+              Text("\(count)")
+                .font(.title2.bold())
+                .foregroundStyle(.primary)
+                .monospacedDigit()
             }
-            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            Text(title)
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(.secondary)
           }
         }
       }
-      .padding(12)
+      .padding(.horizontal, 14)
+      .padding(.vertical, 12)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(Color.a1CardBackground, in: RoundedRectangle(cornerRadius: 14))
-      .contentShape(RoundedRectangle(cornerRadius: 14))
+      .background(Color.a1CardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+      .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
     .buttonStyle(.plain)
     .accessibilityLabel("\(title), \(count)")
@@ -118,7 +138,7 @@ struct HomeListRow: View {
   let unread: Bool
 
   var body: some View {
-    HStack(spacing: 4) {
+    HStack(spacing: 8) {
       Button { nav.listsPath.append(.list(list.id)) } label: {
         HStack(spacing: 12) {
           ListBadge(list: list)
@@ -130,7 +150,6 @@ struct HomeListRow: View {
           if unread { Circle().fill(Color.accentColor).frame(width: 8, height: 8).accessibilityLabel("Actividad nueva") }
           let count = store.openTasks(in: list.id).count
           if count > 0 { Text("\(count)").foregroundStyle(.secondary).monospacedDigit() }
-          Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
         }
         .contentShape(Rectangle())
       }
@@ -140,11 +159,18 @@ struct HomeListRow: View {
         ListMenuItems(listId: list.id)
       } label: {
         Image(systemName: "ellipsis")
+          .font(.subheadline)
           .foregroundStyle(.secondary)
-          .frame(width: 34, height: 34)
+          .frame(width: 28, height: 28)
           .contentShape(Rectangle())
       }
+      .tint(.secondary)
       .accessibilityLabel("Opciones de \(list.name)")
+
+      Image(systemName: "chevron.right")
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(.tertiary)
+        .accessibilityHidden(true)
     }
     .contextMenu { ListMenuItems(listId: list.id) }
   }

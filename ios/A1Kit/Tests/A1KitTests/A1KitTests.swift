@@ -31,6 +31,31 @@ import Testing
     #expect(s.users[1]?.username == "a")
     #expect(s.lastSeen[7] == 123)
   }
+
+  @Test func snapshotResolvesInboxList() throws {
+    let me = Me(id: 1, username: "a", displayName: nil, avatarVersion: nil, guest: false, email: nil, defaultCompleted: .section, startView: .last)
+    let shared = TaskList(id: 1, name: "Shared", icon: nil, color: nil, invitePolicy: .members, ownerId: 2, position: 0, members: [])
+    let archivedOwned = TaskList(id: 2, name: "Old", icon: nil, color: nil, invitePolicy: .members, ownerId: 1, position: 1024, members: [])
+    let activeOwned = TaskList(id: 3, name: "My tasks", icon: nil, color: nil, invitePolicy: .members, ownerId: 1, position: 2048, members: [])
+    let newerOwned = TaskList(id: 4, name: "Work", icon: nil, color: nil, invitePolicy: .members, ownerId: 1, position: 3072, members: [])
+
+    let s1 = Snapshot(
+      user: me,
+      lists: [shared, archivedOwned, newerOwned, activeOwned],
+      tasks: [],
+      prefs: [2: ListPrefs(archived: true)],
+      users: [:],
+      lastSeen: [:],
+      onlineUserIds: []
+    )
+    #expect(s1.inboxList?.id == 3)
+
+    let s2 = Snapshot(user: me, lists: [shared], tasks: [], prefs: [:], users: [:], lastSeen: [:], onlineUserIds: [])
+    #expect(s2.inboxList?.id == 1)
+
+    let s3 = Snapshot(user: me, lists: [], tasks: [], prefs: [:], users: [:], lastSeen: [:], onlineUserIds: [])
+    #expect(s3.inboxList == nil)
+  }
 }
 
 /// Runs against a real server: `A1_TEST_SERVER=http://localhost:3000 swift test`.
@@ -109,5 +134,31 @@ import Testing
     await phone.logout()
     #expect(laptop.phase == .ready)
     await laptop.logout()
+  }
+
+  @Test func quickAddCreatesTaskInInboxAndRequiresAuth() async throws {
+    let unauthenticated = APIClient(baseURL: base, configuration: .ephemeral)
+    await #expect(throws: APIError.unauthorized) {
+      try await unauthenticated.quickAddTask(title: "Should fail")
+    }
+
+    let api = APIClient(baseURL: base, configuration: .ephemeral)
+    try await api.guest()
+
+    await #expect(throws: QuickAddError.emptyTitle) {
+      try await api.quickAddTask(title: "   \n ")
+    }
+
+    let result = try await api.quickAddTask(
+      title: "  Comprar café  ",
+      dueDate: DueDates.today(),
+      notes: "En grano"
+    )
+    #expect(result.task.title == "Comprar café")
+    #expect(result.task.listId == result.list.id)
+    #expect(result.task.dueDate == DueDates.today())
+    #expect(result.task.notes == "En grano")
+
+    try await api.logout()
   }
 }

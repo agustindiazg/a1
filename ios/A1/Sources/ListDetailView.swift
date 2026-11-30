@@ -302,83 +302,146 @@ struct ListDetailView: View {
   ) -> some View {
     List {
       if shared {
-        Section {
+        HStack(spacing: 10) {
           MemberFilter(list: list, filter: $filter)
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+          Button { nav.sheet = .share(listId) } label: {
+            Text("\(list.members.count) personas")
+              .font(.footnote)
+              .foregroundStyle(.secondary)
+          }
+          .buttonStyle(.plain)
+          Spacer(minLength: 0)
         }
+        .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 10, trailing: 20))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.a1SurfaceBackground)
       }
 
       if let filter {
-        Section {
-          HStack {
-            Text("Mostrando tareas asignadas a \(Text(store.profile(filter)?.name ?? "Usuario eliminado").bold())")
-              .foregroundStyle(.secondary)
-            Spacer()
-            Button("Quitar filtro", systemImage: "xmark") { self.filter = nil }
-              .labelStyle(.titleAndIcon)
-              .font(.footnote.weight(.medium))
+        HStack(spacing: 8) {
+          Text("Asignadas a \(Text(store.profile(filter)?.name ?? "Usuario eliminado").bold())")
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+          Spacer(minLength: 4)
+          Button {
+            self.filter = nil
+          } label: {
+            HStack(spacing: 4) {
+              Text("Quitar")
+              Image(systemName: "xmark.circle.fill")
+            }
+            .font(.footnote.weight(.medium))
           }
-          .font(.footnote)
+          .buttonStyle(.borderless)
         }
+        .font(.footnote)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.a1TertiaryFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 10, trailing: 20))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.a1SurfaceBackground)
       }
 
       if open.isEmpty && done.isEmpty {
-        Section {
-          VStack(spacing: 4) {
-            if let filter {
-              Text("No hay tareas asignadas a \(store.profile(filter)?.name ?? "Usuario eliminado") en esta lista.")
-            } else {
-              Text("Todavía no hay tareas acá.").font(.headline)
-              Text("Tocá + para agregar tu primera tarea.").foregroundStyle(.secondary)
-            }
+        VStack(spacing: 6) {
+          if let filter {
+            Text("No hay tareas asignadas a \(store.profile(filter)?.name ?? "Usuario eliminado") en esta lista.")
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+              .multilineTextAlignment(.center)
+          } else {
+            Text("Todavía no hay tareas acá.").font(.headline)
+            Text("Tocá + para agregar tu primera tarea.")
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
           }
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 40)
-          .listRowBackground(Color.clear)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 56)
+        .listRowInsets(EdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 24))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.a1SurfaceBackground)
       } else if mode == .inline {
         Section {
           ForEach(all) { TaskRow(task: $0, showList: false) }
         }
+        .listSectionSeparator(.hidden)
       } else {
         Section {
           if open.isEmpty {
-            Text("Todo listo.").foregroundStyle(.secondary).frame(maxWidth: .infinity).listRowBackground(Color.clear)
+            Text("Todo listo.")
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 24)
+              .listRowSeparator(.hidden)
+              .listRowBackground(Color.a1SurfaceBackground)
           }
           ForEach(open) { TaskRow(task: $0, showList: false) }
         }
+        .listSectionSeparator(.hidden)
+
         if !done.isEmpty {
           if mode == .section {
-            Section(isExpanded: $completedOpen) {
-              ForEach(done) { TaskRow(task: $0, showList: false) }
-            } header: {
-              HStack {
-                Text("Completadas · \(done.count)")
+            Section {
+              HStack(spacing: 8) {
+                Button {
+                  withAnimation(.easeInOut(duration: 0.2)) { completedOpen.toggle() }
+                } label: {
+                  HStack(spacing: 6) {
+                    Image(systemName: completedOpen ? "chevron.down" : "chevron.right")
+                      .font(.caption.weight(.semibold))
+                      .frame(width: 12)
+                    Text("Completadas · \(done.count)")
+                      .font(.subheadline.weight(.semibold))
+                  }
+                  .foregroundStyle(.secondary)
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
                 Spacer()
                 Button("Limpiar") { nav.confirm = .clearCompleted(listId) }
                   .buttonStyle(.borderless)
                   .font(.footnote.weight(.medium))
-                  .textCase(nil)
+              }
+              .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 6, trailing: 20))
+              .listRowSeparator(.hidden)
+              .listRowBackground(Color.a1SurfaceBackground)
+
+              if completedOpen {
+                ForEach(done) { TaskRow(task: $0, showList: false) }
               }
             }
+            .listSectionSeparator(.hidden)
           } else {
             Section {
-              if revealHidden { ForEach(done) { TaskRow(task: $0, showList: false) } }
-            } header: {
-              HStack(spacing: 6) {
+              HStack(spacing: 8) {
                 Text("\(done.count) completadas")
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(.secondary)
+                Spacer()
                 Button(revealHidden ? "Ocultar" : "Mostrar") { revealHidden.toggle() }
                   .buttonStyle(.borderless)
                   .font(.footnote.weight(.medium))
               }
-              .textCase(nil)
+              .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 6, trailing: 20))
+              .listRowSeparator(.hidden)
+              .listRowBackground(Color.a1SurfaceBackground)
+
+              if revealHidden {
+                ForEach(done) { TaskRow(task: $0, showList: false) }
+              }
             }
+            .listSectionSeparator(.hidden)
           }
         }
       }
     }
-    .a1ListStyle()
+    .listStyle(.plain)
+    .environment(\.defaultMinListRowHeight, 0)
+    .scrollContentBackground(.hidden)
+    .background(Color.a1SurfaceBackground)
   }
   #endif
 }
@@ -390,6 +453,14 @@ struct MemberFilter: View {
   let list: TaskList
   @Binding var filter: UserID?
 
+  private var ringColor: Color {
+    #if os(iOS)
+    Color.a1SurfaceBackground
+    #else
+    Color.a1GroupedBackground
+    #endif
+  }
+
   var body: some View {
     HStack(spacing: -6) {
       ForEach(list.members.prefix(5)) { m in
@@ -399,10 +470,10 @@ struct MemberFilter: View {
           filter = selected ? nil : m.id
         } label: {
           Avatar(profile: m, size: 28)
-            .overlay(Circle().stroke(selected ? Color.accentColor : Color.a1GroupedBackground, lineWidth: 2))
+            .overlay(Circle().stroke(selected ? Color.accentColor : ringColor, lineWidth: 2))
             .opacity(filter != nil && !selected ? 0.45 : 1)
             .overlay(alignment: .bottomTrailing) {
-              if online { Circle().fill(.green).frame(width: 9, height: 9).overlay(Circle().stroke(Color.a1GroupedBackground, lineWidth: 2)) }
+              if online { Circle().fill(.green).frame(width: 9, height: 9).overlay(Circle().stroke(ringColor, lineWidth: 2)) }
             }
         }
         .buttonStyle(.plain)
@@ -416,9 +487,6 @@ struct MemberFilter: View {
           .background(Color.a1TertiaryFill, in: Circle())
           .buttonStyle(.plain)
       }
-      #if os(iOS)
-      Spacer()
-      #endif
     }
   }
 }

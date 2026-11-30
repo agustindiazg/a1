@@ -100,12 +100,19 @@ final class Nav {
   var searchQuery = ""
   var profilePath: [ProfileRoute] = []
   var sheet: Sheet?
+  /// Optional prefill when opening `.capture` from Siri, Shortcuts, Quick Actions, or `a1://new`.
+  var capturePrefill: QuickCaptureDraft?
   var confirm: Confirm?
   var renamingList: ListID?
   var creatingList = false
   var toast: Toast?
   /// The list on screen, so "+" (new task) starts there, like the web's capture sheet.
   var currentListId: ListID?
+
+  func openCapture(_ prefill: QuickCaptureDraft? = nil) {
+    capturePrefill = prefill
+    sheet = .capture
+  }
 
   func open(_ list: ListID) { go(.list(list)) }
 
@@ -209,6 +216,7 @@ final class Nav {
     tab = .lists; selection = .today
     selectedTaskId = nil; detailFocusField = nil
     sheet = nil
+    capturePrefill = nil
   }
 
   func show(_ message: String, actionTitle: String? = nil, action: (@MainActor () -> Void)? = nil) {

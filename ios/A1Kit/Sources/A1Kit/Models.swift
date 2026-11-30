@@ -105,6 +105,17 @@ public struct Snapshot: Codable, Sendable {
   public var users: [UserID: Profile]
   public var lastSeen: [ListID: Double]
   public var onlineUserIds: [UserID]
+
+  /// The default "My tasks" list (the user's oldest non-archived owned list), used for quick capture and Siri.
+  public var inboxList: TaskList? {
+    let visible = lists
+      .filter { !(prefs[$0.id]?.archived ?? false) }
+      .sorted { ($0.position, $0.id) < ($1.position, $1.id) }
+    return visible.filter { $0.ownerId == user.id }.min { $0.id < $1.id }
+      ?? lists.filter { $0.ownerId == user.id }.min { $0.id < $1.id }
+      ?? visible.first
+      ?? lists.first
+  }
 }
 
 public struct APIErrorBody: Codable, Sendable {

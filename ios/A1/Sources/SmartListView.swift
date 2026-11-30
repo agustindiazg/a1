@@ -19,6 +19,14 @@ struct SmartListView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   let kind: SmartKind
+  @State private var completedTodayOpen = false
+
+  private var todaySubtitle: String {
+    Date.now
+      .formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).locale(.app))
+      .replacingOccurrences(of: ".", with: "")
+      .capitalizedFirst
+  }
 
   var body: some View {
     let g = groups
@@ -33,6 +41,7 @@ struct SmartListView: View {
     .navigationTitle("")
     #else
     .navigationTitle(kind.title)
+    .modifier(OptionalNavigationSubtitle(subtitle: kind == .today ? todaySubtitle : nil))
     #endif
     .toolbar { NewTaskToolbarItem() }
     .refreshable { store.resume() }
@@ -46,7 +55,7 @@ struct SmartListView: View {
           Text(kind.title)
             .font(.system(size: 26, weight: .bold))
           if kind == .today {
-            Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(.app)).capitalizedFirst)
+            Text(todaySubtitle)
               .font(.system(size: 15, weight: .medium))
               .foregroundStyle(.secondary)
           }
@@ -74,7 +83,7 @@ struct SmartListView: View {
                   .font(.subheadline.weight(.semibold))
                   .foregroundStyle(.red)
                 Spacer()
-                Button("Pasar todas a Hoy") {
+                Button("Pasar a hoy") {
                   let n = store.moveOverdueToToday()
                   nav.show(n == 1 ? "Se pasó 1 tarea vencida a Hoy" : "Se pasaron \(n) tareas vencidas a Hoy")
                 }
@@ -82,21 +91,56 @@ struct SmartListView: View {
                 .font(.caption.weight(.medium))
               }
               .padding(.horizontal, 4)
-              macTaskStack(g.overdue)
+              macTaskStack(g.overdue, hideTodayDue: kind == .today)
             }
           }
 
           if kind == .today {
-            if !g.today.isEmpty {
+            if g.overdue.isEmpty && g.today.isEmpty && !g.completedToday.isEmpty {
+              VStack(spacing: 4) {
+                Text("Listo por hoy.")
+                  .font(.headline)
+                Text("Completaste todo lo que tenías programado.")
+                  .font(.subheadline)
+                  .foregroundStyle(.secondary)
+              }
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 36)
+            } else if !g.today.isEmpty {
               VStack(alignment: .leading, spacing: 6) {
                 if !g.overdue.isEmpty {
-                  Text("Hoy")
+                  Text("Para hoy")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
                 }
-                macTaskStack(g.today)
+                macTaskStack(g.today, hideTodayDue: true)
               }
+            }
+
+            if !g.completedToday.isEmpty {
+              VStack(alignment: .leading, spacing: 6) {
+                Button {
+                  withAnimation(.easeInOut(duration: 0.15)) { completedTodayOpen.toggle() }
+                } label: {
+                  HStack(spacing: 6) {
+                    Image(systemName: completedTodayOpen ? "chevron.down" : "chevron.right")
+                      .font(.caption2.weight(.semibold))
+                      .frame(width: 12)
+                    Text("Completadas hoy · \(g.completedToday.count)")
+                      .font(.subheadline.weight(.semibold))
+                  }
+                  .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 4)
+
+                if completedTodayOpen {
+                  macTaskStack(g.completedToday, hideTodayDue: true)
+                    .opacity(0.75)
+                }
+              }
+              .padding(.top, 8)
             }
           } else {
             ForEach(g.days, id: \.day) { day in
@@ -137,10 +181,10 @@ struct SmartListView: View {
     }
   }
 
-  private func macTaskStack(_ items: [TaskItem]) -> some View {
+  private func macTaskStack(_ items: [TaskItem], hideTodayDue: Bool = false) -> some View {
     LazyVStack(spacing: 0) {
       ForEach(Array(items.enumerated()), id: \.element.id) { index, task in
-        TaskRow(task: task, showList: true)
+        TaskRow(task: task, showList: true, hideTodayDue: hideTodayDue)
         if index < items.count - 1 {
           Divider().padding(.leading, 38)
         }
@@ -152,60 +196,133 @@ struct SmartListView: View {
   #if os(iOS)
   private func iosContent(_ g: Groups) -> some View {
     List {
-      if kind == .today {
-        Section {
-          Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(.app)).capitalizedFirst)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
-        }
-      }
-
       if kind == .assigned {
-        Section { ForEach(g.assigned) { TaskRow(task: $0, showList: true) } }
+        Section {
+          ForEach(g.assigned) { TaskRow(task: $0, showList: true) }
+        }
+        .listSectionSeparator(.hidden)
       } else {
         if !g.overdue.isEmpty {
           Section {
-            ForEach(g.overdue) { TaskRow(task: $0, showList: true) }
-          } header: {
             HStack {
-              Text("Vencidas · \(g.overdue.count)").foregroundStyle(.red)
+              Text("Vencidas · \(g.overdue.count)")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.red)
               Spacer()
-              Button("Pasar todas a Hoy") {
+              Button("Pasar a hoy") {
                 let n = store.moveOverdueToToday()
                 nav.show(n == 1 ? "Se pasó 1 tarea vencida a Hoy" : "Se pasaron \(n) tareas vencidas a Hoy")
               }
               .buttonStyle(.borderless)
               .font(.footnote.weight(.medium))
-              .textCase(nil)
             }
+            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 4, trailing: 20))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.a1SurfaceBackground)
+
+            ForEach(g.overdue) { TaskRow(task: $0, showList: true, hideTodayDue: kind == .today) }
           }
+          .listSectionSeparator(.hidden)
         }
+
         if kind == .today {
-          if !g.today.isEmpty {
-            Section(g.overdue.isEmpty ? "" : "Hoy") { ForEach(g.today) { TaskRow(task: $0, showList: true) } }
+          if g.overdue.isEmpty && g.today.isEmpty && !g.completedToday.isEmpty {
+            VStack(spacing: 6) {
+              Image(systemName: "checkmark.circle")
+                .font(.system(size: 32, weight: .light))
+                .foregroundStyle(Color.accentColor.opacity(0.85))
+              Text("Listo por hoy.")
+                .font(.headline)
+              Text("Completaste todo lo que tenías programado.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 36)
+            .listRowInsets(EdgeInsets(top: 8, leading: 24, bottom: 8, trailing: 24))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.a1SurfaceBackground)
+          } else if !g.today.isEmpty {
+            Section {
+              if !g.overdue.isEmpty {
+                smartSectionHeader("Para hoy", topPadding: 18)
+              }
+              ForEach(g.today) { TaskRow(task: $0, showList: true, hideTodayDue: true) }
+            }
+            .listSectionSeparator(.hidden)
+          }
+
+          if !g.completedToday.isEmpty {
+            Section {
+              Button {
+                withAnimation(.easeInOut(duration: 0.2)) { completedTodayOpen.toggle() }
+              } label: {
+                HStack(spacing: 6) {
+                  Image(systemName: completedTodayOpen ? "chevron.down" : "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .frame(width: 12)
+                  Text("Completadas hoy · \(g.completedToday.count)")
+                    .font(.subheadline.weight(.semibold))
+                  Spacer()
+                }
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .listRowInsets(EdgeInsets(top: (g.overdue.isEmpty && g.today.isEmpty) ? 8 : 18, leading: 20, bottom: 6, trailing: 20))
+              .listRowSeparator(.hidden)
+              .listRowBackground(Color.a1SurfaceBackground)
+
+              if completedTodayOpen {
+                ForEach(g.completedToday) { task in
+                  TaskRow(task: task, showList: true, hideTodayDue: true)
+                    .opacity(0.75)
+                }
+              }
+            }
+            .listSectionSeparator(.hidden)
           }
         } else {
-          ForEach(g.days, id: \.day) { day in
-            Section(dayTitle(day.day)) { ForEach(day.tasks) { TaskRow(task: $0, showList: true) } }
+          ForEach(Array(g.days.enumerated()), id: \.element.day) { idx, day in
+            Section {
+              smartSectionHeader(dayTitle(day.day), topPadding: (idx == 0 && g.overdue.isEmpty) ? 6 : 18)
+              ForEach(day.tasks) { TaskRow(task: $0, showList: true) }
+            }
+            .listSectionSeparator(.hidden)
           }
           if !g.later.isEmpty {
-            Section("Más adelante") { ForEach(g.later) { TaskRow(task: $0, showList: true) } }
+            Section {
+              smartSectionHeader("Más adelante", topPadding: (g.overdue.isEmpty && g.days.isEmpty) ? 6 : 18)
+              ForEach(g.later) { TaskRow(task: $0, showList: true) }
+            }
+            .listSectionSeparator(.hidden)
           }
         }
       }
     }
-    .a1ListStyle()
+    .listStyle(.plain)
+    .environment(\.defaultMinListRowHeight, 0)
+    .scrollContentBackground(.hidden)
+    .background(Color.a1SurfaceBackground)
     .overlay {
       if isEmpty(g) { empty }
     }
+  }
+
+  private func smartSectionHeader(_ title: String, topPadding: CGFloat) -> some View {
+    Text(title)
+      .font(.subheadline.weight(.semibold))
+      .foregroundStyle(.secondary)
+      .listRowInsets(EdgeInsets(top: topPadding, leading: 20, bottom: 4, trailing: 20))
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.a1SurfaceBackground)
   }
   #endif
 
   private struct Groups {
     var overdue: [TaskItem] = []
     var today: [TaskItem] = []
+    var completedToday: [TaskItem] = []
     var days: [(day: String, tasks: [TaskItem])] = []
     var later: [TaskItem] = []
     var assigned: [TaskItem] = []
@@ -215,25 +332,46 @@ struct SmartListView: View {
     var g = Groups()
     let today = DueDates.today(), weekEnd = DueDates.addingDays(7)
     let visible = Set(store.orderedLists.map(\.id))
-    let open = store.tasks.values.filter { !$0.done && visible.contains($0.listId) }
+    let myId = store.me?.id
+    let cal = Calendar.current
+
+    let allVisible = store.tasks.values.filter { visible.contains($0.listId) }
+    let open = allVisible.filter { !$0.done }
     let dated = open.filter { $0.dueDate != nil }
       .sorted { ($0.dueDate!, -$0.position) < ($1.dueDate!, -$1.position) }
     var byDay: [String: [TaskItem]] = [:]
     for t in dated {
       let d = t.dueDate!
-      if d < today { g.overdue.append(t) }
-      else if d == today { g.today.append(t); byDay[d, default: []].append(t) }
-      else if d <= weekEnd { byDay[d, default: []].append(t) }
-      else { g.later.append(t) }
+      let mineOrUnassigned = t.assignedTo == nil || t.assignedTo == myId
+      if d < today {
+        if kind != .today || mineOrUnassigned { g.overdue.append(t) }
+      } else if d == today {
+        if mineOrUnassigned { g.today.append(t) }
+        byDay[d, default: []].append(t)
+      } else if d <= weekEnd {
+        byDay[d, default: []].append(t)
+      } else {
+        g.later.append(t)
+      }
     }
     g.days = byDay.keys.sorted().map { ($0, byDay[$0]!) }
     g.assigned = store.assignedToMe
+    if kind == .today {
+      g.completedToday = allVisible
+        .filter {
+          $0.done
+            && ($0.assignedTo == nil || $0.assignedTo == myId)
+            && DueDates.isDueByToday($0.dueDate)
+            && cal.isDateInToday(Date(timeIntervalSince1970: $0.updatedAt / 1000))
+        }
+        .sorted { $0.updatedAt > $1.updatedAt }
+    }
     return g
   }
 
   private func isEmpty(_ g: Groups) -> Bool {
     switch kind {
-    case .today: g.overdue.isEmpty && g.today.isEmpty
+    case .today: g.overdue.isEmpty && g.today.isEmpty && g.completedToday.isEmpty
     case .upcoming: g.overdue.isEmpty && g.days.isEmpty && g.later.isEmpty
     case .assigned: g.assigned.isEmpty
     }
@@ -273,3 +411,17 @@ extension String {
   /// "domingo, 29 de noviembre" → "Domingo, 29 de noviembre" (`.capitalized` would also give "De").
   var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
+
+#if os(iOS)
+private struct OptionalNavigationSubtitle: ViewModifier {
+  let subtitle: String?
+
+  func body(content: Content) -> some View {
+    if let subtitle {
+      content.navigationSubtitle(subtitle)
+    } else {
+      content
+    }
+  }
+}
+#endif

@@ -81,11 +81,17 @@ public final class AppStore {
     prefs[listId]?.completed ?? me?.defaultCompleted ?? .section
   }
 
-  /// Open tasks due today or earlier, across all visible lists.
+  /// Open tasks due today or earlier, across all visible lists (excluding tasks assigned to someone else).
   public var todayTasks: [TaskItem] {
     let visible = Set(orderedLists.map(\.id))
-    return tasks.values.filter { !$0.done && visible.contains($0.listId) && DueDates.isDueByToday($0.dueDate) }
-      .sorted { ($0.dueDate ?? "", -$0.position) < ($1.dueDate ?? "", -$1.position) }
+    let myId = me?.id
+    return tasks.values.filter {
+      !$0.done
+        && visible.contains($0.listId)
+        && ($0.assignedTo == nil || $0.assignedTo == myId)
+        && DueDates.isDueByToday($0.dueDate)
+    }
+    .sorted { ($0.dueDate ?? "", -$0.position) < ($1.dueDate ?? "", -$1.position) }
   }
 
   public var upcomingTasks: [TaskItem] {
@@ -103,10 +109,18 @@ public final class AppStore {
 
   public func profile(_ id: UserID?) -> Profile? { id.flatMap { users[$0] } }
 
-  /// The default "My tasks" list (the user's oldest owned list), used for quick capture.
+  /// The default "My tasks" list (the user's oldest non-archived owned list), used for quick capture.
   public var inboxListId: ListID? {
     guard let me else { return orderedLists.first?.id }
-    return lists.values.filter { $0.ownerId == me.id }.min { $0.id < $1.id }?.id ?? orderedLists.first?.id
+    return orderedLists.filter { $0.ownerId == me.id }.min { $0.id < $1.id }?.id
+      ?? lists.values.filter { $0.ownerId == me.id }.min { $0.id < $1.id }?.id
+      ?? orderedLists.first?.id
+  }
+
+  /// Applies a task created outside the store (e.g. from an App Intent) if this store is active.
+  public func ingestExternalTask(_ task: TaskItem) {
+    guard phase == .ready, lists[task.listId] != nil else { return }
+    tasks[task.id] = task
   }
 
   // MARK: lifecycle

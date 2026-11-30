@@ -27,8 +27,9 @@ struct SearchView: View {
             Button { v.run() } label: {
               HStack(spacing: 12) {
                 Image(systemName: v.symbol)
+                  .font(.body)
                   .foregroundStyle(Color.accentColor)
-                  .frame(width: 24)
+                  .frame(width: 28)
                 Text(v.title)
                   .foregroundStyle(.primary)
                 Spacer()
@@ -65,10 +66,15 @@ struct SearchView: View {
         Section("Tareas") {
           ForEach(Array(tasks)) { task in
             Button { nav.openTaskFromSearch(task) } label: {
-              HStack(spacing: 12) {
-                Image(systemName: task.done ? "checkmark.circle.fill" : "circle").foregroundStyle(.secondary)
-                VStack(alignment: .leading) {
-                  Text(task.title).foregroundStyle(task.done ? .secondary : .primary)
+              HStack(alignment: .top, spacing: 12) {
+                Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
+                  .font(.system(size: 20))
+                  .foregroundStyle(task.done ? Color.accentColor : Color.secondary)
+                  .frame(width: 28, height: 22)
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(task.title)
+                    .strikethrough(task.done)
+                    .foregroundStyle(task.done ? .secondary : .primary)
                   if let list = store.lists[task.listId] {
                     Text(list.displayName).font(.caption).foregroundStyle(.secondary)
                   }
@@ -83,16 +89,20 @@ struct SearchView: View {
         Section("Acciones") {
           ForEach(actions, id: \.title) { a in
             Button(role: a.destructive ? .destructive : nil) { a.run() } label: {
-              Label {
-                Text(a.title).foregroundStyle(a.destructive ? .red : .primary)
-              } icon: {
-                Image(systemName: a.symbol).foregroundStyle(a.destructive ? .red : .secondary)
+              HStack(spacing: 12) {
+                Image(systemName: a.symbol)
+                  .font(.body)
+                  .foregroundStyle(a.destructive ? .red : .secondary)
+                  .frame(width: 28)
+                Text(a.title)
+                  .foregroundStyle(a.destructive ? .red : .primary)
               }
             }
           }
         }
       }
     }
+    .a1ListStyle()
     .a1PlainListButtons()
     .overlay {
       if !q.isEmpty && views.isEmpty && lists.isEmpty && tasks.isEmpty && actions.isEmpty {

@@ -9,6 +9,7 @@ struct TaskRow: View {
   @AppStorage("a1.density") private var densityRaw = AppDensity.comfortable.rawValue
   let task: TaskItem
   let showList: Bool
+  var hideTodayDue = false
   #if os(macOS)
   @State private var hovering = false
   #endif
@@ -126,54 +127,37 @@ struct TaskRow: View {
     let selected = nav.split && nav.selectedTaskId == task.id
     let accent = store.lists[task.listId]?.color?.color ?? Color.accentColor
 
-    HStack(alignment: .center, spacing: 8) {
-      HStack(alignment: .firstTextBaseline, spacing: 12) {
+    HStack(alignment: .top, spacing: 12) {
+      // Leading checkbox + main content (tapping toggles completion on iPhone, selects on iPad split).
+      HStack(alignment: .top, spacing: 12) {
         if nav.split {
           Button { store.toggle(task.id) } label: {
-            Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
-              .font(.title3)
-              .foregroundStyle(task.done ? Color.accentColor : Color.secondary)
-              .contentTransition(.symbolEffect(.replace))
-              .frame(width: 28, height: 28)
-              .contentShape(Circle())
+            checkboxGlyph(accent: accent)
           }
           .buttonStyle(.borderless)
           .accessibilityLabel(task.done ? "Reabrir" : "Completar")
         } else {
-          Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
-            .font(.title3)
-            .foregroundStyle(task.done ? Color.accentColor : Color.secondary)
-            .contentTransition(.symbolEffect(.replace))
+          checkboxGlyph(accent: accent)
             .accessibilityHidden(true)
         }
 
         VStack(alignment: .leading, spacing: 3) {
           Text(task.title)
+            .font(.body)
             .strikethrough(task.done)
             .foregroundStyle(task.done ? .secondary : .primary)
+            .fixedSize(horizontal: false, vertical: true)
           if !nav.split, let notes = task.notes {
-            Text(notes).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+            Text(notes)
+              .font(.footnote)
+              .foregroundStyle(.secondary)
+              .lineLimit(2)
           }
           meta
         }
-        Spacer(minLength: 0)
-
-        if nav.split, task.notes != nil {
-          Button { nav.selectTask(task.id, focus: .notes) } label: {
-            Image(systemName: "text.alignleft")
-              .font(.system(size: 12, weight: .medium))
-              .foregroundStyle(.secondary)
-              .frame(width: 26, height: 26)
-              .background(Color.a1TertiaryFill, in: Circle())
-              .contentShape(Circle())
-          }
-          .buttonStyle(.borderless)
-          .accessibilityLabel("Ver nota")
-        }
-
-        if let assignee = store.profile(task.assignedTo) {
-          Avatar(profile: assignee, size: 22)
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 1)
+        .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
       }
       .contentShape(Rectangle())
       .onTapGesture {
@@ -188,22 +172,45 @@ struct TaskRow: View {
       .accessibilityValue(task.done ? "Completada" : "Pendiente")
       .accessibilityHint(nav.split ? "Abrir detalles" : (task.done ? "Reabrir" : "Completar"))
 
-      // Apple HIG Detail Disclosure accessory on iPhone: tapping the row toggles completion,
-      // tapping (i) opens the Task Detail sheet (same pattern as Apple Reminders).
-      if !nav.split {
-        Button { nav.selectTask(task.id) } label: {
-          Image(systemName: "info.circle")
-            .font(.system(size: 19))
-            .foregroundStyle(task.notes != nil ? Color.accentColor : Color.secondary.opacity(0.6))
-            .frame(width: 32, height: 32)
-            .contentShape(Rectangle())
+      // Trailing metadata & detail disclosure, locked to the same top baseline as the checkbox and title line 1.
+      if (nav.split && task.notes != nil) || store.profile(task.assignedTo) != nil || !nav.split {
+        HStack(spacing: 8) {
+          if nav.split, task.notes != nil {
+            Button { nav.selectTask(task.id, focus: .notes) } label: {
+              Image(systemName: "text.alignleft")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 24, height: 24)
+                .background(Color.a1TertiaryFill, in: Circle())
+                .contentShape(Circle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Ver nota")
+          }
+
+          if let assignee = store.profile(task.assignedTo) {
+            Avatar(profile: assignee, size: 22)
+              .frame(height: 24)
+          }
+
+          // Apple HIG Detail Disclosure accessory on iPhone: tapping the row toggles completion,
+          // tapping (i) opens the Task Detail sheet (same pattern as Apple Reminders).
+          if !nav.split {
+            Button { nav.selectTask(task.id) } label: {
+              Image(systemName: "info.circle")
+                .font(.system(size: 20, weight: .regular))
+                .foregroundStyle(task.notes != nil ? Color.accentColor : Color(.tertiaryLabel))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle().inset(by: -6))
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Detalles de \(task.title)")
+          }
         }
-        .buttonStyle(.borderless)
-        .accessibilityLabel("Detalles de \(task.title)")
       }
     }
-    .padding(.vertical, compact ? 0 : 2)
     .opacity(task.id < 0 ? 0.6 : 1) // not confirmed by the server yet
+    .listRowInsets(EdgeInsets(top: compact ? 8 : 11, leading: 20, bottom: compact ? 8 : 11, trailing: 20))
     .listRowBackground(
       Group {
         if highlighted {
@@ -217,6 +224,8 @@ struct TaskRow: View {
               .padding(.vertical, 6)
               .padding(.trailing, 2)
           }
+        } else {
+          Color.a1SurfaceBackground
         }
       }
     )
@@ -235,6 +244,15 @@ struct TaskRow: View {
     }
     .contextMenu { TaskMenuItems(task: task) }
   }
+
+  private func checkboxGlyph(accent: Color) -> some View {
+    Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
+      .font(.system(size: 22, weight: .regular))
+      .foregroundStyle(task.done ? accent : Color(.tertiaryLabel))
+      .contentTransition(.symbolEffect(.replace))
+      .frame(width: 24, height: 24)
+      .contentShape(Circle())
+  }
   #endif
 
   private var highlighted: Bool {
@@ -245,11 +263,36 @@ struct TaskRow: View {
   @ViewBuilder private var meta: some View {
     let list = showList ? store.lists[task.listId] : nil
     let doneBy = task.done ? store.profile(task.completedBy).flatMap { $0.id == store.me?.id ? nil : $0 } : nil
-    if (task.dueDate != nil && !task.done) || list != nil || doneBy != nil {
-      HStack(spacing: 8) {
-        if let due = task.dueDate, !task.done { DueLabel(iso: due) }
-        if let list { Text(list.name).font(.caption).foregroundStyle(.secondary) }
-        if let doneBy { Text("Completada por \(doneBy.name)").font(.caption).foregroundStyle(.secondary) }
+    let showDue = !task.done && task.dueDate.map { !(hideTodayDue && DueDates.isToday($0)) } == true
+    if showDue || list != nil || doneBy != nil {
+      HStack(spacing: 6) {
+        if showDue, let due = task.dueDate {
+          DueLabel(iso: due)
+        }
+        if let list {
+          if showDue {
+            Text("·").font(.caption).foregroundStyle(.tertiary)
+          }
+          HStack(spacing: 4) {
+            if let icon = list.icon {
+              Text(icon).font(.caption2)
+            } else {
+              Circle()
+                .fill(list.color?.color ?? Color.accentColor)
+                .frame(width: 7, height: 7)
+            }
+            Text(list.name)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          }
+        }
+        if let doneBy {
+          if showDue || list != nil {
+            Text("·").font(.caption).foregroundStyle(.tertiary)
+          }
+          Text("Completada por \(doneBy.name)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
       }
     }
   }

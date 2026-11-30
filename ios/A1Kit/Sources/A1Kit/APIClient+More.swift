@@ -137,6 +137,28 @@ public struct DeletionPreview: Codable, Sendable {
   public var leaves: [Leave]
 }
 
+public struct QuickAddResult: Sendable, Equatable {
+  public var task: TaskItem
+  public var list: TaskList
+
+  public init(task: TaskItem, list: TaskList) {
+    self.task = task
+    self.list = list
+  }
+}
+
+public enum QuickAddError: Error, Equatable, LocalizedError {
+  case emptyTitle
+  case noListAvailable
+
+  public var errorDescription: String? {
+    switch self {
+    case .emptyTitle: "Escribí un título para la tarea."
+    case .noListAvailable: "No tenés ninguna lista disponible en A1."
+    }
+  }
+}
+
 extension APIClient {
   // MARK: tasks
 
@@ -148,6 +170,31 @@ extension APIClient {
     }
     return try await send("POST", "/api/lists/\(listId)/tasks",
                           body: Body(title: title, dueDate: dueDate, notes: notes, assignedTo: assignedTo, clientOpId: clientOpId))
+  }
+
+  /// Resolves the user's default inbox list from `/api/state` and creates a task in it.
+  /// Intended for background entry points (Siri, Shortcuts) that share the app's session cookie.
+  public func quickAddTask(
+    title: String,
+    dueDate: String? = nil,
+    notes: String? = nil
+  ) async throws -> QuickAddResult {
+    let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !cleanTitle.isEmpty else { throw QuickAddError.emptyTitle }
+    let cleanNotes = notes?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let finalNotes = (cleanNotes?.isEmpty ?? true) ? nil : cleanNotes
+
+    let snapshot = try await state()
+    guard let inbox = snapshot.inboxList else { throw QuickAddError.noListAvailable }
+    let task = try await createTask(
+      listId: inbox.id,
+      title: cleanTitle,
+      dueDate: dueDate,
+      notes: finalNotes,
+      assignedTo: nil,
+      clientOpId: UUID().uuidString
+    )
+    return QuickAddResult(task: task, list: inbox)
   }
 
   public func uncheckAll(listId: ListID) async throws {

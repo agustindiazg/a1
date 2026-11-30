@@ -73,9 +73,13 @@ extension Locale {
 struct DueLabel: View {
   let iso: String
   var body: some View {
-    Label(text, systemImage: "calendar")
-      .font(.caption)
-      .foregroundStyle(DueDates.isOverdue(iso) ? Color.red : DueDates.isToday(iso) ? Color.orange : Color.secondary)
+    HStack(spacing: 4) {
+      Image(systemName: "calendar")
+        .font(.caption.weight(.medium))
+      Text(text)
+        .font(.caption)
+    }
+    .foregroundStyle(DueDates.isOverdue(iso) ? Color.red : DueDates.isToday(iso) ? Color.orange : Color.secondary)
   }
 
   private var text: String {

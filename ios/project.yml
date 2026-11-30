@@ -4,6 +4,7 @@
 name: A1
 options:
   bundleIdPrefix: com.example
+  developmentLanguage: es
   deploymentTarget:
     iOS: "26.0"
     macOS: "26.0"
@@ -38,6 +39,15 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         # Which server the app talks to; set per configuration below.
         A1ServerURL: $(A1_SERVER_URL)
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
+            CFBundleURLSchemes:
+              - a1
+        UIApplicationShortcutItems:
+          - UIApplicationShortcutItemType: com.a1.new-task
+            UIApplicationShortcutItemTitle: Nueva tarea
+            UIApplicationShortcutItemIconSymbolName: plus.circle.fill
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         # iPad: every orientation, which also enables Split View, Slide Over and Stage Manager.
