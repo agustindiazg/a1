@@ -16,13 +16,14 @@ final class Nav {
     case list(ListID)
     case today
     case upcoming
+    case all
     case assigned
   }
 
   /// A top-level place. On iPad (regular width) it's the sidebar selection; on iPhone it maps to a
   /// tab plus a path, so menus and search can say "go here" without knowing the layout.
   enum Place: Hashable {
-    case today, upcoming, assigned, search, profile
+    case today, upcoming, all, assigned, search, profile
     case list(ListID)
 
     init(_ route: Route) {
@@ -30,6 +31,7 @@ final class Nav {
       case let .list(id): self = .list(id)
       case .today: self = .today
       case .upcoming: self = .upcoming
+      case .all: self = .all
       case .assigned: self = .assigned
       }
     }
@@ -130,6 +132,7 @@ final class Nav {
     switch place {
     case .today: tab = .today; todayPath = []
     case .upcoming: tab = .lists; listsPath = [.upcoming]
+    case .all: tab = .lists; listsPath = [.all]
     case .assigned: tab = .lists; listsPath = [.assigned]
     case let .list(id): tab = .lists; listsPath = [.list(id)]
     case .search: tab = .search

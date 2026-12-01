@@ -806,7 +806,8 @@ struct KeyboardShortcutsView: View {
     Item(keys: "⌘ F", label: "Buscar"),
     Item(keys: "⌘ 1", label: "Hoy"),
     Item(keys: "⌘ 2", label: "Próximos"),
-    Item(keys: "⌘ 3", label: "Asignadas a mí"),
+    Item(keys: "⌘ 3", label: "Todas"),
+    Item(keys: "⌘ 4", label: "Asignadas a mí"),
     Item(keys: "⌘ ,", label: "Perfil y configuración"),
   ]
 

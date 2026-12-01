@@ -20,11 +20,12 @@ enum A1QuickAction {
 /// Examples:
 ///   - `a1://new`
 ///   - `a1://new?title=Comprar%20leche&due=today&notes=Descremada`
-///   - `a1://today`, `a1://upcoming`, `a1://assigned`, `a1://search`
+///   - `a1://today`, `a1://upcoming`, `a1://all`, `a1://assigned`, `a1://search`
 enum AppDeepLink: Equatable {
   case capture(QuickCaptureDraft)
   case today
   case upcoming
+  case all
   case assigned
   case search
 
@@ -58,6 +59,8 @@ enum AppDeepLink: Equatable {
       self = .today
     case "upcoming", "proximos":
       self = .upcoming
+    case "all", "todas":
+      self = .all
     case "assigned", "asignadas":
       self = .assigned
     case "search", "buscar":

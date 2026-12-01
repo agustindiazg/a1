@@ -1,4 +1,4 @@
-// Lightweight URL sync for /lists/:id, /today, /upcoming, /assigned, /settings[/:section] and /join/:token.
+// Lightweight URL sync for /lists/:id, /today, /upcoming, /all, /assigned, /settings[/:section] and /join/:token.
 
 export const SETTINGS_SECTIONS = [
   "profile",
@@ -18,6 +18,7 @@ export type RouteTarget =
   | { kind: "list"; listId: number }
   | { kind: "today" }
   | { kind: "upcoming" }
+  | { kind: "all" }
   | { kind: "assigned" }
   | { kind: "search" }
   | { kind: "profile" }
@@ -39,6 +40,7 @@ export function parseRoute(pathname = location.pathname): RouteTarget {
   if (pathname === "/lists" || pathname === "/lists/") return { kind: "lists" };
   if (pathname === "/today" || pathname === "/today/") return { kind: "today" };
   if (pathname === "/upcoming" || pathname === "/upcoming/") return { kind: "upcoming" };
+  if (pathname === "/all" || pathname === "/all/") return { kind: "all" };
   if (pathname === "/assigned" || pathname === "/assigned/") return { kind: "assigned" };
   if (pathname === "/search" || pathname === "/search/") return { kind: "search" };
   if (pathname === "/profile" || pathname === "/profile/") return { kind: "profile" };
@@ -61,6 +63,8 @@ export function routeToPath(target: RouteTarget): string {
       return "/today";
     case "upcoming":
       return "/upcoming";
+    case "all":
+      return "/all";
     case "assigned":
       return "/assigned";
     case "search":

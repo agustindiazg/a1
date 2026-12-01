@@ -7,6 +7,7 @@ import {
   CalendarIcon,
   CheckCircle2Icon,
   CircleIcon,
+  InboxIcon,
   KeyboardIcon,
   LanguagesIcon,
   ListTodoIcon,
@@ -78,6 +79,15 @@ export function CommandPalette() {
         label: t("nav.upcoming", locale),
         icon: CalendarDaysIcon,
         run: () => actions.selectView("upcoming"),
+      });
+    }
+    if (matches("all todas todo everything unified unificada")) {
+      out.push({
+        id: "view:all",
+        group: "Views",
+        label: t("nav.all", locale),
+        icon: InboxIcon,
+        run: () => actions.selectView("all"),
       });
     }
     if (hasSharedList && matches("assigned asignadas to me mine")) {

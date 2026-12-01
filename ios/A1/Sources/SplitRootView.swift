@@ -63,6 +63,7 @@ private struct PlaceView: View {
     switch place {
     case .today: SmartListView(kind: .today)
     case .upcoming: SmartListView(kind: .upcoming)
+    case .all: SmartListView(kind: .all)
     case .assigned: SmartListView(kind: .assigned)
     case let .list(id): ListDetailView(listId: id)
     case .search: SearchView()
@@ -90,6 +91,10 @@ private struct Sidebar: View {
         Label("Próximos", systemImage: "calendar.badge.clock")
           .badge(store.upcomingWeekCount)
           .tag(Nav.Place.upcoming)
+        Label("Todas", systemImage: "tray.full")
+          .badge(store.allOpenTasks.count)
+          .tag(Nav.Place.all)
+          .accessibilityIdentifier("sidebar.all")
         if store.hasSharedList {
           Label("Asignadas a mí", systemImage: "person.crop.circle.badge.checkmark")
             .badge(store.assignedToMe.count)

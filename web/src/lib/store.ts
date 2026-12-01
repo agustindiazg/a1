@@ -77,6 +77,7 @@ export type ActiveView =
   | "list"
   | "today"
   | "upcoming"
+  | "all"
   | "assigned"
   | "search"
   | "profile"
@@ -89,7 +90,7 @@ export type Settling = "hold" | "leave";
 
 export type DetailFocusRequest = { taskId: number; field: "title" | "notes" | "subtasks"; seq: number };
 
-const TASK_VIEWS: ReadonlySet<ActiveView> = new Set(["list", "today", "upcoming", "assigned"]);
+const TASK_VIEWS: ReadonlySet<ActiveView> = new Set(["list", "today", "upcoming", "all", "assigned"]);
 
 export type State = {
   phase: "loading" | "signed-out" | "ready";
@@ -153,6 +154,7 @@ let state: State = {
     initialRoute.kind === "lists" ||
     initialRoute.kind === "today" ||
     initialRoute.kind === "upcoming" ||
+    initialRoute.kind === "all" ||
     initialRoute.kind === "assigned" ||
     initialRoute.kind === "search" ||
     initialRoute.kind === "profile" ||
@@ -271,6 +273,7 @@ function currentRouteTarget(s: State): RouteTarget {
   if (s.view === "lists") return { kind: "lists" };
   if (s.view === "today") return { kind: "today" };
   if (s.view === "upcoming") return { kind: "upcoming" };
+  if (s.view === "all") return { kind: "all" };
   if (s.view === "assigned") return { kind: "assigned" };
   if (s.view === "search") return { kind: "search" };
   if (s.view === "profile") return { kind: "profile" };
@@ -500,6 +503,7 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
                 : s.view === "lists" ||
                     s.view === "today" ||
                     s.view === "upcoming" ||
+                    s.view === "all" ||
                     s.view === "assigned" ||
                     s.view === "search" ||
                     s.view === "settings"
@@ -753,6 +757,7 @@ addEventListener("popstate", (event) => {
     target.kind === "lists" ||
     target.kind === "today" ||
     target.kind === "upcoming" ||
+    target.kind === "all" ||
     target.kind === "assigned" ||
     target.kind === "search" ||
     target.kind === "profile"
@@ -917,7 +922,7 @@ export const actions = {
     void actions.markListSeen(id);
   },
 
-  selectView(view: "lists" | "today" | "upcoming" | "assigned" | "search" | "profile"): void {
+  selectView(view: "lists" | "today" | "upcoming" | "all" | "assigned" | "search" | "profile"): void {
     startViewPending = false;
     const kind = classifyNavTransition(state.view, state.currentListId, view, state.currentListId);
     runNavTransition(kind, () => {

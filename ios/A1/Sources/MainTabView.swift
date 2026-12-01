@@ -80,6 +80,7 @@ struct RouteView: View {
     case let .list(id): ListDetailView(listId: id)
     case .today: SmartListView(kind: .today)
     case .upcoming: SmartListView(kind: .upcoming)
+    case .all: SmartListView(kind: .all)
     case .assigned: SmartListView(kind: .assigned)
     }
   }

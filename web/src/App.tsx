@@ -104,7 +104,7 @@ export function App() {
   }, []);
 
   const list = currentListId === null ? undefined : lists.get(currentListId);
-  const inListsStack = view === "lists" || view === "list" || view === "upcoming" || view === "assigned";
+  const inListsStack = view === "lists" || view === "list" || view === "upcoming" || view === "all" || view === "assigned";
   const inProfileStack = view === "profile" || view === "settings";
 
   return (
@@ -146,7 +146,7 @@ export function App() {
                 <ListsHomeView />
               ) : view === "search" ? (
                 <SearchView />
-              ) : view === "today" || view === "upcoming" || view === "assigned" ? (
+              ) : view === "today" || view === "upcoming" || view === "all" || view === "assigned" ? (
                 <SmartView mode={view} onOpenLists={() => actions.selectView("lists")} />
               ) : list ? (
                 <ListView key={list.id} list={list} onOpenLists={() => actions.selectView("lists")} />

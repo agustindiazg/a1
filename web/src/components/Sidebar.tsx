@@ -20,6 +20,7 @@ import {
   CalendarDaysIcon,
   CalendarIcon,
   GripVerticalIcon,
+  InboxIcon,
   LogOutIcon,
   MoreHorizontalIcon,
   PanelLeftCloseIcon,
@@ -109,11 +110,12 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
     return { activeLists: active, archivedLists: archived, hasSharedList: shared };
   }, [lists, prefs]);
 
-  const { openCounts, todayCount, upcomingCount, assignedCount, unreadLists } = useMemo(() => {
+  const { openCounts, todayCount, upcomingCount, allOpenCount, assignedCount, unreadLists } = useMemo(() => {
     const counts = new Map<number, number>();
     const unread = new Set<number>();
     let today = 0;
     let upcoming = 0;
+    let allOpen = 0;
     let assigned = 0;
     for (const t of tasks.values()) {
       const list = lists.get(t.listId);
@@ -124,12 +126,13 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
         if (t.updatedAt > seenAt && actor !== user?.id) unread.add(t.listId);
       }
       if (t.done) continue;
+      allOpen++;
       counts.set(t.listId, (counts.get(t.listId) ?? 0) + 1);
       if (isDueTodayOrOverdue(t.dueDate)) today++;
       if (isUpcoming(t.dueDate, 7)) upcoming++;
       if (user && t.assignedTo === user.id) assigned++;
     }
-    return { openCounts: counts, todayCount: today, upcomingCount: upcoming, assignedCount: assigned, unreadLists: unread };
+    return { openCounts: counts, todayCount: today, upcomingCount: upcoming, allOpenCount: allOpen, assignedCount: assigned, unreadLists: unread };
   }, [tasks, lists, lastSeen, view, currentListId, user]);
 
   function startListDrag(list: List, event: ReactPointerEvent<HTMLButtonElement>) {
@@ -239,6 +242,16 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
             count={upcomingCount}
             onSelect={() => {
               actions.selectView("upcoming");
+              onNavigate?.();
+            }}
+          />
+          <SmartViewRow
+            icon={InboxIcon}
+            label={t("nav.all", locale)}
+            active={view === "all"}
+            count={allOpenCount}
+            onSelect={() => {
+              actions.selectView("all");
               onNavigate?.();
             }}
           />

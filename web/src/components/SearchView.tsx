@@ -6,6 +6,7 @@ import {
   CheckCircle2Icon,
   ChevronRightIcon,
   CircleIcon,
+  InboxIcon,
   LanguagesIcon,
   ListTodoIcon,
   LogOutIcon,
@@ -126,6 +127,15 @@ export function SearchView() {
         label: t("nav.upcoming", locale),
         icon: CalendarDaysIcon,
         run: () => actions.selectView("upcoming"),
+      });
+    }
+    if (matches("all todas todo everything unified unificada")) {
+      viewResults.push({
+        id: "view:all",
+        group: "views",
+        label: t("nav.all", locale),
+        icon: InboxIcon,
+        run: () => actions.selectView("all"),
       });
     }
     if (hasSharedList && matches("assigned asignadas to me mine")) {

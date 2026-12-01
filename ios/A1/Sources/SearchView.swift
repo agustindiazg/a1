@@ -129,6 +129,9 @@ struct SearchView: View {
       Result(title: "Próximos", symbol: "calendar.badge.clock", keywords: "upcoming proximos próximos week semana") {
         nav.openFromSearch(.upcoming)
       },
+      Result(title: "Todas", symbol: "tray.full", keywords: "all todas todo everything unified unificada") {
+        nav.openFromSearch(.all)
+      },
     ]
     if store.hasSharedList {
       r.append(Result(title: "Asignadas a mí", symbol: "person.crop.circle.badge.checkmark", keywords: "assigned asignadas to me mine") {

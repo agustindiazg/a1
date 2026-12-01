@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from "react";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { Select, SelectContent, SelectItem, SelectItemIndicator, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
@@ -49,7 +50,7 @@ import { cn } from "@/lib/utils";
 import { parseQuickInput } from "../../../shared/quick-parse.ts";
 import type { Task, TaskPriority } from "../../../shared/types.ts";
 
-export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | "assigned"; onOpenLists: () => void }) {
+export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | "all" | "assigned"; onOpenLists: () => void }) {
   const { lists, tasks, user, flashing, settling, density, smartCapture, status, pendingOps, selectedTaskId } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
@@ -58,6 +59,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
   const compact = density === "compact";
   const [draft, setDraft] = useState("");
   const [targetListId, setTargetListId] = useState<number | null>(null);
+  const [completedOpen, setCompletedOpen] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
   const [editingNotesId, setEditingNotesId] = useState<number | null>(null);
   const [dueDateTaskId, setDueDateTaskId] = useState<number | null>(null);
@@ -73,8 +75,12 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
   const weekEnd = addDaysIso(7);
   const todaySubtitle = useMemo(() => formatTodaySubtitle(locale), [locale, today]);
 
-  const { overdue, todayTasks, groupedDays, laterTasks, assignedTasks } = useMemo(() => {
+  const { overdue, todayTasks, groupedDays, laterTasks, assignedTasks, allOpenTasks, allDoneTasks } = useMemo(() => {
     const open = [...tasks.values()].filter((task) => !task.done || settling.has(task.id));
+    const allOpen = open.toSorted((a, b) => b.createdAt - a.createdAt || b.id - a.id);
+    const allDone = [...tasks.values()]
+      .filter((task) => task.done && !settling.has(task.id))
+      .sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id);
 
     const dated = open
       .filter((task) => task.dueDate !== null)
@@ -124,10 +130,12 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
       groupedDays: [...byDay.entries()].sort(([a], [b]) => (a < b ? -1 : 1)),
       laterTasks: later,
       assignedTasks: assigned,
+      allOpenTasks: allOpen,
+      allDoneTasks: allDone,
     };
   }, [tasks, settling, today, weekEnd, user]);
 
-  async function addTodayTask(event: FormEvent<HTMLFormElement>) {
+  async function addSmartTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft.trim() || !defaultList) return;
     const raw = draft;
@@ -138,11 +146,11 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
       enableSmartTokens: smartCapture,
     });
     if (!parsed.title) return;
-    const dueDate = parsed.dueDate ?? today;
-    const dueTime = parsed.dueTime;
+    const dueDate = parsed.dueDate ?? (mode === "today" ? today : null);
+    const dueTime = dueDate ? parsed.dueTime : null;
     const reminderOffset = parsed.reminderOffsetMinutes ?? (dueTime ? 0 : null);
-    const dueTz = dueTime || reminderOffset !== null ? localTimezone() : null;
-    const reminders = reminderOffset !== null ? [{ offsetMinutes: reminderOffset }] : undefined;
+    const dueTz = dueDate && (dueTime || reminderOffset !== null) ? localTimezone() : null;
+    const reminders = dueDate && reminderOffset !== null ? [{ offsetMinutes: reminderOffset }] : undefined;
     if (reminders) void ensurePushSubscription().catch(() => {});
     setDraft("");
     const ok = await actions.addTask(defaultList.id, parsed.title, {
@@ -227,7 +235,13 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
   const dueDateTask = dueDateTaskId !== null ? (tasks.get(dueDateTaskId) ?? null) : null;
 
   const heading =
-    mode === "today" ? t("nav.today", locale) : mode === "upcoming" ? t("nav.upcoming", locale) : t("nav.assigned", locale);
+    mode === "today"
+      ? t("nav.today", locale)
+      : mode === "upcoming"
+        ? t("nav.upcoming", locale)
+        : mode === "all"
+          ? t("nav.all", locale)
+          : t("nav.assigned", locale);
 
   return (
     <div
@@ -294,9 +308,9 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
         </div>
       </header>
 
-      {/* Desktop-only inline Today composer (mobile uses the floating circular + button so capture is never duplicated) */}
-      {mode === "today" && defaultList && (
-        <form onSubmit={addTodayTask} className="hidden flex-col gap-2 md:flex">
+      {/* Desktop-only inline composer (mobile uses the floating circular + button so capture is never duplicated) */}
+      {(mode === "today" || mode === "all") && defaultList && (
+        <form onSubmit={addSmartTask} className="hidden flex-col gap-2 md:flex">
           <div className="relative">
             <PlusIcon
               aria-hidden="true"
@@ -306,7 +320,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
               name="title"
               value={draft}
               onChange={(e) => setDraft(e.currentTarget.value)}
-              placeholder={tf("smart.addTodayPlaceholder", { list: defaultList.name }, locale)}
+              placeholder={tf(mode === "today" ? "smart.addTodayPlaceholder" : "smart.addAllPlaceholder", { list: defaultList.name }, locale)}
               aria-label={t("task.new", locale)}
               maxLength={500}
               autoComplete="off"
@@ -351,7 +365,45 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
         </form>
       )}
 
-      {mode === "assigned" ? (
+      {mode === "all" ? (
+        allOpenTasks.length > 0 || allDoneTasks.length > 0 ? (
+          <div className="flex flex-col gap-6">
+            {allOpenTasks.length > 0 ? (
+              <div className="task-list-group">
+                <ul className="task-list-ul" aria-label={t("nav.all", locale)}>
+                  {allOpenTasks.map(row)}
+                </ul>
+              </div>
+            ) : (
+              <p className="py-6 text-center text-[15px] text-muted-foreground">{t("task.allDone", locale)}</p>
+            )}
+            {allDoneTasks.length > 0 && (
+              <Collapsible open={completedOpen} onOpenChange={setCompletedOpen}>
+                <div className="flex items-center justify-between gap-2 px-1 md:px-0">
+                  <CollapsibleTrigger className="inline-flex items-center gap-1.5 py-1 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase hover:text-foreground">
+                    <ChevronRightIcon aria-hidden="true" className={cn("size-3.5 transition-transform", completedOpen && "rotate-90")} />
+                    <span>
+                      {t("task.completed", locale)} · {allDoneTasks.length}
+                    </span>
+                  </CollapsibleTrigger>
+                </div>
+                <CollapsiblePanel>
+                  <div className="task-list-group mt-2">
+                    <ul className="task-list-ul" aria-label={t("task.completed", locale)}>
+                      {allDoneTasks.map(row)}
+                    </ul>
+                  </div>
+                </CollapsiblePanel>
+              </Collapsible>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col items-center gap-1 py-16 text-center">
+            <p className="text-[15px] font-medium text-foreground">{t("smart.emptyAll", locale)}</p>
+            <p className="max-w-xs text-[13px] text-muted-foreground">{t("smart.emptyAllHint", locale)}</p>
+          </div>
+        )
+      ) : mode === "assigned" ? (
         assignedTasks.length > 0 ? (
           <div className="task-list-group">
             <ul className="task-list-ul" aria-label={t("nav.assigned", locale)}>

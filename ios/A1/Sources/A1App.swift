@@ -85,8 +85,10 @@ struct A1App: App {
           .disabled(store.phase != .ready)
         Button("Próximos") { nav.go(.upcoming) }.keyboardShortcut("2")
           .disabled(store.phase != .ready)
+        Button("Todas") { nav.go(.all) }.keyboardShortcut("3")
+          .disabled(store.phase != .ready)
         if store.hasSharedList {
-          Button("Asignadas a mí") { nav.go(.assigned) }.keyboardShortcut("3")
+          Button("Asignadas a mí") { nav.go(.assigned) }.keyboardShortcut("4")
             .disabled(store.phase != .ready)
         }
         #if os(iOS)
@@ -122,6 +124,8 @@ struct A1App: App {
       if store.phase == .ready { nav.go(.today) }
     case .upcoming:
       if store.phase == .ready { nav.go(.upcoming) }
+    case .all:
+      if store.phase == .ready { nav.go(.all) }
     case .assigned:
       if store.phase == .ready, store.hasSharedList { nav.go(.assigned) }
     case .search:

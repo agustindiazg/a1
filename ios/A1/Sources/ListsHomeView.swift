@@ -20,9 +20,19 @@ struct ListsHomeView: View {
             }
           }
           if store.hasSharedList {
-            SmartTile(title: "Asignadas a mí", symbol: "person.crop.circle.badge.checkmark", tint: .purple,
-                      count: store.assignedToMe.count, wide: true) {
-              nav.listsPath.append(.assigned)
+            HStack(spacing: 12) {
+              SmartTile(title: "Todas", symbol: "tray.fill", tint: .gray, count: store.allOpenTasks.count) {
+                nav.listsPath.append(.all)
+              }
+              SmartTile(title: "Asignadas a mí", symbol: "person.crop.circle.badge.checkmark", tint: .purple,
+                        count: store.assignedToMe.count) {
+                nav.listsPath.append(.assigned)
+              }
+            }
+          } else {
+            SmartTile(title: "Todas", symbol: "tray.fill", tint: .gray,
+                      count: store.allOpenTasks.count, wide: true) {
+              nav.listsPath.append(.all)
             }
           }
         }

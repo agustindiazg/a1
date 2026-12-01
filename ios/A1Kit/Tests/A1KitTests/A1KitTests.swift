@@ -72,6 +72,30 @@ import Testing
     #expect(app.clientName == "Claude")
     #expect(app.allowedListIds == [2])
   }
+
+  @Test @MainActor func allTasksReturnsEveryTaskUnfiltered() {
+    let me = Me(id: 1, username: "a", displayName: nil, avatarVersion: nil, guest: false, email: nil, defaultCompleted: .section, startView: .last)
+    let listA = TaskList(id: 1, name: "Personal", icon: nil, color: nil, invitePolicy: .members, ownerId: 1, position: 0, members: [])
+    let listB = TaskList(id: 2, name: "Archived", icon: nil, color: nil, invitePolicy: .members, ownerId: 1, position: 1024, members: [])
+    let t1 = TaskItem(id: 10, listId: 1, title: "Old undated", done: false, position: 100, createdAt: 100, updatedAt: 100)
+    let t2 = TaskItem(id: 11, listId: 2, title: "Archived open", done: false, position: 200, dueDate: "2026-12-01", assignedTo: 99, createdAt: 300, updatedAt: 300)
+    let t3 = TaskItem(id: 12, listId: 1, title: "Done earlier", done: true, position: 300, createdAt: 200, updatedAt: 400)
+    let t4 = TaskItem(id: 13, listId: 2, title: "Done later", done: true, position: 400, createdAt: 250, updatedAt: 500)
+
+    let store = AppStore(api: APIClient(baseURL: URL(string: "http://localhost:3000")!, configuration: .ephemeral))
+    store.apply(Snapshot(
+      user: me,
+      lists: [listA, listB],
+      tasks: [t1, t2, t3, t4],
+      prefs: [2: ListPrefs(archived: true)],
+      users: [:],
+      lastSeen: [:],
+      onlineUserIds: []
+    ))
+
+    #expect(store.allOpenTasks.map(\.id) == [11, 10])
+    #expect(store.allCompletedTasks.map(\.id) == [13, 12])
+  }
 }
 
 /// Runs against a real server: `A1_TEST_SERVER=http://localhost:3000 swift test`.

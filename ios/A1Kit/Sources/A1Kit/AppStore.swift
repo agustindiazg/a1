@@ -121,6 +121,18 @@ public final class AppStore {
       }
   }
 
+  /// All open tasks across every list (unfiltered), newest first.
+  public var allOpenTasks: [TaskItem] {
+    tasks.values.filter { !$0.done }
+      .sorted { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }
+  }
+
+  /// All completed tasks across every list (unfiltered), most recently updated first.
+  public var allCompletedTasks: [TaskItem] {
+    tasks.values.filter { $0.done }
+      .sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }
+  }
+
   public func profile(_ id: UserID?) -> Profile? { id.flatMap { users[$0] } }
 
   /// The default "My tasks" list (the user's oldest non-archived owned list), used for quick capture.

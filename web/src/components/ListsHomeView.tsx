@@ -6,6 +6,7 @@ import {
   CalendarDaysIcon,
   CalendarIcon,
   ChevronRightIcon,
+  InboxIcon,
   MoreHorizontalIcon,
   PlusIcon,
   UserCheckIcon,
@@ -43,11 +44,12 @@ export function ListsHomeView() {
     return { activeLists: active, archivedLists: archived, hasSharedList: shared };
   }, [lists, prefs]);
 
-  const { openCounts, todayCount, upcomingCount, assignedCount, unreadLists } = useMemo(() => {
+  const { openCounts, todayCount, upcomingCount, allOpenCount, assignedCount, unreadLists } = useMemo(() => {
     const counts = new Map<number, number>();
     const unread = new Set<number>();
     let today = 0;
     let upcoming = 0;
+    let allOpen = 0;
     let assigned = 0;
     for (const task of tasks.values()) {
       const list = lists.get(task.listId);
@@ -58,12 +60,13 @@ export function ListsHomeView() {
         if (task.updatedAt > seenAt && actor !== user?.id) unread.add(task.listId);
       }
       if (task.done) continue;
+      allOpen++;
       counts.set(task.listId, (counts.get(task.listId) ?? 0) + 1);
       if (isDueTodayOrOverdue(task.dueDate)) today++;
       if (isUpcoming(task.dueDate, 7)) upcoming++;
       if (user && task.assignedTo === user.id) assigned++;
     }
-    return { openCounts: counts, todayCount: today, upcomingCount: upcoming, assignedCount: assigned, unreadLists: unread };
+    return { openCounts: counts, todayCount: today, upcomingCount: upcoming, allOpenCount: allOpen, assignedCount: assigned, unreadLists: unread };
   }, [tasks, lists, lastSeen, view, currentListId, user]);
 
   return (
@@ -118,20 +121,50 @@ export function ListsHomeView() {
           <span className="text-[14px] font-semibold text-muted-foreground">{t("nav.upcoming", locale)}</span>
         </button>
 
-        {hasSharedList && (
-          <button
-            type="button"
-            className="ios-smart-tile col-span-2"
-            onClick={() => actions.selectView("assigned")}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
+        {hasSharedList ? (
+          <>
+            <button
+              type="button"
+              className="ios-smart-tile"
+              onClick={() => actions.selectView("all")}
+            >
+              <div className="flex items-center justify-between">
+                <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--list-gray)] text-white">
+                  <InboxIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
+                </span>
+                <span className="text-[24px] leading-none font-bold tracking-tight tabular-nums">{allOpenCount}</span>
+              </div>
+              <span className="text-[14px] font-semibold text-muted-foreground">{t("nav.all", locale)}</span>
+            </button>
+
+            <button
+              type="button"
+              className="ios-smart-tile"
+              onClick={() => actions.selectView("assigned")}
+            >
+              <div className="flex items-center justify-between">
                 <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--list-purple)] text-white">
                   <UserCheckIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
                 </span>
-                <span className="text-[15px] font-semibold text-foreground">{t("nav.assigned", locale)}</span>
+                <span className="text-[24px] leading-none font-bold tracking-tight tabular-nums">{assignedCount}</span>
               </div>
-              <span className="text-[20px] leading-none font-bold tracking-tight tabular-nums">{assignedCount}</span>
+              <span className="text-[14px] font-semibold text-muted-foreground">{t("nav.assigned", locale)}</span>
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="ios-smart-tile col-span-2"
+            onClick={() => actions.selectView("all")}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--list-gray)] text-white">
+                  <InboxIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
+                </span>
+                <span className="text-[15px] font-semibold text-foreground">{t("nav.all", locale)}</span>
+              </div>
+              <span className="text-[20px] leading-none font-bold tracking-tight tabular-nums">{allOpenCount}</span>
             </div>
           </button>
         )}

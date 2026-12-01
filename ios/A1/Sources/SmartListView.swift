@@ -2,24 +2,27 @@ import A1Kit
 import SwiftUI
 
 enum SmartKind: Hashable {
-  case today, upcoming, assigned
+  case today, upcoming, all, assigned
 
   var title: String {
     switch self {
     case .today: "Hoy"
     case .upcoming: "Próximos"
+    case .all: "Todas"
     case .assigned: "Asignadas a mí"
     }
   }
 }
 
-/// Hoy · Próximos · Asignadas a mí (web: SmartView). Overdue tasks get their own section with
-/// "Pasar todas a Hoy"; Próximos groups the next 7 days by day, then "Más adelante".
+/// Hoy · Próximos · Todas · Asignadas a mí (web: SmartView). Overdue tasks get their own section with
+/// "Pasar todas a Hoy"; Próximos groups the next 7 days by day, then "Más adelante"; Todas shows every
+/// task in one unified list with a collapsible Completed section.
 struct SmartListView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   let kind: SmartKind
   @State private var completedTodayOpen = false
+  @State private var completedAllOpen = false
 
   private var todaySubtitle: String {
     Date.now
@@ -73,6 +76,39 @@ struct SmartListView: View {
           empty
             .frame(maxWidth: .infinity)
             .padding(.vertical, 64)
+        } else if kind == .all {
+          if g.allOpen.isEmpty {
+            Text("Todo listo.")
+              .foregroundStyle(.secondary)
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 24)
+          } else {
+            macTaskStack(g.allOpen)
+          }
+          if !g.allDone.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+              Button {
+                withAnimation(.easeInOut(duration: 0.15)) { completedAllOpen.toggle() }
+              } label: {
+                HStack(spacing: 6) {
+                  Image(systemName: completedAllOpen ? "chevron.down" : "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .frame(width: 12)
+                  Text("Completadas · \(g.allDone.count)")
+                    .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(.secondary)
+              }
+              .buttonStyle(.plain)
+              .padding(.horizontal, 4)
+
+              if completedAllOpen {
+                macTaskStack(g.allDone)
+                  .opacity(0.75)
+              }
+            }
+            .padding(.top, 8)
+          }
         } else if kind == .assigned {
           macTaskStack(g.assigned)
         } else {
@@ -177,6 +213,7 @@ struct SmartListView: View {
     switch kind {
     case .today: g.overdue.count + g.today.count
     case .upcoming: g.overdue.count + g.days.reduce(0) { $0 + $1.tasks.count } + g.later.count
+    case .all: g.allOpen.count
     case .assigned: g.assigned.count
     }
   }
@@ -196,7 +233,54 @@ struct SmartListView: View {
   #if os(iOS)
   private func iosContent(_ g: Groups) -> some View {
     List {
-      if kind == .assigned {
+      if kind == .all {
+        if !g.allOpen.isEmpty {
+          Section {
+            ForEach(g.allOpen) { TaskRow(task: $0, showList: true) }
+          }
+          .listSectionSeparator(.hidden)
+        } else if !g.allDone.isEmpty {
+          Text("Todo listo.")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
+            .listRowInsets(EdgeInsets(top: 8, leading: 24, bottom: 8, trailing: 24))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.a1SurfaceBackground)
+        }
+
+        if !g.allDone.isEmpty {
+          Section {
+            Button {
+              withAnimation(.easeInOut(duration: 0.2)) { completedAllOpen.toggle() }
+            } label: {
+              HStack(spacing: 6) {
+                Image(systemName: completedAllOpen ? "chevron.down" : "chevron.right")
+                  .font(.caption.weight(.semibold))
+                  .frame(width: 12)
+                Text("Completadas · \(g.allDone.count)")
+                  .font(.subheadline.weight(.semibold))
+                Spacer()
+              }
+              .foregroundStyle(.secondary)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .listRowInsets(EdgeInsets(top: g.allOpen.isEmpty ? 8 : 18, leading: 20, bottom: 6, trailing: 20))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.a1SurfaceBackground)
+
+            if completedAllOpen {
+              ForEach(g.allDone) { task in
+                TaskRow(task: task, showList: true)
+                  .opacity(0.75)
+              }
+            }
+          }
+          .listSectionSeparator(.hidden)
+        }
+      } else if kind == .assigned {
         Section {
           ForEach(g.assigned) { TaskRow(task: $0, showList: true) }
         }
@@ -325,11 +409,18 @@ struct SmartListView: View {
     var completedToday: [TaskItem] = []
     var days: [(day: String, tasks: [TaskItem])] = []
     var later: [TaskItem] = []
+    var allOpen: [TaskItem] = []
+    var allDone: [TaskItem] = []
     var assigned: [TaskItem] = []
   }
 
   private var groups: Groups {
     var g = Groups()
+    if kind == .all {
+      g.allOpen = store.allOpenTasks
+      g.allDone = store.allCompletedTasks
+      return g
+    }
     let today = DueDates.today(), weekEnd = DueDates.addingDays(7)
     let visible = Set(store.orderedLists.map(\.id))
     let myId = store.me?.id
@@ -373,6 +464,7 @@ struct SmartListView: View {
     switch kind {
     case .today: g.overdue.isEmpty && g.today.isEmpty && g.completedToday.isEmpty
     case .upcoming: g.overdue.isEmpty && g.days.isEmpty && g.later.isEmpty
+    case .all: g.allOpen.isEmpty && g.allDone.isEmpty
     case .assigned: g.assigned.isEmpty
     }
   }
@@ -388,6 +480,14 @@ struct SmartListView: View {
     case .upcoming:
       ContentUnavailableView("Nada programado por ahora.", systemImage: "calendar",
                              description: Text("Sumale fecha a cualquier tarea para planificar tu semana."))
+    case .all:
+      #if os(macOS)
+      ContentUnavailableView("Todavía no hay tareas.", systemImage: "tray",
+                             description: Text("Hacé clic en + o presioná ⌘N para ver todo junto en una sola lista."))
+      #else
+      ContentUnavailableView("Todavía no hay tareas.", systemImage: "tray",
+                             description: Text("Tocá + para ver todo junto en una sola lista."))
+      #endif
     case .assigned:
       #if os(macOS)
       ContentUnavailableView("No tenés tareas asignadas.", systemImage: "person.crop.circle.badge.checkmark",
