@@ -91,6 +91,16 @@ UI SDK is in **beta** (`0.1.0-beta.x`), so its APIs may still change.
 
 Every project, including a user's default "My tasks", is shared through `project_members`, so there is a single permission check: *is this user a member of the project?*
 
+### Notes
+
+`notes` are Markdown pages that live in a project (every member reads and edits them) or in no project (private to their owner). The Markdown body is the only source of truth, so what an agent writes over the API is exactly what people see.
+
+- **Writes:** replace the whole body (needs `baseRevision`; a stale one gets `409` with the current note), apply `edits` (`oldText` → `newText`, each matching exactly once), or `append` (optionally under a heading). Every write bumps `revision`.
+- **History:** `note_revisions` keeps one entry per editing session and author (an agent's changes are always their own entry), so any change can be reverted.
+- **Search:** SQLite FTS5 (`notes_fts`) over titles and bodies, accents ignored.
+- **Live:** `note` events carry metadata only; clients refetch the body when `revision` moves. Deleted notes can be restored for 24 hours.
+- API tokens need the `notes:write` scope to write. Tokens limited to some projects never see private notes.
+
 ## Deploy
 
 **Before starting the server**, configure `TRUST_PROXY` so per-IP rate limits use the client’s address. Choose the setting that matches how requests reach the app.

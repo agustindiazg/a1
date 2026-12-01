@@ -103,7 +103,7 @@ public enum TokenScopePreset: String, CaseIterable, Sendable {
     switch self {
     case .read: ["read"]
     case .tasks: ["read", "tasks:write"]
-    case .full: ["read", "tasks:write", "projects:write", "sharing"]
+    case .full: ["read", "tasks:write", "projects:write", "notes:write", "sharing"]
     }
   }
 }

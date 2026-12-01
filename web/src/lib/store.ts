@@ -198,6 +198,7 @@ function schedulePersistSnapshot(): void {
       user: state.user,
       projects: [...state.projects.values()],
       tasks: [...state.tasks.values()],
+      notes: [], // the web app doesn't show notes yet
       prefs: Object.fromEntries([...state.prefs.entries()]),
       users: Object.fromEntries([...state.users.entries()]),
       lastSeen: Object.fromEntries([...state.lastSeen.entries()]),

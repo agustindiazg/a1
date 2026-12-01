@@ -9,6 +9,7 @@ import {
   TOKEN_SCOPES,
   TOKEN_SCOPE_PRESETS,
   type ApiToken,
+  type Note,
   type Project,
   type Snapshot,
   type Task,
@@ -87,6 +88,15 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "PATCH /api/tasks/:id": "tasks:write",
   "DELETE /api/tasks/:id": "tasks:write",
   "POST /api/tasks/:id/restore": "tasks:write",
+  "POST /api/notes": "notes:write",
+  "GET /api/notes/search": "read",
+  "GET /api/notes/:id": "read",
+  "PATCH /api/notes/:id": "notes:write",
+  "DELETE /api/notes/:id": "notes:write",
+  "POST /api/notes/:id/restore": "notes:write",
+  "GET /api/notes/:id/revisions": "read",
+  "GET /api/notes/:id/revisions/:revision": "read",
+  "POST /api/notes/:id/revert": "notes:write",
   "POST /api/tasks/:id/undo-recurrence": "tasks:write",
   "POST /api/tasks/:id/subtasks": "tasks:write",
   "PATCH /api/subtasks/:id": "tasks:write",
@@ -186,23 +196,30 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
   const { body: taskDeleted } = await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Task 2" });
   await alice.c("DELETE", `/api/tasks/${taskDeleted.id}`);
   const { body: invite } = await bob.c<{ token: string }>("POST", `/api/projects/${bob.projectId}/invite`);
+  const { body: note } = await alice.c<Note>("POST", "/api/notes", { projectId: alice.projectId, title: "Matrix note", body: "Hello" });
+  const { body: noteDeleted } = await alice.c<Note>("POST", "/api/notes", { title: "Deleted note" });
+  const { body: noteToDelete } = await alice.c<Note>("POST", "/api/notes", { title: "Delete me" });
+  await alice.c("DELETE", `/api/notes/${noteDeleted.id}`);
 
   // One token per single write scope, one read-only, one full-access, and one missing each specific write scope.
   const readOnly = await createToken(alice.c, "read-only", { scopes: ["read"] });
   const tasksOnly = await createToken(alice.c, "tasks-only", { scopes: ["tasks:write"] });
   const projectsOnly = await createToken(alice.c, "projects-only", { scopes: ["projects:write"] });
   const sharingOnly = await createToken(alice.c, "sharing-only", { scopes: ["sharing"] });
+  const notesOnly = await createToken(alice.c, "notes-only", { scopes: ["notes:write"] });
   const full = await createToken(alice.c, "full", { scopes: [...TOKEN_SCOPE_PRESETS.full] });
 
   const withoutScope: Record<Exclude<TokenScope, "read">, string> = {
-    "tasks:write": (await createToken(alice.c, "no-tasks", { scopes: ["read", "projects:write", "sharing"] })).secret,
-    "projects:write": (await createToken(alice.c, "no-projects", { scopes: ["read", "tasks:write", "sharing"] })).secret,
-    sharing: (await createToken(alice.c, "no-sharing", { scopes: ["read", "tasks:write", "projects:write"] })).secret,
+    "tasks:write": (await createToken(alice.c, "no-tasks", { scopes: ["read", "projects:write", "notes:write", "sharing"] })).secret,
+    "projects:write": (await createToken(alice.c, "no-projects", { scopes: ["read", "tasks:write", "notes:write", "sharing"] })).secret,
+    "notes:write": (await createToken(alice.c, "no-notes", { scopes: ["read", "tasks:write", "projects:write", "sharing"] })).secret,
+    sharing: (await createToken(alice.c, "no-sharing", { scopes: ["read", "tasks:write", "projects:write", "notes:write"] })).secret,
   };
   const withScope: Record<TokenScope, string> = {
     read: readOnly.secret,
     "tasks:write": tasksOnly.secret,
     "projects:write": projectsOnly.secret,
+    "notes:write": notesOnly.secret,
     sharing: sharingOnly.secret,
   };
 
@@ -310,6 +327,24 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
         return { path: `/api/reminders/${taskSub.reminders![0]!.id}` };
       case "POST /api/reminders/:id/snooze":
         return { path: `/api/reminders/${taskSub.reminders![1]!.id}/snooze`, body: { minutes: 15 } };
+      case "POST /api/notes":
+        return { path: "/api/notes", body: { title: "Token note" } };
+      case "GET /api/notes/search":
+        return { path: "/api/notes/search?q=hello" };
+      case "GET /api/notes/:id":
+        return { path: `/api/notes/${note.id}` };
+      case "DELETE /api/notes/:id":
+        return { path: `/api/notes/${noteToDelete.id}` };
+      case "GET /api/notes/:id/revisions":
+        return { path: `/api/notes/${note.id}/revisions` };
+      case "PATCH /api/notes/:id":
+        return { path: `/api/notes/${note.id}`, body: { append: "More" } };
+      case "POST /api/notes/:id/restore":
+        return { path: `/api/notes/${noteDeleted.id}/restore` };
+      case "GET /api/notes/:id/revisions/:revision":
+        return { path: `/api/notes/${note.id}/revisions/1` };
+      case "POST /api/notes/:id/revert":
+        return { path: `/api/notes/${note.id}/revert`, body: { revision: 1 } };
       default:
         throw new Error(`No sample request defined for ${key}`);
     }

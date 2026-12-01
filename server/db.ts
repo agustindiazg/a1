@@ -476,6 +476,67 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS reminders_task_user ON task_reminders(task_id, user_id);
 `);
 
+// ---------- notes: Markdown pages in a project, or private to one person ----------
+
+// Exactly one of project_id / owner_id is set: a project note belongs to the project (deleted with it),
+// a private note to its owner (deleted with the account). The body is plain Markdown, the only source
+// of truth. `revision` grows on every write and guards whole-body replaces.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS notes (
+    id                   INTEGER PRIMARY KEY,
+    project_id           INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+    owner_id             INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    parent_id            INTEGER REFERENCES notes(id) ON DELETE SET NULL,
+    title                TEXT NOT NULL,
+    icon                 TEXT,
+    body                 TEXT NOT NULL DEFAULT '',
+    revision             INTEGER NOT NULL DEFAULT 1,
+    position             REAL NOT NULL,
+    created_by           INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_by           INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_via_token_id INTEGER REFERENCES api_tokens(id) ON DELETE SET NULL,
+    updated_via_name     TEXT,
+    created_at           INTEGER NOT NULL,
+    updated_at           INTEGER NOT NULL,
+    deleted_at           INTEGER,
+    CHECK ((project_id IS NULL) <> (owner_id IS NULL))
+  );
+  CREATE INDEX IF NOT EXISTS notes_project ON notes(project_id) WHERE project_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS notes_owner ON notes(owner_id) WHERE owner_id IS NOT NULL;
+
+  -- One row per editing session (consecutive writes by the same author within a few minutes share a row).
+  CREATE TABLE IF NOT EXISTS note_revisions (
+    id           INTEGER PRIMARY KEY,
+    note_id      INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    revision     INTEGER NOT NULL,
+    title        TEXT NOT NULL,
+    icon         TEXT,
+    body         TEXT NOT NULL,
+    author_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    via_token_id INTEGER REFERENCES api_tokens(id) ON DELETE SET NULL,
+    via_name     TEXT,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    UNIQUE (note_id, revision)
+  );
+
+  -- Full-text search over titles and bodies, kept in sync by triggers. remove_diacritics finds
+  -- "cafe" in "café".
+  CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
+    title, body, content = 'notes', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2'
+  );
+  CREATE TRIGGER IF NOT EXISTS notes_fts_insert AFTER INSERT ON notes BEGIN
+    INSERT INTO notes_fts (rowid, title, body) VALUES (new.id, new.title, new.body);
+  END;
+  CREATE TRIGGER IF NOT EXISTS notes_fts_delete AFTER DELETE ON notes BEGIN
+    INSERT INTO notes_fts (notes_fts, rowid, title, body) VALUES ('delete', old.id, old.title, old.body);
+  END;
+  CREATE TRIGGER IF NOT EXISTS notes_fts_update AFTER UPDATE OF title, body ON notes BEGIN
+    INSERT INTO notes_fts (notes_fts, rowid, title, body) VALUES ('delete', old.id, old.title, old.body);
+    INSERT INTO notes_fts (rowid, title, body) VALUES (new.id, new.title, new.body);
+  END;
+`);
+
 // ---------- row types (snake_case, as stored) ----------
 
 export type UserRow = {
@@ -585,6 +646,37 @@ export type TaskReminderRow = {
   remind_at: number;
   sent_at: number | null;
   created_at: number;
+};
+export type NoteRow = {
+  id: number;
+  project_id: number | null;
+  owner_id: number | null;
+  parent_id: number | null;
+  title: string;
+  icon: string | null;
+  body: string;
+  revision: number;
+  position: number;
+  created_by: number | null;
+  updated_by: number | null;
+  updated_via_token_id: number | null;
+  updated_via_name: string | null;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+};
+export type NoteRevisionRow = {
+  id: number;
+  note_id: number;
+  revision: number;
+  title: string;
+  icon: string | null;
+  body: string;
+  author_id: number | null;
+  via_token_id: number | null;
+  via_name: string | null;
+  created_at: number;
+  updated_at: number;
 };
 export type TaskRow = {
   id: number;

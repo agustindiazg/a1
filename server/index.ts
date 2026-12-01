@@ -5,7 +5,11 @@ import { join, normalize, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual, type BinaryLike } from "node:crypto";
 import { promisify } from "node:util";
-import { db, tx, one, all, type ApiTokenRow, type ProjectPrefsRow, type ProjectRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow } from "./db.ts";
+import {
+  db, tx, one, all,
+  type ApiTokenRow, type NoteRevisionRow, type NoteRow, type ProjectPrefsRow, type ProjectRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow,
+} from "./db.ts";
+import { NoteOpError, appendMarkdown, applyEdits, cleanSnippet, excerptOf, ftsQuery } from "./notes.ts";
 import {
   dispatchMcpRequest,
   type McpProjectSummary,
@@ -37,10 +41,11 @@ import {
 } from "../shared/recurrence.ts";
 import {
   AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_PROJECT_PREFS, DISPLAY_NAME_MAX, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX, INVITE_POLICIES,
-  DEFAULT_COMPLETED_MODE, PROJECT_COLORS, PROJECT_COVERS, PROJECT_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
+  DEFAULT_COMPLETED_MODE, NOTE_BODY_MAX_BYTES, NOTE_TITLE_MAX, PROJECT_COLORS, PROJECT_COVERS, PROJECT_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
 } from "../shared/types.ts";
 import type {
-  AccountExport, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Project, ProjectColor, ProjectCover, ProjectPrefs, Me, Profile,
+  AccountExport, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Note, NoteEdit, NoteMeta, NoteRevision, NoteRevisionInfo,
+  NoteSearchResult, Project, ProjectColor, ProjectCover, ProjectPrefs, Me, Profile,
   RecurrenceRule, ReminderInput, ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Subtask, Task, TaskPatchResponse,
   TaskPriority, TaskReminder, TokenScope, UserSearchResponse, UserSearchResult,
 } from "../shared/types.ts";
@@ -65,10 +70,13 @@ type Handler = (req: IncomingMessage, res: ServerResponse, ctx: Ctx) => unknown;
 class HttpError extends Error {
   status: number;
   headers?: Record<string, string>;
-  constructor(status: number, message: string, headers?: Record<string, string>) {
+  /** Extra fields sent next to `error` (e.g. the current note on a 409). */
+  extra?: Record<string, unknown>;
+  constructor(status: number, message: string, headers?: Record<string, string>, extra?: Record<string, unknown>) {
     super(message);
     this.status = status;
     this.headers = headers;
+    this.extra = extra;
   }
 }
 
@@ -111,6 +119,7 @@ const SOFT_DELETE_TTL_MS = 24 * 60 * 60 * 1000;
 function purgeDeletedTasks(): void {
   const cutoff = Date.now() - SOFT_DELETE_TTL_MS;
   db.prepare("DELETE FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
+  db.prepare("DELETE FROM notes WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").run(cutoff);
   db.prepare("DELETE FROM mcp_idempotency_keys WHERE created_at < ?").run(cutoff);
   purgeExpiredOAuthArtifacts();
@@ -671,6 +680,7 @@ function memberIds(projectId: number): number[] {
 type ProjectAction =
   | "view" // see the project, its tasks and its invite link; per-user state (prefs, seen); leave it
   | "edit-tasks" // add, edit, move, delete, restore tasks
+  | "edit-notes" // create, edit, move, delete, restore the project's notes
   | "edit-settings" // rename, icon, color, cover
   | "invite" // add people by username (POST /members); depends on the project's invitePolicy
   | "manage-invite-links" // create, rotate or disable the invite link
@@ -696,6 +706,7 @@ type ProjectAccess = { role: ProjectRole | "unknown"; ownerId: number; invitePol
 const ROLE_ALLOWS: Record<ProjectAction, (a: ProjectAccess) => boolean> = {
   "view": () => true,
   "edit-tasks": (a) => a.role === "owner" || a.role === "member",
+  "edit-notes": (a) => a.role === "owner" || a.role === "member",
   "edit-settings": (a) => a.role === "owner" || a.role === "member",
   "invite": (a) => a.role === "owner" || (a.role === "member" && a.invitePolicy === "members"),
   "manage-invite-links": (a) => a.role === "owner",
@@ -709,6 +720,7 @@ const ROLE_ALLOWS: Record<ProjectAction, (a: ProjectAccess) => boolean> = {
 const DENIED: Record<ProjectAction, string> = {
   "view": "You can't view this project",
   "edit-tasks": "You can't edit tasks in this project",
+  "edit-notes": "You can't edit notes in this project",
   "edit-settings": "You can't change this project's settings",
   "invite": "Only the owner can invite people to this project",
   "manage-invite-links": "Only the owner can manage invite links",
@@ -812,12 +824,16 @@ function projectIdOfEvent<K extends ServerEventName>(type: K, data: ServerEvents
   if (type === "prefs") return (data as ServerEvents["prefs"]).projectId;
   if (type === "project-seen") return (data as ServerEvents["project-seen"]).projectId;
   if (type === "reminder") return (data as ServerEvents["reminder"]).projectId;
+  if (type === "note") return (data as ServerEvents["note"]).note.projectId;
+  if (type === "note-removed") return (data as ServerEvents["note-removed"]).projectId;
   return null;
 }
 
 function eventAllowedForStream(s: { allowedProjectIds: ReadonlySet<number> | null }, type: ServerEventName, projectId: number | null): boolean {
   if (!s.allowedProjectIds) return true;
   if (type === "projects-order") return false;
+  // Private notes belong to no project, so a token restricted to some projects never sees them.
+  if ((type === "note" || type === "note-removed") && projectId === null) return false;
   if (projectId !== null) return s.allowedProjectIds.has(projectId);
   return true;
 }
@@ -961,12 +977,12 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   return parseJsonBody(req);
 }
 
-async function parseJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function parseJsonBody(req: IncomingMessage, maxChars = 64_000): Promise<Record<string, unknown>> {
   if (!(req.headers["content-type"] ?? "").startsWith("application/json")) throw new HttpError(415, "Expected JSON");
   let raw = "";
   for await (const chunk of req) {
     raw += chunk;
-    if (raw.length > 64_000) throw new HttpError(413, "Body too large");
+    if (raw.length > maxChars) throw new HttpError(413, "Body too large");
   }
   try {
     const parsed: unknown = raw ? JSON.parse(raw) : {};
@@ -1400,7 +1416,7 @@ function parseInvitePolicy(value: unknown): InvitePolicy {
 
 // ---------- routes ----------
 
-export type Route = { method: string; pattern: string; regex: RegExp; handler: Handler; auth: boolean; scope?: TokenScope };
+export type Route = { method: string; pattern: string; regex: RegExp; handler: Handler; auth: boolean; scope?: TokenScope; maxBody?: number };
 export const routes: Route[] = [];
 
 /**
@@ -1411,10 +1427,10 @@ function route(
   method: string,
   pattern: string,
   handler: Handler,
-  { auth = true, scope }: { auth?: boolean; scope?: TokenScope } = {},
+  { auth = true, scope, maxBody }: { auth?: boolean; scope?: TokenScope; maxBody?: number } = {},
 ): void {
   const regex = new RegExp(`^${pattern.replace(/:(\w+)/g, (_, name: string) => `(?<${name}>${name === "token" || name === "familyId" ? "[a-zA-Z0-9_-]+" : "\\d+"})`)}$`);
-  routes.push({ method, pattern, regex, handler, auth, ...(scope ? { scope } : {}) });
+  routes.push({ method, pattern, regex, handler, auth, ...(scope ? { scope } : {}), ...(maxBody ? { maxBody } : {}) });
 }
 
 function startSession(req: IncomingMessage, res: ServerResponse, userId: number): void {
@@ -1518,12 +1534,11 @@ route("GET", "/api/state", (_req, res, { user }) => {
   const tasks = all<TaskRow>(q.stateTasks, user.id)
     .filter((t) => isProjectAllowed(user, t.project_id))
     .map((t) => toTask(t, user.id, { subtasks: subtasksByTask, reminders: remindersByTask }));
+  const notes = notesVisibleTo(user).map(toNoteMeta);
   // Resolve historical usernames (e.g. former members referenced by createdBy/completedBy/assignedTo).
   const missingIds = new Set<number>();
-  for (const t of tasks) {
-    for (const uid of [t.createdBy, t.completedBy, t.assignedTo]) {
-      if (uid !== null && !(uid in users)) missingIds.add(uid);
-    }
+  for (const uid of [...tasks.flatMap((t) => [t.createdBy, t.completedBy, t.assignedTo]), ...notes.flatMap((n) => [n.createdBy, n.updatedBy])]) {
+    if (uid !== null && !(uid in users)) missingIds.add(uid);
   }
   if (missingIds.size > 0) {
     const placeholders = [...missingIds].map(() => "?").join(",");
@@ -1540,6 +1555,7 @@ route("GET", "/api/state", (_req, res, { user }) => {
     user: me,
     projects,
     tasks,
+    notes,
     prefs: Object.fromEntries(
       all<ProjectPrefsRow>(q.prefsForUser, user.id)
         .filter((p) => isProjectAllowed(user, p.project_id))
@@ -1939,6 +1955,7 @@ route("GET", "/api/me/export", (_req, res, { user }) => {
       myPrefs: prefsOf(user.id, l.id),
       tasks: tasksOf(l.id, user.id),
     })),
+    notes: all<NoteRow>(qNotes.fullForUser, user.id).map(toNote),
     apiTokens: all<ApiTokenRow>(q.tokensForUser, user.id).map((t) => ({ name: t.name, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
   };
   // Usernames match USERNAME_PATTERN (letters, digits, _ . -), so they're safe inside the quoted filename.
@@ -2777,6 +2794,411 @@ route("POST", "/api/tasks/:id/restore", (_req, res, { user, params }) => {
   json(res, 200, task);
 }, { scope: "tasks:write" });
 
+// ---------- notes: Markdown pages in a project, or private (see shared/types.ts) ----------
+
+/** JSON requests that carry a whole note body (256 KB of UTF-8 can take a lot more once escaped). */
+const NOTE_REQUEST_MAX_CHARS = 1_200_000;
+/** Writes by the same author (and token) closer together than this share one history entry. */
+const NOTE_REVISION_MERGE_MS = 10 * 60_000;
+const NOTE_REVISIONS_KEPT = 100;
+const NOTE_EDITS_MAX = 50;
+
+/** The snapshot only needs the start of each body (for the excerpt), never the whole thing. */
+const NOTE_META_COLS = `id, project_id, owner_id, parent_id, title, icon, substr(body, 1, 800) AS body, revision, position,
+  created_by, updated_by, updated_via_token_id, updated_via_name, created_at, updated_at, deleted_at`;
+const NOTES_VISIBLE_TO = `deleted_at IS NULL AND (owner_id = ?1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = ?1))`;
+
+const qNotes = {
+  live: db.prepare("SELECT * FROM notes WHERE id = ? AND deleted_at IS NULL"),
+  any: db.prepare("SELECT * FROM notes WHERE id = ?"),
+  metaForUser: db.prepare(`SELECT ${NOTE_META_COLS} FROM notes WHERE ${NOTES_VISIBLE_TO} ORDER BY position DESC, id DESC`),
+  fullForUser: db.prepare(`SELECT * FROM notes WHERE ${NOTES_VISIBLE_TO} ORDER BY position DESC, id DESC`),
+  insert: db.prepare(`
+    INSERT INTO notes (project_id, owner_id, parent_id, title, icon, body, revision, position,
+      created_by, updated_by, updated_via_token_id, updated_via_name, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`),
+  update: db.prepare(`
+    UPDATE notes SET project_id = ?, owner_id = ?, parent_id = ?, title = ?, icon = ?, body = ?, revision = ?,
+      updated_by = ?, updated_via_token_id = ?, updated_via_name = ?, updated_at = ?
+    WHERE id = ?`),
+  detachChildren: db.prepare("UPDATE notes SET parent_id = NULL WHERE parent_id = ?"),
+  softDelete: db.prepare("UPDATE notes SET deleted_at = ?, updated_at = ? WHERE id = ?"),
+  restore: db.prepare("UPDATE notes SET deleted_at = NULL, updated_at = ? WHERE id = ?"),
+  latestRevision: db.prepare("SELECT * FROM note_revisions WHERE note_id = ? ORDER BY revision DESC LIMIT 1"),
+  insertRevision: db.prepare(`
+    INSERT INTO note_revisions (note_id, revision, title, icon, body, author_id, via_token_id, via_name, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  mergeRevision: db.prepare("UPDATE note_revisions SET revision = ?, title = ?, icon = ?, body = ?, updated_at = ? WHERE id = ?"),
+  pruneRevisions: db.prepare(`
+    DELETE FROM note_revisions WHERE note_id = ?1 AND id NOT IN (
+      SELECT id FROM note_revisions WHERE note_id = ?1 ORDER BY revision DESC LIMIT ?2)`),
+  revisions: db.prepare(`
+    SELECT revision, title, author_id, via_name, updated_at, length(CAST(body AS BLOB)) AS size
+    FROM note_revisions WHERE note_id = ? ORDER BY revision DESC`),
+  revision: db.prepare("SELECT * FROM note_revisions WHERE note_id = ? AND revision = ?"),
+  search: db.prepare(`
+    SELECT n.*, snippet(notes_fts, 1, '', '', '…', 16) AS snippet
+    FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid
+    WHERE notes_fts MATCH ?1 AND n.deleted_at IS NULL
+      AND (n.owner_id = ?2 OR n.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?2))
+    ORDER BY bm25(notes_fts, 5.0, 1.0) LIMIT ?3`),
+};
+
+/** Who is reading or writing: a session user, an API token or an MCP principal. */
+type NoteActor = { id: number; allowedProjectIds?: ReadonlySet<number> | null; tokenId: number | null; tokenName: string | null };
+
+function toNoteMeta(r: NoteRow): NoteMeta {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    ownerId: r.owner_id,
+    parentId: r.parent_id,
+    title: r.title,
+    icon: r.icon,
+    revision: r.revision,
+    position: r.position,
+    excerpt: excerptOf(r.body),
+    createdBy: r.created_by,
+    updatedBy: r.updated_by,
+    updatedVia: r.updated_via_name,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+function toNote(r: NoteRow): Note {
+  return { ...toNoteMeta(r), body: r.body };
+}
+
+/**
+ * What this person may do with a note. Project notes follow the project's permissions; a private
+ * note is its owner's alone, and tokens restricted to some projects never see private notes.
+ */
+function noteAccess(actor: Pick<NoteActor, "id" | "allowedProjectIds">, r: NoteRow): "edit" | "view" | null {
+  if (r.project_id !== null) {
+    if (can(actor, r.project_id, "edit-notes")) return "edit";
+    return can(actor, r.project_id, "view") ? "view" : null;
+  }
+  if (r.owner_id !== actor.id || actor.allowedProjectIds) return null;
+  return "edit";
+}
+
+/** A live note this person can see (404 otherwise), and may edit when `need` is "edit" (403 otherwise). */
+function requireNote(actor: NoteActor, id: number, need: "view" | "edit"): NoteRow {
+  const row = one<NoteRow>(qNotes.live, id);
+  const access = row ? noteAccess(actor, row) : null;
+  if (!row || !access) throw new HttpError(404, "Note not found");
+  if (need === "edit" && access !== "edit") throw new HttpError(403, "You can't edit this note");
+  return row;
+}
+
+function noteAudience(r: Pick<NoteRow, "project_id" | "owner_id">): number[] {
+  return r.project_id !== null ? memberIds(r.project_id) : [r.owner_id!];
+}
+
+/** Tells everyone who can see the note; when it moved, those who lost it get `note-removed`. */
+function announceNote(row: NoteRow, before?: Pick<NoteRow, "project_id" | "owner_id">): void {
+  const audience = noteAudience(row);
+  if (before && (before.project_id !== row.project_id || before.owner_id !== row.owner_id)) {
+    const stays = new Set(audience);
+    const gone = noteAudience(before).filter((uid) => !stays.has(uid));
+    if (gone.length > 0) sendTo(gone, "note-removed", { noteId: row.id, projectId: before.project_id });
+  }
+  sendTo(audience, "note", { note: toNoteMeta(row) });
+}
+
+function parseNoteTitle(value: unknown): string {
+  if (typeof value !== "string") throw new HttpError(400, "title must be a string");
+  const title = value.trim();
+  if (!title) throw new HttpError(400, "Title can't be empty");
+  if (title.length > NOTE_TITLE_MAX) throw new HttpError(400, `Title is too long (max ${NOTE_TITLE_MAX} characters)`);
+  return title;
+}
+
+function checkNoteSize(body: string): string {
+  if (Buffer.byteLength(body, "utf8") > NOTE_BODY_MAX_BYTES) {
+    throw new HttpError(413, `The note is too long (max ${NOTE_BODY_MAX_BYTES / 1024} KB)`);
+  }
+  return body;
+}
+
+function parseNoteMarkdown(value: unknown, field: string): string {
+  if (typeof value !== "string") throw new HttpError(400, `${field} must be a string`);
+  return checkNoteSize(value.replace(/\r\n?/g, "\n"));
+}
+
+function parseNoteEdits(value: unknown): NoteEdit[] {
+  if (!Array.isArray(value) || value.length === 0) throw new HttpError(400, "edits must be a non-empty array");
+  if (value.length > NOTE_EDITS_MAX) throw new HttpError(400, `At most ${NOTE_EDITS_MAX} edits per request`);
+  return value.map((e, i) => {
+    if (typeof e !== "object" || e === null) throw new HttpError(400, `edits[${i}] must be an object`);
+    const { oldText, newText } = e as Record<string, unknown>;
+    if (typeof oldText !== "string" || typeof newText !== "string") {
+      throw new HttpError(400, `edits[${i}] needs oldText and newText strings`);
+    }
+    return { oldText: oldText.replace(/\r\n?/g, "\n"), newText: newText.replace(/\r\n?/g, "\n") };
+  });
+}
+
+function parseOptionalId(value: unknown, field: string): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) throw new HttpError(400, `${field} must be an id or null`);
+  return value;
+}
+
+/** Where a note may be put: a project the actor can edit notes in, or (null) their private notes. */
+function requireNoteContainer(actor: NoteActor, projectId: number | null): void {
+  if (projectId !== null) {
+    requireCan(actor, projectId, "edit-notes");
+  } else if (actor.allowedProjectIds) {
+    throw new HttpError(403, "This token is limited to specific projects, so it can't use private notes");
+  }
+}
+
+/** A parent must be a live note in the same place (same project, or the same person's private notes). */
+function checkNoteParent(actor: NoteActor, parentId: number | null, container: { project_id: number | null; owner_id: number | null }, selfId?: number): void {
+  if (parentId === null) return;
+  let parent: NoteRow | undefined = requireNote(actor, parentId, "view");
+  if (parent.project_id !== container.project_id || parent.owner_id !== container.owner_id) {
+    throw new HttpError(400, "A note and its parent must be in the same project");
+  }
+  for (let depth = 0; parent && depth < 50; depth++) {
+    if (parent.id === selfId) throw new HttpError(400, "A note can't be inside itself");
+    parent = parent.parent_id === null ? undefined : one<NoteRow>(qNotes.any, parent.parent_id);
+  }
+}
+
+/** Saves the note's current state in its history. Consecutive writes by the same author share an entry. */
+function recordNoteRevision(row: NoteRow, actor: NoteActor, now: number, separate = false): void {
+  const last = one<NoteRevisionRow>(qNotes.latestRevision, row.id);
+  const sameSession =
+    !separate &&
+    last !== undefined &&
+    last.author_id === actor.id &&
+    last.via_token_id === actor.tokenId &&
+    now - last.updated_at < NOTE_REVISION_MERGE_MS;
+  if (sameSession) {
+    qNotes.mergeRevision.run(row.revision, row.title, row.icon, row.body, now, last.id);
+  } else {
+    qNotes.insertRevision.run(row.id, row.revision, row.title, row.icon, row.body, actor.id, actor.tokenId, actor.tokenName, now, now);
+    qNotes.pruneRevisions.run(row.id, NOTE_REVISIONS_KEPT);
+  }
+}
+
+type NoteCreateInput = { projectId: number | null; title: string; icon: string | null; body: string; parentId: number | null };
+
+function createNote(actor: NoteActor, input: NoteCreateInput): NoteRow {
+  requireNoteContainer(actor, input.projectId);
+  const ownerId = input.projectId === null ? actor.id : null;
+  checkNoteParent(actor, input.parentId, { project_id: input.projectId, owner_id: ownerId });
+  const row = tx(() => {
+    const now = Date.now();
+    const { lastInsertRowid } = qNotes.insert.run(
+      input.projectId, ownerId, input.parentId, input.title, input.icon, input.body, now,
+      actor.id, actor.id, actor.tokenId, actor.tokenName, now, now,
+    );
+    const created = one<NoteRow>(qNotes.any, Number(lastInsertRowid))!;
+    recordNoteRevision(created, actor, now, true);
+    return created;
+  });
+  announceNote(row);
+  return row;
+}
+
+type NoteChange = {
+  title?: string;
+  icon?: string | null;
+  body?: string;
+  edits?: NoteEdit[];
+  append?: { markdown: string; afterHeading?: string };
+  baseRevision?: number;
+  /** undefined: stays; null: private to the actor; a number: that project. */
+  projectId?: number | null;
+  parentId?: number | null;
+};
+
+/**
+ * Applies a change to a note the actor can edit: one body operation at most (replace, edits or
+ * append), title, icon, place. A whole-body replace (or any change sent with `baseRevision`) fails
+ * with 409 and the current note when someone wrote in between. Returns the note as saved.
+ */
+function updateNote(actor: NoteActor, existing: NoteRow, change: NoteChange, opts: { separateRevision?: boolean } = {}): NoteRow {
+  const bodyOps = [change.body !== undefined, change.edits !== undefined, change.append !== undefined].filter(Boolean).length;
+  if (bodyOps > 1) throw new HttpError(400, "Send only one of body, edits or append");
+  if (change.body !== undefined && change.baseRevision === undefined) {
+    throw new HttpError(400, "Replacing the whole body needs baseRevision (the revision you started from)");
+  }
+  if (change.baseRevision !== undefined && change.baseRevision !== existing.revision) {
+    throw new HttpError(409, "This note changed since you loaded it", undefined, { note: toNote(existing) });
+  }
+  let body = existing.body;
+  try {
+    if (change.body !== undefined) body = change.body;
+    else if (change.edits) body = applyEdits(existing.body, change.edits);
+    else if (change.append) body = appendMarkdown(existing.body, change.append.markdown, change.append.afterHeading);
+  } catch (err) {
+    if (err instanceof NoteOpError) throw new HttpError(422, err.message);
+    throw err;
+  }
+  checkNoteSize(body);
+
+  let projectId = existing.project_id;
+  let ownerId = existing.owner_id;
+  let parentId = change.parentId !== undefined ? change.parentId : existing.parent_id;
+  const moving = change.projectId !== undefined && (change.projectId !== existing.project_id || (change.projectId === null && existing.owner_id !== actor.id));
+  if (moving) {
+    requireNoteContainer(actor, change.projectId!);
+    projectId = change.projectId!;
+    ownerId = projectId === null ? actor.id : null;
+    if (change.parentId === undefined) parentId = null;
+  }
+  if (parentId !== existing.parent_id || moving) checkNoteParent(actor, parentId, { project_id: projectId, owner_id: ownerId }, existing.id);
+
+  const title = change.title ?? existing.title;
+  const icon = change.icon !== undefined ? change.icon : existing.icon;
+  const unchanged =
+    body === existing.body && title === existing.title && icon === existing.icon &&
+    projectId === existing.project_id && ownerId === existing.owner_id && parentId === existing.parent_id;
+  if (unchanged) return existing;
+
+  const row = tx(() => {
+    const now = Date.now();
+    if (moving) qNotes.detachChildren.run(existing.id);
+    qNotes.update.run(projectId, ownerId, parentId, title, icon, body, existing.revision + 1, actor.id, actor.tokenId, actor.tokenName, now, existing.id);
+    const saved = one<NoteRow>(qNotes.any, existing.id)!;
+    recordNoteRevision(saved, actor, now, opts.separateRevision);
+    return saved;
+  });
+  announceNote(row, existing);
+  return row;
+}
+
+function deleteNote(actor: NoteActor, id: number): NoteRow {
+  const row = requireNote(actor, id, "edit");
+  const now = Date.now();
+  qNotes.softDelete.run(now, now, row.id);
+  sendTo(noteAudience(row), "note-removed", { noteId: row.id, projectId: row.project_id });
+  return row;
+}
+
+function restoreNote(actor: NoteActor, id: number): NoteRow {
+  const existing = one<NoteRow>(qNotes.any, id);
+  if (!existing || noteAccess(actor, existing) === null) throw new HttpError(404, "Note not found");
+  if (noteAccess(actor, existing) !== "edit") throw new HttpError(403, "You can't edit this note");
+  if (existing.deleted_at === null) throw new HttpError(409, "Note is not deleted");
+  qNotes.restore.run(Date.now(), existing.id);
+  const row = one<NoteRow>(qNotes.any, existing.id)!;
+  announceNote(row);
+  return row;
+}
+
+/** Every live note this person can see, as metadata (for the snapshot). */
+function notesVisibleTo(actor: Pick<NoteActor, "id" | "allowedProjectIds">): NoteRow[] {
+  return all<NoteRow>(qNotes.metaForUser, actor.id).filter((r) => noteAccess(actor, r) !== null);
+}
+
+function searchNotes(actor: NoteActor, text: string, limit: number): NoteSearchResult[] {
+  const match = ftsQuery(text);
+  if (!match) return [];
+  // Over-fetch a little: rows a restricted token can't see are dropped after the query.
+  const rows = all<NoteRow & { snippet: string }>(qNotes.search, match, actor.id, limit * 2);
+  return rows
+    .filter((r) => noteAccess(actor, r) !== null)
+    .slice(0, limit)
+    .map((r) => ({ note: toNoteMeta(r), snippet: cleanSnippet(r.snippet) || excerptOf(r.body) }));
+}
+
+function noteRevisions(actor: NoteActor, id: number): NoteRevisionInfo[] {
+  requireNote(actor, id, "view");
+  type Row = { revision: number; title: string; author_id: number | null; via_name: string | null; updated_at: number; size: number };
+  return all<Row>(qNotes.revisions, id).map((r) => ({
+    revision: r.revision, title: r.title, authorId: r.author_id, via: r.via_name, createdAt: r.updated_at, size: r.size,
+  }));
+}
+
+function noteRevision(actor: NoteActor, id: number, revision: number): NoteRevision {
+  requireNote(actor, id, "view");
+  const r = one<NoteRevisionRow>(qNotes.revision, id, revision);
+  if (!r) throw new HttpError(404, "Revision not found");
+  return {
+    revision: r.revision, title: r.title, icon: r.icon, body: r.body, authorId: r.author_id, via: r.via_name,
+    createdAt: r.updated_at, size: Buffer.byteLength(r.body, "utf8"),
+  };
+}
+
+/** Puts an earlier version back as a new revision (so the revert itself can be undone). */
+function revertNote(actor: NoteActor, id: number, revision: number): NoteRow {
+  const existing = requireNote(actor, id, "edit");
+  const r = one<NoteRevisionRow>(qNotes.revision, id, revision);
+  if (!r) throw new HttpError(404, "Revision not found");
+  return updateNote(actor, existing, { title: r.title, icon: r.icon, body: r.body, baseRevision: existing.revision }, { separateRevision: true });
+}
+
+route("POST", "/api/notes", async (req, res, { user }) => {
+  const body = await readJson(req);
+  const row = createNote(user, {
+    projectId: parseOptionalId(body.projectId, "projectId"),
+    title: parseNoteTitle(body.title),
+    icon: body.icon === undefined ? null : parseIcon(body.icon),
+    body: body.body === undefined ? "" : parseNoteMarkdown(body.body, "body"),
+    parentId: parseOptionalId(body.parentId, "parentId"),
+  });
+  json(res, 201, toNote(row));
+}, { scope: "notes:write", maxBody: NOTE_REQUEST_MAX_CHARS });
+
+route("GET", "/api/notes/search", (_req, res, { user, query }) => {
+  const limit = Math.min(50, Math.max(1, Number(query.get("limit")) || 20));
+  json(res, 200, searchNotes(user, query.get("q") ?? "", limit));
+}, { scope: "read" });
+
+route("GET", "/api/notes/:id", (_req, res, { user, params }) => {
+  json(res, 200, toNote(requireNote(user, Number(params.id), "view")));
+}, { scope: "read" });
+
+route("PATCH", "/api/notes/:id", async (req, res, { user, params }) => {
+  const body = await readJson(req);
+  const existing = requireNote(user, Number(params.id), "edit");
+  const change: NoteChange = {};
+  if (body.title !== undefined) change.title = parseNoteTitle(body.title);
+  if (body.icon !== undefined) change.icon = parseIcon(body.icon);
+  if (body.body !== undefined) change.body = parseNoteMarkdown(body.body, "body");
+  if (body.edits !== undefined) change.edits = parseNoteEdits(body.edits);
+  if (body.append !== undefined) {
+    const afterHeading = body.afterHeading === undefined ? undefined : text(body.afterHeading, "afterHeading", 300);
+    change.append = { markdown: parseNoteMarkdown(body.append, "append"), ...(afterHeading !== undefined ? { afterHeading } : {}) };
+  }
+  if (body.baseRevision !== undefined) {
+    if (typeof body.baseRevision !== "number" || !Number.isInteger(body.baseRevision)) throw new HttpError(400, "baseRevision must be an integer");
+    change.baseRevision = body.baseRevision;
+  }
+  if (body.projectId !== undefined) change.projectId = parseOptionalId(body.projectId, "projectId");
+  if (body.parentId !== undefined) change.parentId = parseOptionalId(body.parentId, "parentId");
+  json(res, 200, toNote(updateNote(user, existing, change)));
+}, { scope: "notes:write", maxBody: NOTE_REQUEST_MAX_CHARS });
+
+route("DELETE", "/api/notes/:id", (_req, res, { user, params }) => {
+  deleteNote(user, Number(params.id));
+  json(res, 204);
+}, { scope: "notes:write" });
+
+route("POST", "/api/notes/:id/restore", (_req, res, { user, params }) => {
+  json(res, 200, toNote(restoreNote(user, Number(params.id))));
+}, { scope: "notes:write" });
+
+route("GET", "/api/notes/:id/revisions", (_req, res, { user, params }) => {
+  json(res, 200, noteRevisions(user, Number(params.id)));
+}, { scope: "read" });
+
+route("GET", "/api/notes/:id/revisions/:revision", (_req, res, { user, params }) => {
+  json(res, 200, noteRevision(user, Number(params.id), Number(params.revision)));
+}, { scope: "read" });
+
+route("POST", "/api/notes/:id/revert", async (req, res, { user, params }) => {
+  const body = await readJson(req);
+  if (typeof body.revision !== "number" || !Number.isInteger(body.revision)) throw new HttpError(400, "revision must be an integer");
+  json(res, 200, toNote(revertNote(user, Number(params.id), body.revision)));
+}, { scope: "notes:write" });
+
 // ---------- MCP endpoint (/mcp) ----------
 
 const MCP_WRITE_LIMIT_PER_MIN = Math.max(1, Number(process.env.MCP_WRITE_LIMIT_PER_MIN ?? 60) || 60);
@@ -3556,7 +3978,7 @@ const server = createServer(async (req, res) => {
       const match = r.method === req.method ? r.regex.exec(pathname) : null;
       if (!match) continue;
       if (req.method !== "GET" && req.method !== "HEAD" && (req.headers["content-type"] ?? "").startsWith("application/json")) {
-        prereadBodies.set(req, await parseJsonBody(req));
+        prereadBodies.set(req, await parseJsonBody(req, r.maxBody));
       }
       const user = currentUser(req);
       // Sliding sessions: keep the cookie alive as long as the session is being used.
@@ -3587,7 +4009,7 @@ const server = createServer(async (req, res) => {
     if (status === 500) console.error(err);
     if (!res.headersSent) {
       const msg = err instanceof HttpError || err instanceof OAuthError ? err.message : "Internal error";
-      json(res, status, { error: msg }, err instanceof HttpError ? err.headers : undefined);
+      json(res, status, { error: msg, ...(err instanceof HttpError ? err.extra : undefined) }, err instanceof HttpError ? err.headers : undefined);
     }
   }
 });

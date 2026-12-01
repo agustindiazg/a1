@@ -13,6 +13,7 @@ const SCOPE_LABELS: Record<TokenScope, { label: I18nKey; desc: I18nKey }> = {
   read: { label: "oauth.scope.read", desc: "oauth.scope.readDesc" },
   "tasks:write": { label: "oauth.scope.tasks:write", desc: "oauth.scope.tasks:writeDesc" },
   "projects:write": { label: "oauth.scope.projects:write", desc: "oauth.scope.projects:writeDesc" },
+  "notes:write": { label: "oauth.scope.notes:write", desc: "oauth.scope.notes:writeDesc" },
   sharing: { label: "oauth.scope.sharing", desc: "oauth.scope.sharingDesc" },
 };
 

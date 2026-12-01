@@ -129,6 +129,8 @@ export type AccountExport = {
   exportedAt: string; // ISO 8601
   account: Me & { createdAt: number };
   projects: (Project & { myPrefs: ProjectPrefs; tasks: Task[] })[];
+  /** Every note you can see (yours and those in your projects), with its Markdown body. */
+  notes: Note[];
   /** Names only, never secrets. */
   apiTokens: { name: string; createdAt: number; lastUsedAt: number | null }[];
 };
@@ -308,13 +310,13 @@ export type ProjectPrefs = {
 export const DEFAULT_PROJECT_PREFS: ProjectPrefs = {};
 
 /** OAuth-style scopes for personal API tokens (and future MCP / OAuth clients). `read` is always included. */
-export const TOKEN_SCOPES = ["read", "tasks:write", "projects:write", "sharing"] as const;
+export const TOKEN_SCOPES = ["read", "tasks:write", "projects:write", "notes:write", "sharing"] as const;
 export type TokenScope = (typeof TOKEN_SCOPES)[number];
 
 export const TOKEN_SCOPE_PRESETS = {
   read: ["read"],
   tasks: ["read", "tasks:write"],
-  full: ["read", "tasks:write", "projects:write", "sharing"],
+  full: ["read", "tasks:write", "projects:write", "notes:write", "sharing"],
 } as const satisfies Record<string, readonly TokenScope[]>;
 
 export type TokenScopePreset = keyof typeof TOKEN_SCOPE_PRESETS;
@@ -378,6 +380,8 @@ export type Snapshot = {
   user: Me;
   projects: Project[];
   tasks: Task[];
+  /** Note metadata only; the Markdown body is loaded with GET /api/notes/:id. */
+  notes: NoteMeta[];
   prefs: Record<number, ProjectPrefs>;
   /** Known profiles by id (includes former members referenced by existing tasks). */
   users: Record<number, Profile>;
@@ -425,6 +429,10 @@ export type ServerEvents = {
   user: { user: Profile };
   /** The signed-in user's own account changed (email, guest upgrade...). Sent only to their own devices. */
   me: { me: Me };
+  /** A note was created or changed (metadata only: refetch the body if `revision` moved). */
+  note: { note: NoteMeta };
+  /** A note was deleted, or the receiver can no longer see it. */
+  "note-removed": { noteId: number; projectId: number | null };
   /** A personal task reminder fired. Sent only to the reminder owner's connected devices. */
   reminder: {
     reminderId: number;
@@ -440,3 +448,95 @@ export type ServerEvents = {
 export type ServerEventName = keyof ServerEvents;
 
 export type ApiError = { error: string };
+
+// ---------- notes (Markdown pages inside a project, or private) ----------
+
+/**
+ * A note is a title plus a Markdown body. It lives in a project (every member sees and edits it)
+ * or in no project (`projectId: null`): then it is private to `ownerId`.
+ *
+ * The body is the single source of truth: what an agent writes over MCP is exactly what people see.
+ * `revision` grows on every write and guards whole-body replaces (optimistic concurrency).
+ *
+ * REST (writes need the `notes:write` scope on API tokens):
+ *   POST   /api/notes                         NoteCreate → Note
+ *   GET    /api/notes/:id                     → Note
+ *   PATCH  /api/notes/:id                     NoteUpdate → Note   (409 + { note } if baseRevision is stale)
+ *   DELETE /api/notes/:id                     soft delete, restorable for 24 hours
+ *   POST   /api/notes/:id/restore             → Note
+ *   GET    /api/notes/:id/revisions           → NoteRevisionInfo[] (newest first)
+ *   GET    /api/notes/:id/revisions/:revision → NoteRevision
+ *   POST   /api/notes/:id/revert              { revision } → Note (a new revision with that content)
+ *   GET    /api/notes/search?q=               → NoteSearchResult[]
+ */
+export const NOTE_TITLE_MAX = 200;
+/** Maximum Markdown body size in UTF-8 bytes. */
+export const NOTE_BODY_MAX_BYTES = 256 * 1024;
+
+export type NoteMeta = {
+  id: number;
+  /** The project the note lives in, or null for a private note. */
+  projectId: number | null;
+  /** For a private note, the only person who can see it; null for project notes. */
+  ownerId: number | null;
+  parentId: number | null;
+  title: string;
+  /** One emoji, or null. */
+  icon: string | null;
+  revision: number;
+  position: number;
+  /** The first words of the body as plain text, for lists. */
+  excerpt: string;
+  createdBy: number | null;
+  updatedBy: number | null;
+  /** Name of the API token behind the last change (e.g. "Claude"), or null if it was made in the app. */
+  updatedVia: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type Note = NoteMeta & { body: string };
+
+export type NoteCreate = {
+  /** null (or omitted) creates a private note. */
+  projectId?: number | null;
+  title: string;
+  icon?: string | null;
+  body?: string;
+  parentId?: number | null;
+};
+
+/** A text replacement: `oldText` must appear exactly once in the body. */
+export type NoteEdit = { oldText: string; newText: string };
+
+/**
+ * Every field is optional. At most one of `body`, `edits` and `append` per request:
+ * - body: replaces the whole body; requires `baseRevision` (409 if someone wrote meanwhile).
+ * - edits: applied in order to the current body, all or nothing.
+ * - append: Markdown added at the end (or at the end of the `afterHeading` section).
+ * projectId moves the note (null makes it private to the person moving it).
+ */
+export type NoteUpdate = {
+  title?: string;
+  icon?: string | null;
+  body?: string;
+  edits?: NoteEdit[];
+  append?: string;
+  afterHeading?: string;
+  baseRevision?: number;
+  projectId?: number | null;
+};
+
+export type NoteRevisionInfo = {
+  revision: number;
+  title: string;
+  authorId: number | null;
+  via: string | null;
+  createdAt: number;
+  /** Body size in UTF-8 bytes. */
+  size: number;
+};
+
+export type NoteRevision = NoteRevisionInfo & { body: string; icon: string | null };
+
+export type NoteSearchResult = { note: NoteMeta; snippet: string };
