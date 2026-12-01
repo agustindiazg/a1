@@ -107,6 +107,8 @@ final class Nav {
   var confirm: Confirm?
   var renamingList: ListID?
   var creatingList = false
+  /// The full-screen welcome, shown in place of the app right after a new guest account is created.
+  var guestOnboarding = false
   var toast: Toast?
   /// The list on screen, so "+" (new task) starts there, like the web's capture sheet.
   var currentListId: ListID?
@@ -220,6 +222,7 @@ final class Nav {
     selectedTaskId = nil; detailFocusField = nil
     sheet = nil
     capturePrefill = nil
+    guestOnboarding = false
   }
 
   func show(_ message: String, actionTitle: String? = nil, action: (@MainActor () -> Void)? = nil) {

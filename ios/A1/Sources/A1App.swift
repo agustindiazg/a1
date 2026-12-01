@@ -190,7 +190,12 @@ struct RootView: View {
       case .signedOut:
         AuthView()
       case .ready:
-        AppShell()
+        // Checking `guest` too: once the account is saved the welcome has nothing left to offer.
+        if nav.guestOnboarding, store.me?.guest == true {
+          GuestOnboardingView()
+        } else {
+          AppShell()
+        }
       }
     }
     .overlay(alignment: .top) {

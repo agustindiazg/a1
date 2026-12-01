@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AuthView: View {
   @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
   @State private var mode: Mode = .signIn
   @State private var username = ""
   @State private var password = ""
@@ -81,7 +82,16 @@ struct AuthView: View {
   }
 
   private func guest() {
-    run { try await store.continueAsGuest() }
+    // Set before signing in, so the app never flashes before the welcome takes its place.
+    nav.guestOnboarding = true
+    run {
+      do {
+        try await store.continueAsGuest()
+      } catch {
+        nav.guestOnboarding = false
+        throw error
+      }
+    }
   }
 
   private func run(_ work: @escaping () async throws -> Void) {

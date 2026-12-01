@@ -243,45 +243,81 @@ struct EditProfileView: View {
 struct SaveAccountView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
-  @State private var username = ""
-  @State private var password = ""
-  @State private var email = ""
+  @State private var fields = GuestAccountFields.Values()
   @State private var message: String?
   @State private var error: String?
 
   var body: some View {
     AccountForm(title: "Guardar cuenta", message: $message, error: $error) {
+      GuestAccountFields(values: $fields, onSubmit: save)
       Section {
-        TextField("Usuario", text: $username)
-          .noAutocapitalization()
-          .autocorrectionDisabled()
-          .textContentType(.username)
-        SecureField("Contraseña (mínimo 8 caracteres)", text: $password)
-          .textContentType(.newPassword)
-        TextField("Correo electrónico (opcional)", text: $email)
-          .noAutocapitalization()
-          .autocorrectionDisabled()
-          .textContentType(.emailAddress)
-          #if os(iOS)
-          .keyboardType(.emailAddress)
-          #endif
-      } footer: {
-        Text("Tus listas, tareas y las listas compartidas quedan igual. El correo es opcional y privado.")
+        Button("Guardar cuenta", action: save)
+          .disabled(!fields.isValid)
       }
-      Section {
-        Button("Guardar cuenta") {
-          let cleanEmail = email.trimmingCharacters(in: .whitespaces)
-          run("Cuenta guardada", message: $message, error: $error) {
-            try await store.upgradeGuest(
-              username: username.trimmingCharacters(in: .whitespaces),
-              password: password,
-              email: cleanEmail.isEmpty ? nil : cleanEmail
-            )
-            nav.profilePath = []
-          }
-        }
-        .disabled(username.trimmingCharacters(in: .whitespaces).isEmpty || password.count < 8)
-      }
+    }
+  }
+
+  private func save() {
+    guard fields.isValid else { return }
+    run("Cuenta guardada", message: $message, error: $error) {
+      try await store.upgradeGuest(username: fields.cleanUsername, password: fields.password, email: fields.cleanEmail)
+      nav.profilePath = []
+    }
+  }
+}
+
+/// Username, password and optional email that turn the guest into a regular account. Shared by
+/// Perfil → Guardar cuenta and the guest onboarding (web: GuestUpgradeForm).
+struct GuestAccountFields: View {
+  struct Values {
+    var username = ""
+    var password = ""
+    var email = ""
+
+    var cleanUsername: String { username.trimmingCharacters(in: .whitespaces) }
+    var cleanEmail: String? {
+      let email = email.trimmingCharacters(in: .whitespaces)
+      return email.isEmpty ? nil : email
+    }
+    /// The server's own checks (taken, reserved `guest_` prefix…) come back as errors on save.
+    var isValid: Bool { !cleanUsername.isEmpty && password.count >= 8 }
+  }
+
+  @Binding var values: Values
+  var onSubmit: () -> Void = {}
+  @FocusState private var focus: Field?
+
+  private enum Field { case username, password, email }
+
+  var body: some View {
+    Section {
+      TextField("Usuario", text: $values.username)
+        .noAutocapitalization()
+        .autocorrectionDisabled()
+        .textContentType(.username)
+        .focused($focus, equals: .username)
+        .submitLabel(.next)
+        .onSubmit { focus = .password }
+        .accessibilityIdentifier("account.username")
+      SecureField("Contraseña (mínimo 8 caracteres)", text: $values.password)
+        .textContentType(.newPassword)
+        .focused($focus, equals: .password)
+        .submitLabel(.next)
+        .onSubmit { focus = .email }
+        .accessibilityIdentifier("account.password")
+      TextField("Correo electrónico (opcional)", text: $values.email)
+        .noAutocapitalization()
+        .autocorrectionDisabled()
+        .textContentType(.emailAddress)
+        #if os(iOS)
+        .keyboardType(.emailAddress)
+        #endif
+        .focused($focus, equals: .email)
+        .submitLabel(.done)
+        .onSubmit(onSubmit)
+        .accessibilityIdentifier("account.email")
+    } footer: {
+      Text("Tus listas, tareas y las listas compartidas quedan igual. El correo es opcional y privado.")
     }
   }
 }

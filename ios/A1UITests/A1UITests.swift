@@ -38,8 +38,15 @@ final class A1UITests: XCTestCase {
     app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
   }
 
+  /// Signs in as a new guest and skips the welcome (covered by testGuestOnboardingSkip). Saving the
+  /// account from the welcome isn't tested here: in the simulator, iOS's "strong password" AutoFill
+  /// takes over the new-password field (see testLiveSyncFromAnotherDevice).
   func signInAsGuest() {
     app.buttons["Probar como invitado"].tap()
+    waitFor(app.buttons["onboarding.continue"])
+    app.buttons["onboarding.continue"].tap()
+    waitFor(app.buttons["onboarding.skip"])
+    app.buttons["onboarding.skip"].tap()
     waitFor(row("My tasks"))
     Thread.sleep(forTimeInterval: 1) // let the sign-in transition settle before tapping rows
   }
@@ -114,6 +121,20 @@ final class A1UITests: XCTestCase {
     field.typeText("leche")
     waitFor(row("Comprar leche"))
     shot("11-search")
+  }
+
+  /// The welcome after "Probar como invitado": features, then "Ahora no" lands in the app, still a guest.
+  func testGuestOnboardingSkip() throws {
+    app.buttons["Probar como invitado"].tap()
+    waitFor(app.staticTexts["Tu cuenta está lista."])
+    waitFor(app.staticTexts["Compartí y asigná"])
+    shot("onboarding-1-features")
+    app.buttons["onboarding.continue"].tap()
+    waitFor(app.staticTexts["Reclamá tu usuario."])
+    XCTAssertFalse(app.buttons["onboarding.save"].isEnabled, "nothing typed yet")
+    shot("onboarding-2-claim")
+    app.buttons["onboarding.skip"].tap()
+    waitFor(row("My tasks"))
   }
 
   func testProfileTab() throws {
