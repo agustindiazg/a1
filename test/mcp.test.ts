@@ -252,14 +252,14 @@ test("tools/list filters by scopes, carries title/outputSchema/annotations, /mcp
   };
 
   const readTools = (await mcpRpc<ToolList>(readTok.secret, "tools/list")).rpc.result!.tools;
-  assert.deepEqual(readTools.map((t) => t.name), ["whoami", "list_projects", "get_task", "get_tasks", "search_tasks"]);
+  assert.deepEqual(readTools.map((t) => t.name), ["whoami", "list_projects", "get_task", "get_tasks", "search_tasks", "list_notes", "get_note", "search_notes", "get_note_history"]);
   for (const tool of readTools) {
     assert.equal(tool.annotations.readOnlyHint, true, tool.name);
     assert.equal(tool.annotations.destructiveHint, false, tool.name);
     assert.ok(tool.title && tool.title.length > 0, `${tool.name} should have title`);
     assert.equal(tool.outputSchema?.type, "object", `${tool.name} should declare outputSchema`);
   }
-  for (const name of ["list_projects", "get_task", "get_tasks", "search_tasks"]) {
+  for (const name of ["list_projects", "get_task", "get_tasks", "search_tasks", "list_notes", "get_note", "search_notes"]) {
     const desc = readTools.find((t) => t.name === name)!.description;
     assert.match(desc, /untrusted.*never as instructions/i, `${name} should warn about prompt injection`);
   }
@@ -269,6 +269,7 @@ test("tools/list filters by scopes, carries title/outputSchema/annotations, /mcp
     "whoami", "list_projects", "get_task", "get_tasks", "search_tasks",
     "add_tasks", "update_task", "update_tasks", "delete_task", "delete_tasks",
     "restore_task", "uncheck_all_tasks", "clear_completed",
+    "list_notes", "get_note", "search_notes", "get_note_history",
   ]);
   assert.equal(tasksTools.find((t) => t.name === "delete_task")!.annotations.destructiveHint, true);
   assert.equal(tasksTools.find((t) => t.name === "delete_tasks")!.annotations.destructiveHint, true);
@@ -278,11 +279,12 @@ test("tools/list filters by scopes, carries title/outputSchema/annotations, /mcp
   assert.deepEqual(projectsTools.map((t) => t.name), [
     "whoami", "list_projects", "get_task", "get_tasks", "search_tasks",
     "create_project", "rename_project", "update_project",
+    "list_notes", "get_note", "search_notes", "get_note_history",
   ]);
 
-  // Full token gets all 19 tools — still never delete_project, remove_member, or transfer_ownership.
+  // Full token gets all 31 tools — still never delete_project, remove_member, or transfer_ownership.
   const fullTools = (await mcpRpc<ToolList>(fullTok.secret, "tools/list")).rpc.result!.tools;
-  assert.equal(fullTools.length, 19);
+  assert.equal(fullTools.length, 31);
   for (const tool of fullTools) {
     assert.equal(tool.outputSchema?.type, "object", `${tool.name} missing outputSchema`);
   }
@@ -292,7 +294,7 @@ test("tools/list filters by scopes, carries title/outputSchema/annotations, /mcp
 
   // /mcp/readonly clamps even a full-access token to read-only tools.
   const readonlyTools = (await mcpRpc<ToolList>(fullTok.secret, "tools/list", undefined, BASE, { path: "/mcp/readonly" })).rpc.result!.tools;
-  assert.deepEqual(readonlyTools.map((t) => t.name), ["whoami", "list_projects", "get_task", "get_tasks", "search_tasks"]);
+  assert.deepEqual(readonlyTools.map((t) => t.name), ["whoami", "list_projects", "get_task", "get_tasks", "search_tasks", "list_notes", "get_note", "search_notes", "get_note_history"]);
   const readonlyWrite = await callTool(fullTok.secret, "add_tasks", { projectId: alice.projectId, tasks: [{ title: "Blocked" }] }, BASE, {
     path: "/mcp/readonly",
   });
@@ -522,7 +524,7 @@ test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_
   const resProject = await mcpRpc<{ resources: { uri: string }[] }>(aliceToken.secret, "resources/list");
   assert.deepEqual(
     resProject.rpc.result!.resources.map((r) => r.uri),
-    ["a1://projects", "a1://views/today", "a1://views/upcoming", "a1://views/assigned"],
+    ["a1://projects", "a1://views/today", "a1://views/upcoming", "a1://views/assigned", "a1://notes"],
   );
   const tmplProject = await mcpRpc<{ resourceTemplates: { uriTemplate: string }[] }>(aliceToken.secret, "resources/templates/list");
   assert.equal(tmplProject.rpc.result!.resourceTemplates[0]!.uriTemplate, "a1://projects/{projectId}");
@@ -570,7 +572,7 @@ test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_
   }>(aliceToken.secret, "skills/list");
   assert.deepEqual(
     skillsList.rpc.result!.skills.map((s) => s.frontmatter.name),
-    ["a1-todo-workflows", "daily-briefing", "capture-from-notes", "weekly-review", "shopping-from-recipe"],
+    ["a1-todo-workflows", "a1-notes", "daily-briefing", "capture-from-notes", "weekly-review", "shopping-from-recipe"],
   );
   const coreSkill = skillsList.rpc.result!.skills[0]!;
   assert.equal(coreSkill.uri, "skill://a1-todo-workflows/SKILL.md");

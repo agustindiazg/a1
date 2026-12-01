@@ -17,6 +17,9 @@ import {
   dispatchMcpRequest,
   type McpProjectSummary,
   type McpPerson,
+  type McpNote,
+  type McpNoteSummary,
+  type McpNoteUpdateInput,
   type McpPrincipal,
   type McpService,
   type McpTask,
@@ -3582,6 +3585,10 @@ function toMcpTasks(rows: TaskRow[], projectNames: Map<number, string>, forUserI
     if (r.assigned_to !== null) ids.add(r.assigned_to);
   }
   const people = resolvePeopleMap(ids);
+  const noteTitles = new Map<number, string>();
+  for (const r of rows) {
+    if (r.note_id !== null && !noteTitles.has(r.note_id)) noteTitles.set(r.note_id, one<NoteRow>(qNotes.live, r.note_id)?.title ?? "");
+  }
   return rows.map((r) => {
     const subtasks = all<SubtaskRow>(q.subtasksForTask, r.id).map((s) => ({
       id: s.id,
@@ -3616,10 +3623,65 @@ function toMcpTasks(rows: TaskRow[], projectNames: Map<number, string>, forUserI
       completedBy: r.completed_by !== null ? (people.get(r.completed_by) ?? null) : null,
       assignedTo: r.assigned_to !== null ? (people.get(r.assigned_to) ?? null) : null,
       createdVia: r.created_via_name ?? null,
+      noteId: r.note_id,
+      noteTitle: r.note_id !== null ? noteTitles.get(r.note_id) || null : null,
       createdAt: new Date(r.created_at).toISOString(),
       updatedAt: new Date(r.updated_at).toISOString(),
     };
   });
+}
+
+function toMcpNoteSummaries(rows: NoteRow[]): McpNoteSummary[] {
+  const people = resolvePeopleMap(rows.flatMap((r) => [r.updated_by, r.created_by]).filter((id): id is number => id !== null));
+  const projectNames = new Map<number, string>();
+  for (const r of rows) {
+    if (r.project_id !== null && !projectNames.has(r.project_id)) projectNames.set(r.project_id, one<ProjectRow>(q.project, r.project_id)?.name ?? "");
+  }
+  return rows.map((r) => ({
+    id: r.id,
+    projectId: r.project_id,
+    projectName: r.project_id !== null ? projectNames.get(r.project_id) ?? null : null,
+    parentId: r.parent_id,
+    title: r.title,
+    icon: r.icon,
+    revision: r.revision,
+    excerpt: excerptOf(r.body),
+    updatedBy: r.updated_by !== null ? people.get(r.updated_by) ?? null : null,
+    updatedVia: r.updated_via_name,
+    createdAt: new Date(r.created_at).toISOString(),
+    updatedAt: new Date(r.updated_at).toISOString(),
+  }));
+}
+
+function toMcpNote(row: NoteRow, opts: { withLineNumbers?: boolean; withTasks?: boolean } = {}): McpNote {
+  const summary = toMcpNoteSummaries([row])[0]!;
+  const createdBy = row.created_by !== null ? resolvePeopleMap([row.created_by]).get(row.created_by) ?? null : null;
+  const tasks = opts.withTasks === false
+    ? []
+    : all<TaskRow>(qNotes.liveTasks, row.id).map((t) => ({ id: t.id, title: t.title, done: t.done === 1, dueDate: t.due_date }));
+  const width = String(row.body.split("\n").length).length;
+  return {
+    ...summary,
+    markdown: row.body,
+    ...(opts.withLineNumbers
+      ? { numberedMarkdown: row.body.split("\n").map((line, i) => `${String(i + 1).padStart(width)}| ${line}`).join("\n") }
+      : {}),
+    createdBy,
+    tasks,
+  };
+}
+
+/** A clearer conflict for agents: they can't see the 409 body, so the message says what to do. */
+function explainNoteConflict<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 409 && err.extra?.note) {
+      const current = err.extra.note as Note;
+      throw new HttpError(409, `The note changed since you read it (it's now at revision ${current.revision}). Read it again with get_note and apply your change to the new text.`);
+    }
+    throw err;
+  }
 }
 
 function buildMcpProjectSummary(userId: number, projectId: number): McpProjectSummary {
@@ -4270,6 +4332,102 @@ const mcpService: McpService = {
       token,
       inviteUrl: token ? `${origin}/join/${token}` : null,
     };
+  },
+
+  listNotes(user, { projectId, private: onlyPrivate, limit, offset }) {
+    if (projectId !== undefined) requireCan(user, projectId, "view");
+    const rows = notesVisibleTo(user).filter(
+      (r) =>
+        (projectId === undefined || r.project_id === projectId) &&
+        (onlyPrivate === undefined || (r.project_id === null) === onlyPrivate),
+    );
+    const page = rows.slice(offset, offset + limit);
+    return {
+      notes: toMcpNoteSummaries(page),
+      total: rows.length,
+      offset,
+      nextOffset: offset + page.length < rows.length ? offset + page.length : null,
+    };
+  },
+
+  getNote(user, noteId, { revision, withLineNumbers }) {
+    const row = requireNote(user, noteId, "view");
+    if (revision === undefined || revision === row.revision) return toMcpNote(row, { withLineNumbers });
+    const old = noteRevision(user, noteId, revision);
+    return toMcpNote({ ...row, title: old.title, icon: old.icon, body: old.body, revision: old.revision }, { withLineNumbers, withTasks: false });
+  },
+
+  searchNotes(user, query, limit) {
+    const results = searchNotes(user, query, limit);
+    const summaries = toMcpNoteSummaries(results.map((r) => one<NoteRow>(qNotes.live, r.note.id)!));
+    return results.map((r, i) => ({ note: summaries[i]!, snippet: r.snippet }));
+  },
+
+  createNote(user, { projectId, title, markdown, icon, parentId, idempotencyKey }) {
+    const opKey = idempotencyKey ? `create_note:${idempotencyKey}` : null;
+    if (opKey) {
+      const seen = one<{ response_json: string }>(db.prepare("SELECT response_json FROM mcp_idempotency_keys WHERE user_id = ? AND op_key = ?"), user.id, opKey);
+      if (seen) {
+        const { noteId } = JSON.parse(seen.response_json) as { noteId: number };
+        const existing = one<NoteRow>(qNotes.live, noteId);
+        if (existing && noteAccess(user, existing)) return { note: toMcpNote(existing), deduplicated: true };
+      }
+    }
+    const row = createNote(user, {
+      projectId,
+      title: parseNoteTitle(title),
+      icon: icon === undefined ? null : parseIcon(icon),
+      body: markdown === undefined ? "" : parseNoteMarkdown(markdown, "markdown"),
+      parentId: parentId ?? null,
+    });
+    if (opKey) {
+      db.prepare("INSERT OR IGNORE INTO mcp_idempotency_keys (op_key, user_id, response_json, created_at) VALUES (?, ?, ?, ?)")
+        .run(opKey, user.id, JSON.stringify({ noteId: row.id }), Date.now());
+    }
+    return { note: toMcpNote(row), deduplicated: false };
+  },
+
+  updateNote(user, input: McpNoteUpdateInput) {
+    const existing = requireNote(user, input.noteId, "edit");
+    const change: NoteChange = {};
+    if (input.title !== undefined) change.title = parseNoteTitle(input.title);
+    if (input.icon !== undefined) change.icon = parseIcon(input.icon);
+    if (input.body !== undefined) change.body = parseNoteMarkdown(input.body, "markdown");
+    if (input.edits !== undefined) change.edits = parseNoteEdits(input.edits);
+    if (input.append !== undefined) {
+      const afterHeading = input.afterHeading === undefined ? undefined : text(input.afterHeading, "afterHeading", 300);
+      change.append = { markdown: parseNoteMarkdown(input.append, "markdown"), ...(afterHeading !== undefined ? { afterHeading } : {}) };
+    }
+    if (input.baseRevision !== undefined) change.baseRevision = input.baseRevision;
+    if (input.projectId !== undefined) change.projectId = input.projectId;
+    if (input.parentId !== undefined) change.parentId = input.parentId;
+    return toMcpNote(explainNoteConflict(() => updateNote(user, existing, change)));
+  },
+
+  deleteNote(user, noteId) {
+    const row = deleteNote(user, noteId);
+    return { deleted: true, noteId: row.id, title: row.title, undo: { tool: "restore_note", arguments: { noteId: row.id } } };
+  },
+
+  restoreNote(user, noteId) {
+    return toMcpNote(restoreNote(user, noteId));
+  },
+
+  noteHistory(user, noteId) {
+    const revisions = noteRevisions(user, noteId);
+    const people = resolvePeopleMap(revisions.map((r) => r.authorId).filter((id): id is number => id !== null));
+    return revisions.map((r) => ({
+      revision: r.revision,
+      title: r.title,
+      author: r.authorId !== null ? people.get(r.authorId) ?? null : null,
+      via: r.via,
+      savedAt: new Date(r.createdAt).toISOString(),
+      size: r.size,
+    }));
+  },
+
+  revertNote(user, noteId, revision) {
+    return toMcpNote(revertNote(user, noteId, revision));
   },
 };
 
