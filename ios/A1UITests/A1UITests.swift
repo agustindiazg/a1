@@ -51,6 +51,15 @@ final class A1UITests: XCTestCase {
     Thread.sleep(forTimeInterval: 1) // let the sign-in transition settle before tapping rows
   }
 
+  /// Swipes a row left until its "Eliminar" action shows (a synthesized swipe sometimes doesn't open it).
+  func swipeToDelete(_ title: String) {
+    for _ in 0..<3 {
+      row(title).swipeLeft()
+      if app.buttons["Eliminar"].waitForExistence(timeout: 2) { return }
+    }
+    waitFor(app.buttons["Eliminar"])
+  }
+
   // MARK: tests
 
   /// iPhone layout (tab bar). iPad has its own test below.
@@ -143,6 +152,19 @@ final class A1UITests: XCTestCase {
     field.typeText("leche")
     waitFor(row("Comprar leche"))
     shot("11-search")
+  }
+
+  /// Home: swiping a list left offers Eliminar, which asks before deleting.
+  func testSwipeDeleteListFromHome() throws {
+    try skipOnPad()
+    signInAsGuest()
+    swipeToDelete("My tasks")
+    shot("home-swipe-delete")
+    app.buttons["Eliminar"].tap()
+    waitFor(app.buttons["Eliminar lista"])
+    shot("home-swipe-confirm")
+    app.buttons["Eliminar lista"].tap()
+    XCTAssertTrue(row("My tasks").waitForNonExistence(timeout: 5))
   }
 
   /// The welcome after "Probar como invitado": features, then "Ahora no" lands in the app, still a guest.

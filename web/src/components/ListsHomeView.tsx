@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { createMenuController, Menu, MenuContent, MenuTrigger } from "@ui-sdk/react/menu";
 import {
@@ -8,7 +8,9 @@ import {
   ChevronRightIcon,
   InboxIcon,
   MoreHorizontalIcon,
+  LogOutIcon,
   PlusIcon,
+  Trash2Icon,
   UserCheckIcon,
   UsersIcon,
 } from "lucide-react";
@@ -184,6 +186,7 @@ export function ListsHomeView() {
                 menu={listMenu}
                 count={openCounts.get(l.id) ?? 0}
                 unread={unreadLists.has(l.id)}
+                isOwner={l.ownerId === user?.id}
                 onSelect={() => actions.selectList(l.id)}
               />
             ))}
@@ -222,6 +225,7 @@ export function ListsHomeView() {
                   menu={listMenu}
                   count={openCounts.get(l.id) ?? 0}
                   unread={false}
+                  isOwner={l.ownerId === user?.id}
                   onSelect={() => actions.selectList(l.id)}
                 />
               ))}
@@ -247,61 +251,172 @@ export function ListsHomeView() {
   );
 }
 
+const SWIPE_WIDTH = 92;
+
 function HomeListRow({
   list,
   menu,
   count,
   unread,
+  isOwner,
   onSelect,
 }: {
   list: List;
   menu: ReturnType<typeof createMenuController<List>>;
   count: number;
   unread: boolean;
+  isOwner: boolean;
   onSelect: () => void;
 }) {
   const locale = useLocale();
   const color = list.color ? listColorVar(list.color) : "var(--app-tint)";
 
+  // Swipe left to reveal Delete (owner) or Leave — same feel as task rows.
+  const [open, setOpen] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [swiping, setSwiping] = useState(false);
+  const swipe = useRef<{ x: number; y: number; base: number; horizontal: boolean } | null>(null);
+  const suppressTap = useRef(false);
+
+  useEffect(() => {
+    const close = (event: Event) => {
+      if ((event as CustomEvent<number>).detail === list.id) return;
+      setOpen(false);
+      setSwiping(false);
+      swipe.current = null;
+    };
+    window.addEventListener("a1:list-swipe", close);
+    return () => window.removeEventListener("a1:list-swipe", close);
+  }, [list.id]);
+
+  function closeSwipe() {
+    setOpen(false);
+    setSwiping(false);
+    setOffset(0);
+    swipe.current = null;
+  }
+
+  const translate = swiping ? offset : open ? -SWIPE_WIDTH : 0;
+
   return (
-    <div className="ios-grouped-row flex items-center">
-      <button
-        type="button"
-        onClick={onSelect}
-        className="flex min-h-[52px] min-w-0 flex-1 items-center gap-3 py-2.5 pr-1 pl-3.5 text-left active:bg-muted/50"
+    <div
+      className="ios-grouped-row list-row-swipe-track"
+      style={{ touchAction: "pan-y pinch-zoom" }}
+      onTouchStart={(e) => {
+        suppressTap.current = false;
+        swipe.current = null;
+        // Mobile layout only: the row layers are styled under the < 768px iOS presentation.
+        if (e.touches.length !== 1 || !matchMedia("(max-width: 767px)").matches) return;
+        if ((e.target as HTMLElement).closest(".task-row-swipe-btn")) return;
+        const touch = e.touches[0]!;
+        if (touch.clientX < 24 || touch.clientX > window.innerWidth - 24) return;
+        window.dispatchEvent(new CustomEvent("a1:list-swipe", { detail: list.id }));
+        swipe.current = { x: touch.clientX, y: touch.clientY, base: open ? -SWIPE_WIDTH : 0, horizontal: false };
+      }}
+      onTouchMove={(e) => {
+        const start = swipe.current;
+        if (!start) return;
+        if (e.touches.length !== 1) {
+          closeSwipe();
+          return;
+        }
+        const dx = e.touches[0]!.clientX - start.x;
+        const dy = e.touches[0]!.clientY - start.y;
+        if (!start.horizontal && Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) {
+          swipe.current = null;
+          return;
+        }
+        if (!start.horizontal && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+          start.horizontal = true;
+          setSwiping(true);
+        }
+        if (start.horizontal) {
+          suppressTap.current = true;
+          setOffset(Math.max(-(SWIPE_WIDTH + 14), Math.min(0, start.base + dx)));
+        }
+      }}
+      onTouchEnd={() => {
+        const active = swipe.current;
+        swipe.current = null;
+        setSwiping(false);
+        if (!active?.horizontal) return;
+        setOpen(offset <= -44);
+        setOffset(0);
+      }}
+      onTouchCancel={closeSwipe}
+      onClickCapture={(e) => {
+        if (suppressTap.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          suppressTap.current = false;
+        } else if (open && !(e.target as HTMLElement).closest(".task-row-swipe-btn")) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeSwipe();
+        }
+      }}
+    >
+      {(swiping || open) && (
+        <div className="task-row-swipe-bg" aria-hidden={!open}>
+          <button
+            type="button"
+            tabIndex={open ? 0 : -1}
+            className="task-row-swipe-btn list-row-swipe-delete ml-auto"
+            style={{ opacity: translate < -8 ? 1 : 0 }}
+            onClick={() => {
+              closeSwipe();
+              void runListAction(list, isOwner ? "delete" : "leave");
+            }}
+          >
+            {isOwner ? <Trash2Icon aria-hidden="true" /> : <LogOutIcon aria-hidden="true" />}
+            <span>{isOwner ? t("task.delete", locale) : t("list.leaveShort", locale)}</span>
+          </button>
+        </div>
+      )}
+
+      <div
+        data-swiping={swiping || undefined}
+        style={{ transform: translate ? `translate3d(${translate}px, 0, 0)` : undefined }}
+        className="task-row-foreground list-row-foreground flex items-center"
       >
-        <span
-          className="inline-flex size-8 shrink-0 items-center justify-center rounded-full"
-          style={list.icon ? { background: "var(--color-muted)" } : { background: color, color: "#ffffff" }}
+        <button
+          type="button"
+          onClick={onSelect}
+          className="flex min-h-[52px] min-w-0 flex-1 items-center gap-3 py-2.5 pr-1 pl-3.5 text-left active:bg-muted/50"
         >
-          {list.icon ? (
-            <span aria-hidden="true" className="text-[16px] leading-none">
-              {list.icon}
-            </span>
-          ) : (
-            <ListGlyph list={{ ...list, color: null }} size="md" className="text-white" />
-          )}
-        </span>
+          <span
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-full"
+            style={list.icon ? { background: "var(--color-muted)" } : { background: color, color: "#ffffff" }}
+          >
+            {list.icon ? (
+              <span aria-hidden="true" className="text-[16px] leading-none">
+                {list.icon}
+              </span>
+            ) : (
+              <ListGlyph list={{ ...list, color: null }} size="md" className="text-white" />
+            )}
+          </span>
 
-        <span className={cn("min-w-0 flex-1 truncate text-[16px]")}>
-          {list.name}
-          {list.members.length > 1 && <span className="sr-only">{t("sidebar.sharedSuffix", locale)}</span>}
-        </span>
+          <span className={cn("min-w-0 flex-1 truncate text-[16px]")}>
+            {list.name}
+            {list.members.length > 1 && <span className="sr-only">{t("sidebar.sharedSuffix", locale)}</span>}
+          </span>
 
-        {list.members.length > 1 && <UsersIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />}
-        {unread && <span aria-label="New activity" className="size-2 shrink-0 rounded-full bg-[var(--app-tint)]" />}
-        {count > 0 && <span className="text-[15px] text-muted-foreground tabular-nums">{count}</span>}
-        <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/45" />
-      </button>
+          {list.members.length > 1 && <UsersIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />}
+          {unread && <span aria-label="New activity" className="size-2 shrink-0 rounded-full bg-[var(--app-tint)]" />}
+          {count > 0 && <span className="text-[15px] text-muted-foreground tabular-nums">{count}</span>}
+          <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/45" />
+        </button>
 
-      <MenuTrigger
-        controller={menu}
-        payload={list}
-        aria-label={`Options for ${list.name}`}
-        className="ios-row-menu-btn mr-1.5 inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 active:bg-muted"
-      >
-        <MoreHorizontalIcon className="size-4" />
-      </MenuTrigger>
+        <MenuTrigger
+          controller={menu}
+          payload={list}
+          aria-label={`Options for ${list.name}`}
+          className="ios-row-menu-btn mr-1.5 inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 active:bg-muted"
+        >
+          <MoreHorizontalIcon className="size-4" />
+        </MenuTrigger>
+      </div>
     </div>
   );
 }

@@ -151,21 +151,22 @@ struct HomeListRow: View {
 
   var body: some View {
     HStack(spacing: 8) {
-      Button { nav.listsPath.append(.list(list.id)) } label: {
-        HStack(spacing: 12) {
-          ListBadge(list: list)
-          Text(list.name).lineLimit(1)
-          if list.members.count > 1 {
-            Image(systemName: "person.2.fill").font(.caption).foregroundStyle(.secondary)
-          }
-          Spacer(minLength: 4)
-          if unread { Circle().fill(Color.accentColor).frame(width: 8, height: 8).accessibilityLabel("Actividad nueva") }
-          let count = store.openTasks(in: list.id).count
-          if count > 0 { Text("\(count)").foregroundStyle(.secondary).monospacedDigit() }
+      // A tap gesture, not a Button: a Button makes the List highlight the whole row gray while it's swiped.
+      HStack(spacing: 12) {
+        ListBadge(list: list)
+        Text(list.name).lineLimit(1)
+        if list.members.count > 1 {
+          Image(systemName: "person.2.fill").font(.caption).foregroundStyle(.secondary)
         }
-        .contentShape(Rectangle())
+        Spacer(minLength: 4)
+        if unread { Circle().fill(Color.accentColor).frame(width: 8, height: 8).accessibilityLabel("Actividad nueva") }
+        let count = store.openTasks(in: list.id).count
+        if count > 0 { Text("\(count)").foregroundStyle(.secondary).monospacedDigit() }
       }
-      .buttonStyle(.plain)
+      .contentShape(Rectangle())
+      .onTapGesture { nav.listsPath.append(.list(list.id)) }
+      .accessibilityElement(children: .combine)
+      .accessibilityAddTraits(.isButton)
 
       Menu {
         ListMenuItems(listId: list.id)
@@ -185,5 +186,21 @@ struct HomeListRow: View {
         .accessibilityHidden(true)
     }
     .contextMenu { ListMenuItems(listId: list.id) }
+    // Explicit, like task rows: with the default background the swiped row turns gray.
+    .listRowBackground(Color.a1CardBackground)
+    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+      // Not role: .destructive — that animates the row out before the confirmation is answered.
+      if store.isOwner(list.id) {
+        Button { nav.confirm = .deleteList(list.id) } label: {
+          Label("Eliminar", systemImage: "trash").labelStyle(.iconOnly)
+        }
+        .tint(.red)
+      } else {
+        Button { nav.confirm = .leaveList(list.id) } label: {
+          Label("Salir", systemImage: "rectangle.portrait.and.arrow.right").labelStyle(.iconOnly)
+        }
+        .tint(.red)
+      }
+    }
   }
 }

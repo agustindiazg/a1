@@ -111,8 +111,11 @@ struct AppPresentations: ViewModifier {
         }
         .presentationSizing(.form) // iPad: a centered form, not a full page
       }
-      .confirmationDialog(confirmTitle, isPresented: confirmPresented, titleVisibility: .visible, presenting: nav.confirm) { confirm in
+      // An alert, not a confirmationDialog: since iOS 26 that one is a popover pointing at its source,
+      // and from the app root it floats mid-screen with no Cancel button.
+      .alert(confirmTitle, isPresented: confirmPresented, presenting: nav.confirm) { confirm in
         confirmActions(confirm)
+        Button("Cancelar", role: .cancel) {}
       } message: { confirm in
         Text(confirmMessage(confirm))
       }
