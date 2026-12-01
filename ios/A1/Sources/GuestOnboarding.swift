@@ -1,8 +1,5 @@
 import A1Kit
 import SwiftUI
-#if os(iOS)
-import UIKit
-#endif
 
 /// Full-screen welcome shown once, right after "Probar como invitado" creates a brand-new account,
 /// in place of the app (web: GuestOnboarding.tsx). Two steps: what's worth knowing, then claiming
@@ -32,15 +29,6 @@ struct GuestOnboardingView: View {
 private struct OnboardingFeaturesStep: View {
   @Environment(AppStore.self) private var store
   let onContinue: () -> Void
-
-  /// Keyboard shortcuts only matter where there's usually a keyboard: iPad and Mac.
-  private var showsShortcuts: Bool {
-    #if os(macOS)
-    true
-    #else
-    UIDevice.current.userInterfaceIdiom == .pad
-    #endif
-  }
 
   var body: some View {
     OnboardingShell(
@@ -106,34 +94,40 @@ private struct OnboardingFeaturesStep: View {
         )
       ),
     ]
-    if showsShortcuts {
-      items.append(Item(
-        title: "Pensado para el teclado",
-        detail: shortcutsHint,
-        example: AnyView(
-          Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-            ShortcutRow(keys: ["⌘", "N"], label: "Nueva tarea")
-            ShortcutRow(keys: ["⌘", "F"], label: "Buscar")
-            ShortcutRow(keys: ["⌘", "1"], label: "Hoy")
-          }
-        )
-      ))
-    }
+    #if os(macOS)
+    // On the Mac the keyboard is the fast path.
+    items.append(Item(
+      title: "Pensado para el teclado",
+      detail: "Casi todo está a un atajo de distancia. Los tenés todos en la barra de menús.",
+      example: AnyView(
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+          ShortcutRow(keys: ["⌘", "N"], label: "Nueva tarea")
+          ShortcutRow(keys: ["⌘", "F"], label: "Buscar")
+          ShortcutRow(keys: ["⌘", "1"], label: "Hoy")
+        }
+      )
+    ))
+    #else
+    // On iPhone and iPad it's Siri and Shortcuts (AppIntents.swift: AddTaskIntent, OpenQuickCaptureIntent).
+    items.append(Item(
+      title: "Anotá con Siri",
+      detail: "Pedile a Siri que agregue una tarea y la guarda en tu lista sin abrir la app. Las mismas acciones están en Atajos, Spotlight y el botón de Acción.",
+      example: AnyView(
+        VStack(alignment: .leading, spacing: 10) {
+          QuoteBlock(lines: ["“Oye Siri, agregar tarea en A1”", "“Captura rápida en A1”"])
+          Text("Mantené presionado el ícono de A1 para crear una tarea al toque.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+      )
+    ))
+    #endif
     items.append(Item(
       title: "Conectá tu agente de IA",
       detail: "Claude, ChatGPT, Codex, Cursor o Claude Code pueden leer y manejar tus listas por vos.",
       example: AnyView(
         VStack(alignment: .leading, spacing: 10) {
-          HStack(spacing: 12) {
-            Capsule().fill(.separator).frame(width: 2)
-            VStack(alignment: .leading, spacing: 6) {
-              Text("“agregá leche y huevos a la lista del súper”")
-              Text("“¿qué vence esta semana?”")
-            }
-            .font(.subheadline)
-            .foregroundStyle(.primary.opacity(0.8))
-          }
-          .fixedSize(horizontal: false, vertical: true)
+          QuoteBlock(lines: ["“agregá leche y huevos a la lista del súper”", "“¿qué vence esta semana?”"])
           Text("Se configura desde Perfil → Asistentes de IA.")
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -141,14 +135,6 @@ private struct OnboardingFeaturesStep: View {
       )
     ))
     return items
-  }
-
-  private var shortcutsHint: String {
-    #if os(macOS)
-    "Casi todo está a un atajo de distancia. Los tenés todos en la barra de menús."
-    #else
-    "Con un teclado conectado, casi todo está a un atajo. Mantené ⌘ para verlos todos."
-    #endif
   }
 }
 
@@ -355,6 +341,23 @@ private struct Pill: View {
       .padding(.vertical, 6)
       .background(Color.a1CardBackground, in: Capsule())
       .overlay(Capsule().strokeBorder(.separator))
+  }
+}
+
+/// Things to say or type, set off with a rule on the leading edge.
+private struct QuoteBlock: View {
+  let lines: [String]
+
+  var body: some View {
+    HStack(spacing: 12) {
+      Capsule().fill(.separator).frame(width: 2)
+      VStack(alignment: .leading, spacing: 6) {
+        ForEach(lines, id: \.self) { Text($0) }
+      }
+      .font(.subheadline)
+      .foregroundStyle(.primary.opacity(0.8))
+    }
+    .fixedSize(horizontal: false, vertical: true)
   }
 }
 
