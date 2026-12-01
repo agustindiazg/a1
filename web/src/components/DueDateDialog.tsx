@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { BellIcon, CalendarIcon, ClockIcon, RepeatIcon, XIcon } from "lucide-react";
+import { DueCalendar } from "@/components/DueCalendar";
 import { Button } from "@/components/ui/button";
 import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { addDaysIso, localTimezone, todayIso } from "@/lib/dates";
@@ -208,13 +209,7 @@ export function DueDateDialog({ task, onClose }: Props) {
             )}
           </div>
 
-          <input
-            type="date"
-            aria-label={t("task.duePick", locale)}
-            value={date}
-            onChange={(e) => applyQuickDay(e.currentTarget.value || null)}
-            className="h-10 rounded-xl border bg-[var(--app-surface)] px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:rounded-md md:bg-background md:text-sm"
-          />
+          <DueCalendar value={date || null} onChange={applyQuickDay} />
         </div>
 
         {/* Time */}
@@ -281,7 +276,7 @@ export function DueDateDialog({ task, onClose }: Props) {
                 className={cn(
                   "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
                   reminderOffset === opt.value
-                    ? "border-[var(--app-tint)] bg-[var(--app-tint)] text-white"
+                    ? "border-[var(--app-tint)] bg-[var(--app-tint)] text-[var(--app-tint-foreground)]"
                     : "border-border bg-muted/45 text-foreground hover:bg-muted",
                 )}
               >
@@ -347,7 +342,7 @@ export function DueDateDialog({ task, onClose }: Props) {
                 className={cn(
                   "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
                   repeatPreset === key
-                    ? "border-[var(--app-tint)] bg-[var(--app-tint)] text-white"
+                    ? "border-[var(--app-tint)] bg-[var(--app-tint)] text-[var(--app-tint-foreground)]"
                     : "border-border bg-muted/45 text-foreground hover:bg-muted",
                 )}
               >
@@ -393,7 +388,7 @@ export function DueDateDialog({ task, onClose }: Props) {
                     className={cn(
                       "inline-flex size-7 items-center justify-center rounded-full border text-xs font-semibold transition-colors",
                       active
-                        ? "border-[var(--app-tint)] bg-[var(--app-tint)] text-white"
+                        ? "border-[var(--app-tint)] bg-[var(--app-tint)] text-[var(--app-tint-foreground)]"
                         : "border-border bg-muted/45 text-foreground hover:bg-muted",
                     )}
                   >

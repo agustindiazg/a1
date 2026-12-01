@@ -14,8 +14,10 @@ import {
   MoreHorizontalIcon,
   RepeatIcon,
   RotateCcwIcon,
+  Trash2Icon,
 } from "lucide-react";
 import { ListGlyph } from "@/components/ListGlyph";
+import { TaskAssignButton, TaskQuickActions } from "@/components/TaskQuickActions";
 import { Button } from "@/components/ui/button";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { formatDueDateTime } from "@/lib/dates";
@@ -76,6 +78,8 @@ type Props = {
   dragState?: "dragging" | "drop-before" | "drop-after" | null;
   onDragHandlePointerDown?: (event: PointerEvent<HTMLButtonElement>) => void;
   onMoveByKey?: (direction: -1 | 1) => void;
+  /** Runs a ⋯ menu action (`due:today`, `prio:2`, `delete`…). When set, desktop hover shows them as a second row. */
+  onAction?: (value: string) => void;
 };
 
 export function TaskItem({
@@ -102,6 +106,7 @@ export function TaskItem({
   dragState = null,
   onDragHandlePointerDown,
   onMoveByKey,
+  onAction,
 }: Props) {
   const locale = useLocale();
   const ref = useRef<HTMLLIElement>(null);
@@ -208,7 +213,16 @@ export function TaskItem({
     if (editing || editingNotes || !onSelect) return;
     if (matchMedia("(pointer: coarse)").matches) return;
     const target = event.target as HTMLElement;
-    if (target.closest('button, a, input, textarea, select, [data-slot="checkbox"]')) return;
+    // React bubbles clicks out of portals (e.g. a quick-action menu's items), so only real row clicks count.
+    if (!event.currentTarget.contains(target)) return;
+    // The right-hand controls column too: its buttons slide on hover, so a click can land in the gaps
+    // (or where the assignee circle was a moment ago) and shouldn't open the task.
+    if (
+      target.closest(
+        'button, a, input, textarea, select, [data-slot="checkbox"], [data-slot="task-quick-actions"], [data-slot="task-row-controls"]',
+      )
+    )
+      return;
     onSelect();
   }
 
@@ -358,6 +372,11 @@ export function TaskItem({
   const showSwipeLayer = isSwiping || swipeAction !== null;
   const hasDragSlot = draggable || reserveDragSpace;
   const hasAssignee = Boolean(assignee || assigneeGone);
+  const hasMetaLine = Boolean(meta || due || task.recurrence || hasPendingReminder || subtaskTotal > 0 || listBadge || task.notes);
+  const showQuickActions = Boolean(onAction && !editing && !task.done && dragState !== "dragging");
+  // Desktop hover controls in the right-hand column (delete, ⋯ and, in shared lists, the assign circle).
+  const deskControls = Boolean(onAction && showQuickActions);
+  const deskAssign = deskControls && shared;
 
   return (
     <li
@@ -500,7 +519,7 @@ export function TaskItem({
               aria-label={`Reorder "${task.title}"`}
               title="Drag to reorder (or Alt+↑/↓)"
               onPointerDown={onDragHandlePointerDown}
-              className="mt-0.5 hidden size-5 shrink-0 touch-none cursor-grab items-center justify-center rounded text-muted-foreground/50 opacity-0 transition-opacity hover:text-foreground active:cursor-grabbing pointer-fine:flex pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100"
+              className="qa-sync mt-0.5 hidden size-5 shrink-0 touch-none cursor-grab items-center justify-center rounded text-muted-foreground/50 opacity-0 transition-opacity hover:text-foreground active:cursor-grabbing pointer-fine:flex pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100"
             >
               <GripVerticalIcon className="size-4" />
             </button>
@@ -509,19 +528,14 @@ export function TaskItem({
           ) : null}
 
           <div
-            data-priority={task.priority > 0 ? task.priority : undefined}
             className="-m-2 mt-[-6px] flex shrink-0 items-center justify-center p-2 md:m-0 md:mt-[2px] md:p-0"
           >
             <Checkbox
               checked={task.done}
               onCheckedChange={(checked) => actions.checkTask(task.id, checked === true)}
               aria-label={prioLabel ? `${task.title} (${t("prio.label", locale)}: ${prioLabel})` : task.title}
-              className={cn(
-                "size-5 rounded-full md:size-[18px] md:rounded-[5px]",
-                task.priority === 1 && "cb-priority-1",
-                task.priority === 2 && "cb-priority-2",
-                task.priority === 3 && "cb-priority-3",
-              )}
+              // Priority shows as the flag chip (or "!!!" on phones), not as a tinted checkbox.
+              className="size-5 rounded-full md:size-[18px] md:rounded-[5px]"
             >
               <CheckboxIndicator />
             </Checkbox>
@@ -573,8 +587,14 @@ export function TaskItem({
                 )}
               </button>
             )}
-            {!editing && (meta || due || task.recurrence || hasPendingReminder || subtaskTotal > 0 || listBadge || task.notes) && (
-              <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] leading-snug text-muted-foreground md:mt-0.5 md:text-[12px]">
+            {!editing && (hasMetaLine || showQuickActions) && (
+              <div
+                className={cn(
+                  "mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] leading-snug text-muted-foreground md:mt-0.5 md:text-[12px]",
+                  // A line that only holds the hover chips exists on desktop only (they never show on touch).
+                  !hasMetaLine && "max-md:hidden pointer-coarse:hidden",
+                )}
+              >
                 {(due || task.recurrence || hasPendingReminder) && (
                   <button
                     type="button"
@@ -583,6 +603,8 @@ export function TaskItem({
                     title={task.recurrence ? formatRecurrenceSummary(task.recurrence, locale) : undefined}
                     className={cn(
                       "inline-flex items-center gap-1 rounded-sm hover:underline",
+                      // On hover the action chips take over this line: they repeat the date, so this copy steps aside.
+                      showQuickActions && "qa-hide-on-hover",
                       due?.tone === "overdue" && "font-medium text-destructive",
                       due?.tone === "today" && "font-medium text-[var(--app-tint)]",
                     )}
@@ -616,7 +638,11 @@ export function TaskItem({
                     type="button"
                     tabIndex={-1}
                     onClick={() => actions.selectList(listBadge.id)}
-                    className="inline-flex min-w-0 items-center gap-1 text-muted-foreground hover:text-foreground"
+                    // Not an action on the task (moving it is the "Move to…" chip), so it steps aside on hover too.
+                    className={cn(
+                      "inline-flex min-w-0 items-center gap-1 text-muted-foreground hover:text-foreground",
+                      showQuickActions && "qa-hide-on-hover",
+                    )}
                   >
                     {(listBadge.icon || listBadge.color) && <ListGlyph list={listBadge} size="sm" fallback={null} />}
                     <span className="truncate">{listBadge.name}</span>
@@ -634,12 +660,29 @@ export function TaskItem({
                     {notesOpen ? t("task.hideNote", locale) : t("task.note", locale)}
                   </button>
                 )}
-                {meta && <span>{meta}</span>}
+                {meta && <span className={cn(showQuickActions && "qa-hide-on-hover")}>{meta}</span>}
+                {onAction && showQuickActions && (
+                  <div className="task-quick-actions" data-slot="task-quick-actions">
+                    <TaskQuickActions
+                      task={task}
+                      // Notes open inline under the row instead of the side pane.
+                      onAction={(value) => (value === "notes" && onStartEditNotes ? onStartEditNotes() : onAction(value))}
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 self-center">
+          <div
+            data-slot="task-row-controls"
+            className={cn(
+              "flex shrink-0 items-center gap-1.5 self-center",
+              // Desktop hover controls: reserve the hover width so they never reflow the title; rest items sit right.
+              deskControls && "md:pointer-fine:justify-end",
+              deskControls && (deskAssign ? "md:pointer-fine:min-w-[96px]" : "md:pointer-fine:min-w-[62px]"),
+            )}
+          >
             {task.notes && (shared || hasAssignee) && (
               <button
                 type="button"
@@ -647,13 +690,43 @@ export function TaskItem({
                 title={t("task.note", locale)}
                 aria-label={t("task.note", locale)}
                 onClick={() => (onSelect ? onSelect({ focus: "notes" }) : setNotesOpen((v) => !v))}
-                className="hidden size-6 items-center justify-center rounded-md text-muted-foreground/65 transition-colors hover:bg-muted hover:text-foreground md:inline-flex"
+                className={cn(
+                  "hidden size-6 items-center justify-center rounded-md text-muted-foreground/65 transition-colors hover:bg-muted hover:text-foreground md:inline-flex",
+                  deskControls && "qa-hide-on-hover",
+                )}
               >
                 <AlignLeftIcon aria-hidden="true" className="size-3.5" />
               </button>
             )}
 
-            <div className="relative flex items-center gap-1.5 pointer-fine:size-7 pointer-fine:justify-center">
+            {/* Desktop hover controls: [assignee] [delete] [⋯]. The assignee circle stays put as the "Assign to"
+                menu; delete and ⋯ slide in (qa-slot) and push it left, in step with the second-line chips. */}
+            {deskAssign && (
+              <TaskAssignButton
+                task={task}
+                onAction={onAction!}
+                className={cn("hidden md:pointer-fine:inline-flex", task.assignedTo === null && "qa-slot")}
+              />
+            )}
+            {deskControls && (
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={t("task.delete", locale)}
+                title={t("task.delete", locale)}
+                onClick={() => onAction!("delete")}
+                className="qa-slot hidden size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground/55 transition-colors hover:bg-destructive/12 hover:text-destructive md:pointer-fine:inline-flex"
+              >
+                <Trash2Icon className="size-4" />
+              </button>
+            )}
+            <div
+              className={cn(
+                "relative flex items-center gap-1.5 pointer-fine:size-7 pointer-fine:justify-center",
+                // Only ⋯ lives here once the assignee moved out, so the slot collapses at rest.
+                deskControls && !(task.notes && !shared && !hasAssignee) && "qa-slot",
+              )}
+            >
               {assignee && (
                 <button
                   type="button"
@@ -661,7 +734,7 @@ export function TaskItem({
                   title={assigneeLabel}
                   aria-label={assigneeLabel}
                   onClick={() => onAssigneeClick?.(assignee.id)}
-                  className="rounded-full transition-opacity outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-fine:group-focus-within:pointer-events-none pointer-fine:group-focus-within:opacity-0 pointer-fine:group-hover:pointer-events-none pointer-fine:group-hover:opacity-0 pointer-fine:group-has-[[data-open]]:pointer-events-none pointer-fine:group-has-[[data-open]]:opacity-0"
+                  className={cn(deskAssign && "md:pointer-fine:hidden", "qa-sync rounded-full transition-opacity outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-fine:group-focus-within:pointer-events-none pointer-fine:group-focus-within:opacity-0 pointer-fine:group-hover:pointer-events-none pointer-fine:group-hover:opacity-0 pointer-fine:group-has-[[data-open]]:pointer-events-none pointer-fine:group-has-[[data-open]]:opacity-0")}
                 >
                   <UserAvatar user={assignee} size="xs" className="ring-1 ring-border" />
                 </button>
@@ -671,7 +744,7 @@ export function TaskItem({
                   role="img"
                   title={assigneeLabel}
                   aria-label={assigneeLabel}
-                  className="rounded-full transition-opacity pointer-fine:group-focus-within:opacity-0 pointer-fine:group-hover:opacity-0 pointer-fine:group-has-[[data-open]]:opacity-0"
+                  className={cn(deskAssign && "md:pointer-fine:hidden", "qa-sync rounded-full transition-opacity pointer-fine:group-focus-within:opacity-0 pointer-fine:group-hover:opacity-0 pointer-fine:group-has-[[data-open]]:opacity-0")}
                 >
                   <UserAvatar user={undefined} size="xs" className="opacity-60 ring-1 ring-border" />
                 </span>
@@ -683,7 +756,7 @@ export function TaskItem({
                   title={t("task.note", locale)}
                   aria-label={t("task.note", locale)}
                   onClick={() => (onSelect ? onSelect({ focus: "notes" }) : setNotesOpen((v) => !v))}
-                  className="hidden size-6 items-center justify-center rounded-md text-muted-foreground/65 transition-opacity hover:bg-muted hover:text-foreground md:inline-flex pointer-fine:group-focus-within:pointer-events-none pointer-fine:group-focus-within:opacity-0 pointer-fine:group-hover:pointer-events-none pointer-fine:group-hover:opacity-0 pointer-fine:group-has-[[data-open]]:pointer-events-none pointer-fine:group-has-[[data-open]]:opacity-0"
+                  className="qa-sync hidden size-6 items-center justify-center rounded-md text-muted-foreground/65 transition-opacity hover:bg-muted hover:text-foreground md:inline-flex pointer-fine:group-focus-within:pointer-events-none pointer-fine:group-focus-within:opacity-0 pointer-fine:group-hover:pointer-events-none pointer-fine:group-hover:opacity-0 pointer-fine:group-has-[[data-open]]:pointer-events-none pointer-fine:group-has-[[data-open]]:opacity-0"
                 >
                   <AlignLeftIcon aria-hidden="true" className="size-3.5" />
                 </button>
@@ -693,7 +766,7 @@ export function TaskItem({
                 controller={menu}
                 payload={task}
                 aria-label={`Options for "${task.title}"`}
-                className="ios-row-menu-btn inline-flex size-8 items-center justify-center rounded-full text-muted-foreground/55 transition-all hover:bg-muted hover:text-foreground active:bg-muted data-open:opacity-100 pointer-fine:absolute pointer-fine:inset-0 pointer-fine:size-7 pointer-fine:rounded-md pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100"
+                className="qa-sync ios-row-menu-btn inline-flex size-8 items-center justify-center rounded-full text-muted-foreground/55 transition-all hover:bg-muted hover:text-foreground active:bg-muted data-open:opacity-100 pointer-fine:absolute pointer-fine:inset-0 pointer-fine:size-7 pointer-fine:rounded-full pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100"
               >
                 <MoreHorizontalIcon className="size-4" />
               </MenuTrigger>

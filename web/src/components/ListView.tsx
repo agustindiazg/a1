@@ -26,7 +26,6 @@ import {
   MenuTrigger,
 } from "@ui-sdk/react/menu";
 import {
-  ArrowUpDownIcon,
   BellIcon,
   CalendarIcon,
   CheckIcon,
@@ -58,6 +57,7 @@ import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { DueDateDialog } from "@/components/DueDateDialog";
 import { ListGlyph } from "@/components/ListGlyph";
 import { ListMenuItems, runListAction } from "@/components/ListMenu";
+import { SortMenu } from "@/components/SortMenu";
 import { MobileTopActions } from "@/components/MobileTopActions";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { TaskItem } from "@/components/TaskItem";
@@ -68,6 +68,7 @@ import { useCanSplitDetail } from "@/lib/media";
 import { ensurePushSubscription } from "@/lib/push";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { storageGet, storageSet } from "@/lib/storage";
+import { compareBySort } from "@/lib/task-sort";
 import { actions, completedModeOf, displayName, displayNameOf, getState, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { parseQuickInput, type QuickTokenKind } from "../../../shared/quick-parse.ts";
@@ -103,7 +104,7 @@ function positionForInsert(orderedDesc: Task[], draggedId: number, insertIndex: 
 }
 
 export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () => void }) {
-  const { lists, tasks, user, onlineUsers, flashing, settling, density, smartCapture, status, pendingOps, selectedTaskId } = useStore();
+  const { lists, tasks, user, onlineUsers, flashing, settling, density, smartCapture, status, pendingOps, selectedTaskId, quickActions } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
   const canSplit = useCanSplitDetail(sidebarCollapsed);
@@ -186,16 +187,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
     // A task the local user just checked stays with the open ones for a moment.
     const isOpen = (task: Task) => !task.done || settling.has(task.id);
     const byPos = (a: Task, b: Task) => b.position - a.position || b.createdAt - a.createdAt;
-    const bySelectedSort = (a: Task, b: Task) => {
-      if (sortMode === "priority") {
-        if (b.priority !== a.priority) return b.priority - a.priority;
-      } else if (sortMode === "due") {
-        const ak = a.dueDate ? `${a.dueDate} ${a.dueTime ?? "99:99"}` : "9999-99-99 99:99";
-        const bk = b.dueDate ? `${b.dueDate} ${b.dueTime ?? "99:99"}` : "9999-99-99 99:99";
-        if (ak !== bk) return ak < bk ? -1 : 1;
-      }
-      return byPos(a, b);
-    };
+    const bySelectedSort = compareBySort(sortMode, byPos);
     return {
       all: mine.toSorted(bySelectedSort),
       open: mine.filter(isOpen).sort(bySelectedSort),
@@ -451,6 +443,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
         dragState={dragState}
         onDragHandlePointerDown={canDrag ? (e) => startTaskDrag(task, e, reorderableList!) : undefined}
         onMoveByKey={canDrag ? (dir) => moveTaskByKey(task, dir, reorderableList!) : undefined}
+        onAction={quickActions ? (value) => runTaskAction(task, value) : undefined}
       />
     );
   };
@@ -579,30 +572,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
 
           {/* Desktop-only header controls */}
           <div className="hidden items-center gap-2 md:flex">
-            <Menu presentation="auto" onAction={(v) => changeSortMode(v as ListSortMode)}>
-              <MenuTrigger
-                aria-label={t("sort.label", locale)}
-                title={t("sort.label", locale)}
-                className={buttonVariants({
-                  variant: sortMode === "manual" ? "ghost" : "outline",
-                  size: sortMode === "manual" ? "icon-sm" : "sm",
-                  className: sortMode === "manual" ? "text-muted-foreground" : "h-8 gap-1.5 text-xs",
-                })}
-              >
-                <ArrowUpDownIcon className="size-3.5" />
-                {sortMode !== "manual" && (
-                  <span>{sortMode === "priority" ? t("sort.priority", locale) : t("sort.due", locale)}</span>
-                )}
-              </MenuTrigger>
-              <MenuContent align="end" collisionPadding={8}>
-                {(["manual", "priority", "due"] as const).map((m) => (
-                  <MenuItem key={m} value={m}>
-                    <span>{m === "manual" ? t("sort.manual", locale) : m === "priority" ? t("sort.priority", locale) : t("sort.due", locale)}</span>
-                    {sortMode === m && <CheckIcon aria-hidden="true" className="ml-auto size-3.5 text-muted-foreground" />}
-                  </MenuItem>
-                ))}
-              </MenuContent>
-            </Menu>
+            <SortMenu value={sortMode} onChange={changeSortMode} />
             <Button variant="outline" size="sm" onClick={() => actions.openDialog("share", list.id)}>
               <UserPlusIcon />
               <span>{t("list.share", locale)}</span>

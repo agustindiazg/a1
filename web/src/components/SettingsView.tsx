@@ -1239,7 +1239,7 @@ const completedOptions: { value: CompletedMode; key: I18nKey }[] = [
 ];
 
 function PreferencesSection() {
-  const { theme, density, smartCapture, user } = useStore();
+  const { theme, density, smartCapture, quickActions, user } = useStore();
   const locale = useLocale();
   const defaultCompleted = user?.defaultCompleted ?? DEFAULT_COMPLETED_MODE;
   return (
@@ -1315,6 +1315,15 @@ function PreferencesSection() {
           checked={smartCapture}
           onCheckedChange={(checked) => actions.setSmartCapture(checked === true)}
           aria-label={t("prefs.smartCapture", locale)}
+        >
+          <SwitchThumb />
+        </Switch>
+      </PreferenceRow>
+      <PreferenceRow label={t("prefs.quickActions", locale)} hint={t("prefs.quickActionsHint", locale)}>
+        <Switch
+          checked={quickActions}
+          onCheckedChange={(checked) => actions.setQuickActions(checked === true)}
+          aria-label={t("prefs.quickActions", locale)}
         >
           <SwitchThumb />
         </Switch>

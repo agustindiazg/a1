@@ -131,6 +131,8 @@ export type State = {
   theme: Theme;
   density: Density;
   smartCapture: boolean;
+  /** Desktop hover actions on task rows (date, priority, assign, move, note, delete). */
+  quickActions: boolean;
 };
 
 const initialRoute = parseRoute();
@@ -180,6 +182,7 @@ let state: State = {
   theme: savedTheme(),
   density: savedDensity(),
   smartCapture: storageGet("smartCapture") !== "0",
+  quickActions: storageGet("quickActions") === "1", // opt-in
 };
 
 const listeners = new Set<() => void>();
@@ -1815,5 +1818,10 @@ export const actions = {
   setSmartCapture(smartCapture: boolean): void {
     storageSet("smartCapture", smartCapture ? "1" : "0");
     set({ smartCapture });
+  },
+
+  setQuickActions(quickActions: boolean): void {
+    storageSet("quickActions", quickActions ? "1" : "0");
+    set({ quickActions });
   },
 };

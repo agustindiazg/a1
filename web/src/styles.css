@@ -425,6 +425,12 @@
   box-shadow: none;
   padding: 0;
 }
+/* This unlayered reset outranks Tailwind's hover:bg-*, so the round hover/open fill is set here
+   (matches the delete button beside it). */
+.ios-row-menu-btn:is(:hover, :active, [data-open]) {
+  background: var(--color-muted);
+  color: var(--color-foreground);
+}
 
 /* Native iOS 26 circular sheet close button (×) — replaces boxy outlined Done/Cancel buttons */
 .ios-sheet-close {
@@ -1435,6 +1441,125 @@ html[data-nav-transition="tab"]::view-transition-old(page-content) {
 }
 html[data-nav-transition="tab"]::view-transition-new(page-content) {
   animation: ios-tab-in 160ms ease-out both;
+}
+
+/* Desktop page transitions: only the main pane animates (subtle directional crossfade). */
+@media (min-width: 768px) {
+  html[data-nav-transition^="desktop-"] .app-main {
+    view-transition-name: page-content;
+  }
+  html[data-nav-fallback^="desktop-"] .task-view {
+    animation: desktop-page-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+}
+
+@keyframes desktop-page-out {
+  to {
+    opacity: 0;
+    transform: translate3d(var(--nav-shift-out, 0), 0, 0);
+  }
+}
+
+@keyframes desktop-page-in {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--nav-shift-in, 0), 6px, 0);
+  }
+}
+
+html[data-nav-transition="desktop-push"] {
+  --nav-shift-out: -12px;
+  --nav-shift-in: 16px;
+}
+html[data-nav-transition="desktop-pop"] {
+  --nav-shift-out: 12px;
+  --nav-shift-in: -16px;
+}
+
+html[data-nav-transition^="desktop-"]::view-transition-old(page-content),
+html[data-nav-transition^="desktop-"]::view-transition-new(page-content) {
+  background: transparent;
+}
+html[data-nav-transition^="desktop-"]::view-transition-old(page-content) {
+  animation: desktop-page-out 120ms ease-in both;
+}
+html[data-nav-transition^="desktop-"]::view-transition-new(page-content) {
+  animation: desktop-page-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) 60ms both;
+}
+
+/* Desktop hover chips on a task's second (metadata) line. They take over that line on hover: the date
+   (which the date chip repeats) and "Added by…" step aside, list and subtask chips stay. On rows with no
+   metadata the line appears instead. Stays open while one of their menus is open.
+   At rest the chips are display:none (not zero-sized: a squeezed, wrapping toolbar stacks its chips
+   vertically and balloons the row). The swap is instant and in one step; only the fade-in is delayed. */
+.task-quick-actions {
+  display: none;
+}
+@media (min-width: 768px) and (pointer: fine) {
+  .group:hover .task-quick-actions,
+  .group:has([data-open]) .task-quick-actions {
+    display: block;
+    /* Fill the rest of the line, never shrink, so it wraps to its own line when it doesn't fit. */
+    flex: 1 0 auto;
+    max-width: 100%;
+    opacity: 1;
+    transition: opacity 110ms ease 60ms;
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+  .group:has([data-open]) .task-quick-actions {
+    transition-delay: 0ms;
+  }
+  /* Right-hand hover controls (delete, ⋯, and an empty assign circle): collapsed at rest, they slide open on
+     hover and push the assignee circle left. The column reserves their width, so the title never reflows. */
+  .qa-slot {
+    flex-shrink: 0;
+    max-width: 0;
+    margin-inline-start: -0.375rem; /* cancel the column's gap-1.5 while collapsed */
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      max-width 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      margin 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      opacity 90ms ease,
+      background-color 150ms ease,
+      color 150ms ease;
+  }
+  .group:is(:hover, :focus-within, :has([data-open])) .qa-slot {
+    max-width: 1.75rem;
+    margin-inline-start: 0;
+    opacity: 1;
+    pointer-events: auto;
+    transition:
+      max-width 130ms cubic-bezier(0.2, 0.8, 0.2, 1) 60ms,
+      margin 130ms cubic-bezier(0.2, 0.8, 0.2, 1) 60ms,
+      opacity 110ms ease 60ms,
+      background-color 150ms ease,
+      color 150ms ease;
+  }
+
+  /* Row controls that swap on hover (drag handle, delete, ⋯, and the avatar/note icons ⋯ replaces) use the
+     chips' timing, so everything changes together. Unlayered, so it outranks their Tailwind transition. */
+  .group .qa-sync {
+    transition:
+      opacity 90ms ease,
+      background-color 150ms ease,
+      color 150ms ease;
+  }
+  .group:hover .qa-sync,
+  .group:has([data-open]) .qa-sync {
+    transition:
+      opacity 110ms ease 60ms,
+      background-color 150ms ease,
+      color 150ms ease;
+  }
+  .group:hover .qa-hide-on-hover,
+  .group:has([data-open]) .qa-hide-on-hover {
+    display: none;
+  }
 }
 
 /* Standalone PWA extra polish */

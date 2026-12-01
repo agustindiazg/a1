@@ -49,14 +49,14 @@ export function App() {
     void actions.boot();
   }, []);
 
-  // Preload Settings chunk once idle on mobile so pushing into Settings animates instantaneously.
+  // Preload Settings chunk once idle so navigating into Settings animates instantly (no Suspense flash).
   useEffect(() => {
-    if (phase !== "ready" || !isMobile) return;
+    if (phase !== "ready") return;
     const timer = setTimeout(() => {
       void loadSettingsView();
     }, 1200);
     return () => clearTimeout(timer);
-  }, [phase, isMobile]);
+  }, [phase]);
 
   useEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0;
@@ -130,30 +130,33 @@ export function App() {
               !sidebarCollapsed && "md:pl-0",
             )}
           >
-            <main
-              ref={mainRef}
-              className="app-main relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain md:rounded-2xl md:border md:border-[var(--app-pane-border)] md:bg-[var(--app-surface)] md:shadow-[0_1px_3px_rgba(0,0,0,0.03)]"
-            >
-              {view === "join" && joinToken ? (
-                <JoinScreen token={joinToken} />
-              ) : view === "settings" ? (
-                <Suspense fallback={<LoadingView />}>
-                  <SettingsView />
-                </Suspense>
-              ) : view === "profile" ? (
-                <ProfileView />
-              ) : view === "lists" ? (
-                <ListsHomeView />
-              ) : view === "search" ? (
-                <SearchView />
-              ) : view === "today" || view === "upcoming" || view === "all" || view === "assigned" ? (
-                <SmartView mode={view} onOpenLists={() => actions.selectView("lists")} />
-              ) : list ? (
-                <ListView key={list.id} list={list} onOpenLists={() => actions.selectView("lists")} />
-              ) : (
-                <ListsHomeView />
-              )}
-            </main>
+            {/* Desktop card chrome lives on this frame so page transitions only animate <main>'s contents. */}
+            <div className="app-main-frame flex min-h-0 min-w-0 flex-1 flex-col md:overflow-hidden md:rounded-2xl md:border md:border-[var(--app-pane-border)] md:bg-[var(--app-surface)] md:shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+              <main
+                ref={mainRef}
+                className="app-main relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain"
+              >
+                {view === "join" && joinToken ? (
+                  <JoinScreen token={joinToken} />
+                ) : view === "settings" ? (
+                  <Suspense fallback={<LoadingView />}>
+                    <SettingsView />
+                  </Suspense>
+                ) : view === "profile" ? (
+                  <ProfileView />
+                ) : view === "lists" ? (
+                  <ListsHomeView />
+                ) : view === "search" ? (
+                  <SearchView />
+                ) : view === "today" || view === "upcoming" || view === "all" || view === "assigned" ? (
+                  <SmartView key={view} mode={view} onOpenLists={() => actions.selectView("lists")} />
+                ) : list ? (
+                  <ListView key={list.id} list={list} onOpenLists={() => actions.selectView("lists")} />
+                ) : (
+                  <ListsHomeView />
+                )}
+              </main>
+            </div>
 
             <TaskDetailPane />
           </div>

@@ -31,6 +31,22 @@ export function messageOf(err: unknown, fallback: string): string {
   }
 }
 
+/**
+ * A localized message for a failed sign-in, sign-up or guest request: tells apart a network
+ * failure, an unreachable server (gateway errors) and a server bug instead of "Request failed (502)".
+ */
+export function authErrorMessage(err: unknown): string {
+  if (!(err instanceof ApiRequestError)) {
+    // fetch() rejects with a TypeError when the request never reaches the server.
+    if (err instanceof TypeError || (typeof navigator !== "undefined" && navigator.onLine === false)) return t("err.offline");
+    return t("err.unknown");
+  }
+  if (err.status === 401) return t("auth.wrongCredentials");
+  if (err.status === 502 || err.status === 503 || err.status === 504) return t("err.serverDown");
+  if (err.status >= 500) return t("err.server");
+  return messageOf(err, t("err.unknown"));
+}
+
 /** Same rules as the server, so problems show while typing. */
 export function usernameProblem(value: string): string | null {
   if (!value) return t("val.usernameRequired");

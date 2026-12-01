@@ -2,9 +2,10 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { PasswordInput, PasswordInputControl, PasswordInputToggle } from "@ui-sdk/react/password-input";
-import { UserRoundIcon, UsersIcon } from "lucide-react";
+import { CircleAlertIcon, UserRoundIcon, UsersIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { authErrorMessage } from "@/lib/account-errors";
 import { getPendingInvite } from "@/lib/router";
 import { APP_ICON_URL } from "@/lib/env";
 import { t, useLocale } from "@/lib/i18n";
@@ -16,6 +17,7 @@ export function AuthScreen() {
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [guestPending, setGuestPending] = useState(false);
   const [invite, setInvite] = useState<InvitePreview | null>(null);
   const signup = mode === "signup";
 
@@ -40,8 +42,19 @@ export function AuthScreen() {
     try {
       await actions.signIn(mode, String(form.get("username")).trim(), String(form.get("password")));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong");
+      setError(authErrorMessage(err));
       setPending(false);
+    }
+  }
+
+  async function onGuest() {
+    setGuestPending(true);
+    setError("");
+    try {
+      await actions.signInAsGuest();
+    } catch (err) {
+      setError(authErrorMessage(err));
+      setGuestPending(false);
     }
   }
 
@@ -77,11 +90,15 @@ export function AuthScreen() {
               {signup && <FieldDescription className="text-muted-foreground">{locale === "es" ? "Al menos 8 caracteres." : "At least 8 characters."}</FieldDescription>}
             </Field>
             {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
+              <p
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/8 px-3 py-2 text-sm text-destructive"
+              >
+                <CircleAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                <span>{error}</span>
               </p>
             )}
-            <Button type="submit" disabled={pending} focusableWhenDisabled className="h-10 w-full rounded-xl md:h-9 md:rounded-md">
+            <Button type="submit" disabled={pending || guestPending} focusableWhenDisabled className="h-10 w-full rounded-xl md:h-9 md:rounded-md">
               {signup ? t("auth.createAccountBtn", locale) : t("auth.signIn", locale)}
             </Button>
           </form>
@@ -94,9 +111,9 @@ export function AuthScreen() {
             variant="outline"
             className="h-10 w-full rounded-xl md:h-9 md:rounded-md"
             pendingAnnouncement="Creating guest account"
-            onClick={() =>
-              actions.signInAsGuest().catch((err: unknown) => setError(err instanceof Error ? err.message : "Something went wrong"))
-            }
+            disabled={guestPending || pending}
+            focusableWhenDisabled
+            onClick={() => void onGuest()}
           >
             <UserRoundIcon />
             {t("auth.tryGuest", locale)}

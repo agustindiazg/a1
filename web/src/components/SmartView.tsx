@@ -36,6 +36,7 @@ import { toast } from "@/components/ui/toaster";
 import { DueDateDialog } from "@/components/DueDateDialog";
 import { ListGlyph } from "@/components/ListGlyph";
 import { MobileTopActions } from "@/components/MobileTopActions";
+import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { TaskItem } from "@/components/TaskItem";
@@ -45,13 +46,15 @@ import { listColorVar } from "@/lib/list-style";
 import { useCanSplitDetail } from "@/lib/media";
 import { ensurePushSubscription } from "@/lib/push";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
+import { storageGet, storageSet } from "@/lib/storage";
 import { actions, useStore } from "@/lib/store";
+import { compareBySort } from "@/lib/task-sort";
 import { cn } from "@/lib/utils";
 import { parseQuickInput } from "../../../shared/quick-parse.ts";
-import type { Task, TaskPriority } from "../../../shared/types.ts";
+import type { ListSortMode, Task, TaskPriority } from "../../../shared/types.ts";
 
 export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | "all" | "assigned"; onOpenLists: () => void }) {
-  const { lists, tasks, user, flashing, settling, density, smartCapture, status, pendingOps, selectedTaskId } = useStore();
+  const { lists, tasks, user, flashing, settling, density, smartCapture, status, pendingOps, selectedTaskId, quickActions } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
   const canSplit = useCanSplitDetail(sidebarCollapsed);
@@ -65,6 +68,35 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
   const [dueDateTaskId, setDueDateTaskId] = useState<number | null>(null);
   const [taskMenu] = useState(() => createMenuController<Task>());
 
+  // All and Assigned span every list, so they get their own Manual / Priority / Due date order (default: due date).
+  const sortable = mode === "all" || mode === "assigned";
+  const sortKey = `smartSort:${mode}`;
+  const [sortMode, setSortMode] = useState<ListSortMode>(() => {
+    const saved = storageGet(sortKey);
+    return saved === "manual" || saved === "priority" ? saved : "due";
+  });
+  function changeSortMode(next: ListSortMode) {
+    setSortMode(next);
+    storageSet(sortKey, next === "due" ? "" : next);
+  }
+
+  // All: grouped by list with no per-task list label by default; both can be switched in the sort menu.
+  const [groupByList, setGroupByList] = useState(() => storageGet("smartAll:group") !== "0");
+  const [showListBadge, setShowListBadge] = useState(() => storageGet("smartAll:showList") === "1");
+  function toggleViewOption(value: string) {
+    if (value === "group") {
+      setGroupByList((v) => {
+        storageSet("smartAll:group", v ? "0" : "");
+        return !v;
+      });
+    } else if (value === "showList") {
+      setShowListBadge((v) => {
+        storageSet("smartAll:showList", v ? "" : "1");
+        return !v;
+      });
+    }
+  }
+
   const allLists = useMemo(() => [...lists.values()], [lists]);
   const defaultList = useMemo(() => {
     if (targetListId !== null && lists.has(targetListId)) return lists.get(targetListId)!;
@@ -77,7 +109,14 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
 
   const { overdue, todayTasks, groupedDays, laterTasks, assignedTasks, allOpenTasks, allDoneTasks } = useMemo(() => {
     const open = [...tasks.values()].filter((task) => !task.done || settling.has(task.id));
-    const allOpen = open.toSorted((a, b) => b.createdAt - a.createdAt || b.id - a.id);
+    // "Manual" across lists: lists in sidebar order, then each list's own manual order.
+    const listOrder = new Map([...lists.keys()].map((id, i) => [id, i]));
+    const byListThenPos = (a: Task, b: Task) =>
+      (listOrder.get(a.listId) ?? Infinity) - (listOrder.get(b.listId) ?? Infinity) ||
+      b.position - a.position ||
+      b.createdAt - a.createdAt;
+    const bySelectedSort = compareBySort(sortMode, byListThenPos);
+    const allOpen = open.toSorted(bySelectedSort);
     const allDone = [...tasks.values()]
       .filter((task) => task.done && !settling.has(task.id))
       .sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id);
@@ -116,12 +155,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
     const assigned = user
       ? open
           .filter((task) => task.assignedTo === user.id)
-          .sort((a, b) => {
-            if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) return a.dueDate < b.dueDate ? -1 : 1;
-            if (a.dueDate && !b.dueDate) return -1;
-            if (!a.dueDate && b.dueDate) return 1;
-            return b.position - a.position;
-          })
+          .sort(bySelectedSort)
       : [];
 
     return {
@@ -133,7 +167,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
       allOpenTasks: allOpen,
       allDoneTasks: allDone,
     };
-  }, [tasks, settling, today, weekEnd, user]);
+  }, [tasks, settling, today, weekEnd, user, lists, sortMode]);
 
   async function addSmartTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -204,6 +238,44 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
     }
   }
 
+  /** All view: one task card per list (sidebar order) when grouping, else one flat card. */
+  const allTaskGroups = (items: Task[], label: string) => {
+    if (!groupByList) {
+      return (
+        <div className="task-list-group">
+          <ul className="task-list-ul" aria-label={label}>
+            {items.map(row)}
+          </ul>
+        </div>
+      );
+    }
+    const byList = new Map<number, Task[]>();
+    for (const task of items) byList.set(task.listId, [...(byList.get(task.listId) ?? []), task]);
+    const groups = [...lists.values()].filter((l) => byList.has(l.id));
+    return (
+      <div className="flex flex-col gap-5">
+        {groups.map((l) => (
+          <section key={l.id} aria-label={l.name} className="flex flex-col gap-2">
+            <h2 className="px-1 md:px-0">
+              <button
+                type="button"
+                onClick={() => actions.selectList(l.id)}
+                className="inline-flex max-w-full items-center gap-1.5 text-[13px] font-semibold text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <ListGlyph list={l} size="sm" />
+                <span className="truncate">{l.name}</span>
+                <span className="font-normal text-muted-foreground/70">{byList.get(l.id)!.length}</span>
+              </button>
+            </h2>
+            <div className="task-list-group">
+              <ul className="task-list-ul">{byList.get(l.id)!.map(row)}</ul>
+            </div>
+          </section>
+        ))}
+      </div>
+    );
+  };
+
   const row = (task: Task) => {
     const parent = lists.get(task.listId);
     return (
@@ -225,7 +297,8 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
         onStartEditNotes={() => setEditingNotesId(task.id)}
         onStopEditNotes={() => setEditingNotesId((cur) => (cur === task.id ? null : cur))}
         onOpenDueDate={() => setDueDateTaskId(task.id)}
-        listBadge={parent}
+        onAction={quickActions ? (value) => runTaskAction(task, value) : undefined}
+        listBadge={mode === "all" && !showListBadge ? undefined : parent}
       />
     );
   };
@@ -305,6 +378,24 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
               <span className="hidden text-[15px] font-medium text-muted-foreground md:inline">{todaySubtitle}</span>
             )}
           </div>
+          {sortable && (
+            <div className="hidden items-center md:flex">
+              <SortMenu
+                value={sortMode}
+                onChange={changeSortMode}
+                defaultMode="due"
+                options={
+                  mode === "all"
+                    ? [
+                        { value: "group", label: t("view.groupByList", locale), checked: groupByList },
+                        { value: "showList", label: t("view.showList", locale), checked: showListBadge },
+                      ]
+                    : undefined
+                }
+                onToggleOption={toggleViewOption}
+              />
+            </div>
+          )}
         </div>
       </header>
 
@@ -369,11 +460,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
         allOpenTasks.length > 0 || allDoneTasks.length > 0 ? (
           <div className="flex flex-col gap-6">
             {allOpenTasks.length > 0 ? (
-              <div className="task-list-group">
-                <ul className="task-list-ul" aria-label={t("nav.all", locale)}>
-                  {allOpenTasks.map(row)}
-                </ul>
-              </div>
+              allTaskGroups(allOpenTasks, t("nav.all", locale))
             ) : (
               <p className="py-6 text-center text-[15px] text-muted-foreground">{t("task.allDone", locale)}</p>
             )}
@@ -388,11 +475,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
                   </CollapsibleTrigger>
                 </div>
                 <CollapsiblePanel>
-                  <div className="task-list-group mt-2">
-                    <ul className="task-list-ul" aria-label={t("task.completed", locale)}>
-                      {allDoneTasks.map(row)}
-                    </ul>
-                  </div>
+                  <div className="mt-2">{allTaskGroups(allDoneTasks, t("task.completed", locale))}</div>
                 </CollapsiblePanel>
               </Collapsible>
             )}

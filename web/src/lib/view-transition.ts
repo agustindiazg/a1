@@ -60,21 +60,24 @@ let seq = 0;
 let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
- * Runs a state mutation inside a GPU-composited iOS page transition on mobile (< 768px).
- * On desktop or when reduced motion is enabled, executes synchronously with zero delay.
+ * Runs a state mutation inside a GPU-composited page transition.
+ * Mobile (< 768px) gets iOS-style push/pop slides; desktop gets a subtle directional
+ * crossfade of the main pane only (sidebar and detail pane stay put).
+ * With reduced motion enabled, executes synchronously with zero delay.
  */
 export function runNavTransition(kind: NavTransitionKind, update: () => void): void {
-  if (kind === "none" || typeof document === "undefined" || !isMobileViewport() || prefersReducedMotion()) {
+  if (kind === "none" || typeof document === "undefined" || prefersReducedMotion()) {
     update();
     return;
   }
 
   const root = document.documentElement;
   const doc = document as DocumentWithVT;
+  const navKind = isMobileViewport() ? kind : `desktop-${kind}`;
 
   if (typeof doc.startViewTransition === "function") {
     const id = ++seq;
-    root.dataset.navTransition = kind;
+    root.dataset.navTransition = navKind;
     try {
       const vt = doc.startViewTransition(() => {
         flushSync(update);
@@ -92,7 +95,7 @@ export function runNavTransition(kind: NavTransitionKind, update: () => void): v
   // Fallback for older mobile WebKit without View Transitions API: crisp entrance keyframe on .task-view.
   const id = ++seq;
   if (fallbackTimer !== null) clearTimeout(fallbackTimer);
-  root.dataset.navFallback = kind;
+  root.dataset.navFallback = navKind;
   update();
   fallbackTimer = setTimeout(() => {
     fallbackTimer = null;
