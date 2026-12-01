@@ -49,6 +49,11 @@ public enum ListColor: String, Codable, Sendable, CaseIterable {
   case gray, red, orange, yellow, green, blue, purple, pink
 }
 
+/// Notion-style header cover (shared/types.ts LIST_COVERS); the app draws each as a gradient.
+public enum ListCover: String, Codable, Sendable, CaseIterable {
+  case sunset, ocean, forest, lavender, peach, mint, dusk, sand
+}
+
 public enum InvitePolicy: String, Codable, Sendable {
   case members, owner
 }
@@ -59,10 +64,42 @@ public struct TaskList: Codable, Hashable, Sendable, Identifiable {
   /// One emoji, or nil. Shown before the name; never part of it.
   public var icon: String?
   public var color: ListColor?
+  /// Header cover shown above the tasks, or nil. Unknown values (newer servers) decode as nil.
+  public var cover: ListCover?
   public var invitePolicy: InvitePolicy
   public var ownerId: UserID
   public var position: Double
   public var members: [Profile]
+
+  public init(
+    id: ListID, name: String, icon: String?, color: ListColor?, cover: ListCover? = nil,
+    invitePolicy: InvitePolicy, ownerId: UserID, position: Double, members: [Profile]
+  ) {
+    self.id = id
+    self.name = name
+    self.icon = icon
+    self.color = color
+    self.cover = cover
+    self.invitePolicy = invitePolicy
+    self.ownerId = ownerId
+    self.position = position
+    self.members = members
+  }
+
+  enum CodingKeys: String, CodingKey { case id, name, icon, color, cover, invitePolicy, ownerId, position, members }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(ListID.self, forKey: .id)
+    name = try c.decode(String.self, forKey: .name)
+    icon = try c.decodeIfPresent(String.self, forKey: .icon)
+    color = try c.decodeIfPresent(ListColor.self, forKey: .color)
+    cover = (try? c.decodeIfPresent(String.self, forKey: .cover)).flatMap { $0.flatMap(ListCover.init(rawValue:)) }
+    invitePolicy = try c.decode(InvitePolicy.self, forKey: .invitePolicy)
+    ownerId = try c.decode(UserID.self, forKey: .ownerId)
+    position = try c.decode(Double.self, forKey: .position)
+    members = try c.decode([Profile].self, forKey: .members)
+  }
 }
 
 public typealias SubtaskID = Int

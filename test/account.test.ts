@@ -49,7 +49,7 @@ test("PATCH /api/me: username, display name, email rules", async () => {
     avatarVersion: null,
     guest: false,
     email: null,
-    defaultCompleted: "section",
+    defaultCompleted: "inline",
     startView: "last",
     timezone: null,
   });
@@ -300,7 +300,7 @@ test("guest upgrade: same user, lists and session; then a normal account", async
     avatarVersion: null,
     guest: false,
     email: "gina@example.com",
-    defaultCompleted: "section",
+    defaultCompleted: "inline",
     startView: "last",
     timezone: null,
   });

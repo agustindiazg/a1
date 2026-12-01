@@ -262,7 +262,7 @@ struct TaskDetailView: View {
         } label: {
           Image(systemName: "trash")
             .font(.system(size: 13))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.red)
             .frame(width: 28, height: 28)
             .contentShape(Circle())
         }

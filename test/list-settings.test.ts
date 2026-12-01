@@ -357,3 +357,22 @@ test("QA: switching to 'Only me' replaces the invite link, so copies members saw
   assert.ok(after.token && after.token !== before.token);
   assert.equal((await outsider.c("POST", `/api/invites/${after.token}/join`)).status, 200);
 });
+
+test("cover: a named cover is accepted, anything else is 400, null clears it, members see it", async () => {
+  const { owner, members, listId } = await sharedList("ls_cover");
+  const patch = (c: Client, cover: unknown) => c<List>("PATCH", `/api/lists/${listId}`, { cover });
+
+  const fresh = (await owner.c<Snapshot>("GET", "/api/state")).body.lists.find((l) => l.id === listId)!;
+  assert.equal(fresh.cover, null);
+
+  const set = await patch(members[0]!.c, "ocean");
+  assert.equal(set.status, 200);
+  assert.equal(set.body.cover, "ocean");
+  const seen = (await owner.c<Snapshot>("GET", "/api/state")).body.lists.find((l) => l.id === listId)!;
+  assert.equal(seen.cover, "ocean");
+
+  for (const bad of ["", "Ocean", "https://example.com/a.png", 3, true, {}]) {
+    assert.equal((await patch(owner.c, bad)).status, 400, `${JSON.stringify(bad)} should be rejected`);
+  }
+  assert.equal((await patch(owner.c, null)).body.cover, null);
+});

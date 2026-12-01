@@ -149,7 +149,7 @@ export type SessionInfo = {
  * Shared list settings, the same for every member.
  *
  * PATCH /api/lists/:id   ListUpdate → List   (every field optional; omitted = unchanged)
- *   - name, icon, color: any member (as renaming is today).
+ *   - name, icon, color, cover: any member (as renaming is today).
  *   - invitePolicy: the owner only (403 for others).
  *   400 on invalid values. Members get the usual `list` event.
  * POST /api/lists/:id/members: when invitePolicy is "owner", only the owner may invite (403).
@@ -165,6 +165,9 @@ export type SessionInfo = {
  */
 export const LIST_COLORS = ["gray", "red", "orange", "yellow", "green", "blue", "purple", "pink"] as const;
 export type ListColor = (typeof LIST_COLORS)[number];
+/** Named Notion-style header covers (gradients); each client draws its own theme-aware version. */
+export const LIST_COVERS = ["sunset", "ocean", "forest", "lavender", "peach", "mint", "dusk", "sand"] as const;
+export type ListCover = (typeof LIST_COVERS)[number];
 export const INVITE_POLICIES = ["members", "owner"] as const;
 export type InvitePolicy = (typeof INVITE_POLICIES)[number];
 /** An icon is ONE emoji (one grapheme, at most 16 UTF-16 units), kept apart from the name. */
@@ -174,6 +177,7 @@ export type ListUpdate = {
   name?: string;
   icon?: string | null;
   color?: ListColor | null;
+  cover?: ListCover | null;
   invitePolicy?: InvitePolicy;
 };
 
@@ -184,6 +188,8 @@ export type List = {
   icon: string | null;
   /** A named color from LIST_COLORS (the client maps it to a theme-aware swatch), or null. */
   color: ListColor | null;
+  /** A header cover from LIST_COVERS, shown above the tasks, or null. */
+  cover: ListCover | null;
   /** Who can invite people by username. */
   invitePolicy: InvitePolicy;
   ownerId: number;
@@ -287,12 +293,12 @@ export type InvitePreview = {
 /**
  * How a user wants completed tasks shown. Global default lives on `Me.defaultCompleted`;
  * per-list `ListPrefs.completed` optionally overrides it for one list (null/omitted = inherit).
- * - "inline":  stay crossed out in place for 24 hours after the last task update
- * - "section": move to a collapsible "Completed" section (default)
+ * - "inline":  stay crossed out in place for 24 hours after the last task update (default for new accounts)
+ * - "section": move to a collapsible "Completed" section
  * - "hide":    collapsed until revealed for the current visit
  */
 export type CompletedMode = "inline" | "section" | "hide";
-export const DEFAULT_COMPLETED_MODE: CompletedMode = "section";
+export const DEFAULT_COMPLETED_MODE: CompletedMode = "inline";
 export type ListPrefs = {
   completed?: CompletedMode | null;
   muted?: boolean;

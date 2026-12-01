@@ -37,10 +37,10 @@ import {
 } from "../shared/recurrence.ts";
 import {
   AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_LIST_PREFS, DISPLAY_NAME_MAX, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX, INVITE_POLICIES,
-  LIST_COLORS, LIST_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
+  DEFAULT_COMPLETED_MODE, LIST_COLORS, LIST_COVERS, LIST_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
 } from "../shared/types.ts";
 import type {
-  AccountExport, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, List, ListColor, ListPrefs, Me, Profile,
+  AccountExport, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, List, ListColor, ListCover, ListPrefs, Me, Profile,
   RecurrenceRule, ReminderInput, ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Subtask, Task, TaskPatchResponse,
   TaskPriority, TaskReminder, TokenScope, UserSearchResponse, UserSearchResult,
 } from "../shared/types.ts";
@@ -624,7 +624,7 @@ function toTask(
 /** The one place a list row becomes a `List` (snapshot, events, export, responses). */
 function toList(l: ListRow, position: number, members: Profile[]): List {
   return {
-    id: l.id, name: l.name, icon: l.icon, color: l.color, invitePolicy: l.invite_policy,
+    id: l.id, name: l.name, icon: l.icon, color: l.color, cover: l.cover ?? null, invitePolicy: l.invite_policy,
     ownerId: l.owner_id, position, members,
   };
 }
@@ -671,7 +671,7 @@ function memberIds(listId: number): number[] {
 type ListAction =
   | "view" // see the list, its tasks and its invite link; per-user state (prefs, seen); leave it
   | "edit-tasks" // add, edit, move, delete, restore tasks
-  | "edit-settings" // rename, icon, color
+  | "edit-settings" // rename, icon, color, cover
   | "invite" // add people by username (POST /members); depends on the list's invitePolicy
   | "manage-invite-links" // create, rotate or disable the invite link
   | "remove-member" // remove someone other than yourself
@@ -1375,6 +1375,14 @@ function parseIcon(value: unknown): string | null {
   throw new HttpError(400, "Icon must be a single emoji");
 }
 
+function parseCover(value: unknown): ListCover | null {
+  if (value === null) return null;
+  if (!(LIST_COVERS as readonly unknown[]).includes(value)) {
+    throw new HttpError(400, `cover must be one of: ${LIST_COVERS.join(", ")}, or null`);
+  }
+  return value as ListCover;
+}
+
 function parseColor(value: unknown): ListColor | null {
   if (value === null) return null;
   if (!(LIST_COLORS as readonly unknown[]).includes(value)) {
@@ -1426,7 +1434,7 @@ route("POST", "/api/signup", async (req, res) => {
   if (q.userByName.get(username)) throw new HttpError(409, "Username is taken");
   const hash = await hashPassword(password);
   const userId = uniqueWrite(() =>
-    tx(() => Number(db.prepare("INSERT INTO users (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)").run(nextUserId(), username, hash, Date.now()).lastInsertRowid)));
+    tx(() => Number(db.prepare("INSERT INTO users (id, username, password_hash, default_completed, created_at) VALUES (?, ?, ?, ?, ?)").run(nextUserId(), username, hash, DEFAULT_COMPLETED_MODE, Date.now()).lastInsertRowid)));
   createList(userId, "My tasks");
   startSession(req, res, userId);
 }, { auth: false });
@@ -1447,8 +1455,8 @@ route("POST", "/api/guest", (req, res) => {
     while (q.userByName.get(username));
     const now = Date.now();
     const { lastInsertRowid } = db
-      .prepare("INSERT INTO users (id, username, password_hash, is_guest, created_at) VALUES (?, ?, '', 1, ?)")
-      .run(nextUserId(), username, now);
+      .prepare("INSERT INTO users (id, username, password_hash, is_guest, default_completed, created_at) VALUES (?, ?, '', 1, ?, ?)")
+      .run(nextUserId(), username, DEFAULT_COMPLETED_MODE, now);
     return Number(lastInsertRowid);
   });
   const listId = createList(userId, "My tasks");
@@ -2087,7 +2095,7 @@ route("PATCH", "/api/lists/order", async (req, res, { user }) => {
 route("PATCH", "/api/lists/:id", async (req, res, { user, params }) => {
   const id = Number(params.id);
   const body = await readJson(req);
-  const styled = body.name !== undefined || body.icon !== undefined || body.color !== undefined;
+  const styled = body.name !== undefined || body.icon !== undefined || body.color !== undefined || body.cover !== undefined;
   requireCan(user, id, styled ? "edit-settings" : "view");
   if (body.invitePolicy !== undefined) {
     requireScope(user, "sharing");
@@ -2106,6 +2114,10 @@ route("PATCH", "/api/lists/:id", async (req, res, { user, params }) => {
   if (body.color !== undefined) {
     sets.push("color = ?");
     values.push(parseColor(body.color));
+  }
+  if (body.cover !== undefined) {
+    sets.push("cover = ?");
+    values.push(parseCover(body.cover));
   }
   let rotateInvite = false;
   if (body.invitePolicy !== undefined) {

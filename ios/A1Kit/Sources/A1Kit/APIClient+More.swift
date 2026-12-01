@@ -1,26 +1,29 @@
 import Foundation
 
-/// PATCH /api/lists/:id. `nil` leaves a field alone; `.some(nil)` clears icon/color.
+/// PATCH /api/lists/:id. `nil` leaves a field alone; `.some(nil)` clears icon/color/cover.
 public struct ListUpdate: Encodable, Sendable {
   public var name: String?
   public var icon: String??
   public var color: ListColor??
+  public var cover: ListCover??
   public var invitePolicy: InvitePolicy?
 
-  public init(name: String? = nil, icon: String?? = nil, color: ListColor?? = nil, invitePolicy: InvitePolicy? = nil) {
+  public init(name: String? = nil, icon: String?? = nil, color: ListColor?? = nil, cover: ListCover?? = nil, invitePolicy: InvitePolicy? = nil) {
     self.name = name
     self.icon = icon
     self.color = color
+    self.cover = cover
     self.invitePolicy = invitePolicy
   }
 
-  enum CodingKeys: String, CodingKey { case name, icon, color, invitePolicy }
+  enum CodingKeys: String, CodingKey { case name, icon, color, cover, invitePolicy }
 
   public func encode(to encoder: Encoder) throws {
     var c = encoder.container(keyedBy: CodingKeys.self)
     try c.encodeIfPresent(name, forKey: .name)
     if let icon { try c.encode(icon, forKey: .icon) }
     if let color { try c.encode(color, forKey: .color) }
+    if let cover { try c.encode(cover, forKey: .cover) }
     try c.encodeIfPresent(invitePolicy, forKey: .invitePolicy)
   }
 }

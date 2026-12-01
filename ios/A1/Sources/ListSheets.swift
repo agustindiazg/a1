@@ -308,7 +308,7 @@ struct ShareSheet: View {
   }
 }
 
-/// "Ajustes de la lista" (web: ListSettingsDialog). "Para todos": name, icon, color, who can invite.
+/// "Ajustes de la lista" (web: ListSettingsDialog). "Para todos": name, icon, color, cover, who can invite.
 /// "Solo para vos": completed tasks, mute, archive.
 struct ListSettingsSheet: View {
   @Environment(AppStore.self) private var store
@@ -318,6 +318,7 @@ struct ListSettingsSheet: View {
   @State private var name = ""
   @State private var icon = ""
   @State private var color: ListColor?
+  @State private var cover: ListCover?
   @State private var policy: InvitePolicy = .members
   @State private var loaded = false
 
@@ -341,6 +342,10 @@ struct ListSettingsSheet: View {
                 }
               }
               .buttonStyle(.borderless)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+              Text("Portada")
+              CoverPicker(cover: $cover)
             }
             Picker("Quién puede invitar", selection: $policy) {
               Text("Cualquier miembro").tag(InvitePolicy.members)
@@ -384,6 +389,7 @@ struct ListSettingsSheet: View {
           name = list.name
           icon = list.icon ?? ""
           color = list.color
+          cover = list.cover
           policy = list.invitePolicy
           loaded = true
         }
@@ -398,6 +404,7 @@ struct ListSettingsSheet: View {
       name: trimmedName != list.name ? trimmedName : nil,
       icon: newIcon != list.icon ? .some(newIcon) : nil,
       color: color != list.color ? .some(color) : nil,
+      cover: cover != list.cover ? .some(cover) : nil,
       invitePolicy: store.isOwner(list.id) && policy != list.invitePolicy ? policy : nil
     )
     dismiss()

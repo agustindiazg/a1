@@ -12,6 +12,8 @@ struct ListDetailView: View {
   @State private var completedOpen = false
   @State private var temporaryOpen: CompletedMode?
   @State private var clock = Date.now
+  /// With a cover, the big title lives in the header; the bar shows it only once that scrolls away.
+  @State private var headerScrolledAway = false
   #if os(macOS)
   @State private var draft = ""
   @State private var draftDue: String?
@@ -66,7 +68,8 @@ struct ListDetailView: View {
     #if os(macOS)
     .navigationTitle("")
     #else
-    .navigationTitle(list.displayName)
+    .navigationTitle(list.cover == nil || headerScrolledAway ? list.displayName : "")
+    .navigationBarTitleDisplayMode(list.cover == nil ? .automatic : .inline)
     #endif
     .toolbar {
       ToolbarItemGroup(placement: .a1Trailing) {
@@ -108,6 +111,19 @@ struct ListDetailView: View {
   ) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
+        if let cover = list.cover {
+          Menu { CoverMenuItems(list: list) } label: {
+            CoverFill(cover: cover)
+              .frame(maxWidth: .infinity)
+              .frame(height: 120)
+              .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+          }
+          .menuStyle(.button)
+          .buttonStyle(.plain)
+          .menuIndicator(.hidden)
+          .help("Cambiar portada")
+        }
+
         // Header: large list title, count, and shared member avatars (like macOS Reminders + A1 web).
         VStack(alignment: .leading, spacing: 10) {
           HStack(alignment: .center, spacing: 12) {
@@ -305,6 +321,14 @@ struct ListDetailView: View {
     open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool
   ) -> some View {
     List {
+      if list.cover != nil {
+        ListCoverHeader(list: list)
+          .padding(.bottom, 14)
+          .listRowInsets(EdgeInsets())
+          .listRowSeparator(.hidden)
+          .listRowBackground(Color.a1SurfaceBackground)
+      }
+
       if shared {
         HStack(spacing: 10) {
           MemberFilter(list: list, filter: $filter)
@@ -419,6 +443,11 @@ struct ListDetailView: View {
     .environment(\.defaultMinListRowHeight, 0)
     .scrollContentBackground(.hidden)
     .background(Color.a1SurfaceBackground)
+    .onScrollGeometryChange(for: Bool.self) { geo in
+      geo.contentOffset.y + geo.contentInsets.top > 140
+    } action: { _, away in
+      headerScrolledAway = away
+    }
   }
   #endif
 }

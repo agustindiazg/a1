@@ -1,8 +1,8 @@
 import A1Kit
 import SwiftUI
 
-/// One task. Like the web on touch screens: tapping it checks it off, swiping right completes,
-/// swiping left sets the date, and long-press opens the task menu (the web's ⋯).
+/// One task. On iOS: tapping the checkbox (a wide, full-height target) completes it, tapping
+/// anywhere else opens the task detail, swiping left deletes, and long-press opens the task menu.
 struct TaskRow: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -133,21 +133,24 @@ struct TaskRow: View {
   @ViewBuilder private var iosBody: some View {
     let selected = nav.split && nav.selectedTaskId == task.id
     let accent = store.lists[task.listId]?.color?.color ?? Color.accentColor
+    let vPad: CGFloat = compact ? 8 : 11
 
-    HStack(alignment: .top, spacing: 12) {
-      // Leading checkbox + main content (tapping toggles completion on iPhone, selects on iPad split).
-      HStack(alignment: .top, spacing: 12) {
-        if nav.split {
-          Button { store.toggle(task.id) } label: {
-            checkboxGlyph(accent: accent)
-          }
-          .buttonStyle(.borderless)
-          .accessibilityLabel(task.done ? "Reabrir" : "Completar")
-        } else {
-          checkboxGlyph(accent: accent)
-            .accessibilityHidden(true)
-        }
+    HStack(alignment: .top, spacing: 0) {
+      // Checkbox: its own wide, full-height tap target (the whole leading gutter), so completing
+      // never needs precision and never opens the detail by accident.
+      Button { store.toggle(task.id) } label: {
+        checkboxGlyph(accent: accent)
+          .padding(.leading, 20)
+          .padding(.trailing, 12)
+          .padding(.vertical, vPad)
+          .frame(maxHeight: .infinity, alignment: .top)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.borderless)
+      .accessibilityLabel(task.done ? "Reabrir \(task.title)" : "Completar \(task.title)")
 
+      // The rest of the row opens the task detail.
+      HStack(alignment: .top, spacing: 8) {
         VStack(alignment: .leading, spacing: 3) {
           HStack(spacing: 5) {
             Text(task.title)
@@ -172,59 +175,37 @@ struct TaskRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 1)
         .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
-      }
-      .contentShape(Rectangle())
-      .onTapGesture {
-        if nav.split {
-          nav.selectTask(task.id)
-        } else {
-          store.toggle(task.id)
+
+        if nav.split, task.notes != nil {
+          Button { nav.selectTask(task.id, focus: .notes) } label: {
+            Image(systemName: "text.alignleft")
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(.secondary)
+              .frame(width: 24, height: 24)
+              .background(Color.a1TertiaryFill, in: Circle())
+              .contentShape(Circle())
+          }
+          .buttonStyle(.borderless)
+          .accessibilityLabel("Ver nota")
+        }
+
+        if let assignee = store.profile(task.assignedTo) {
+          Avatar(profile: assignee, size: 22)
+            .frame(height: 24)
         }
       }
+      .padding(.vertical, vPad)
+      .padding(.trailing, 20)
+      .contentShape(Rectangle())
+      .onTapGesture { nav.selectTask(task.id) }
       .accessibilityElement(children: nav.split ? .contain : .combine)
       .accessibilityAddTraits(.isButton)
       .accessibilityValue(task.done ? "Completada" : "Pendiente")
-      .accessibilityHint(nav.split ? "Abrir detalles" : (task.done ? "Reabrir" : "Completar"))
-
-      // Trailing metadata & detail disclosure, locked to the same top baseline as the checkbox and title line 1.
-      if (nav.split && task.notes != nil) || store.profile(task.assignedTo) != nil || !nav.split {
-        HStack(spacing: 8) {
-          if nav.split, task.notes != nil {
-            Button { nav.selectTask(task.id, focus: .notes) } label: {
-              Image(systemName: "text.alignleft")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 24, height: 24)
-                .background(Color.a1TertiaryFill, in: Circle())
-                .contentShape(Circle())
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Ver nota")
-          }
-
-          if let assignee = store.profile(task.assignedTo) {
-            Avatar(profile: assignee, size: 22)
-              .frame(height: 24)
-          }
-
-          // Apple HIG Detail Disclosure accessory on iPhone: tapping the row toggles completion,
-          // tapping (i) opens the Task Detail sheet (same pattern as Apple Reminders).
-          if !nav.split {
-            Button { nav.selectTask(task.id) } label: {
-              Image(systemName: "info.circle")
-                .font(.system(size: 20, weight: .regular))
-                .foregroundStyle(task.notes != nil ? Color.accentColor : Color(.tertiaryLabel))
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle().inset(by: -6))
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Detalles de \(task.title)")
-          }
-        }
-      }
+      .accessibilityHint("Abrir detalles")
     }
+    .fixedSize(horizontal: false, vertical: true)
     .opacity(task.id < 0 ? 0.6 : 1) // not confirmed by the server yet
-    .listRowInsets(EdgeInsets(top: compact ? 8 : 11, leading: 20, bottom: compact ? 8 : 11, trailing: 20))
+    .listRowInsets(EdgeInsets())
     .listRowBackground(
       Group {
         if highlighted {
@@ -244,17 +225,15 @@ struct TaskRow: View {
       }
     )
     .sensoryFeedback(.success, trigger: task.done) { _, done in done }
-    .swipeActions(edge: .leading) {
-      Button { store.toggle(task.id) } label: {
-        Label(task.done ? "Reabrir" : "Completar", systemImage: task.done ? "arrow.uturn.backward" : "checkmark")
+    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+      Button(role: .destructive) {
+        if let undo = store.delete(task.id) {
+          nav.show("Tarea eliminada", actionTitle: "Deshacer", action: undo)
+        }
+      } label: {
+        Label("Eliminar", systemImage: "trash")
       }
-      .tint(.green)
-    }
-    .swipeActions(edge: .trailing) {
-      Button { nav.sheet = .dueDate(task.id) } label: { Label("Fecha", systemImage: "calendar") }
-        .tint(.orange)
-      Button { nav.selectTask(task.id) } label: { Label("Detalles", systemImage: "info.circle") }
-        .tint(Color.accentColor)
+      .tint(.red)
     }
     .contextMenu { TaskMenuItems(task: task) }
   }

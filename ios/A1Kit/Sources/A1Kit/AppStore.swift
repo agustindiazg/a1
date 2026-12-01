@@ -83,7 +83,7 @@ public final class AppStore {
   }
 
   public func completedMode(for listId: ListID) -> CompletedMode {
-    prefs[listId]?.completed ?? me?.defaultCompleted ?? .section
+    prefs[listId]?.completed ?? me?.defaultCompleted ?? .inline
   }
 
   /// Open tasks due today or earlier, across all visible lists (excluding tasks assigned to someone else).

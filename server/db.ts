@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { TOKEN_SCOPES, type CompletedMode, type InvitePolicy, type ListColor, type StartView } from "../shared/types.ts";
+import { TOKEN_SCOPES, type CompletedMode, type InvitePolicy, type ListColor, type ListCover, type StartView } from "../shared/types.ts";
 
 const file = process.env.DATABASE_PATH ?? "data/todo.db";
 if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
@@ -356,13 +356,16 @@ db.exec("CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id)");
 
 // ---------- list settings (Phase 3) ----------
 
-// lists.icon / color / invite_policy: shared list settings (validated in server/index.ts against
+// lists.icon / color / cover / invite_policy: shared list settings (validated in server/index.ts against
 // shared/types.ts, so new colors or policies don't need a table rebuild).
 if (!hasColumn("lists", "icon")) {
   db.exec("ALTER TABLE lists ADD COLUMN icon TEXT");
 }
 if (!hasColumn("lists", "color")) {
   db.exec("ALTER TABLE lists ADD COLUMN color TEXT");
+}
+if (!hasColumn("lists", "cover")) {
+  db.exec("ALTER TABLE lists ADD COLUMN cover TEXT");
 }
 if (!hasColumn("lists", "invite_policy")) {
   db.exec("ALTER TABLE lists ADD COLUMN invite_policy TEXT NOT NULL DEFAULT 'members'");
@@ -453,6 +456,7 @@ export type ListRow = {
   name: string;
   icon: string | null;
   color: ListColor | null;
+  cover: ListCover | null;
   invite_policy: InvitePolicy;
   owner_id: number;
   created_at: number;

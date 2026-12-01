@@ -18,6 +18,11 @@ struct ListMenuItems: View {
       Section {
         Button { nav.sheet = .share(listId) } label: { Label("Compartir…", systemImage: "person.crop.circle.badge.plus") }
         Button { nav.renamingList = listId } label: { Label("Renombrar…", systemImage: "pencil") }
+        Menu {
+          CoverMenuItems(list: list)
+        } label: {
+          Label(list.cover == nil ? "Agregar portada" : "Portada", systemImage: "photo")
+        }
         Button { nav.sheet = .listSettings(listId) } label: { Label("Ajustes de la lista…", systemImage: "slider.horizontal.3") }
         Button {
           Pasteboard.copy(store.markdown(for: listId))
