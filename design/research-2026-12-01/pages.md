@@ -81,6 +81,7 @@ Decidido: una tarea es lo que realmente es, algo que se completa. El contexto vi
 
 **Qué se saca de la UI:**
 - Web: el campo de notas en `TaskItem`, `TaskDetailPane` y `MobileCapture`; el indicador de notas en las filas; "Copiar como texto" (`ListMenu`) deja de copiar descripciones.
+- Web, acciones rápidas (`TaskQuickActions`, commit 709ca98): el chip "Agregar nota / Editar nota" y la acción `notes` del menú de la tarea cambian de significado. Si la tarea está en una nota, pasan a ser **"Abrir nota"**; si no, **"Crear nota"**, que crea una nota en el mismo proyecto con la tarea adentro y la abre. También se actualiza el texto de la preferencia (`prefs.quickActionsHint`).
 - iOS: `CaptureSheet` (el campo "Agregá notas…"), `TaskDetailView`, `TaskRow`, `TaskSheets`, el parámetro `notes` del App Intent.
 - Búsqueda: `search_tasks` busca solo en títulos. El texto largo se encuentra con `search_pages`.
 - En su lugar, las tareas que están en una nota muestran la etiqueta "de: Nombre de la nota", que la abre.
@@ -147,7 +148,8 @@ Bases de datos/propiedades tipo Notion, bloques arrastrables, galería de templa
    - **Código** (~1160 apariciones de `list_id`/`listId`): `server/`, `shared/`, `web/`, A1Kit y la app iOS (`ListView` → `ProjectView`, `can(user, list, …)` → `can(user, project, …)`…).
    - **API y eventos**: `/api/projects`, SSE `project`, JSON `projectId`, export de datos, rutas web, deep links `a1://`. Sin redirects (los links de invitación viejos pueden romperse).
    - **MCP**: `list_projects`, `create_project`…, `projectId`, `a1://projects/*`, skills y prompts.
-   - **Textos** es/en en web, iOS y Siri, y README.
+   - **Textos** es/en en web, iOS y Siri, y README. Incluye los agregados en 709ca98: "Agrupar por lista" → "Agrupar por proyecto", "Mostrar lista en tareas" → "Mostrar proyecto en tareas", el chip "Mover" de las acciones rápidas, y `groupByList` → `groupByProject` en `SmartView`.
+   - **Preferencias locales** (`localStorage`): las claves que digan `list` se renombran leyendo primero la vieja, así nadie pierde "agrupar", el orden elegido o el último proyecto abierto.
 2. **Server: notas** — tablas `pages`, `page_revisions`, `pages_fts`, `tasks.page_id`; REST `/api/pages` (CRUD, historial, revert); permisos vía `can()` para notas en proyectos y dueño para privadas; evento SSE `page` (solo metadatos) y notas en `/api/state` (sin el cuerpo); soft-delete de 24 h. Tests: permisos (miembro, ex-miembro, privada), revisiones, conflicto de `baseRevision`.
 3. **Server: tareas dentro de notas** — parser de task lines (`shared/`, reutilizable en web), reconciliación al escribir la nota y reescritura de la línea al cambiar la tarea desde fuera. Tests E2E: dos clientes y un token MCP, ids perdidos, completar desde Hoy, borrar la línea, proyecto compartido.
 4. **MCP: notas** — tools de notas, resources `a1://pages/*`, skill `a1-notes`, `capture-from-notes` v2, scope `notes:write`, `pageId`/`pageTitle` en tareas.
@@ -192,6 +194,7 @@ Sale en el mismo release que las notas: el modelo mental nuevo ("un proyecto tie
 - Renombre completo listas → proyectos (DB, código, API, MCP, UI) como primer paso, conservando todos los datos de producción.
 - Sin compatibilidad hacia atrás en ningún lado: iOS lo usa solo el dueño y los links de invitación viejos pueden romperse.
 - Un solo stack de branches/PRs, probado y mergeado todo junto.
+- El chip de nota de las acciones rápidas pasa a ser "Abrir nota" (si la tarea está en una) o "Crear nota" (crea una nota en el mismo proyecto con la tarea adentro).
 
 ## Editor Markdown en iOS
 
