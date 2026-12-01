@@ -64,7 +64,10 @@ export async function loadCachedSnapshot(): Promise<Snapshot | null> {
   try {
     const tx = db.transaction(SNAPSHOT_STORE, "readonly");
     const snap = await reqPromise<Snapshot | undefined>(tx.objectStore(SNAPSHOT_STORE).get(SNAPSHOT_KEY));
-    return snap ?? null;
+    // A cache saved by an older version of the app (e.g. "lists" before they became projects) is
+    // ignored; the server's snapshot replaces it moments later.
+    if (!snap || !snap.user || !Array.isArray(snap.projects) || !Array.isArray(snap.tasks)) return null;
+    return snap;
   } catch {
     return null;
   }
