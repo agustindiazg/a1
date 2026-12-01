@@ -2,6 +2,8 @@
 
 Research · 1 diciembre 2026 · Sin cambios de código · Estado: dirección acordada, detalles abiertos
 
+> **Nombre en el código:** `notes` (tablas `notes`, `note_revisions`, `notes_fts`; rutas `/api/notes`; eventos `note`; tools MCP `*_note`), igual que en la app. Donde este documento dice "page", es una nota.
+
 ## Principios
 
 1. **Las notas son una herramienta más, no una obligación.** Ninguna tarea necesita una nota y crear una tarea no pasa por una.
