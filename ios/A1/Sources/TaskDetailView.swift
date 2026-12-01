@@ -2,7 +2,7 @@ import A1Kit
 import SwiftUI
 
 /// Superlist-style expandable Task Detail Inspector:
-/// - macOS & iPad (regular width): docks as a trailing inspector column beside the task list.
+/// - macOS & iPad (regular width): docks as a trailing inspector column beside the task project.
 /// - iPad (narrow) & iPhone: adapts smoothly to a sheet so task details are always comfortable to edit.
 struct TaskDetailView: View {
   @Environment(AppStore.self) private var store
@@ -19,8 +19,8 @@ struct TaskDetailView: View {
   @FocusState private var focusedField: Nav.DetailFocusField?
 
   var body: some View {
-    if let task = store.tasks[taskId], let list = store.lists[task.listId] {
-      detailContent(task: task, list: list)
+    if let task = store.tasks[taskId], let project = store.projects[task.projectId] {
+      detailContent(task: task, project: project)
         .onAppear {
           loadInitial(task)
           applyPendingFocus()
@@ -53,8 +53,8 @@ struct TaskDetailView: View {
     }
   }
 
-  private func detailContent(task: TaskItem, list: TaskList) -> some View {
-    let shared = list.members.count > 1
+  private func detailContent(task: TaskItem, project: TaskProject) -> some View {
+    let shared = project.members.count > 1
     let links = extractLinks(notesDraft)
 
     return VStack(spacing: 0) {
@@ -80,14 +80,14 @@ struct TaskDetailView: View {
           Spacer()
 
           if shared {
-            Button { nav.sheet = .share(list.id) } label: {
+            Button { nav.sheet = .share(project.id) } label: {
               HStack(spacing: -6) {
-                ForEach(list.members.prefix(3)) { m in
+                ForEach(project.members.prefix(3)) { m in
                   Avatar(profile: m, size: 22)
                     .overlay(Circle().stroke(Color.a1DetailHeaderBackground, lineWidth: 2))
                 }
-                if list.members.count > 3 {
-                  Text("+\(list.members.count - 3)")
+                if project.members.count > 3 {
+                  Text("+\(project.members.count - 3)")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: 22, height: 22)
@@ -97,7 +97,7 @@ struct TaskDetailView: View {
               }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(accessSummary(list: list))
+            .accessibilityLabel(accessSummary(project: project))
           }
 
           Menu {
@@ -108,7 +108,7 @@ struct TaskDetailView: View {
                     systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle")
             }
             Button {
-              nav.sheet = .share(list.id)
+              nav.sheet = .share(project.id)
             } label: {
               Label("Compartir", systemImage: "square.and.arrow.up")
             }
@@ -170,11 +170,11 @@ struct TaskDetailView: View {
 
         // Interactive Superlist-style metadata pills
         DetailFlowLayout(spacing: 8) {
-          listChip(task: task, currentList: list)
+          projectChip(task: task, currentProject: project)
           dueDateChip(task: task)
           priorityChip(task: task)
           if shared {
-            assigneeChip(task: task, list: list)
+            assigneeChip(task: task, project: project)
           }
         }
       }
@@ -247,7 +247,7 @@ struct TaskDetailView: View {
       // MARK: Quiet footer (access + activity + quick delete)
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 2) {
-          Text(accessSummary(list: list))
+          Text(accessSummary(project: project))
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
             .lineLimit(1)
@@ -279,19 +279,19 @@ struct TaskDetailView: View {
 
   // MARK: Metadata chips
 
-  private func listChip(task: TaskItem, currentList: TaskList) -> some View {
-    let available = store.orderedLists.contains(where: { $0.id == currentList.id })
-      ? store.orderedLists
-      : [currentList] + store.orderedLists
+  private func projectChip(task: TaskItem, currentProject: TaskProject) -> some View {
+    let available = store.orderedProjects.contains(where: { $0.id == currentProject.id })
+      ? store.orderedProjects
+      : [currentProject] + store.orderedProjects
 
     return Menu {
       ForEach(available) { target in
         Button {
-          guard target.id != task.listId else { return }
+          guard target.id != task.projectId else { return }
           store.move(task.id, to: target.id)
           nav.show("Se movió a “\(target.name)”")
         } label: {
-          if target.id == currentList.id {
+          if target.id == currentProject.id {
             Label(target.displayName, systemImage: "checkmark")
           } else {
             Text(target.displayName)
@@ -300,8 +300,8 @@ struct TaskDetailView: View {
       }
     } label: {
       HStack(spacing: 6) {
-        ListBadge(list: currentList, size: 16)
-        Text(currentList.name)
+        ProjectBadge(project: currentProject, size: 16)
+        Text(currentProject.name)
           .font(.system(size: 12.5, weight: .medium))
           .lineLimit(1)
       }
@@ -312,7 +312,7 @@ struct TaskDetailView: View {
     .menuIndicator(.hidden)
     .fixedSize()
     #endif
-    .accessibilityLabel("Lista: \(currentList.name)")
+    .accessibilityLabel("Proyecto: \(currentProject.name)")
   }
 
   private func subtasksSection(task: TaskItem) -> some View {
@@ -470,12 +470,12 @@ struct TaskDetailView: View {
     .accessibilityLabel(dueLabel.map { "Fecha límite: \($0)" } ?? "Fecha límite")
   }
 
-  private func assigneeChip(task: TaskItem, list: TaskList) -> some View {
+  private func assigneeChip(task: TaskItem, project: TaskProject) -> some View {
     let assignee = store.profile(task.assignedTo)
     let isAssigned = task.assignedTo != nil
 
     return Menu {
-      ForEach(list.members) { m in
+      ForEach(project.members) { m in
         Button {
           store.setAssignee(task.id, task.assignedTo == m.id ? nil : m.id)
         } label: {
@@ -588,12 +588,12 @@ struct TaskDetailView: View {
 
   // MARK: Formatting helpers
 
-  private func accessSummary(list: TaskList) -> String {
-    guard list.members.count > 1 else { return "Solo vos tenés acceso a esta tarea" }
-    let peers = list.members.filter { $0.id != store.me?.id }
+  private func accessSummary(project: TaskProject) -> String {
+    guard project.members.count > 1 else { return "Solo vos tenés acceso a esta tarea" }
+    let peers = project.members.filter { $0.id != store.me?.id }
     if peers.count == 1 { return "\(peers[0].name) tiene acceso a esta tarea" }
     if peers.count == 2 { return "\(peers[0].name) y \(peers[1].name) tienen acceso a esta tarea" }
-    return "\(list.members.count) personas tienen acceso a esta tarea"
+    return "\(project.members.count) personas tienen acceso a esta tarea"
   }
 
   private func activityLine(task: TaskItem, shared: Bool) -> String {

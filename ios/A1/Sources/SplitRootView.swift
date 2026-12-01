@@ -1,7 +1,7 @@
 import A1Kit
 import SwiftUI
 
-/// iPad & macOS layout (regular width): sidebar with views & lists, main task list beside it,
+/// iPad & macOS layout (regular width): sidebar with views & projects, main task project beside it,
 /// and an expandable Superlist-style trailing Task Detail Inspector when a task is selected.
 struct SplitRootView: View {
   @Environment(AppStore.self) private var store
@@ -34,7 +34,7 @@ struct SplitRootView: View {
         }
         .id(place) // a new place starts a fresh stack
       case nil:
-        ContentUnavailableView("Elegí una lista", systemImage: "sidebar.left")
+        ContentUnavailableView("Elegí un proyecto", systemImage: "sidebar.left")
       }
     }
     .inspector(isPresented: inspectorPresented) {
@@ -46,9 +46,9 @@ struct SplitRootView: View {
     }
     .onChange(of: nav.selection) { old, next in
       guard old != next else { return }
-      if case let .list(listId) = next,
+      if case let .project(projectId) = next,
          let id = nav.selectedTaskId,
-         store.tasks[id]?.listId == listId {
+         store.tasks[id]?.projectId == projectId {
         return
       }
       nav.selectTask(nil)
@@ -65,7 +65,7 @@ private struct PlaceView: View {
     case .upcoming: SmartListView(kind: .upcoming)
     case .all: SmartListView(kind: .all)
     case .assigned: SmartListView(kind: .assigned)
-    case let .list(id): ListDetailView(listId: id)
+    case let .project(id): ProjectDetailView(projectId: id)
     case .search: SearchView()
     case .profile: ProfileView()
     }
@@ -95,42 +95,42 @@ private struct Sidebar: View {
           .badge(store.allOpenTasks.count)
           .tag(Nav.Place.all)
           .accessibilityIdentifier("sidebar.all")
-        if store.hasSharedList {
+        if store.hasSharedProject {
           Label("Asignadas a mí", systemImage: "person.crop.circle.badge.checkmark")
             .badge(store.assignedToMe.count)
             .tag(Nav.Place.assigned)
         }
       }
 
-      Section("Mis listas") {
-        ForEach(store.orderedLists) { list in
-          SidebarListRow(list: list, unread: store.hasUnread(list.id))
+      Section("Mis proyectos") {
+        ForEach(store.orderedProjects) { project in
+          SidebarProjectRow(project: project, unread: store.hasUnread(project.id))
         }
-        Button { nav.creatingList = true } label: {
+        Button { nav.creatingProject = true } label: {
           #if os(macOS)
           HStack(spacing: 8) {
             Image(systemName: "plus.circle.fill")
               .font(.system(size: 16))
               .frame(width: 20, height: 20)
-            Text("Nueva lista")
+            Text("Nuevo proyecto")
               .fontWeight(.medium)
           }
           .padding(.vertical, 2)
           #else
-          Label("Nueva lista", systemImage: "plus.circle.fill").fontWeight(.medium)
+          Label("Nuevo proyecto", systemImage: "plus.circle.fill").fontWeight(.medium)
           #endif
         }
         .a1PlainListButtons()
         .foregroundStyle(Color.accentColor)
       }
 
-      if !store.archivedLists.isEmpty {
+      if !store.archivedProjects.isEmpty {
         Section(isExpanded: $archivedOpen) {
-          ForEach(store.archivedLists) { list in
-            SidebarListRow(list: list, unread: false)
+          ForEach(store.archivedProjects) { project in
+            SidebarProjectRow(project: project, unread: false)
           }
         } header: {
-          Label("Archivadas (\(store.archivedLists.count))", systemImage: "archivebox")
+          Label("Archivados (\(store.archivedProjects.count))", systemImage: "archivebox")
         }
       }
     }
@@ -143,9 +143,9 @@ private struct Sidebar: View {
   }
 }
 
-private struct SidebarListRow: View {
+private struct SidebarProjectRow: View {
   @Environment(AppStore.self) private var store
-  let list: TaskList
+  let project: TaskProject
   let unread: Bool
 
   var body: some View {
@@ -157,18 +157,18 @@ private struct SidebarListRow: View {
     let spacing: CGFloat = 10
     #endif
     HStack(spacing: spacing) {
-      ListBadge(list: list, size: badgeSize)
-      Text(list.name).lineLimit(1)
-      if list.members.count > 1 {
+      ProjectBadge(project: project, size: badgeSize)
+      Text(project.name).lineLimit(1)
+      if project.members.count > 1 {
         Image(systemName: "person.2.fill").font(.caption).foregroundStyle(.secondary)
       }
       Spacer(minLength: 4)
       if unread { Circle().fill(Color.accentColor).frame(width: 8, height: 8).accessibilityLabel("Actividad nueva") }
-      let count = store.openTasks(in: list.id).count
+      let count = store.openTasks(in: project.id).count
       if count > 0 { Text("\(count)").foregroundStyle(.secondary).monospacedDigit() }
     }
-    .tag(Nav.Place.list(list.id))
-    .contextMenu { ListMenuItems(listId: list.id) }
+    .tag(Nav.Place.project(project.id))
+    .contextMenu { ProjectMenuItems(projectId: project.id) }
   }
 }
 

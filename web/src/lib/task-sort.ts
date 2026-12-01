@@ -1,4 +1,4 @@
-import type { ListSortMode, Task } from "../../../shared/types.ts";
+import type { ProjectSortMode, Task } from "../../../shared/types.ts";
 
 /** Sortable key: dated tasks by date then time (timed before all-day), undated last. */
 function dueKey(task: Task): string {
@@ -9,7 +9,7 @@ function dueKey(task: Task): string {
  * Comparator for a Manual / Priority / Due date choice. Priority and Due date fall back to
  * `manual` for ties, so callers only say what "manual" means for their view.
  */
-export function compareBySort(mode: ListSortMode, manual: (a: Task, b: Task) => number): (a: Task, b: Task) => number {
+export function compareBySort(mode: ProjectSortMode, manual: (a: Task, b: Task) => number): (a: Task, b: Task) => number {
   return (a, b) => {
     if (mode === "priority" && b.priority !== a.priority) return b.priority - a.priority;
     if (mode === "due") {

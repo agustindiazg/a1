@@ -132,7 +132,7 @@ export function SettingsView() {
   const { user, settingsSection } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
-  // Bumped after a password change so the Devices list reloads (other sessions were signed out).
+  // Bumped after a password change so the Devices project reloads (other sessions were signed out).
   const [devicesVersion, setDevicesVersion] = useState(0);
   const [guestSignOutOpen, setGuestSignOutOpen] = useState(false);
 
@@ -1024,7 +1024,7 @@ function DevicesSection({ version }: { version: number }) {
     setError("");
     actions
       .listSessions()
-      .then((list) => active && setSessions(list))
+      .then((project) => active && setSessions(project))
       .catch(() => active && setError(t("devices.loadError")));
     return () => {
       active = false;
@@ -1042,7 +1042,7 @@ function DevicesSection({ version }: { version: number }) {
       await actions.revokeSession(session.id);
       setSessions((cur) => cur?.filter((s) => s.id !== session.id) ?? null);
       toast.info(tf("devices.signedOut", { device: deviceLabel(session.userAgent) }));
-      // Keep focus in the list: the next device's button, else the section heading.
+      // Keep focus in the project: the next device's button, else the section heading.
       (neighbor ?? document.querySelector<HTMLElement>(`#${sectionId("devices")} h2`))?.focus();
     } catch (err) {
       setError(messageOf(err, t("devices.revokeError")));
@@ -1297,7 +1297,7 @@ function PreferencesSection() {
           </SelectContent>
         </Select>
       </PreferenceRow>
-      <PreferenceRow label={t("list.completedTasks", locale)} hint={t("prefs.completedHint", locale)}>
+      <PreferenceRow label={t("project.completedTasks", locale)} hint={t("prefs.completedHint", locale)}>
         <SegmentedControl
           value={defaultCompleted}
           onValueChange={(v) => v && void actions.setDefaultCompleted(v as CompletedMode)}

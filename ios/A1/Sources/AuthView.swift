@@ -64,7 +64,7 @@ struct AuthView: View {
           .font(.title.bold())
           .accessibilityAddTraits(.isHeader)
           .contentTransition(.opacity)
-        Text("Listas compartidas que se actualizan en vivo en cada dispositivo.")
+        Text("Proyectos compartidos que se actualizan en vivo en cada dispositivo.")
           .font(.callout)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)

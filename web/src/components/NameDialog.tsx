@@ -16,7 +16,7 @@ type Props = {
   onClosed?: () => void;
 };
 
-/** A small dialog/drawer that asks for one name: new list, rename list. */
+/** A small dialog/drawer that asks for one name: new project, rename project. */
 export function NameDialog({ open, onOpenChange, title, submitLabel, initialValue = "", onSubmit, onClosed }: Props) {
   const locale = useLocale();
   const [error, setError] = useState("");
@@ -52,7 +52,7 @@ export function NameDialog({ open, onOpenChange, title, submitLabel, initialValu
       {/* key resets the field each time the dialog opens */}
       <form key={String(open)} onSubmit={submit} className="flex flex-col gap-4">
         <Field name="name">
-          <FieldLabel className="sr-only">{t("listSettings.name", locale)}</FieldLabel>
+          <FieldLabel className="sr-only">{t("projectSettings.name", locale)}</FieldLabel>
           <Input
             defaultValue={initialValue}
             required

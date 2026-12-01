@@ -21,27 +21,27 @@ import {
   UsersIcon,
   type LucideIcon,
 } from "lucide-react";
-import { ListGlyph } from "@/components/ListGlyph";
+import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { setLocale, t, useLocale } from "@/lib/i18n";
 import { actions, prefsOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 type PaletteItem = {
   id: string;
-  group: "Views" | "Lists" | "Tasks" | "Actions";
+  group: "Views" | "Projects" | "Tasks" | "Actions";
   label: string;
   meta?: string;
   icon: LucideIcon;
-  /** Replaces `icon`: a list's emoji or tinted icon. Decorative, like `icon`. */
+  /** Replaces `icon`: a project's emoji or tinted icon. Decorative, like `icon`. */
   glyph?: ReactNode;
-  /** Decorative prefix for `meta`, e.g. the task's list emoji. */
+  /** Decorative prefix for `meta`, e.g. the task's project emoji. */
   metaGlyph?: ReactNode;
   dim?: boolean;
   run: () => void;
 };
 
 export function CommandPalette() {
-  const { commandOpen, lists, tasks, theme, density } = useStore();
+  const { commandOpen, projects, tasks, theme, density } = useStore();
   const locale = useLocale();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -54,7 +54,7 @@ export function CommandPalette() {
     }
   }, [commandOpen]);
 
-  const hasSharedList = useMemo(() => [...lists.values()].some((l) => l.members.length > 1), [lists]);
+  const hasSharedProject = useMemo(() => [...projects.values()].some((l) => l.members.length > 1), [projects]);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -90,7 +90,7 @@ export function CommandPalette() {
         run: () => actions.selectView("all"),
       });
     }
-    if (hasSharedList && matches("assigned asignadas to me mine")) {
+    if (hasSharedProject && matches("assigned asignadas to me mine")) {
       out.push({
         id: "view:assigned",
         group: "Views",
@@ -100,19 +100,19 @@ export function CommandPalette() {
       });
     }
 
-    // Lists
-    for (const l of lists.values()) {
+    // Projects
+    for (const l of projects.values()) {
       const archived = Boolean(prefsOf(l.id).archived);
       if (matches(`${l.name} ${archived ? "archived" : ""}`)) {
         out.push({
-          id: `list:${l.id}`,
-          group: "Lists",
+          id: `project:${l.id}`,
+          group: "Projects",
           label: l.name,
           meta: archived ? "Archived" : l.members.length > 1 ? `${l.members.length} members` : undefined,
           icon: archived ? ArchiveIcon : l.members.length > 1 ? UsersIcon : ListTodoIcon,
-          glyph: archived ? undefined : <ListGlyph list={l} />,
+          glyph: archived ? undefined : <ProjectGlyph project={l} />,
           dim: archived,
-          run: () => actions.selectList(l.id),
+          run: () => actions.selectProject(l.id),
         });
       }
     }
@@ -128,13 +128,13 @@ export function CommandPalette() {
         .sort((a, b) => Number(a.done) - Number(b.done) || b.priority - a.priority || b.updatedAt - a.updatedAt)
         .slice(0, 12);
       for (const t of taskMatches) {
-        const parent = lists.get(t.listId);
+        const parent = projects.get(t.projectId);
         out.push({
           id: `task:${t.id}`,
           group: "Tasks",
           label: t.title,
           meta: parent?.name,
-          metaGlyph: parent && (parent.icon || parent.color) ? <ListGlyph list={parent} size="sm" fallback={null} /> : undefined,
+          metaGlyph: parent && (parent.icon || parent.color) ? <ProjectGlyph project={parent} size="sm" fallback={null} /> : undefined,
           icon: t.done ? CheckCircle2Icon : CircleIcon,
           dim: t.done,
           run: () => actions.jumpToTask(t.id),
@@ -210,7 +210,7 @@ export function CommandPalette() {
     }
 
     return out;
-  }, [query, lists, tasks, hasSharedList, theme, density, locale]);
+  }, [query, projects, tasks, hasSharedProject, theme, density, locale]);
 
   const clampedIndex = Math.min(activeIndex, Math.max(0, results.length - 1));
 
@@ -240,7 +240,7 @@ export function CommandPalette() {
     <Dialog open={commandOpen} onOpenChange={(next) => actions.setCommandOpen(next)}>
       <DialogBackdrop />
       <DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
-        <DialogTitle className="sr-only">Search lists, tasks, and actions</DialogTitle>
+        <DialogTitle className="sr-only">Search projects, tasks, and actions</DialogTitle>
         <div className="relative border-b">
           <SearchIcon
             aria-hidden="true"
@@ -273,8 +273,8 @@ export function CommandPalette() {
               const groupLabel =
                 item.group === "Views"
                   ? t("search.groupViews", locale)
-                  : item.group === "Lists"
-                    ? t("search.groupLists", locale)
+                  : item.group === "Projects"
+                    ? t("search.groupProjects", locale)
                     : item.group === "Tasks"
                       ? t("search.groupTasks", locale)
                       : t("search.groupActions", locale);

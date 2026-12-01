@@ -42,10 +42,10 @@ export async function ensurePushSubscription(): Promise<"subscribed" | "notifica
   }
 }
 
-export function showLocalNotification(title: string, body: string, listId: number): void {
+export function showLocalNotification(title: string, body: string, projectId: number): void {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
   try {
-    const n = new Notification(title, { body, icon: APP_ICON_URL, tag: `a1-list-${listId}` });
+    const n = new Notification(title, { body, icon: APP_ICON_URL, tag: `a1-project-${projectId}` });
     n.onclick = () => {
       window.focus();
       n.close();

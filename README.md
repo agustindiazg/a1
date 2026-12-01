@@ -3,33 +3,33 @@
 # A1 Todo
 
 A multi-user todo app (installable PWA) where changes show up live on every device.
-Mark a task done on your phone, and it updates right away on your laptop and for everyone the list is shared with.
+Mark a task done on your phone, and it updates right away on your laptop and for everyone the project is shared with.
 
 - **TypeScript everywhere.** The server runs `.ts` directly on Node 22.18+ (built-in type stripping, no compile step). The web app is built with Vite.
 - **UI:** [UI SDK](https://ui-sdk.dev) (`@ui-sdk/react`) components, themed to look like shadcn/ui with Tailwind CSS v4.
 - **Server without dependencies.** It uses only Node built-ins: `node:http`, `node:sqlite` and `node:crypto`.
-- **Multi-user from day one.** Accounts, private lists, and sharing a list with other users by username.
+- **Multi-user from day one.** Accounts, private projects, and sharing a project with other users by username.
 - **Guest mode.** "Try it as a guest" creates a random `guest_xxxxxxxx` account with a few starter tasks and signs it in, with no form to fill. It's handy for demos and for testing with several users: open a few private windows.
 
 ### Guest accounts
 
 - `POST /api/guest` creates a normal user with `is_guest = 1` and no password (`password_hash = ""`), so password login always fails for it. The session cookie is the only way in (30 days).
 - The `guest_` username prefix (and `guest.` / `guest-`) is reserved: sign-up and renames reject it.
-- Guests can share lists and be invited like anyone else.
+- Guests can share projects and be invited like anyone else.
 - Signing out of a guest account asks for confirmation, because the account can't be signed into again. Its first option is "Save account".
-- **Saving a guest account** (`POST /api/me/upgrade`, Settings › Account) sets a username, password and optional email on the same user row and clears `is_guest`, so its lists, tasks and shares stay.
+- **Saving a guest account** (`POST /api/me/upgrade`, Settings › Account) sets a username, password and optional email on the same user row and clears `is_guest`, so its projects, tasks and shares stay.
 
-### List settings
+### Project settings
 
-"List settings" (list menu) has two groups. **For everyone:** name, one emoji icon and a color (both stored apart from the name), and who can invite (the owner picks "Any member" or "Only me"; switching to "Only me" replaces the invite link so old copies stop working). **Just for me:** how completed tasks show, mute, archive, push. On the server every list permission goes through one function, `can(user, list, action)`, with a per-member `role` column ready for future roles. Settings › Preferences also has "Open on start" (last list, Today, Upcoming or Assigned to me).
+"Project settings" (project menu) has two groups. **For everyone:** name, one emoji icon and a color (both stored apart from the name), and who can invite (the owner picks "Any member" or "Only me"; switching to "Only me" replaces the invite link so old copies stop working). **Just for me:** how completed tasks show, mute, archive, push. On the server every project permission goes through one function, `can(user, project, action)`, with a per-member `role` column ready for future roles. Settings › Preferences also has "Open on start" (last project, Today, Upcoming or Assigned to me).
 
 ### Accounts and settings
 
-`/settings` has Profile (photo, display name, username), Account (email, password), Devices (signed-in sessions), Notifications, API tokens, Preferences (theme, density, language, default completed-tasks mode) and a Danger zone: export your data as JSON, or delete the account (shared lists you own pass to their longest-standing member; the confirmation shows exactly what will happen). Guests inactive for 30 days are deleted automatically.
+`/settings` has Profile (photo, display name, username), Account (email, password), Devices (signed-in sessions), Notifications, API tokens, Preferences (theme, density, language, default completed-tasks mode) and a Danger zone: export your data as JSON, or delete the account (shared projects you own pass to their longest-standing member; the confirmation shows exactly what will happen). Guests inactive for 30 days are deleted automatically.
 
 - **Usernames can change any time** (if free). Everything references users by id, so nothing needs migrating; always key on `id`, never on `username`. Inviting from search sends the user id for the same reason.
-- **Profile changes are live:** a `user` SSE event reaches everyone who shares a list with that person; a `me` event reaches their own devices. Email is private and never sent to anyone else.
-- **Photos** are cropped and resized in the browser (256×256 WebP) and stored in SQLite. The server checks the type by magic bytes and the size while streaming, and serves a photo only to its owner and people who share a list with them.
+- **Profile changes are live:** a `user` SSE event reaches everyone who shares a project with that person; a `me` event reaches their own devices. Email is private and never sent to anyone else.
+- **Photos** are cropped and resized in the browser (256×256 WebP) and stored in SQLite. The server checks the type by magic bytes and the size while streaming, and serves a photo only to its owner and people who share a project with them.
 - **Changing the password** signs out every other session (live). API tokens keep working; account endpoints reject API tokens.
 - **Rate limits** are per IP and per account. Set `TRUST_PROXY` (`1` or `cloudflare`, see the table below) only when running behind such a proxy; otherwise forwarding headers are ignored so they can't be used to dodge limits.
 
@@ -40,7 +40,7 @@ server/        Node HTTP server: API, auth, live events, serves dist/
 shared/        Types shared by server and client (API + event payloads)
 web/           Vite + React app
   src/components/ui/   shadcn-style wrappers (Button, Card, Badge, Toaster, Confirm)
-  src/components/      App screens (AuthScreen, Sidebar, ListView, TaskItem, dialogs)
+  src/components/      App screens (AuthScreen, Sidebar, ProjectView, TaskItem, dialogs)
   src/lib/store.ts     Client state + live sync
   public/              PWA manifest, service worker, icon
 test/          End-to-end tests (real server, multiple clients)
@@ -57,7 +57,7 @@ npm run build && npm start   # production: one process serves everything on :300
 ```
 
 To try live sync, open the app in two browsers (or a normal and a private window), sign in as two users,
-share a list from one to the other, and toggle tasks.
+share a project from one to the other, and toggle tasks.
 
 ## UI components
 
@@ -77,19 +77,19 @@ UI SDK is in **beta** (`0.1.0-beta.x`), so its APIs may still change.
 ```
  device A ──PATCH /api/tasks/7──▶  server ──writes──▶ SQLite
                                      │
-                                     └─ SSE "task" event ──▶ every open device of every list member
+                                     └─ SSE "task" event ──▶ every open device of every project member
 ```
 
 - Writes are plain JSON `fetch` calls. The UI updates optimistically and rolls back if the request fails.
-- Each device keeps a **Server-Sent Events** stream open at `/api/events`. After every write, the server pushes the changed task or list to all members of that list. Event payloads are typed in `shared/types.ts`.
+- Each device keeps a **Server-Sent Events** stream open at `/api/events`. After every write, the server pushes the changed task or project to all members of that project. Event payloads are typed in `shared/types.ts`.
 - Each time the stream connects or reconnects (and when a backgrounded mobile tab becomes visible again), the client loads a full snapshot from `/api/state`, so a device that was offline never misses changes.
-- When someone else completes a task on a shared list, the row is highlighted briefly and a toast shows who did it.
+- When someone else completes a task on a shared project, the row is highlighted briefly and a toast shows who did it.
 
 ## Data model
 
-`users` · `sessions` (HttpOnly cookie, 30 days) · `lists` (with an owner) · `list_members` · `tasks` (records `created_by` and `completed_by`)
+`users` · `sessions` (HttpOnly cookie, 30 days) · `projects` (with an owner) · `project_members` · `tasks` (records `created_by` and `completed_by`)
 
-Every list, including a user's default "My tasks", is shared through `list_members`, so there is a single permission check: *is this user a member of the list?*
+Every project, including a user's default "My tasks", is shared through `project_members`, so there is a single permission check: *is this user a member of the project?*
 
 ## Deploy
 

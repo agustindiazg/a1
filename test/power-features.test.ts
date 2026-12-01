@@ -108,16 +108,16 @@ describe("power features end-to-end (priorities, subtasks, reminders, recurrence
     assert.equal(tzRes.status, 200);
 
     const aliceState = (await alice<Snapshot>("GET", "/api/state")).body;
-    const listId = aliceState.lists[0]!.id;
+    const projectId = aliceState.projects[0]!.id;
     const bobState = (await bob<Snapshot>("GET", "/api/state")).body;
 
-    // Share list with Bob
-    assert.equal((await alice("POST", `/api/lists/${listId}/members`, { userId: bobState.user.id })).status, 200);
+    // Share project with Bob
+    assert.equal((await alice("POST", `/api/projects/${projectId}/members`, { userId: bobState.user.id })).status, 200);
 
     const bobStream = await subscribe(srv.base, bob.cookie);
     try {
       // 1. Create task with priority, dueDate, dueTime, recurrence, subtasks, and personal reminder
-      const createRes = await alice<Task>("POST", `/api/lists/${listId}/tasks`, {
+      const createRes = await alice<Task>("POST", `/api/projects/${projectId}/tasks`, {
         title: "Pagar expensas",
         priority: 3,
         dueDate: "2026-12-05",
@@ -218,7 +218,7 @@ describe("power features end-to-end (priorities, subtasks, reminders, recurrence
       const mcpAdd = await mcpCall("tools/call", {
         name: "add_tasks",
         arguments: {
-          listId,
+          projectId,
           tasks: [
             {
               title: "Backup semanal",
@@ -239,7 +239,7 @@ describe("power features end-to-end (priorities, subtasks, reminders, recurrence
 
       const mcpGet = await mcpCall("tools/call", {
         name: "get_tasks",
-        arguments: { listId, priority: 2, hasRecurrence: true },
+        arguments: { projectId, priority: 2, hasRecurrence: true },
       });
       assert.equal(mcpGet.error, undefined);
       const filtered = mcpGet.result?.structuredContent?.tasks as { title: string }[];

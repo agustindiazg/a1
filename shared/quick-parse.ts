@@ -96,7 +96,7 @@ export function parseQuickInput(
   let recurrence: RecurrenceRule | null = null;
   let reminderOffsetMinutes: number | null = null;
 
-  // 1. @username mention (always enabled in shared lists, matching existing A1 behavior)
+  // 1. @username mention (always enabled in shared projects, matching existing A1 behavior)
   const members = opts.members ?? [];
   if (members.length >= 2 && !dismissed.has("assignee")) {
     const matches = [...raw.matchAll(/(?:^|\s)(@([a-zA-Z0-9_.-]+))(?=\s|$)/g)];

@@ -22,7 +22,7 @@ import {
   XIcon,
   type LucideIcon,
 } from "lucide-react";
-import { ListGlyph } from "@/components/ListGlyph";
+import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { MobileTopActions } from "@/components/MobileTopActions";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { setLocale, t, useLocale } from "@/lib/i18n";
@@ -31,7 +31,7 @@ import { cn } from "@/lib/utils";
 
 type SearchResult = {
   id: string;
-  group: "tasks" | "lists" | "views" | "actions";
+  group: "tasks" | "projects" | "views" | "actions";
   label: string;
   meta?: string;
   icon: LucideIcon;
@@ -43,13 +43,13 @@ type SearchResult = {
 
 /** Full-page Search view (primary Search experience on mobile so Search is never a modal). */
 export function SearchView() {
-  const { lists, tasks, theme, density, user, status, pendingOps } = useStore();
+  const { projects, tasks, theme, density, user, status, pendingOps } = useStore();
   const locale = useLocale();
   const es = locale === "es";
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const hasSharedList = useMemo(() => [...lists.values()].some((l) => l.members.length > 1), [lists]);
+  const hasSharedProject = useMemo(() => [...projects.values()].some((l) => l.members.length > 1), [projects]);
 
   const sections = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -73,13 +73,13 @@ export function SearchView() {
         .sort((a, b) => Number(a.done) - Number(b.done) || b.updatedAt - a.updatedAt)
         .slice(0, 20);
       for (const task of matched) {
-        const parent = lists.get(task.listId);
+        const parent = projects.get(task.projectId);
         taskResults.push({
           id: `task:${task.id}`,
           group: "tasks",
           label: task.title,
           meta: parent?.name,
-          metaGlyph: parent && (parent.icon || parent.color) ? <ListGlyph list={parent} size="sm" fallback={null} /> : undefined,
+          metaGlyph: parent && (parent.icon || parent.color) ? <ProjectGlyph project={parent} size="sm" fallback={null} /> : undefined,
           icon: task.done ? CheckCircle2Icon : CircleIcon,
           dim: task.done,
           run: () => actions.jumpToTask(task.id),
@@ -87,13 +87,13 @@ export function SearchView() {
       }
     }
 
-    const listResults: SearchResult[] = [];
-    for (const l of lists.values()) {
+    const projectResults: SearchResult[] = [];
+    for (const l of projects.values()) {
       const archived = Boolean(prefsOf(l.id).archived);
-      if (matches(`${l.name} ${archived ? "archived archivada" : ""}`)) {
-        listResults.push({
-          id: `list:${l.id}`,
-          group: "lists",
+      if (matches(`${l.name} ${archived ? "archived archivado archivada" : ""}`)) {
+        projectResults.push({
+          id: `project:${l.id}`,
+          group: "projects",
           label: l.name,
           meta: archived
             ? t("nav.archived", locale)
@@ -103,9 +103,9 @@ export function SearchView() {
                 : `${l.members.length} members`
               : undefined,
           icon: archived ? ArchiveIcon : l.members.length > 1 ? UsersIcon : ListTodoIcon,
-          glyph: archived ? undefined : <ListGlyph list={l} />,
+          glyph: archived ? undefined : <ProjectGlyph project={l} />,
           dim: archived,
-          run: () => actions.selectList(l.id),
+          run: () => actions.selectProject(l.id),
         });
       }
     }
@@ -138,7 +138,7 @@ export function SearchView() {
         run: () => actions.selectView("all"),
       });
     }
-    if (hasSharedList && matches("assigned asignadas to me mine")) {
+    if (hasSharedProject && matches("assigned asignadas to me mine")) {
       viewResults.push({
         id: "view:assigned",
         group: "views",
@@ -221,11 +221,11 @@ export function SearchView() {
 
     const groups: { key: SearchResult["group"]; title: string; items: SearchResult[] }[] = [];
     if (taskResults.length) groups.push({ key: "tasks", title: t("search.groupTasks", locale), items: taskResults });
-    if (listResults.length) groups.push({ key: "lists", title: t("search.groupLists", locale), items: listResults });
+    if (projectResults.length) groups.push({ key: "projects", title: t("search.groupProjects", locale), items: projectResults });
     if (viewResults.length) groups.push({ key: "views", title: t("search.groupViews", locale), items: viewResults });
     if (actionResults.length) groups.push({ key: "actions", title: t("search.groupActions", locale), items: actionResults });
     return groups;
-  }, [query, lists, tasks, hasSharedList, theme, density, locale, es, user]);
+  }, [query, projects, tasks, hasSharedProject, theme, density, locale, es, user]);
 
   return (
     <div className="task-view mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-8">

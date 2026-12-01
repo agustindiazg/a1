@@ -70,11 +70,11 @@ final class A1UITests: XCTestCase {
   func testGuestFlow() throws {
     try skipOnPad()
     signInAsGuest()
-    shot("01-lists-home")
+    shot("01-projects-home")
 
     row("My tasks").tap()
     waitFor(row("Check me off ✓"))
-    shot("02-list")
+    shot("02-project")
 
     // New task from the floating "+", due today.
     app.buttons["action.newTask"].tap()
@@ -113,10 +113,10 @@ final class A1UITests: XCTestCase {
     app.buttons["Deshacer"].tap()
     waitFor(row("Comprar leche"))
 
-    // The list's ⋯ menu.
-    app.buttons["Opciones de la lista"].tap()
-    waitFor(app.buttons["Ajustes de la lista…"])
-    shot("07-list-menu")
+    // The project's ⋯ menu.
+    app.buttons["Opciones del proyecto"].tap()
+    waitFor(app.buttons["Ajustes del proyecto…"])
+    shot("07-project-menu")
 
     // Notion-style header: pick a cover from the ⋯ menu.
     app.buttons["Agregar portada"].tap()
@@ -124,11 +124,11 @@ final class A1UITests: XCTestCase {
     app.buttons["Océano"].tap()
     waitFor(app.buttons["Portada: Océano. Cambiar portada"])
     shot("07b-cover")
-    app.buttons["Opciones de la lista"].tap()
-    waitFor(app.buttons["Ajustes de la lista…"])
-    app.buttons["Ajustes de la lista…"].tap()
-    waitFor(app.navigationBars["Ajustes de la lista"])
-    shot("08-list-settings")
+    app.buttons["Opciones del proyecto"].tap()
+    waitFor(app.buttons["Ajustes del proyecto…"])
+    app.buttons["Ajustes del proyecto…"].tap()
+    waitFor(app.navigationBars["Ajustes del proyecto"])
+    shot("08-project-settings")
     app.buttons["Cancelar"].tap()
 
     // Share sheet.
@@ -154,16 +154,16 @@ final class A1UITests: XCTestCase {
     shot("11-search")
   }
 
-  /// Home: swiping a list left offers Eliminar, which asks before deleting.
-  func testSwipeDeleteListFromHome() throws {
+  /// Home: swiping a project left offers Eliminar, which asks before deleting.
+  func testSwipeDeleteProjectFromHome() throws {
     try skipOnPad()
     signInAsGuest()
     swipeToDelete("My tasks")
     shot("home-swipe-delete")
     app.buttons["Eliminar"].tap()
-    waitFor(app.buttons["Eliminar lista"])
+    waitFor(app.buttons["Eliminar proyecto"])
     shot("home-swipe-confirm")
-    app.buttons["Eliminar lista"].tap()
+    app.buttons["Eliminar proyecto"].tap()
     XCTAssertTrue(row("My tasks").waitForNonExistence(timeout: 5))
   }
 
@@ -200,7 +200,7 @@ final class A1UITests: XCTestCase {
     waitFor(app.navigationBars["Editar perfil"])
   }
 
-  /// iPad: sidebar with the views and lists, the selected one beside it; sheets as centered forms.
+  /// iPad: sidebar with the views and projects, the selected one beside it; sheets as centered forms.
   func testIPadSidebar() throws {
     guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad layout") }
     XCUIDevice.shared.orientation = .landscapeLeft
@@ -209,7 +209,7 @@ final class A1UITests: XCTestCase {
 
     row("My tasks").tap()
     waitFor(row("Check me off ✓"))
-    shot("p-02-list")
+    shot("p-02-project")
 
     app.buttons["action.newTask"].tap()
     waitFor(app.navigationBars["Nueva tarea"])
@@ -282,19 +282,19 @@ final class A1UITests: XCTestCase {
     }
     try await dismissSavePassword(within: 10)
     row("My tasks").tap()
-    if !app.buttons["Opciones de la lista"].waitForExistence(timeout: 3) {
+    if !app.buttons["Opciones del proyecto"].waitForExistence(timeout: 3) {
       try await dismissSavePassword(within: 5)
       row("My tasks").tap()
     }
-    waitFor(app.buttons["Opciones de la lista"])
+    waitFor(app.buttons["Opciones del proyecto"])
     try await Task.sleep(for: .seconds(1)) // let the event stream connect
 
     // "Laptop": the test runner's own session (cookie jar) for the same user.
     let (stateData, _) = try await laptop.data(from: server.appending(path: "/api/state"))
     let state = try JSONSerialization.jsonObject(with: stateData) as! [String: Any]
-    let listId = ((state["lists"] as! [[String: Any]]).first!["id"] as! Int)
+    let projectId = ((state["projects"] as! [[String: Any]]).first!["id"] as! Int)
 
-    let status = try await post(laptop, "/api/lists/\(listId)/tasks", ["title": "Desde la laptop"])
+    let status = try await post(laptop, "/api/projects/\(projectId)/tasks", ["title": "Desde la laptop"])
     XCTAssertEqual(status, 201)
 
     waitFor(row("Desde la laptop"), 5)

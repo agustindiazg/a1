@@ -7,14 +7,14 @@ import { actions, prefsOf, useStore } from "@/lib/store";
  * Opens the global native New Task bottom drawer (`MobileCapture`).
  */
 export function MobileTopActions() {
-  const { lists } = useStore();
+  const { projects } = useStore();
   const locale = useLocale();
-  const hasActiveList = [...lists.values()].some((l) => !prefsOf(l.id).archived);
+  const hasActiveProject = [...projects.values()].some((l) => !prefsOf(l.id).archived);
 
   return (
     <button
       type="button"
-      disabled={!hasActiveList}
+      disabled={!hasActiveProject}
       onClick={() => actions.setCaptureOpen(true)}
       aria-label={t("task.new", locale)}
       className="ios-glass-circle-btn ios-glass-add-btn liquid-glass"

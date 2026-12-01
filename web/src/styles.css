@@ -49,15 +49,15 @@
   --success: light-dark(#34c759, #30d158);
   --warning: light-dark(#ff9500, #ff9f0a);
 
-  /* List colors (LIST_COLORS in shared/types.ts): Apple system calibrated shades */
-  --list-gray: light-dark(#636366, #98989d);
-  --list-red: light-dark(#ff3b30, #ff453a);
-  --list-orange: light-dark(#ff9500, #ff9f0a);
-  --list-yellow: light-dark(#cc8e00, #ffd60a);
-  --list-green: light-dark(#28a745, #30d158);
-  --list-blue: light-dark(#007aff, #0a84ff);
-  --list-purple: light-dark(#af52de, #bf5af2);
-  --list-pink: light-dark(#ff2d55, #ff375f);
+  /* Project colors (PROJECT_COLORS in shared/types.ts): Apple system calibrated shades */
+  --project-gray: light-dark(#636366, #98989d);
+  --project-red: light-dark(#ff3b30, #ff453a);
+  --project-orange: light-dark(#ff9500, #ff9f0a);
+  --project-yellow: light-dark(#cc8e00, #ffd60a);
+  --project-green: light-dark(#28a745, #30d158);
+  --project-blue: light-dark(#007aff, #0a84ff);
+  --project-purple: light-dark(#af52de, #bf5af2);
+  --project-pink: light-dark(#ff2d55, #ff375f);
 }
 
 :root[data-theme="light"] {
@@ -315,18 +315,18 @@
 /* Subtle semantic priority tint on checkboxes (zero change for priority 0) */
 [data-priority="1"] > [data-slot="checkbox"]:not([data-checked]),
 .cb-priority-1:not([data-checked]) {
-  border-color: var(--list-blue) !important;
-  background-color: color-mix(in srgb, var(--list-blue) 10%, transparent);
+  border-color: var(--project-blue) !important;
+  background-color: color-mix(in srgb, var(--project-blue) 10%, transparent);
 }
 [data-priority="2"] > [data-slot="checkbox"]:not([data-checked]),
 .cb-priority-2:not([data-checked]) {
-  border-color: var(--list-orange) !important;
-  background-color: color-mix(in srgb, var(--list-orange) 11%, transparent);
+  border-color: var(--project-orange) !important;
+  background-color: color-mix(in srgb, var(--project-orange) 11%, transparent);
 }
 [data-priority="3"] > [data-slot="checkbox"]:not([data-checked]),
 .cb-priority-3:not([data-checked]) {
-  border-color: var(--list-red) !important;
-  background-color: color-mix(in srgb, var(--list-red) 12%, transparent);
+  border-color: var(--project-red) !important;
+  background-color: color-mix(in srgb, var(--project-red) 12%, transparent);
 }
 
 /* Quiet loading placeholder */
@@ -356,7 +356,7 @@
   background: var(--app-surface);
 }
 
-/* Desktop task list: open, calm rows with subtle hairline dividers (Linear / Things feel) */
+/* Desktop task project: open, calm rows with subtle hairline dividers (Linear / Things feel) */
 .task-list-group {
   background: transparent;
   border: 0;
@@ -558,7 +558,7 @@
 
 /* ============================================================================
    iOS Native Mobile Presentation (< 768px)
-   Clean Apple system neutrals (#f2f2f7 / #000000), crisp inset grouped lists,
+   Clean Apple system neutrals (#f2f2f7 / #000000), crisp inset grouped projects,
    floating Liquid Glass navigation chrome, and bottom drawers only (no modals).
    ============================================================================ */
 @media (max-width: 767px) {
@@ -845,7 +845,7 @@
     pointer-events: auto;
   }
 
-  /* Floating Liquid Glass back pill (< Listas) — 44px native iOS 26 height */
+  /* Floating Liquid Glass back pill (< Proyectos) — 44px native iOS 26 height */
   .ios-glass-pill {
     display: inline-flex;
     align-items: center;
@@ -1130,7 +1130,7 @@
     background: var(--app-sheet-card);
   }
 
-  .ios-lists-sheet {
+  .ios-projects-sheet {
     height: 86dvh;
     max-height: calc(var(--visual-viewport-height, 100dvh) - env(safe-area-inset-top) - 12px);
   }
@@ -1261,17 +1261,17 @@
     z-index: 2;
   }
 
-  /* Home list rows: swipe left to reveal Delete/Leave (layers shared with task rows) */
-  .list-row-swipe-track {
+  /* Home project rows: swipe left to reveal Delete/Leave (layers shared with task rows) */
+  .project-row-swipe-track {
     overflow: hidden;
   }
-  .list-row-foreground {
+  .project-row-foreground {
     background: var(--app-surface);
   }
-  .ios-sheet .list-row-foreground {
+  .ios-sheet .project-row-foreground {
     background: var(--app-sheet-card);
   }
-  .list-row-swipe-delete {
+  .project-row-swipe-delete {
     background: var(--color-destructive);
   }
 
@@ -1503,7 +1503,7 @@ html[data-nav-transition^="desktop-"]::view-transition-new(page-content) {
 }
 
 /* Desktop hover chips on a task's second (metadata) line. They take over that line on hover: the date
-   (which the date chip repeats) and "Added by…" step aside, list and subtask chips stay. On rows with no
+   (which the date chip repeats) and "Added by…" step aside, project and subtask chips stay. On rows with no
    metadata the line appears instead. Stays open while one of their menus is open.
    At rest the chips are display:none (not zero-sized: a squeezed, wrapping toolbar stacks its chips
    vertically and balloons the row). The swap is instant and in one step; only the fade-in is delayed. */

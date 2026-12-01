@@ -54,7 +54,7 @@ export function ResponsiveSheet({
 }: ResponsiveSheetProps) {
   const isMobile = useIsMobile();
   const locale = useLocale();
-  const doneLabel = closeLabel ?? t("lists.done", locale);
+  const doneLabel = closeLabel ?? t("projects.done", locale);
 
   if (isMobile) {
     return (

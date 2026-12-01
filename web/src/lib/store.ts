@@ -7,13 +7,13 @@ import { t, tf } from "./i18n";
 import { formatDueDate, localTimezone } from "./dates";
 import { toast } from "@/components/ui/toaster";
 import { api, ApiRequestError, setUnauthorizedHandler, UnauthorizedError } from "./api";
-import { normalizeList } from "./list-style";
+import { normalizeProject } from "./project-style";
 import { applyTheme, DENSITY_KEY, savedDensity, savedTheme, THEME_KEY, type Density, type Theme } from "./appearance";
 import {
   clearOfflineData,
   enqueueOutbox,
   isNetworkError,
-  listOutbox,
+  projectOutbox,
   loadCachedSnapshot,
   newOpId,
   removeOutboxOp,
@@ -34,16 +34,16 @@ import { storageGet, storageSet } from "./storage";
 import { classifyNavTransition, runNavTransition } from "./view-transition";
 import {
   DEFAULT_COMPLETED_MODE,
-  DEFAULT_LIST_PREFS,
+  DEFAULT_PROJECT_PREFS,
   type ApiToken,
   type CompletedMode,
   type CreateApiTokenRequest,
   type DeletionPreview,
   type GuestUpgrade,
   type InvitePreview,
-  type List,
-  type ListPrefs,
-  type ListUpdate,
+  type Project,
+  type ProjectPrefs,
+  type ProjectUpdate,
   type Me,
   type MeUpdate,
   type OAuthAppGrant,
@@ -70,11 +70,11 @@ import {
 
 export type ConnectionStatus = "connecting" | "live" | "offline";
 
-export type ListDialog = { kind: "share" | "rename" | "settings" | "transfer-leave"; listId: number };
+export type ProjectDialog = { kind: "share" | "rename" | "settings" | "transfer-leave"; projectId: number };
 
 export type ActiveView =
-  | "lists"
-  | "list"
+  | "projects"
+  | "project"
   | "today"
   | "upcoming"
   | "all"
@@ -90,23 +90,23 @@ export type Settling = "hold" | "leave";
 
 export type DetailFocusRequest = { taskId: number; field: "title" | "notes" | "subtasks"; seq: number };
 
-const TASK_VIEWS: ReadonlySet<ActiveView> = new Set(["list", "today", "upcoming", "all", "assigned"]);
+const TASK_VIEWS: ReadonlySet<ActiveView> = new Set(["project", "today", "upcoming", "all", "assigned"]);
 
 export type State = {
   phase: "loading" | "signed-out" | "ready";
   user: Me | null;
-  lists: ReadonlyMap<number, List>;
+  projects: ReadonlyMap<number, Project>;
   tasks: ReadonlyMap<number, Task>;
-  /** This user's per-list display prefs. Lists without an entry use DEFAULT_LIST_PREFS. */
-  prefs: ReadonlyMap<number, ListPrefs>;
+  /** This user's per-project display prefs. Projects without an entry use DEFAULT_PROJECT_PREFS. */
+  prefs: ReadonlyMap<number, ProjectPrefs>;
   /** Known profiles by user id (includes former members). Never key anything on usernames. */
   users: ReadonlyMap<number, Profile>;
-  /** Per-list last_seen_at timestamp for unread activity dots. */
+  /** Per-project last_seen_at timestamp for unread activity dots. */
   lastSeen: ReadonlyMap<number, number>;
-  /** Shared-list peers currently online over SSE. */
+  /** Shared-project peers currently online over SSE. */
   onlineUsers: ReadonlySet<number>;
   view: ActiveView;
-  currentListId: number | null;
+  currentProjectId: number | null;
   /** Task currently open in the Task Detail Inspector (split pane on desktop, sheet on narrow viewports). */
   selectedTaskId: number | null;
   /** Optional one-shot focus request when opening details (e.g. `o` focuses the notes field). */
@@ -119,10 +119,10 @@ export type State = {
   pendingOps: number;
   /** Tasks changed by someone else a moment ago, highlighted briefly. */
   flashing: ReadonlySet<number>;
-  /** Tasks the local user just completed, kept in the open list for a moment. */
+  /** Tasks the local user just completed, kept in the open project for a moment. */
   settling: ReadonlyMap<number, Settling>;
-  /** The share/rename/transfer dialog, for any list (not just the current one). */
-  dialog: ListDialog | null;
+  /** The share/rename/transfer dialog, for any project (not just the current one). */
+  dialog: ProjectDialog | null;
   commandOpen: boolean;
   shortcutsOpen: boolean;
   /** The full-page welcome, shown in place of the app once right after a brand-new guest account is created. */
@@ -146,14 +146,14 @@ let startViewPending = initialRoute.kind === "default";
 let state: State = {
   phase: "loading",
   user: null,
-  lists: new Map(),
+  projects: new Map(),
   tasks: new Map(),
   prefs: new Map(),
   users: new Map(),
   lastSeen: new Map(),
   onlineUsers: new Set(),
   view:
-    initialRoute.kind === "lists" ||
+    initialRoute.kind === "projects" ||
     initialRoute.kind === "today" ||
     initialRoute.kind === "upcoming" ||
     initialRoute.kind === "all" ||
@@ -164,8 +164,8 @@ let state: State = {
     initialRoute.kind === "join" ||
     initialRoute.kind === "oauth-authorize"
       ? initialRoute.kind
-      : "list",
-  currentListId: initialRoute.kind === "list" ? initialRoute.listId : Number(storageGet("listId")) || null,
+      : "project",
+  currentProjectId: initialRoute.kind === "project" ? initialRoute.projectId : Number(storageGet("projectId")) || null,
   selectedTaskId: null,
   detailFocus: null,
   joinToken: initialRoute.kind === "join" ? initialRoute.token : null,
@@ -196,7 +196,7 @@ function schedulePersistSnapshot(): void {
     if (state.phase !== "ready" || !state.user) return;
     const snap: Snapshot = {
       user: state.user,
-      lists: [...state.lists.values()],
+      projects: [...state.projects.values()],
       tasks: [...state.tasks.values()],
       prefs: Object.fromEntries([...state.prefs.entries()]),
       users: Object.fromEntries([...state.users.entries()]),
@@ -209,8 +209,8 @@ function schedulePersistSnapshot(): void {
 
 function set(patch: Partial<State> | ((s: State) => Partial<State>)): void {
   state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
-  // A dialog for a list that's gone (deleted, left, unshared) closes by itself.
-  if (state.dialog && !state.lists.has(state.dialog.listId)) state = { ...state, dialog: null };
+  // A dialog for a project that's gone (deleted, left, unshared) closes by itself.
+  if (state.dialog && !state.projects.has(state.dialog.projectId)) state = { ...state, dialog: null };
   // Close the Task Detail Inspector if its task disappeared or we left task views.
   if (
     state.selectedTaskId !== null &&
@@ -218,7 +218,7 @@ function set(patch: Partial<State> | ((s: State) => Partial<State>)): void {
   ) {
     state = { ...state, selectedTaskId: null, detailFocus: null };
   }
-  if (state.currentListId !== null) storageSet("listId", String(state.currentListId));
+  if (state.currentProjectId !== null) storageSet("projectId", String(state.currentProjectId));
   for (const l of listeners) l();
   schedulePersistSnapshot();
 }
@@ -247,33 +247,33 @@ function without<V>(map: ReadonlyMap<number, V>, id: number): Map<number, V> {
   return next;
 }
 
-function firstListId(lists: ReadonlyMap<number, List>): number | null {
-  return lists.keys().next().value ?? null;
+function firstProjectId(projects: ReadonlyMap<number, Project>): number | null {
+  return projects.keys().next().value ?? null;
 }
 
-function sortedListMap(lists: List[]): Map<number, List> {
-  const ordered = [...lists].sort((a, b) => a.position - b.position || a.id - b.id);
+function sortedProjectMap(projects: Project[]): Map<number, Project> {
+  const ordered = [...projects].sort((a, b) => a.position - b.position || a.id - b.id);
   return new Map(ordered.map((l) => [l.id, l]));
 }
 
-function reorderListMap(lists: ReadonlyMap<number, List>, orderedIds: number[]): Map<number, List> {
-  const next = new Map<number, List>();
+function reorderProjectMap(projects: ReadonlyMap<number, Project>, orderedIds: number[]): Map<number, Project> {
+  const next = new Map<number, Project>();
   let pos = 1024;
   for (const id of orderedIds) {
-    const l = lists.get(id);
+    const l = projects.get(id);
     if (l) {
       next.set(id, { ...l, position: pos });
       pos += 1024;
     }
   }
-  for (const [id, l] of lists) {
+  for (const [id, l] of projects) {
     if (!next.has(id)) next.set(id, { ...l, position: pos }), (pos += 1024);
   }
   return next;
 }
 
 function currentRouteTarget(s: State): RouteTarget {
-  if (s.view === "lists") return { kind: "lists" };
+  if (s.view === "projects") return { kind: "projects" };
   if (s.view === "today") return { kind: "today" };
   if (s.view === "upcoming") return { kind: "upcoming" };
   if (s.view === "all") return { kind: "all" };
@@ -283,7 +283,7 @@ function currentRouteTarget(s: State): RouteTarget {
   if (s.view === "settings") return { kind: "settings", section: s.settingsSection };
   if (s.view === "join" && s.joinToken) return { kind: "join", token: s.joinToken };
   if (s.view === "oauth-authorize") return { kind: "oauth-authorize" };
-  if (s.currentListId !== null) return { kind: "list", listId: s.currentListId };
+  if (s.currentProjectId !== null) return { kind: "project", projectId: s.currentProjectId };
   return { kind: "default" };
 }
 
@@ -292,13 +292,13 @@ export function displayName(p: Pick<Profile, "username" | "displayName">): strin
   return p.displayName?.trim() || p.username;
 }
 
-/** Everything known about a user id: the signed-in user, the users map, or a list member. */
+/** Everything known about a user id: the signed-in user, the users map, or a project member. */
 export function profileOf(id: number | null): Profile | undefined {
   if (id === null) return undefined;
   if (state.user?.id === id) return state.user;
   const cached = state.users.get(id);
   if (cached) return cached;
-  for (const l of state.lists.values()) for (const m of l.members) if (m.id === id) return m;
+  for (const l of state.projects.values()) for (const m of l.members) if (m.id === id) return m;
   return undefined;
 }
 
@@ -328,7 +328,7 @@ function toProfile(id: number, value: Profile | string): Profile {
   return { id, username: value.username, displayName: value.displayName ?? null, avatarVersion: value.avatarVersion ?? null };
 }
 
-/** Puts a changed profile everywhere it shows: the users map, every list's members, and `user` if it's us. */
+/** Puts a changed profile everywhere it shows: the users map, every project's members, and `user` if it's us. */
 function applyProfile(s: State, profile: Profile): Partial<State> {
   const clean: Profile = {
     id: profile.id,
@@ -336,15 +336,15 @@ function applyProfile(s: State, profile: Profile): Partial<State> {
     displayName: profile.displayName,
     avatarVersion: profile.avatarVersion,
   };
-  let lists: Map<number, List> | null = null;
-  for (const [id, l] of s.lists) {
+  let projects: Map<number, Project> | null = null;
+  for (const [id, l] of s.projects) {
     if (!l.members.some((m) => m.id === clean.id)) continue;
-    lists ??= new Map(s.lists);
-    lists.set(id, { ...l, members: l.members.map((m) => (m.id === clean.id ? clean : m)) });
+    projects ??= new Map(s.projects);
+    projects.set(id, { ...l, members: l.members.map((m) => (m.id === clean.id ? clean : m)) });
   }
   return {
     users: withEntry(s.users, clean.id, clean),
-    ...(lists ? { lists } : {}),
+    ...(projects ? { projects } : {}),
     ...(s.user && s.user.id === clean.id ? { user: { ...s.user, ...clean } } : {}),
   };
 }
@@ -379,22 +379,22 @@ function applyMe(raw: Me): void {
   set((s) => ({ ...applyProfile(s, me), user: me }));
 }
 
-/** Puts a list from the server into the map, keeping this user's own sidebar position. */
-function withList(lists: ReadonlyMap<number, List>, list: List): Map<number, List> {
-  const clean = normalizeList(list);
-  return withEntry(lists, clean.id, { ...clean, position: lists.get(clean.id)?.position ?? clean.position });
+/** Puts a project from the server into the map, keeping this user's own sidebar position. */
+function withProject(projects: ReadonlyMap<number, Project>, project: Project): Map<number, Project> {
+  const clean = normalizeProject(project);
+  return withEntry(projects, clean.id, { ...clean, position: projects.get(clean.id)?.position ?? clean.position });
 }
 
-export function prefsOf(listId: number): ListPrefs {
-  return state.prefs.get(listId) ?? DEFAULT_LIST_PREFS;
+export function prefsOf(projectId: number): ProjectPrefs {
+  return state.prefs.get(projectId) ?? DEFAULT_PROJECT_PREFS;
 }
 
 export function defaultCompletedMode(): CompletedMode {
   return state.user?.defaultCompleted ?? DEFAULT_COMPLETED_MODE;
 }
 
-export function completedModeOf(listId: number): CompletedMode {
-  return state.prefs.get(listId)?.completed ?? defaultCompletedMode();
+export function completedModeOf(projectId: number): CompletedMode {
+  return state.prefs.get(projectId)?.completed ?? defaultCompletedMode();
 }
 
 export function prefersReducedMotion(): boolean {
@@ -416,7 +416,7 @@ function remapPath(path: string): string {
 
 async function queueOfflineOp(op: Omit<OutboxOp, "opId" | "createdAt">, opId = newOpId()): Promise<void> {
   await enqueueOutbox({ ...op, opId, createdAt: Date.now() });
-  const count = (await listOutbox()).length;
+  const count = (await projectOutbox()).length;
   set({ pendingOps: count, status: "offline" });
 }
 
@@ -425,12 +425,12 @@ async function flushOutbox(): Promise<boolean> {
   flushing = true;
   let flushedAny = false;
   try {
-    const ops = await listOutbox();
+    const ops = await projectOutbox();
     set({ pendingOps: ops.length });
     for (const op of ops) {
       const path = remapPath(op.path);
       try {
-        const res = await api<Task | ListPrefs | { ok: boolean } | void>(op.method, path, op.body);
+        const res = await api<Task | ProjectPrefs | { ok: boolean } | void>(op.method, path, op.body);
         if (op.tempTaskId !== undefined && res && typeof res === "object" && "id" in res) {
           const saved = res as Task;
           tempIdMap.set(op.tempTaskId, saved.id);
@@ -454,7 +454,7 @@ async function flushOutbox(): Promise<boolean> {
         // Server rejected with 4xx (e.g. task already deleted): drop bad op so queue doesn't jam.
         await removeOutboxOp(op.opId);
       }
-      const remaining = (await listOutbox()).length;
+      const remaining = (await projectOutbox()).length;
       set({ pendingOps: remaining });
     }
     return flushedAny;
@@ -471,7 +471,7 @@ let events: EventSource | null = null;
 let startViewFromCache: StartView | null = null;
 
 function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {}): void {
-  const lists = sortedListMap(snap.lists.map((l) => normalizeList({ ...l, members: l.members.map((m) => toProfile(m.id, m)) })));
+  const projects = sortedProjectMap(snap.projects.map((l) => normalizeProject({ ...l, members: l.members.map((m) => toProfile(m.id, m)) })));
   const route = parseRoute();
   // An older cache has no startView: wait for the server's snapshot to decide.
   const rawStart = (snap.user as Partial<Me>).startView;
@@ -481,17 +481,17 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
   // choice right away, but let the server's snapshot decide, unless the user navigated meanwhile.
   if (startView && fromCache) startViewFromCache = startView;
   if (startView && !fromCache) startViewPending = false;
-  // The server says "last" but the cache had jumped to another view: go back to the last list.
+  // The server says "last" but the cache had jumped to another view: go back to the last project.
   const undoCachedStart = !fromCache && startView === "last" && startViewFromCache !== null && startViewFromCache !== "last";
   set((s) => {
     // Keep any offline-created optimistic tasks (negative ids) until outbox finishes flushing.
     const tasks = new Map(snap.tasks.map((t) => [t.id, normalizeTask(t)]));
     for (const [id, t] of s.tasks) if (id < 0 && !tasks.has(id)) tasks.set(id, normalizeTask(t));
 
-    const preferred = route.kind === "list" && lists.has(route.listId) ? route.listId : s.currentListId;
-    const nextCurrent = preferred !== null && lists.has(preferred) ? preferred : firstListId(lists);
+    const preferred = route.kind === "project" && projects.has(route.projectId) ? route.projectId : s.currentProjectId;
+    const nextCurrent = preferred !== null && projects.has(preferred) ? preferred : firstProjectId(projects);
     const isPhone = typeof matchMedia === "function" && matchMedia("(max-width: 767px)").matches;
-    const defaultView: ActiveView = isPhone && route.kind === "default" ? "lists" : "list";
+    const defaultView: ActiveView = isPhone && route.kind === "default" ? "projects" : "project";
     const nextView: ActiveView =
       route.kind === "oauth-authorize"
         ? "oauth-authorize"
@@ -503,7 +503,7 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
               ? "join"
               : route.kind === "settings"
                 ? "settings"
-                : s.view === "lists" ||
+                : s.view === "projects" ||
                     s.view === "today" ||
                     s.view === "upcoming" ||
                     s.view === "all" ||
@@ -516,7 +516,7 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
     const users = new Map<number, Profile>(
       Object.entries((snap.users ?? {}) as Record<string, Profile | string>).map(([id, p]) => [Number(id), toProfile(Number(id), p)]),
     );
-    for (const l of lists.values()) for (const m of l.members) users.set(m.id, m);
+    for (const l of projects.values()) for (const m of l.members) users.set(m.id, m);
     // A cached snapshot from before profiles existed lacks these fields.
     const user = normalizeMe(snap.user);
     users.set(user.id, { id: user.id, username: user.username, displayName: user.displayName, avatarVersion: user.avatarVersion });
@@ -524,7 +524,7 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
     return {
       phase: "ready",
       user,
-      lists,
+      projects,
       tasks,
       // JSON object keys arrive as strings.
       prefs: new Map(Object.entries(snap.prefs).map(([id, p]) => [Number(id), p])),
@@ -534,7 +534,7 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
       view: nextView,
       joinToken: route.kind === "join" ? route.token : s.joinToken,
       settingsSection: route.kind === "settings" ? route.section : s.settingsSection,
-      currentListId: nextCurrent,
+      currentProjectId: nextCurrent,
     };
   });
   if (syncUrl) syncRouteUrl(currentRouteTarget(state), { replace: true });
@@ -566,19 +566,19 @@ function flash(id: number): void {
   }), 900);
 }
 
-function removeList(listId: number): void {
+function removeProject(projectId: number): void {
   set((s) => {
-    const lists = without(s.lists, listId);
-    const tasks = new Map([...s.tasks].filter(([, t]) => t.listId !== listId));
-    const nextCurrent = s.currentListId === listId ? firstListId(lists) : s.currentListId;
+    const projects = without(s.projects, projectId);
+    const tasks = new Map([...s.tasks].filter(([, t]) => t.projectId !== projectId));
+    const nextCurrent = s.currentProjectId === projectId ? firstProjectId(projects) : s.currentProjectId;
     return {
-      lists,
+      projects,
       tasks,
-      prefs: without(s.prefs, listId), // the server forgets them too, so a re-invite starts from defaults
-      currentListId: nextCurrent,
+      prefs: without(s.prefs, projectId), // the server forgets them too, so a re-invite starts from defaults
+      currentProjectId: nextCurrent,
     };
   });
-  if (state.phase === "ready" && state.view === "list") {
+  if (state.phase === "ready" && state.view === "project") {
     syncRouteUrl(currentRouteTarget(state), { replace: true });
   }
 }
@@ -624,22 +624,22 @@ function connect(): void {
     set((s) => ({ tasks: withEntry(s.tasks, task.id, task) }));
     if (!task.done) stopSettling(task.id);
     if (prev && prev.done !== task.done) flash(task.id);
-    if (prev && !prev.done && task.done && task.completedBy !== state.user?.id && !prefsOf(task.listId).muted) {
-      const listName = state.lists.get(task.listId)?.name;
-      const inOther = (state.view !== "list" || task.listId !== state.currentListId) && listName ? ` in "${listName}"` : "";
+    if (prev && !prev.done && task.done && task.completedBy !== state.user?.id && !prefsOf(task.projectId).muted) {
+      const projectName = state.projects.get(task.projectId)?.name;
+      const inOther = (state.view !== "project" || task.projectId !== state.currentProjectId) && projectName ? ` in "${projectName}"` : "";
       toast.success(`${whoIs(task.completedBy)} completed a task${inOther}`, { description: task.title });
-      if (document.visibilityState !== "visible" && prefsOf(task.listId).push) {
-        showLocalNotification(`${displayNameOf(task.completedBy)} completed in ${listName ?? "A1 Todo"}`, task.title, task.listId);
+      if (document.visibilityState !== "visible" && prefsOf(task.projectId).push) {
+        showLocalNotification(`${displayNameOf(task.completedBy)} completed in ${projectName ?? "A1 Todo"}`, task.title, task.projectId);
       }
     } else if (!prev && task.createdBy !== state.user?.id && document.visibilityState !== "visible") {
-      const p = prefsOf(task.listId);
+      const p = prefsOf(task.projectId);
       if (p.push && !p.muted) {
-        const listName = state.lists.get(task.listId)?.name ?? "A1 Todo";
-        showLocalNotification(`${displayNameOf(task.createdBy)} added to ${listName}`, task.title, task.listId);
+        const projectName = state.projects.get(task.projectId)?.name ?? "A1 Todo";
+        showLocalNotification(`${displayNameOf(task.createdBy)} added to ${projectName}`, task.title, task.projectId);
       }
     }
-    if (state.view === "list" && state.currentListId === task.listId) {
-      void actions.markListSeen(task.listId);
+    if (state.view === "project" && state.currentProjectId === task.projectId) {
+      void actions.markProjectSeen(task.projectId);
     }
   });
   on(source, "tasks-batch", ({ tasks }) => {
@@ -664,28 +664,28 @@ function connect(): void {
       return { tasks: next };
     });
   });
-  on(source, "list", ({ list, tasks }) => {
-    const isNew = !state.lists.has(list.id);
+  on(source, "project", ({ project, tasks }) => {
+    const isNew = !state.projects.has(project.id);
     set((s) => {
       const nextTasks = new Map(s.tasks);
       for (const t of tasks ?? []) nextTasks.set(t.id, t);
       const nextUsers = new Map(s.users);
-      for (const m of list.members) nextUsers.set(m.id, m);
+      for (const m of project.members) nextUsers.set(m.id, m);
       return {
-        // Keeps our local per-user position if we already have the list.
-        lists: withList(s.lists, list),
+        // Keeps our local per-user position if we already have the project.
+        projects: withProject(s.projects, project),
         tasks: nextTasks,
         users: nextUsers,
-        currentListId: s.currentListId ?? list.id,
+        currentProjectId: s.currentProjectId ?? project.id,
       };
     });
-    if (isNew && list.ownerId !== state.user?.id) toast.info(`${whoIs(list.ownerId)} shared "${list.name}" with you`);
+    if (isNew && project.ownerId !== state.user?.id) toast.info(`${whoIs(project.ownerId)} shared "${project.name}" with you`);
   });
-  on(source, "list-removed", ({ listId }) => removeList(listId));
-  on(source, "lists-order", ({ listIds }) => set((s) => ({ lists: reorderListMap(s.lists, listIds) })));
-  on(source, "prefs", ({ listId, prefs }) => set((s) => ({ prefs: withEntry(s.prefs, listId, prefs) })));
-  on(source, "list-seen", ({ listId, lastSeenAt }) =>
-    set((s) => ({ lastSeen: withEntry(s.lastSeen, listId, Math.max(s.lastSeen.get(listId) ?? 0, lastSeenAt)) })),
+  on(source, "project-removed", ({ projectId }) => removeProject(projectId));
+  on(source, "projects-order", ({ projectIds }) => set((s) => ({ projects: reorderProjectMap(s.projects, projectIds) })));
+  on(source, "prefs", ({ projectId, prefs }) => set((s) => ({ prefs: withEntry(s.prefs, projectId, prefs) })));
+  on(source, "project-seen", ({ projectId, lastSeenAt }) =>
+    set((s) => ({ lastSeen: withEntry(s.lastSeen, projectId, Math.max(s.lastSeen.get(projectId) ?? 0, lastSeenAt)) })),
   );
   on(source, "presence", ({ userId, online }) =>
     set((s) => {
@@ -706,7 +706,7 @@ function connect(): void {
       },
     });
     if (document.visibilityState !== "visible") {
-      showLocalNotification(t("reminder.fired"), label, ev.listId);
+      showLocalNotification(t("reminder.fired"), label, ev.projectId);
     }
   });
 }
@@ -715,15 +715,15 @@ function signedOut(): void {
   events?.close();
   events = null;
   hasConnectedStream = false;
-  // The next person to sign in on this device starts at the lists, not on this account's screen.
-  storageSet("listId", "");
+  // The next person to sign in on this device starts at the projects, not on this account's screen.
+  storageSet("projectId", "");
   if (location.pathname.startsWith("/settings")) syncRouteUrl({ kind: "default" }, { replace: true });
   tempIdMap.clear();
   void clearOfflineData();
   set({
     phase: "signed-out",
     user: null,
-    lists: new Map(),
+    projects: new Map(),
     tasks: new Map(),
     prefs: new Map(),
     users: new Map(),
@@ -734,30 +734,30 @@ function signedOut(): void {
     shortcutsOpen: false,
     onboardingOpen: false,
     captureOpen: false,
-    view: "list",
+    view: "project",
     settingsSection: null,
-    currentListId: null,
+    currentProjectId: null,
     selectedTaskId: null,
     detailFocus: null,
   });
 }
 setUnauthorizedHandler(signedOut);
 
-// Keep browser back/forward navigation synced with the active view/list.
+// Keep browser back/forward navigation synced with the active view/project.
 addEventListener("popstate", (event) => {
   if (state.phase !== "ready") return;
   const target = parseRoute();
   const hasUAVisualTransition = Boolean((event as PopStateEvent & { hasUAVisualTransition?: boolean }).hasUAVisualTransition);
-  const commit = (nextView: ActiveView, nextListId: number | null, apply: () => void) => {
+  const commit = (nextView: ActiveView, nextProjectId: number | null, apply: () => void) => {
     if (hasUAVisualTransition) {
       apply();
       return;
     }
-    const kind = classifyNavTransition(state.view, state.currentListId, nextView, nextListId);
+    const kind = classifyNavTransition(state.view, state.currentProjectId, nextView, nextProjectId);
     runNavTransition(kind, apply);
   };
   if (
-    target.kind === "lists" ||
+    target.kind === "projects" ||
     target.kind === "today" ||
     target.kind === "upcoming" ||
     target.kind === "all" ||
@@ -765,15 +765,15 @@ addEventListener("popstate", (event) => {
     target.kind === "search" ||
     target.kind === "profile"
   ) {
-    commit(target.kind, state.currentListId, () => set({ view: target.kind, joinToken: null }));
+    commit(target.kind, state.currentProjectId, () => set({ view: target.kind, joinToken: null }));
   } else if (target.kind === "settings") {
-    commit("settings", state.currentListId, () => set({ view: "settings", settingsSection: target.section, joinToken: null }));
+    commit("settings", state.currentProjectId, () => set({ view: "settings", settingsSection: target.section, joinToken: null }));
   } else if (target.kind === "join") {
-    commit("join", state.currentListId, () => set({ view: "join", joinToken: target.token }));
+    commit("join", state.currentProjectId, () => set({ view: "join", joinToken: target.token }));
   } else if (target.kind === "oauth-authorize") {
-    commit("oauth-authorize", state.currentListId, () => set({ view: "oauth-authorize", joinToken: null }));
-  } else if (target.kind === "list" && state.lists.has(target.listId)) {
-    commit("list", target.listId, () => set({ view: "list", currentListId: target.listId, joinToken: null }));
+    commit("oauth-authorize", state.currentProjectId, () => set({ view: "oauth-authorize", joinToken: null }));
+  } else if (target.kind === "project" && state.projects.has(target.projectId)) {
+    commit("project", target.projectId, () => set({ view: "project", currentProjectId: target.projectId, joinToken: null }));
   }
 });
 
@@ -819,19 +819,19 @@ function startSettling(id: number): void {
 
 let nextTempId = -1;
 
-function nextLocalTaskPosition(listId: number): number {
+function nextLocalTaskPosition(projectId: number): number {
   let max = 0;
-  for (const t of state.tasks.values()) if (t.listId === listId && t.position > max) max = t.position;
+  for (const t of state.tasks.values()) if (t.projectId === projectId && t.position > max) max = t.position;
   return Math.max(max + 1024, Date.now());
 }
 
-/** A translated message for a rejected list update. */
-/** A translated message for a failed list update; the 403 wording depends on what was changed. */
-export function listUpdateError(err: unknown, patch?: ListUpdate): string {
+/** A translated message for a rejected project update. */
+/** A translated message for a failed project update; the 403 wording depends on what was changed. */
+export function projectUpdateError(err: unknown, patch?: ProjectUpdate): string {
   if (err instanceof ApiRequestError) {
-    if (err.status === 403) return patch?.invitePolicy !== undefined ? t("listSettings.errForbidden") : t("listSettings.errNoPermission");
-    if (err.status === 404) return t("listSettings.errGone");
-    if (err.status === 400) return t("listSettings.errInvalid");
+    if (err.status === 403) return patch?.invitePolicy !== undefined ? t("projectSettings.errForbidden") : t("projectSettings.errNoPermission");
+    if (err.status === 404) return t("projectSettings.errGone");
+    if (err.status === 400) return t("projectSettings.errInvalid");
   }
   return t("common.saveError");
 }
@@ -845,11 +845,11 @@ async function finishPendingInvite(): Promise<void> {
   if (!token) return;
   setPendingInvite(null);
   try {
-    const { list } = await api<{ list: List }>("POST", `/api/invites/${encodeURIComponent(token)}/join`);
+    const { project } = await api<{ project: Project }>("POST", `/api/invites/${encodeURIComponent(token)}/join`);
     await loadSnapshot();
-    set({ view: "list", currentListId: list.id, joinToken: null });
-    syncRouteUrl({ kind: "list", listId: list.id }, { replace: true });
-    toast.success(`Joined "${list.name}"`);
+    set({ view: "project", currentProjectId: project.id, joinToken: null });
+    syncRouteUrl({ kind: "project", projectId: project.id }, { replace: true });
+    toast.success(`Joined "${project.name}"`);
   } catch (err) {
     fail(err);
   }
@@ -859,7 +859,7 @@ async function finishPendingInvite(): Promise<void> {
 
 export const actions = {
   async boot(): Promise<void> {
-    const [cached, queued] = await Promise.all([loadCachedSnapshot(), listOutbox()]);
+    const [cached, queued] = await Promise.all([loadCachedSnapshot(), projectOutbox()]);
     if (cached) {
       applySnapshot(cached, { syncUrl: false, fromCache: true });
       set({ pendingOps: queued.length, status: navigator.onLine ? "connecting" : "offline" });
@@ -906,28 +906,28 @@ export const actions = {
     signedOut();
   },
 
-  selectList(id: number): void {
+  selectProject(id: number): void {
     startViewPending = false;
-    const kind = classifyNavTransition(state.view, state.currentListId, "list", id);
+    const kind = classifyNavTransition(state.view, state.currentProjectId, "project", id);
     runNavTransition(kind, () => {
       set((s) => {
         const selectedTask = s.selectedTaskId !== null ? s.tasks.get(s.selectedTaskId) : undefined;
-        const keepSelected = selectedTask !== undefined && selectedTask.listId === id;
+        const keepSelected = selectedTask !== undefined && selectedTask.projectId === id;
         return {
-          view: "list",
-          currentListId: id,
+          view: "project",
+          currentProjectId: id,
           joinToken: null,
           ...(keepSelected ? {} : { selectedTaskId: null, detailFocus: null }),
         };
       });
     });
-    syncRouteUrl({ kind: "list", listId: id });
-    void actions.markListSeen(id);
+    syncRouteUrl({ kind: "project", projectId: id });
+    void actions.markProjectSeen(id);
   },
 
-  selectView(view: "lists" | "today" | "upcoming" | "all" | "assigned" | "search" | "profile"): void {
+  selectView(view: "projects" | "today" | "upcoming" | "all" | "assigned" | "search" | "profile"): void {
     startViewPending = false;
-    const kind = classifyNavTransition(state.view, state.currentListId, view, state.currentListId);
+    const kind = classifyNavTransition(state.view, state.currentProjectId, view, state.currentProjectId);
     runNavTransition(kind, () => {
       set({ view, joinToken: null, selectedTaskId: null, detailFocus: null });
     });
@@ -965,21 +965,21 @@ export const actions = {
   /** Opens Settings, scrolled to `section` if given. */
   openSettings(section: SettingsSection | null = null): void {
     startViewPending = false;
-    const kind = classifyNavTransition(state.view, state.currentListId, "settings", state.currentListId);
+    const kind = classifyNavTransition(state.view, state.currentProjectId, "settings", state.currentProjectId);
     runNavTransition(kind, () => {
       set({ view: "settings", settingsSection: section, joinToken: null, commandOpen: false });
     });
     syncRouteUrl({ kind: "settings", section });
   },
 
-  /** Leaves Settings for Profile on phones (where Settings lives), or the active list on desktop. */
+  /** Leaves Settings for Profile on phones (where Settings lives), or the active project on desktop. */
   closeSettings(): void {
     if (typeof matchMedia === "function" && matchMedia("(max-width: 767px)").matches) {
       actions.selectView("profile");
       return;
     }
-    const id = state.currentListId;
-    if (id !== null && state.lists.has(id)) actions.selectList(id);
+    const id = state.currentProjectId;
+    if (id !== null && state.projects.has(id)) actions.selectProject(id);
     else actions.selectView("today");
   },
 
@@ -991,7 +991,7 @@ export const actions = {
     return me;
   },
 
-  /** Sets the user's global default completed-tasks mode across lists (optimistic, synced to all devices). */
+  /** Sets the user's global default completed-tasks mode across projects (optimistic, synced to all devices). */
   async setDefaultCompleted(defaultCompleted: CompletedMode): Promise<void> {
     const prev = state.user;
     if (!prev || prev.defaultCompleted === defaultCompleted) return;
@@ -1002,7 +1002,7 @@ export const actions = {
       if (state.user === optimistic) applyMe(saved);
     } catch {
       if (state.user === optimistic) set({ user: prev });
-      toast.error(t("list.prefsError"));
+      toast.error(t("project.prefsError"));
     }
   },
 
@@ -1017,7 +1017,7 @@ export const actions = {
       if (state.user === optimistic) applyMe(saved);
     } catch {
       if (state.user === optimistic) set({ user: prev });
-      toast.error(t("list.prefsError"));
+      toast.error(t("project.prefsError"));
     }
   },
 
@@ -1039,7 +1039,7 @@ export const actions = {
     return revokedSessions;
   },
 
-  /** Turns this guest into a full account on the same user row: lists, tasks and shares stay. */
+  /** Turns this guest into a full account on the same user row: projects, tasks and shares stay. */
   async upgradeGuest(upgrade: GuestUpgrade): Promise<Me> {
     const me = await api<Me>("POST", "/api/me/upgrade", upgrade);
     applyMe(me);
@@ -1056,7 +1056,7 @@ export const actions = {
    * never signs anyone out. On success the server has already cleared the cookie: sign out locally,
    * which also wipes this device's offline snapshot and outbox.
    */
-  /** `planToken` from the preview: the server refuses (409) if the lists changed since it was shown. */
+  /** `planToken` from the preview: the server refuses (409) if the projects changed since it was shown. */
   async deleteAccount(password: string | undefined, planToken: string | undefined): Promise<void> {
     await api("DELETE", "/api/me", { ...(password === undefined ? {} : { password }), ...(planToken ? { planToken } : {}) });
     signedOut();
@@ -1111,11 +1111,11 @@ export const actions = {
     await api("DELETE", `/api/oauth/apps/${encodeURIComponent(familyId)}`);
   },
 
-  async toggleListPush(listId: number): Promise<void> {
-    const enabled = Boolean(prefsOf(listId).push);
+  async toggleProjectPush(projectId: number): Promise<void> {
+    const enabled = Boolean(prefsOf(projectId).push);
     if (enabled) {
-      await actions.setListPrefs(listId, { push: false });
-      toast.info("Push notifications disabled for this list");
+      await actions.setProjectPrefs(projectId, { push: false });
+      toast.info("Push notifications disabled for this project");
       return;
     }
     const result = await ensurePushSubscription();
@@ -1127,14 +1127,14 @@ export const actions = {
       toast.error("Notification permission was blocked in your browser settings");
       return;
     }
-    await actions.setListPrefs(listId, { push: true });
-    toast.success("Push notifications enabled for this list");
+    await actions.setProjectPrefs(projectId, { push: true });
+    toast.success("Push notifications enabled for this project");
   },
 
   jumpToTask(taskId: number): void {
     const task = state.tasks.get(taskId);
     if (!task) return;
-    actions.selectList(task.listId);
+    actions.selectProject(task.projectId);
     if (typeof matchMedia === "function" && !matchMedia("(max-width: 767px)").matches) {
       actions.selectTask(taskId);
     }
@@ -1146,18 +1146,18 @@ export const actions = {
     });
   },
 
-  async markListSeen(listId: number): Promise<void> {
-    if (!state.lists.has(listId)) return;
+  async markProjectSeen(projectId: number): Promise<void> {
+    if (!state.projects.has(projectId)) return;
     const now = Date.now();
-    const prev = state.lastSeen.get(listId) ?? 0;
+    const prev = state.lastSeen.get(projectId) ?? 0;
     if (now - prev < 1500) return; // debounce rapid calls
-    set((s) => ({ lastSeen: withEntry(s.lastSeen, listId, now) }));
+    set((s) => ({ lastSeen: withEntry(s.lastSeen, projectId, now) }));
     if (!navigator.onLine) return;
-    await api("POST", `/api/lists/${listId}/seen`).catch(() => {});
+    await api("POST", `/api/projects/${projectId}/seen`).catch(() => {});
   },
 
-  openDialog(kind: ListDialog["kind"], listId: number): void {
-    set({ dialog: { kind, listId } });
+  openDialog(kind: ProjectDialog["kind"], projectId: number): void {
+    set({ dialog: { kind, projectId } });
   },
 
   closeDialog(): void {
@@ -1166,7 +1166,7 @@ export const actions = {
 
   /** Optimistic insert; queues to offline outbox on network failure, rolls back on 4xx. */
   async addTask(
-    listId: number,
+    projectId: number,
     title: string,
     opts: {
       dueDate?: string | null;
@@ -1183,7 +1183,7 @@ export const actions = {
     const tempId = nextTempId--;
     const opId = newOpId();
     const now = Date.now();
-    const position = nextLocalTaskPosition(listId);
+    const position = nextLocalTaskPosition(projectId);
     const dueDate = opts.dueDate ?? null;
     const dueTime = dueDate ? (opts.dueTime ?? null) : null;
     const dueTz = dueTime ? (opts.dueTz ?? localTimezone()) : (opts.dueTz ?? null);
@@ -1200,7 +1200,7 @@ export const actions = {
     }));
     const optimistic: Task = {
       id: tempId,
-      listId,
+      projectId,
       title,
       done: false,
       position,
@@ -1234,11 +1234,11 @@ export const actions = {
       clientOpId: opId,
     };
     if (!navigator.onLine) {
-      await queueOfflineOp({ method: "POST", path: `/api/lists/${listId}/tasks`, body, tempTaskId: tempId }, opId);
+      await queueOfflineOp({ method: "POST", path: `/api/projects/${projectId}/tasks`, body, tempTaskId: tempId }, opId);
       return true;
     }
     try {
-      const task = normalizeTask(await api<Task>("POST", `/api/lists/${listId}/tasks`, body));
+      const task = normalizeTask(await api<Task>("POST", `/api/projects/${projectId}/tasks`, body));
       tempIdMap.set(tempId, task.id);
       set((s) => {
         const next = without(s.tasks, tempId);
@@ -1252,7 +1252,7 @@ export const actions = {
       return true;
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "POST", path: `/api/lists/${listId}/tasks`, body, tempTaskId: tempId }, opId);
+        await queueOfflineOp({ method: "POST", path: `/api/projects/${projectId}/tasks`, body, tempTaskId: tempId }, opId);
         return true;
       }
       set((s) => ({ tasks: without(s.tasks, tempId) }));
@@ -1261,8 +1261,8 @@ export const actions = {
     }
   },
 
-  async addTasksBulk(listId: number, titles: string[]): Promise<number> {
-    const { tasks } = await api<{ tasks: Task[] }>("POST", `/api/lists/${listId}/tasks/bulk`, { titles });
+  async addTasksBulk(projectId: number, titles: string[]): Promise<number> {
+    const { tasks } = await api<{ tasks: Task[] }>("POST", `/api/projects/${projectId}/tasks/bulk`, { titles });
     set((s) => {
       const next = new Map(s.tasks);
       for (const task of tasks) next.set(task.id, normalizeTask(task));
@@ -1278,7 +1278,7 @@ export const actions = {
   checkTask(id: number, done: boolean): void {
     const task = state.tasks.get(id);
     if (!task) return;
-    const mode = completedModeOf(task.listId);
+    const mode = completedModeOf(task.projectId);
     const originalRecurrence = task.recurrence;
     stopSettling(id);
     if (done && mode !== "inline" && !prefersReducedMotion()) startSettling(id);
@@ -1332,7 +1332,7 @@ export const actions = {
     patch: {
       done?: boolean;
       title?: string;
-      listId?: number;
+      projectId?: number;
       position?: number;
       dueDate?: string | null;
       dueTime?: string | null;
@@ -1353,7 +1353,7 @@ export const actions = {
     patch: {
       done?: boolean;
       title?: string;
-      listId?: number;
+      projectId?: number;
       position?: number;
       dueDate?: string | null;
       dueTime?: string | null;
@@ -1592,8 +1592,8 @@ export const actions = {
     }
   },
 
-  async clearCompleted(listId: number): Promise<void> {
-    const removed = [...state.tasks.values()].filter((t) => t.listId === listId && t.done && t.id > 0);
+  async clearCompleted(projectId: number): Promise<void> {
+    const removed = [...state.tasks.values()].filter((t) => t.projectId === projectId && t.done && t.id > 0);
     if (removed.length === 0) return;
     set((s) => {
       const next = new Map(s.tasks);
@@ -1601,7 +1601,7 @@ export const actions = {
       return { tasks: next };
     });
     try {
-      await api<{ taskIds: number[] }>("DELETE", `/api/lists/${listId}/tasks?done=1`);
+      await api<{ taskIds: number[] }>("DELETE", `/api/projects/${projectId}/tasks?done=1`);
     } catch (err) {
       set((s) => {
         const next = new Map(s.tasks);
@@ -1612,8 +1612,8 @@ export const actions = {
     }
   },
 
-  async uncheckAll(listId: number): Promise<void> {
-    const affected = [...state.tasks.values()].filter((t) => t.listId === listId && t.done && t.id > 0);
+  async uncheckAll(projectId: number): Promise<void> {
+    const affected = [...state.tasks.values()].filter((t) => t.projectId === projectId && t.done && t.id > 0);
     if (affected.length === 0) return;
     set((s) => {
       const next = new Map(s.tasks);
@@ -1621,7 +1621,7 @@ export const actions = {
       return { tasks: next };
     });
     try {
-      const { tasks } = await api<{ tasks: Task[] }>("POST", `/api/lists/${listId}/uncheck-all`);
+      const { tasks } = await api<{ tasks: Task[] }>("POST", `/api/projects/${projectId}/uncheck-all`);
       set((s) => {
         const next = new Map(s.tasks);
         for (const t of tasks) next.set(t.id, t);
@@ -1637,171 +1637,171 @@ export const actions = {
     }
   },
 
-  async createList(name: string, opts?: { icon?: string | null; color?: List["color"] }): Promise<void> {
-    let list = normalizeList(await api<List>("POST", "/api/lists", { name }));
-    const patch: ListUpdate = {};
+  async createProject(name: string, opts?: { icon?: string | null; color?: Project["color"] }): Promise<void> {
+    let project = normalizeProject(await api<Project>("POST", "/api/projects", { name }));
+    const patch: ProjectUpdate = {};
     if (opts?.icon) patch.icon = opts.icon;
     if (opts?.color) patch.color = opts.color;
     if (patch.icon !== undefined || patch.color !== undefined) {
       try {
-        list = normalizeList(await api<List>("PATCH", `/api/lists/${list.id}`, patch));
+        project = normalizeProject(await api<Project>("PATCH", `/api/projects/${project.id}`, patch));
       } catch {
-        // Keep the created list even if styling failed.
+        // Keep the created project even if styling failed.
       }
     }
     set((s) => ({
-      lists: withEntry(s.lists, list.id, list),
-      view: "list",
-      currentListId: list.id,
+      projects: withEntry(s.projects, project.id, project),
+      view: "project",
+      currentProjectId: project.id,
       joinToken: null,
       selectedTaskId: null,
       detailFocus: null,
     }));
-    syncRouteUrl({ kind: "list", listId: list.id });
+    syncRouteUrl({ kind: "project", projectId: project.id });
   },
 
-  async renameList(id: number, name: string): Promise<void> {
-    await actions.updateList(id, { name }, { toast: false });
+  async renameProject(id: number, name: string): Promise<void> {
+    await actions.updateProject(id, { name }, { toast: false });
   },
 
   /**
-   * Shared list settings (name, icon, color, who can invite), optimistic for everyone's view.
+   * Shared project settings (name, icon, color, who can invite), optimistic for everyone's view.
    * A network failure queues it for later; a rejection (400/403) rolls back, toasts unless
    * `toast: false`, and rethrows so a form can show it inline.
    */
-  async updateList(listId: number, patch: ListUpdate, { toast: notify = true }: { toast?: boolean } = {}): Promise<void> {
-    const prev = state.lists.get(listId);
+  async updateProject(projectId: number, patch: ProjectUpdate, { toast: notify = true }: { toast?: boolean } = {}): Promise<void> {
+    const prev = state.projects.get(projectId);
     if (!prev) return;
-    const optimistic: List = { ...prev, ...patch };
-    set((s) => ({ lists: withEntry(s.lists, listId, optimistic) }));
-    const path = `/api/lists/${listId}`;
+    const optimistic: Project = { ...prev, ...patch };
+    set((s) => ({ projects: withEntry(s.projects, projectId, optimistic) }));
+    const path = `/api/projects/${projectId}`;
     if (!navigator.onLine) {
       await queueOfflineOp({ method: "PATCH", path, body: patch });
       return;
     }
     try {
-      const saved = await api<List>("PATCH", path, patch);
+      const saved = await api<Project>("PATCH", path, patch);
       // A live event or a newer edit may already be here; only replace our own optimistic copy.
-      if (state.lists.get(listId) === optimistic) set((s) => ({ lists: withList(s.lists, saved) }));
+      if (state.projects.get(projectId) === optimistic) set((s) => ({ projects: withProject(s.projects, saved) }));
     } catch (err) {
       if (isNetworkError(err)) {
         await queueOfflineOp({ method: "PATCH", path, body: patch });
         return;
       }
-      if (state.lists.get(listId) === optimistic) set((s) => ({ lists: withEntry(s.lists, listId, prev) }));
-      if (notify) toast.error(listUpdateError(err, patch));
+      if (state.projects.get(projectId) === optimistic) set((s) => ({ projects: withEntry(s.projects, projectId, prev) }));
+      if (notify) toast.error(projectUpdateError(err, patch));
       throw err;
     }
   },
 
-  async reorderLists(listIds: number[]): Promise<void> {
-    const prev = state.lists;
-    set((s) => ({ lists: reorderListMap(s.lists, listIds) }));
+  async reorderProjects(projectIds: number[]): Promise<void> {
+    const prev = state.projects;
+    set((s) => ({ projects: reorderProjectMap(s.projects, projectIds) }));
     if (!navigator.onLine) {
-      await queueOfflineOp({ method: "PATCH", path: "/api/lists/order", body: { listIds } });
+      await queueOfflineOp({ method: "PATCH", path: "/api/projects/order", body: { projectIds } });
       return;
     }
     try {
-      await api("PATCH", "/api/lists/order", { listIds });
+      await api("PATCH", "/api/projects/order", { projectIds });
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "PATCH", path: "/api/lists/order", body: { listIds } });
+        await queueOfflineOp({ method: "PATCH", path: "/api/projects/order", body: { projectIds } });
         return;
       }
-      set({ lists: prev });
+      set({ projects: prev });
       fail(err);
     }
   },
 
-  async deleteList(id: number): Promise<void> {
-    await api("DELETE", `/api/lists/${id}`);
-    removeList(id); // don't wait for the live event, so the caller can move focus
+  async deleteProject(id: number): Promise<void> {
+    await api("DELETE", `/api/projects/${id}`);
+    removeProject(id); // don't wait for the live event, so the caller can move focus
   },
 
-  async transferOwnership(listId: number, userId: number): Promise<void> {
-    const list = await api<List>("PATCH", `/api/lists/${listId}/owner`, { userId });
-    set((s) => ({ lists: withList(s.lists, list) }));
+  async transferOwnership(projectId: number, userId: number): Promise<void> {
+    const project = await api<Project>("PATCH", `/api/projects/${projectId}/owner`, { userId });
+    set((s) => ({ projects: withProject(s.projects, project) }));
   },
 
-  async leaveListAsOwner(listId: number, transferToUserId: number): Promise<void> {
+  async leaveProjectAsOwner(projectId: number, transferToUserId: number): Promise<void> {
     if (!state.user) return;
-    await api("DELETE", `/api/lists/${listId}/members/${state.user.id}?transferTo=${transferToUserId}`);
-    removeList(listId);
+    await api("DELETE", `/api/projects/${projectId}/members/${state.user.id}?transferTo=${transferToUserId}`);
+    removeProject(projectId);
   },
 
-  async setListPrefs(listId: number, patch: Partial<ListPrefs>): Promise<void> {
-    const prev = state.prefs.get(listId);
-    const merged: ListPrefs = { ...prefsOf(listId), ...patch };
-    const optimistic: ListPrefs = {
+  async setProjectPrefs(projectId: number, patch: Partial<ProjectPrefs>): Promise<void> {
+    const prev = state.prefs.get(projectId);
+    const merged: ProjectPrefs = { ...prefsOf(projectId), ...patch };
+    const optimistic: ProjectPrefs = {
       ...(merged.completed ? { completed: merged.completed } : {}),
       ...(merged.muted ? { muted: true } : {}),
       ...(merged.archived ? { archived: true } : {}),
       ...(merged.push ? { push: true } : {}),
     };
-    set((s) => ({ prefs: withEntry(s.prefs, listId, optimistic) }));
+    set((s) => ({ prefs: withEntry(s.prefs, projectId, optimistic) }));
     if (!navigator.onLine) {
-      await queueOfflineOp({ method: "PATCH", path: `/api/lists/${listId}/prefs`, body: patch });
+      await queueOfflineOp({ method: "PATCH", path: `/api/projects/${projectId}/prefs`, body: patch });
       return;
     }
     try {
-      const saved = await api<ListPrefs>("PATCH", `/api/lists/${listId}/prefs`, patch);
-      if (state.prefs.get(listId) === optimistic) set((s) => ({ prefs: withEntry(s.prefs, listId, saved) }));
+      const saved = await api<ProjectPrefs>("PATCH", `/api/projects/${projectId}/prefs`, patch);
+      if (state.prefs.get(projectId) === optimistic) set((s) => ({ prefs: withEntry(s.prefs, projectId, saved) }));
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "PATCH", path: `/api/lists/${listId}/prefs`, body: patch });
+        await queueOfflineOp({ method: "PATCH", path: `/api/projects/${projectId}/prefs`, body: patch });
         return;
       }
       // A newer choice may have been made (and saved) meanwhile; don't clobber it.
-      if (state.prefs.get(listId) === optimistic) {
-        set((s) => ({ prefs: prev ? withEntry(s.prefs, listId, prev) : without(s.prefs, listId) }));
+      if (state.prefs.get(projectId) === optimistic) {
+        set((s) => ({ prefs: prev ? withEntry(s.prefs, projectId, prev) : without(s.prefs, projectId) }));
       }
-      toast.error(t("list.prefsError"));
+      toast.error(t("project.prefsError"));
     }
   },
 
-  /** `listId` is the list being shared: its members are left out of "your people". */
-  async searchUsers(listId: number, query: string, { signal }: { signal: AbortSignal }): Promise<UserSearchResult[]> {
-    const params = new URLSearchParams({ q: query, excludeList: String(listId) });
+  /** `projectId` is the project being shared: its members are left out of "your people". */
+  async searchUsers(projectId: number, query: string, { signal }: { signal: AbortSignal }): Promise<UserSearchResult[]> {
+    const params = new URLSearchParams({ q: query, excludeProject: String(projectId) });
     const { users } = await api<UserSearchResponse>("GET", `/api/users?${params}`, undefined, { signal });
     return users;
   },
 
   /** By user id: usernames can change, so a name picked a moment ago might belong to someone else now. */
-  async addMember(listId: number, userId: number): Promise<void> {
-    const list = await api<List>("POST", `/api/lists/${listId}/members`, { userId });
-    set((s) => ({ lists: withList(s.lists, list) }));
+  async addMember(projectId: number, userId: number): Promise<void> {
+    const project = await api<Project>("POST", `/api/projects/${projectId}/members`, { userId });
+    set((s) => ({ projects: withProject(s.projects, project) }));
   },
 
-  async removeMember(listId: number, userId: number): Promise<void> {
-    await api("DELETE", `/api/lists/${listId}/members/${userId}`);
-    if (userId === state.user?.id) removeList(listId);
+  async removeMember(projectId: number, userId: number): Promise<void> {
+    await api("DELETE", `/api/projects/${projectId}/members/${userId}`);
+    if (userId === state.user?.id) removeProject(projectId);
   },
 
-  async getInvite(listId: number): Promise<string | null> {
-    const { token } = await api<{ token: string | null }>("GET", `/api/lists/${listId}/invite`);
+  async getInvite(projectId: number): Promise<string | null> {
+    const { token } = await api<{ token: string | null }>("GET", `/api/projects/${projectId}/invite`);
     return token;
   },
 
-  async createInvite(listId: number): Promise<string> {
-    const { token } = await api<{ token: string }>("POST", `/api/lists/${listId}/invite`);
+  async createInvite(projectId: number): Promise<string> {
+    const { token } = await api<{ token: string }>("POST", `/api/projects/${projectId}/invite`);
     return token;
   },
 
-  async revokeInvite(listId: number): Promise<void> {
-    await api("DELETE", `/api/lists/${listId}/invite`);
+  async revokeInvite(projectId: number): Promise<void> {
+    await api("DELETE", `/api/projects/${projectId}/invite`);
   },
 
   async previewInvite(token: string): Promise<InvitePreview> {
     return api<InvitePreview>("GET", `/api/invites/${encodeURIComponent(token)}`);
   },
 
-  async joinInvite(token: string): Promise<List> {
+  async joinInvite(token: string): Promise<Project> {
     setPendingInvite(null);
-    const { list } = await api<{ list: List }>("POST", `/api/invites/${encodeURIComponent(token)}/join`);
+    const { project } = await api<{ project: Project }>("POST", `/api/invites/${encodeURIComponent(token)}/join`);
     await loadSnapshot();
-    set({ view: "list", currentListId: list.id, joinToken: null });
-    syncRouteUrl({ kind: "list", listId: list.id }, { replace: true });
-    return list;
+    set({ view: "project", currentProjectId: project.id, joinToken: null });
+    syncRouteUrl({ kind: "project", projectId: project.id }, { replace: true });
+    return project;
   },
 
   setTheme(theme: Theme): void {

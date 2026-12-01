@@ -108,7 +108,7 @@ enum AvatarImage {
   }
 }
 
-/// Platform-specific glue (clipboard, semantic colors, toolbar/list styles) so the views stay shared
+/// Platform-specific glue (clipboard, semantic colors, toolbar/project styles) so the views stay shared
 /// between iOS, iPadOS and macOS with minimal `#if` branching.
 enum Pasteboard {
   static func copy(_ string: String) {

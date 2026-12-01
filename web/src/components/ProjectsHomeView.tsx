@@ -14,39 +14,39 @@ import {
   UserCheckIcon,
   UsersIcon,
 } from "lucide-react";
-import { ListGlyph } from "@/components/ListGlyph";
-import { ListMenuItems, runListAction } from "@/components/ListMenu";
+import { ProjectGlyph } from "@/components/ProjectGlyph";
+import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
 import { MobileTopActions } from "@/components/MobileTopActions";
-import { CreateListDialog } from "@/components/CreateListDialog";
+import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
-import { listColorVar } from "@/lib/list-style";
+import { projectColorVar } from "@/lib/project-style";
 import { actions, prefsOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import type { List } from "../../../shared/types.ts";
+import type { Project } from "../../../shared/types.ts";
 
-/** Full-page iOS Reminders-style Home view: smart tiles, grouped lists, and archived lists. */
-export function ListsHomeView() {
-  const { lists, tasks, prefs, lastSeen, view, currentListId, user, status, pendingOps } = useStore();
+/** Full-page iOS Reminders-style Home view: smart tiles, grouped projects, and archived projects. */
+export function ProjectsHomeView() {
+  const { projects, tasks, prefs, lastSeen, view, currentProjectId, user, status, pendingOps } = useStore();
   const locale = useLocale();
   const [archivedOpen, setArchivedOpen] = useState(false);
-  const [creatingList, setCreatingList] = useState(false);
-  const [listMenu] = useState(() => createMenuController<List>());
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [projectMenu] = useState(() => createMenuController<Project>());
 
-  const { activeLists, archivedLists, hasSharedList } = useMemo(() => {
-    const active: List[] = [];
-    const archived: List[] = [];
+  const { activeProjects, archivedProjects, hasSharedProject } = useMemo(() => {
+    const active: Project[] = [];
+    const archived: Project[] = [];
     let shared = false;
-    for (const l of lists.values()) {
+    for (const l of projects.values()) {
       if (l.members.length > 1) shared = true;
       if (prefsOf(l.id).archived) archived.push(l);
       else active.push(l);
     }
-    return { activeLists: active, archivedLists: archived, hasSharedList: shared };
-  }, [lists, prefs]);
+    return { activeProjects: active, archivedProjects: archived, hasSharedProject: shared };
+  }, [projects, prefs]);
 
-  const { openCounts, todayCount, upcomingCount, allOpenCount, assignedCount, unreadLists } = useMemo(() => {
+  const { openCounts, todayCount, upcomingCount, allOpenCount, assignedCount, unreadProjects } = useMemo(() => {
     const counts = new Map<number, number>();
     const unread = new Set<number>();
     let today = 0;
@@ -54,22 +54,22 @@ export function ListsHomeView() {
     let allOpen = 0;
     let assigned = 0;
     for (const task of tasks.values()) {
-      const list = lists.get(task.listId);
-      const isShared = (list?.members.length ?? 0) > 1;
-      if (isShared && !(view === "list" && currentListId === task.listId)) {
-        const seenAt = lastSeen.get(task.listId) ?? 0;
+      const project = projects.get(task.projectId);
+      const isShared = (project?.members.length ?? 0) > 1;
+      if (isShared && !(view === "project" && currentProjectId === task.projectId)) {
+        const seenAt = lastSeen.get(task.projectId) ?? 0;
         const actor = task.done ? task.completedBy : task.createdBy;
-        if (task.updatedAt > seenAt && actor !== user?.id) unread.add(task.listId);
+        if (task.updatedAt > seenAt && actor !== user?.id) unread.add(task.projectId);
       }
       if (task.done) continue;
       allOpen++;
-      counts.set(task.listId, (counts.get(task.listId) ?? 0) + 1);
+      counts.set(task.projectId, (counts.get(task.projectId) ?? 0) + 1);
       if (isDueTodayOrOverdue(task.dueDate)) today++;
       if (isUpcoming(task.dueDate, 7)) upcoming++;
       if (user && task.assignedTo === user.id) assigned++;
     }
-    return { openCounts: counts, todayCount: today, upcomingCount: upcoming, allOpenCount: allOpen, assignedCount: assigned, unreadLists: unread };
-  }, [tasks, lists, lastSeen, view, currentListId, user]);
+    return { openCounts: counts, todayCount: today, upcomingCount: upcoming, allOpenCount: allOpen, assignedCount: assigned, unreadProjects: unread };
+  }, [tasks, projects, lastSeen, view, currentProjectId, user]);
 
   return (
     <div className="task-view mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-8">
@@ -89,7 +89,7 @@ export function ListsHomeView() {
           data-list-heading
           className="text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
         >
-          {t("nav.lists", locale)}
+          {t("nav.projects", locale)}
         </h1>
       </header>
 
@@ -115,7 +115,7 @@ export function ListsHomeView() {
           onClick={() => actions.selectView("upcoming")}
         >
           <div className="flex items-center justify-between">
-            <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--list-red)] text-white">
+            <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-red)] text-white">
               <CalendarDaysIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
             </span>
             <span className="text-[24px] leading-none font-bold tracking-tight tabular-nums">{upcomingCount}</span>
@@ -123,7 +123,7 @@ export function ListsHomeView() {
           <span className="text-[14px] font-semibold text-muted-foreground">{t("nav.upcoming", locale)}</span>
         </button>
 
-        {hasSharedList ? (
+        {hasSharedProject ? (
           <>
             <button
               type="button"
@@ -131,7 +131,7 @@ export function ListsHomeView() {
               onClick={() => actions.selectView("all")}
             >
               <div className="flex items-center justify-between">
-                <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--list-gray)] text-white">
+                <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-gray)] text-white">
                   <InboxIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
                 </span>
                 <span className="text-[24px] leading-none font-bold tracking-tight tabular-nums">{allOpenCount}</span>
@@ -145,7 +145,7 @@ export function ListsHomeView() {
               onClick={() => actions.selectView("assigned")}
             >
               <div className="flex items-center justify-between">
-                <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--list-purple)] text-white">
+                <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-purple)] text-white">
                   <UserCheckIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
                 </span>
                 <span className="text-[24px] leading-none font-bold tracking-tight tabular-nums">{assignedCount}</span>
@@ -161,7 +161,7 @@ export function ListsHomeView() {
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--list-gray)] text-white">
+                <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-gray)] text-white">
                   <InboxIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
                 </span>
                 <span className="text-[15px] font-semibold text-foreground">{t("nav.all", locale)}</span>
@@ -172,22 +172,22 @@ export function ListsHomeView() {
         )}
       </div>
 
-      {/* My lists inset grouped card + dedicated New List CTA */}
+      {/* My projects inset grouped card + dedicated New Project CTA */}
       <section className="flex flex-col gap-2.5">
         <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
-          {t("lists.myLists", locale)}
+          {t("projects.myProjects", locale)}
         </h2>
-        {activeLists.length > 0 && (
+        {activeProjects.length > 0 && (
           <div className="ios-grouped-card">
-            {activeLists.map((l) => (
-              <HomeListRow
+            {activeProjects.map((l) => (
+              <HomeProjectRow
                 key={l.id}
-                list={l}
-                menu={listMenu}
+                project={l}
+                menu={projectMenu}
                 count={openCounts.get(l.id) ?? 0}
-                unread={unreadLists.has(l.id)}
+                unread={unreadProjects.has(l.id)}
                 isOwner={l.ownerId === user?.id}
-                onSelect={() => actions.selectList(l.id)}
+                onSelect={() => actions.selectProject(l.id)}
               />
             ))}
           </div>
@@ -196,37 +196,37 @@ export function ListsHomeView() {
         <div className="ios-grouped-card">
           <button
             type="button"
-            onClick={() => setCreatingList(true)}
+            onClick={() => setCreatingProject(true)}
             className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left text-[16px] font-semibold text-[var(--app-tint)] active:bg-muted/50"
           >
             <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--app-accent-soft)] text-[var(--app-tint)]">
               <PlusIcon aria-hidden="true" className="size-4.5 stroke-[2.35]" />
             </span>
-            <span>{t("nav.newList", locale)}</span>
+            <span>{t("nav.newProject", locale)}</span>
           </button>
         </div>
       </section>
 
-      {/* Archived lists */}
-      {archivedLists.length > 0 && (
+      {/* Archived projects */}
+      {archivedProjects.length > 0 && (
         <Collapsible open={archivedOpen} onOpenChange={setArchivedOpen} className="flex flex-col gap-2">
           <CollapsibleTrigger className="flex items-center gap-1.5 px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
             <ArchiveIcon aria-hidden="true" className="size-3.5" />
             <span>
-              {t("nav.archived", locale)} ({archivedLists.length})
+              {t("nav.archived", locale)} ({archivedProjects.length})
             </span>
           </CollapsibleTrigger>
           <CollapsiblePanel>
             <div className="ios-grouped-card">
-              {archivedLists.map((l) => (
-                <HomeListRow
+              {archivedProjects.map((l) => (
+                <HomeProjectRow
                   key={l.id}
-                  list={l}
-                  menu={listMenu}
+                  project={l}
+                  menu={projectMenu}
                   count={openCounts.get(l.id) ?? 0}
                   unread={false}
                   isOwner={l.ownerId === user?.id}
-                  onSelect={() => actions.selectList(l.id)}
+                  onSelect={() => actions.selectProject(l.id)}
                 />
               ))}
             </div>
@@ -235,41 +235,41 @@ export function ListsHomeView() {
       )}
 
       <Menu
-        controller={listMenu}
+        controller={projectMenu}
         presentation="auto"
-        onAction={(value) => void runListAction(lists.get(listMenu.getPayload()?.id ?? -1), value)}
+        onAction={(value) => void runProjectAction(projects.get(projectMenu.getPayload()?.id ?? -1), value)}
       >
-        <MenuContent<List> collisionPadding={8}>
+        <MenuContent<Project> collisionPadding={8}>
           {(s) => {
-            const live = s.payload && lists.get(s.payload.id);
-            return live && <ListMenuItems list={live} />;
+            const live = s.payload && projects.get(s.payload.id);
+            return live && <ProjectMenuItems project={live} />;
           }}
         </MenuContent>
       </Menu>
-      <CreateListDialog open={creatingList} onOpenChange={setCreatingList} />
+      <CreateProjectDialog open={creatingProject} onOpenChange={setCreatingProject} />
     </div>
   );
 }
 
 const SWIPE_WIDTH = 92;
 
-function HomeListRow({
-  list,
+function HomeProjectRow({
+  project,
   menu,
   count,
   unread,
   isOwner,
   onSelect,
 }: {
-  list: List;
-  menu: ReturnType<typeof createMenuController<List>>;
+  project: Project;
+  menu: ReturnType<typeof createMenuController<Project>>;
   count: number;
   unread: boolean;
   isOwner: boolean;
   onSelect: () => void;
 }) {
   const locale = useLocale();
-  const color = list.color ? listColorVar(list.color) : "var(--app-tint)";
+  const color = project.color ? projectColorVar(project.color) : "var(--app-tint)";
 
   // Swipe left to reveal Delete (owner) or Leave — same feel as task rows.
   const [open, setOpen] = useState(false);
@@ -280,14 +280,14 @@ function HomeListRow({
 
   useEffect(() => {
     const close = (event: Event) => {
-      if ((event as CustomEvent<number>).detail === list.id) return;
+      if ((event as CustomEvent<number>).detail === project.id) return;
       setOpen(false);
       setSwiping(false);
       swipe.current = null;
     };
-    window.addEventListener("a1:list-swipe", close);
-    return () => window.removeEventListener("a1:list-swipe", close);
-  }, [list.id]);
+    window.addEventListener("a1:project-swipe", close);
+    return () => window.removeEventListener("a1:project-swipe", close);
+  }, [project.id]);
 
   function closeSwipe() {
     setOpen(false);
@@ -300,7 +300,7 @@ function HomeListRow({
 
   return (
     <div
-      className="ios-grouped-row list-row-swipe-track"
+      className="ios-grouped-row project-row-swipe-track"
       style={{ touchAction: "pan-y pinch-zoom" }}
       onTouchStart={(e) => {
         suppressTap.current = false;
@@ -310,7 +310,7 @@ function HomeListRow({
         if ((e.target as HTMLElement).closest(".task-row-swipe-btn")) return;
         const touch = e.touches[0]!;
         if (touch.clientX < 24 || touch.clientX > window.innerWidth - 24) return;
-        window.dispatchEvent(new CustomEvent("a1:list-swipe", { detail: list.id }));
+        window.dispatchEvent(new CustomEvent("a1:project-swipe", { detail: project.id }));
         swipe.current = { x: touch.clientX, y: touch.clientY, base: open ? -SWIPE_WIDTH : 0, horizontal: false };
       }}
       onTouchMove={(e) => {
@@ -361,15 +361,15 @@ function HomeListRow({
           <button
             type="button"
             tabIndex={open ? 0 : -1}
-            className="task-row-swipe-btn list-row-swipe-delete ml-auto"
+            className="task-row-swipe-btn project-row-swipe-delete ml-auto"
             style={{ opacity: translate < -8 ? 1 : 0 }}
             onClick={() => {
               closeSwipe();
-              void runListAction(list, isOwner ? "delete" : "leave");
+              void runProjectAction(project, isOwner ? "delete" : "leave");
             }}
           >
             {isOwner ? <Trash2Icon aria-hidden="true" /> : <LogOutIcon aria-hidden="true" />}
-            <span>{isOwner ? t("task.delete", locale) : t("list.leaveShort", locale)}</span>
+            <span>{isOwner ? t("task.delete", locale) : t("project.leaveShort", locale)}</span>
           </button>
         </div>
       )}
@@ -377,7 +377,7 @@ function HomeListRow({
       <div
         data-swiping={swiping || undefined}
         style={{ transform: translate ? `translate3d(${translate}px, 0, 0)` : undefined }}
-        className="task-row-foreground list-row-foreground flex items-center"
+        className="task-row-foreground project-row-foreground flex items-center"
       >
         <button
           type="button"
@@ -386,23 +386,23 @@ function HomeListRow({
         >
           <span
             className="inline-flex size-8 shrink-0 items-center justify-center rounded-full"
-            style={list.icon ? { background: "var(--color-muted)" } : { background: color, color: "#ffffff" }}
+            style={project.icon ? { background: "var(--color-muted)" } : { background: color, color: "#ffffff" }}
           >
-            {list.icon ? (
+            {project.icon ? (
               <span aria-hidden="true" className="text-[16px] leading-none">
-                {list.icon}
+                {project.icon}
               </span>
             ) : (
-              <ListGlyph list={{ ...list, color: null }} size="md" className="text-white" />
+              <ProjectGlyph project={{ ...project, color: null }} size="md" className="text-white" />
             )}
           </span>
 
           <span className={cn("min-w-0 flex-1 truncate text-[16px]")}>
-            {list.name}
-            {list.members.length > 1 && <span className="sr-only">{t("sidebar.sharedSuffix", locale)}</span>}
+            {project.name}
+            {project.members.length > 1 && <span className="sr-only">{t("sidebar.sharedSuffix", locale)}</span>}
           </span>
 
-          {list.members.length > 1 && <UsersIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />}
+          {project.members.length > 1 && <UsersIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />}
           {unread && <span aria-label="New activity" className="size-2 shrink-0 rounded-full bg-[var(--app-tint)]" />}
           {count > 0 && <span className="text-[15px] text-muted-foreground tabular-nums">{count}</span>}
           <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/45" />
@@ -410,8 +410,8 @@ function HomeListRow({
 
         <MenuTrigger
           controller={menu}
-          payload={list}
-          aria-label={`Options for ${list.name}`}
+          payload={project}
+          aria-label={`Options for ${project.name}`}
           className="ios-row-menu-btn mr-1.5 inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 active:bg-muted"
         >
           <MoreHorizontalIcon className="size-4" />

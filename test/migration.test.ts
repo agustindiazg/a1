@@ -13,23 +13,23 @@ const OLD_SCHEMA = `
   CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, password_hash TEXT NOT NULL,
     created_at INTEGER NOT NULL, is_guest INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at INTEGER NOT NULL);
-  CREATE TABLE lists (id INTEGER PRIMARY KEY, name TEXT NOT NULL, owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at INTEGER NOT NULL);
-  CREATE TABLE list_members (list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+  CREATE TABLE project_members (project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, joined_at INTEGER NOT NULL DEFAULT 0,
-    position REAL NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (list_id, user_id));
-  CREATE TABLE tasks (id INTEGER PRIMARY KEY, list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE, title TEXT NOT NULL,
+    position REAL NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, user_id));
+  CREATE TABLE tasks (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE, title TEXT NOT NULL,
     done INTEGER NOT NULL DEFAULT 0, created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     completed_by INTEGER REFERENCES users(id) ON DELETE SET NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
     deleted_at INTEGER, position REAL NOT NULL DEFAULT 0, due_date TEXT, assigned_to INTEGER REFERENCES users(id) ON DELETE SET NULL,
     notes TEXT);
   CREATE TABLE api_tokens (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL, prefix TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, last_used_at INTEGER);
-  CREATE TABLE list_prefs (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+  CREATE TABLE project_prefs (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     completed TEXT NOT NULL CHECK (completed IN ('inline', 'section', 'hide')),
     muted INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0, push INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (user_id, list_id));
+    PRIMARY KEY (user_id, project_id));
 `;
 
 function columns(db: DatabaseSync, table: string): string[] {
@@ -52,10 +52,10 @@ test("migrates a database created with the previous schema, keeping users, sessi
   old.prepare("INSERT INTO sessions (token, user_id, created_at) VALUES ('tok-used', 1, ?)").run(now - 10 * 60_000);
   old.prepare("INSERT INTO sessions (token, user_id, created_at) VALUES ('tok-idle', 1, ?)").run(now - 20 * 60_000);
   old.prepare("INSERT INTO sessions (token, user_id, created_at) VALUES ('tok-guest', 2, ?)").run(now);
-  old.prepare("INSERT INTO lists (id, name, owner_id, created_at) VALUES (1, 'Old list', 1, ?)").run(now);
-  old.prepare("INSERT INTO list_members (list_id, user_id) VALUES (1, 1), (1, 2)").run();
-  old.prepare("INSERT INTO list_prefs (user_id, list_id, completed, muted) VALUES (1, 1, 'section', 1), (2, 1, 'inline', 0)").run();
-  old.prepare("INSERT INTO tasks (list_id, title, created_by, created_at, updated_at) VALUES (1, 'Old task', 1, ?, ?)").run(now, now);
+  old.prepare("INSERT INTO projects (id, name, owner_id, created_at) VALUES (1, 'Old project', 1, ?)").run(now);
+  old.prepare("INSERT INTO project_members (project_id, user_id) VALUES (1, 1), (1, 2)").run();
+  old.prepare("INSERT INTO project_prefs (user_id, project_id, completed, muted) VALUES (1, 1, 'section', 1), (2, 1, 'inline', 0)").run();
+  old.prepare("INSERT INTO tasks (project_id, title, created_by, created_at, updated_at) VALUES (1, 'Old task', 1, ?, ?)").run(now, now);
   const legacySecret = "a1_legacy_token_secret_for_migration_test";
   const legacyHash = createHash("sha256").update(legacySecret).digest("hex");
   old.prepare("INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, created_at) VALUES (1, 1, 'Legacy CLI', 'a1_legacy_t', ?, ?)").run(legacyHash, now - 864e5);
@@ -80,9 +80,9 @@ test("migrates a database created with the previous schema, keeping users, sessi
         timezone: null,
       });
       const state = (await c<Snapshot>("GET", "/api/state")).body;
-      assert.deepEqual(state.lists[0]!.members.map((m) => m.username), ["guest_0ld0ld00", "oldie"]);
+      assert.deepEqual(state.projects[0]!.members.map((m) => m.username), ["guest_0ld0ld00", "oldie"]);
       assert.deepEqual(state.tasks.map((t) => t.title), ["Old task"]);
-      // Legacy list_prefs with completed='section' + muted=1 migrated to nullable completed (inherits global default).
+      // Legacy project_prefs with completed='section' + muted=1 migrated to nullable completed (inherits global default).
       assert.deepEqual(state.prefs, { 1: { muted: true } });
 
       // last_used_at was backfilled with created_at; the session in use got touched.
@@ -103,7 +103,7 @@ test("migrates a database created with the previous schema, keeping users, sessi
       assert.equal(tokens[0]!.expiresAt, null);
       const legacyHeaders = { Authorization: `Bearer ${legacySecret}`, "Content-Type": "application/json" };
       assert.equal((await fetch(`${srv.base}/api/state`, { headers: legacyHeaders })).status, 200);
-      const legacyTaskRes = await fetch(`${srv.base}/api/lists/1/tasks`, {
+      const legacyTaskRes = await fetch(`${srv.base}/api/projects/1/tasks`, {
         method: "POST",
         headers: legacyHeaders,
         body: JSON.stringify({ title: "Via legacy token" }),

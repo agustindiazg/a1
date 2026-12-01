@@ -4,7 +4,7 @@ import Foundation
 // Users are always keyed by `id`: usernames can change at any time.
 
 public typealias UserID = Int
-public typealias ListID = Int
+public typealias ProjectID = Int
 public typealias TaskID = Int
 
 public struct Profile: Codable, Hashable, Sendable, Identifiable {
@@ -45,12 +45,12 @@ public struct Me: Codable, Hashable, Sendable {
   public var profile: Profile { Profile(id: id, username: username, displayName: displayName, avatarVersion: avatarVersion) }
 }
 
-public enum ListColor: String, Codable, Sendable, CaseIterable {
+public enum ProjectColor: String, Codable, Sendable, CaseIterable {
   case gray, red, orange, yellow, green, blue, purple, pink
 }
 
-/// Notion-style header cover (shared/types.ts LIST_COVERS); the app draws each as a gradient.
-public enum ListCover: String, Codable, Sendable, CaseIterable {
+/// Notion-style header cover (shared/types.ts PROJECT_COVERS); the app draws each as a gradient.
+public enum ProjectCover: String, Codable, Sendable, CaseIterable {
   case sunset, ocean, forest, lavender, peach, mint, dusk, sand
 }
 
@@ -58,21 +58,21 @@ public enum InvitePolicy: String, Codable, Sendable {
   case members, owner
 }
 
-public struct TaskList: Codable, Hashable, Sendable, Identifiable {
-  public var id: ListID
+public struct TaskProject: Codable, Hashable, Sendable, Identifiable {
+  public var id: ProjectID
   public var name: String
   /// One emoji, or nil. Shown before the name; never part of it.
   public var icon: String?
-  public var color: ListColor?
+  public var color: ProjectColor?
   /// Header cover shown above the tasks, or nil. Unknown values (newer servers) decode as nil.
-  public var cover: ListCover?
+  public var cover: ProjectCover?
   public var invitePolicy: InvitePolicy
   public var ownerId: UserID
   public var position: Double
   public var members: [Profile]
 
   public init(
-    id: ListID, name: String, icon: String?, color: ListColor?, cover: ListCover? = nil,
+    id: ProjectID, name: String, icon: String?, color: ProjectColor?, cover: ProjectCover? = nil,
     invitePolicy: InvitePolicy, ownerId: UserID, position: Double, members: [Profile]
   ) {
     self.id = id
@@ -90,11 +90,11 @@ public struct TaskList: Codable, Hashable, Sendable, Identifiable {
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    id = try c.decode(ListID.self, forKey: .id)
+    id = try c.decode(ProjectID.self, forKey: .id)
     name = try c.decode(String.self, forKey: .name)
     icon = try c.decodeIfPresent(String.self, forKey: .icon)
-    color = try c.decodeIfPresent(ListColor.self, forKey: .color)
-    cover = (try? c.decodeIfPresent(String.self, forKey: .cover)).flatMap { $0.flatMap(ListCover.init(rawValue:)) }
+    color = try c.decodeIfPresent(ProjectColor.self, forKey: .color)
+    cover = (try? c.decodeIfPresent(String.self, forKey: .cover)).flatMap { $0.flatMap(ProjectCover.init(rawValue:)) }
     invitePolicy = try c.decode(InvitePolicy.self, forKey: .invitePolicy)
     ownerId = try c.decode(UserID.self, forKey: .ownerId)
     position = try c.decode(Double.self, forKey: .position)
@@ -242,7 +242,7 @@ public struct ReminderInput: Encodable, Hashable, Sendable {
 public struct ReminderEventPayload: Codable, Hashable, Sendable {
   public var reminderId: ReminderID
   public var taskId: TaskID
-  public var listId: ListID
+  public var projectId: ProjectID
   public var title: String
   public var dueDate: String?
   public var dueTime: String?
@@ -251,7 +251,7 @@ public struct ReminderEventPayload: Codable, Hashable, Sendable {
 
 public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
   public var id: TaskID
-  public var listId: ListID
+  public var projectId: ProjectID
   public var title: String
   public var done: Bool
   public var position: Double
@@ -276,7 +276,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
 
   public init(
     id: TaskID,
-    listId: ListID,
+    projectId: ProjectID,
     title: String,
     done: Bool,
     position: Double,
@@ -296,7 +296,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
     updatedAt: Double
   ) {
     self.id = id
-    self.listId = listId
+    self.projectId = projectId
     self.title = title
     self.done = done
     self.position = position
@@ -317,14 +317,14 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
   }
 
   enum CodingKeys: String, CodingKey {
-    case id, listId, title, done, position, dueDate, dueTime, dueTz, priority, recurrence, subtasks, reminders
+    case id, projectId, title, done, position, dueDate, dueTime, dueTz, priority, recurrence, subtasks, reminders
     case assignedTo, notes, createdBy, completedBy, createdVia, createdAt, updatedAt
   }
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     id = try c.decode(TaskID.self, forKey: .id)
-    listId = try c.decode(ListID.self, forKey: .listId)
+    projectId = try c.decode(ProjectID.self, forKey: .projectId)
     title = try c.decode(String.self, forKey: .title)
     done = try c.decode(Bool.self, forKey: .done)
     position = try c.decode(Double.self, forKey: .position)
@@ -362,7 +362,7 @@ public struct TaskPatchResponse: Decodable, Sendable {
   }
 }
 
-public struct ListPrefs: Codable, Hashable, Sendable {
+public struct ProjectPrefs: Codable, Hashable, Sendable {
   public var completed: CompletedMode?
   public var muted: Bool?
   public var archived: Bool?
@@ -379,22 +379,22 @@ public struct ListPrefs: Codable, Hashable, Sendable {
 /// GET /api/state
 public struct Snapshot: Codable, Sendable {
   public var user: Me
-  public var lists: [TaskList]
+  public var projects: [TaskProject]
   public var tasks: [TaskItem]
-  public var prefs: [ListID: ListPrefs]
+  public var prefs: [ProjectID: ProjectPrefs]
   public var users: [UserID: Profile]
-  public var lastSeen: [ListID: Double]
+  public var lastSeen: [ProjectID: Double]
   public var onlineUserIds: [UserID]
 
-  /// The default "My tasks" list (the user's oldest non-archived owned list), used for quick capture and Siri.
-  public var inboxList: TaskList? {
-    let visible = lists
+  /// The default "My tasks" project (the user's oldest non-archived owned project), used for quick capture and Siri.
+  public var inboxProject: TaskProject? {
+    let visible = projects
       .filter { !(prefs[$0.id]?.archived ?? false) }
       .sorted { ($0.position, $0.id) < ($1.position, $1.id) }
     return visible.filter { $0.ownerId == user.id }.min { $0.id < $1.id }
-      ?? lists.filter { $0.ownerId == user.id }.min { $0.id < $1.id }
+      ?? projects.filter { $0.ownerId == user.id }.min { $0.id < $1.id }
       ?? visible.first
-      ?? lists.first
+      ?? projects.first
   }
 }
 
@@ -405,15 +405,15 @@ public struct APIErrorBody: Codable, Sendable {
 /// Events pushed over Server-Sent Events at /api/events (ServerEvents in shared/types.ts).
 public enum ServerEvent: Sendable {
   case task(TaskItem)
-  case tasksBatch(listId: ListID, tasks: [TaskItem])
-  case taskRemoved(taskId: TaskID, listId: ListID)
-  case tasksRemoved(listId: ListID, taskIds: [TaskID])
-  /// `tasks` is included when the receiver just gained access to the list.
-  case list(TaskList, tasks: [TaskItem]?)
-  case listRemoved(listId: ListID)
-  case listsOrder(listIds: [ListID])
-  case prefs(listId: ListID, prefs: ListPrefs)
-  case listSeen(listId: ListID, lastSeenAt: Double)
+  case tasksBatch(projectId: ProjectID, tasks: [TaskItem])
+  case taskRemoved(taskId: TaskID, projectId: ProjectID)
+  case tasksRemoved(projectId: ProjectID, taskIds: [TaskID])
+  /// `tasks` is included when the receiver just gained access to the project.
+  case project(TaskProject, tasks: [TaskItem]?)
+  case projectRemoved(projectId: ProjectID)
+  case projectsOrder(projectIds: [ProjectID])
+  case prefs(projectId: ProjectID, prefs: ProjectPrefs)
+  case projectSeen(projectId: ProjectID, lastSeenAt: Double)
   case presence(userId: UserID, online: Bool)
   case user(Profile)
   case me(Me)
@@ -427,35 +427,35 @@ public enum ServerEvent: Sendable {
       struct P: Decodable { var task: TaskItem }
       return .task(try d.decode(P.self, from: data).task)
     case "tasks-batch":
-      struct P: Decodable { var listId: ListID; var tasks: [TaskItem] }
+      struct P: Decodable { var projectId: ProjectID; var tasks: [TaskItem] }
       let p = try d.decode(P.self, from: data)
-      return .tasksBatch(listId: p.listId, tasks: p.tasks)
+      return .tasksBatch(projectId: p.projectId, tasks: p.tasks)
     case "task-removed":
-      struct P: Decodable { var taskId: TaskID; var listId: ListID }
+      struct P: Decodable { var taskId: TaskID; var projectId: ProjectID }
       let p = try d.decode(P.self, from: data)
-      return .taskRemoved(taskId: p.taskId, listId: p.listId)
+      return .taskRemoved(taskId: p.taskId, projectId: p.projectId)
     case "tasks-removed":
-      struct P: Decodable { var listId: ListID; var taskIds: [TaskID] }
+      struct P: Decodable { var projectId: ProjectID; var taskIds: [TaskID] }
       let p = try d.decode(P.self, from: data)
-      return .tasksRemoved(listId: p.listId, taskIds: p.taskIds)
-    case "list":
-      struct P: Decodable { var list: TaskList; var tasks: [TaskItem]? }
+      return .tasksRemoved(projectId: p.projectId, taskIds: p.taskIds)
+    case "project":
+      struct P: Decodable { var project: TaskProject; var tasks: [TaskItem]? }
       let p = try d.decode(P.self, from: data)
-      return .list(p.list, tasks: p.tasks)
-    case "list-removed":
-      struct P: Decodable { var listId: ListID }
-      return .listRemoved(listId: try d.decode(P.self, from: data).listId)
-    case "lists-order":
-      struct P: Decodable { var listIds: [ListID] }
-      return .listsOrder(listIds: try d.decode(P.self, from: data).listIds)
+      return .project(p.project, tasks: p.tasks)
+    case "project-removed":
+      struct P: Decodable { var projectId: ProjectID }
+      return .projectRemoved(projectId: try d.decode(P.self, from: data).projectId)
+    case "projects-order":
+      struct P: Decodable { var projectIds: [ProjectID] }
+      return .projectsOrder(projectIds: try d.decode(P.self, from: data).projectIds)
     case "prefs":
-      struct P: Decodable { var listId: ListID; var prefs: ListPrefs }
+      struct P: Decodable { var projectId: ProjectID; var prefs: ProjectPrefs }
       let p = try d.decode(P.self, from: data)
-      return .prefs(listId: p.listId, prefs: p.prefs)
-    case "list-seen":
-      struct P: Decodable { var listId: ListID; var lastSeenAt: Double }
+      return .prefs(projectId: p.projectId, prefs: p.prefs)
+    case "project-seen":
+      struct P: Decodable { var projectId: ProjectID; var lastSeenAt: Double }
       let p = try d.decode(P.self, from: data)
-      return .listSeen(listId: p.listId, lastSeenAt: p.lastSeenAt)
+      return .projectSeen(projectId: p.projectId, lastSeenAt: p.lastSeenAt)
     case "presence":
       struct P: Decodable { var userId: UserID; var online: Bool }
       let p = try d.decode(P.self, from: data)

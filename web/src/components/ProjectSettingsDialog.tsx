@@ -6,64 +6,64 @@ import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { Select, SelectContent, SelectItem, SelectItemIndicator, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { BanIcon, CheckIcon, ChevronDownIcon, SmilePlusIcon, XIcon } from "lucide-react";
-import { completedModes, runListAction } from "@/components/ListMenu";
+import { completedModes, runProjectAction } from "@/components/ProjectMenu";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { toast } from "@/components/ui/toaster";
 import { t, tf, useLocale } from "@/lib/i18n";
-import { LIST_EMOJIS, listColorKey, listColorVar, parseListIcon } from "@/lib/list-style";
-import { actions, listUpdateError, prefsOf, profileOf, useStore } from "@/lib/store";
+import { PROJECT_EMOJIS, projectColorKey, projectColorVar, parseProjectIcon } from "@/lib/project-style";
+import { actions, projectUpdateError, prefsOf, profileOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import {
   DEFAULT_COMPLETED_MODE,
-  LIST_COLORS,
+  PROJECT_COLORS,
   type CompletedMode,
   type InvitePolicy,
-  type List,
-  type ListColor,
-  type ListUpdate,
+  type Project,
+  type ProjectColor,
+  type ProjectUpdate,
 } from "../../../shared/types.ts";
 
-type Props = { list: List; open: boolean; onOpenChange: (open: boolean) => void; onClosed?: () => void };
+type Props = { project: Project; open: boolean; onOpenChange: (open: boolean) => void; onClosed?: () => void };
 
 /**
- * Shared settings (name, icon, color, who can invite) and this user's own settings for one list.
- * Every change applies right away, like the list menu; the name saves on Enter, on blur and on close.
+ * Shared settings (name, icon, color, who can invite) and this user's own settings for one project.
+ * Every change applies right away, like the project menu; the name saves on Enter, on blur and on close.
  */
-export function ListSettingsDialog({ list, open, onOpenChange, onClosed }: Props) {
+export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }: Props) {
   const { user } = useStore(); // also re-renders when prefs change
   const locale = useLocale();
-  const isOwner = list.ownerId === user?.id;
-  const shared = list.members.length > 1;
-  const [name, setName] = useState(list.name);
+  const isOwner = project.ownerId === user?.id;
+  const shared = project.members.length > 1;
+  const [name, setName] = useState(project.name);
   const [nameError, setNameError] = useState("");
   const [error, setError] = useState("");
   const isOpen = useRef(open);
   isOpen.current = open;
   const ids = useId();
 
-  async function save(patch: ListUpdate) {
+  async function save(patch: ProjectUpdate) {
     setError("");
     try {
-      await actions.updateList(list.id, patch, { toast: false });
+      await actions.updateProject(project.id, patch, { toast: false });
     } catch (err) {
       // Closed meanwhile: there's nowhere inline to say it.
-      if (isOpen.current) setError(listUpdateError(err, patch));
-      else toast.error(listUpdateError(err, patch));
+      if (isOpen.current) setError(projectUpdateError(err, patch));
+      else toast.error(projectUpdateError(err, patch));
     }
   }
 
   function commitName() {
     const next = name.trim();
     if (!next) {
-      setNameError(t("listSettings.nameRequired", locale));
+      setNameError(t("projectSettings.nameRequired", locale));
       return;
     }
     setNameError("");
-    if (next !== list.name) void save({ name: next });
+    if (next !== project.name) void save({ name: next });
   }
 
-  const owner = profileOf(list.ownerId);
+  const owner = profileOf(project.ownerId);
   const ownerName = owner ? `@${owner.username}` : t("common.deletedUser", locale);
 
   return (
@@ -71,24 +71,24 @@ export function ListSettingsDialog({ list, open, onOpenChange, onClosed }: Props
       open={open}
       onClosed={onClosed}
       onOpenChange={(next) => {
-        if (!next && name.trim() && name.trim() !== list.name) void save({ name: name.trim() });
+        if (!next && name.trim() && name.trim() !== project.name) void save({ name: name.trim() });
         onOpenChange(next);
-        if (next) setName(list.name);
+        if (next) setName(project.name);
         else {
           setError("");
           setNameError("");
         }
       }}
-      title={t("listSettings.title", locale)}
-      description={tf("listSettings.desc", { name: list.name }, locale)}
-      closeLabel={t("listSettings.done", locale)}
+      title={t("projectSettings.title", locale)}
+      description={tf("projectSettings.desc", { name: project.name }, locale)}
+      closeLabel={t("projectSettings.done", locale)}
       initialFocus={matchMedia("(pointer: coarse)").matches ? "content" : undefined}
       dialogClassName="gap-5"
     >
 
-        <Group id={`${ids}-everyone`} title={t("listSettings.forEveryone", locale)} hint={t("listSettings.forEveryoneHint", locale)}>
+        <Group id={`${ids}-everyone`} title={t("projectSettings.forEveryone", locale)} hint={t("projectSettings.forEveryoneHint", locale)}>
           <Field name="name" invalid={nameError ? true : undefined} className="flex flex-col gap-1.5">
-            <FieldLabel className="text-sm font-medium">{t("listSettings.name", locale)}</FieldLabel>
+            <FieldLabel className="text-sm font-medium">{t("projectSettings.name", locale)}</FieldLabel>
             <Input
               value={name}
               onChange={(e) => (setName(e.currentTarget.value), setNameError(""))}
@@ -110,30 +110,30 @@ export function ListSettingsDialog({ list, open, onOpenChange, onClosed }: Props
             )}
           </Field>
 
-          <IconPicker icon={list.icon} onChange={(icon) => void save({ icon })} />
+          <IconPicker icon={project.icon} onChange={(icon) => void save({ icon })} />
 
-          <ColorPicker color={list.color} onChange={(color) => void save({ color })} />
+          <ColorPicker color={project.color} onChange={(color) => void save({ color })} />
 
           <Field className="flex flex-col gap-2">
-            <FieldLabel className="text-sm font-medium">{t("listSettings.whoCanInvite", locale)}</FieldLabel>
+            <FieldLabel className="text-sm font-medium">{t("projectSettings.whoCanInvite", locale)}</FieldLabel>
             <RadioGroup<InvitePolicy>
-              value={list.invitePolicy}
+              value={project.invitePolicy}
               readOnly={!isOwner}
-              onValueChange={(value) => value && value !== list.invitePolicy && void save({ invitePolicy: value })}
+              onValueChange={(value) => value && value !== project.invitePolicy && void save({ invitePolicy: value })}
               className="gap-2"
               aria-describedby={isOwner ? undefined : `${ids}-invite-note`}
             >
-              <PolicyOption value="members" label={t("listSettings.inviteMembers", locale)} hint={t("listSettings.inviteMembersHint", locale)} />
+              <PolicyOption value="members" label={t("projectSettings.inviteMembers", locale)} hint={t("projectSettings.inviteMembersHint", locale)} />
               <PolicyOption
                 value="owner"
-                label={isOwner ? t("listSettings.inviteOwner", locale) : tf("listSettings.inviteOwnerOther", { name: ownerName }, locale)}
-                hint={t("listSettings.inviteOwnerHint", locale)}
+                label={isOwner ? t("projectSettings.inviteOwner", locale) : tf("projectSettings.inviteOwnerOther", { name: ownerName }, locale)}
+                hint={t("projectSettings.inviteOwnerHint", locale)}
               />
             </RadioGroup>
             <p id={`${ids}-invite-note`} className="text-xs text-muted-foreground">
               {isOwner
-                ? t("listSettings.inviteLinksNote", locale)
-                : tf("listSettings.inviteReadOnly", { name: ownerName }, locale)}
+                ? t("projectSettings.inviteLinksNote", locale)
+                : tf("projectSettings.inviteReadOnly", { name: ownerName }, locale)}
             </p>
           </Field>
 
@@ -144,28 +144,28 @@ export function ListSettingsDialog({ list, open, onOpenChange, onClosed }: Props
           )}
         </Group>
 
-        <Group id={`${ids}-me`} title={t("listSettings.justForMe", locale)} hint={t("listSettings.justForMeHint", locale)}>
-          <CompletedSelect list={list} />
+        <Group id={`${ids}-me`} title={t("projectSettings.justForMe", locale)} hint={t("projectSettings.justForMeHint", locale)}>
+          <CompletedSelect project={project} />
           <div className="flex flex-col divide-y rounded-lg border">
             {shared && (
               <>
                 <SwitchRow
-                  label={t("listSettings.push", locale)}
-                  checked={Boolean(prefsOf(list.id).push)}
-                  onChange={() => void actions.toggleListPush(list.id)}
+                  label={t("projectSettings.push", locale)}
+                  checked={Boolean(prefsOf(project.id).push)}
+                  onChange={() => void actions.toggleProjectPush(project.id)}
                 />
                 <SwitchRow
-                  label={t("list.muteAlerts", locale)}
-                  checked={Boolean(prefsOf(list.id).muted)}
-                  onChange={() => void runListAction(list, "toggle-mute")}
+                  label={t("project.muteAlerts", locale)}
+                  checked={Boolean(prefsOf(project.id).muted)}
+                  onChange={() => void runProjectAction(project, "toggle-mute")}
                 />
               </>
             )}
             <SwitchRow
-              label={t("listSettings.archived", locale)}
-              hint={t("listSettings.archivedHint", locale)}
-              checked={Boolean(prefsOf(list.id).archived)}
-              onChange={() => void runListAction(list, "toggle-archive")}
+              label={t("projectSettings.archived", locale)}
+              hint={t("projectSettings.archivedHint", locale)}
+              checked={Boolean(prefsOf(project.id).archived)}
+              onChange={() => void runProjectAction(project, "toggle-archive")}
             />
           </div>
         </Group>
@@ -215,9 +215,9 @@ function IconPicker({ icon, onChange }: { icon: string | null; onChange: (icon: 
   }
 
   function applyTyped() {
-    const emoji = parseListIcon(typed);
+    const emoji = parseProjectIcon(typed);
     if (!emoji) {
-      setTypedError(t("listSettings.notEmoji", locale));
+      setTypedError(t("projectSettings.notEmoji", locale));
       return;
     }
     pick(emoji);
@@ -226,7 +226,7 @@ function IconPicker({ icon, onChange }: { icon: string | null; onChange: (icon: 
   return (
     <div className="flex flex-col gap-1.5">
       <span id={labelId} className="text-sm font-medium">
-        {t("listSettings.icon", locale)}
+        {t("projectSettings.icon", locale)}
       </span>
       <div className="flex items-center gap-2">
         <Popover
@@ -249,14 +249,14 @@ function IconPicker({ icon, onChange }: { icon: string | null; onChange: (icon: 
               <SmilePlusIcon aria-hidden="true" className="text-muted-foreground" />
             )}
             <span id={`${labelId}-value`} className={cn("text-sm", icon ? "sr-only" : "text-muted-foreground")}>
-              {icon ?? t("listSettings.noIcon", locale)}
+              {icon ?? t("projectSettings.noIcon", locale)}
             </span>
             <ChevronDownIcon aria-hidden="true" className="ml-auto text-muted-foreground" />
           </PopoverTrigger>
           <PopoverContent align="start" collisionPadding={8} className="flex w-[min(19rem,calc(100vw-2rem))] flex-col gap-3 p-3">
-            <PopoverTitle className="text-sm font-medium">{t("listSettings.chooseIcon", locale)}</PopoverTitle>
+            <PopoverTitle className="text-sm font-medium">{t("projectSettings.chooseIcon", locale)}</PopoverTitle>
             <div className="grid grid-cols-8 gap-0.5">
-              {LIST_EMOJIS.map((emoji) => (
+              {PROJECT_EMOJIS.map((emoji) => (
                 <button
                   key={emoji}
                   type="button"
@@ -272,7 +272,7 @@ function IconPicker({ icon, onChange }: { icon: string | null; onChange: (icon: 
               ))}
             </div>
             <Field invalid={typedError ? true : undefined} className="flex flex-col gap-1.5">
-              <FieldLabel className="text-xs text-muted-foreground">{t("listSettings.pasteEmoji", locale)}</FieldLabel>
+              <FieldLabel className="text-xs text-muted-foreground">{t("projectSettings.pasteEmoji", locale)}</FieldLabel>
               <div className="flex gap-1.5">
                 <Input
                   value={typed}
@@ -287,7 +287,7 @@ function IconPicker({ icon, onChange }: { icon: string | null; onChange: (icon: 
                   className="h-8 min-w-0 flex-1 text-base sm:text-sm"
                 />
                 <Button type="button" size="sm" variant="outline" className="h-8" onClick={applyTyped}>
-                  {t("listSettings.useEmoji", locale)}
+                  {t("projectSettings.useEmoji", locale)}
                 </Button>
               </div>
               {typedError && (
@@ -302,7 +302,7 @@ function IconPicker({ icon, onChange }: { icon: string | null; onChange: (icon: 
                 className={buttonVariants({ variant: "ghost", size: "sm", className: "justify-start text-muted-foreground" })}
               >
                 <XIcon aria-hidden="true" />
-                {t("listSettings.removeIcon", locale)}
+                {t("projectSettings.removeIcon", locale)}
               </PopoverClose>
             )}
           </PopoverContent>
@@ -312,36 +312,36 @@ function IconPicker({ icon, onChange }: { icon: string | null; onChange: (icon: 
   );
 }
 
-function ColorPicker({ color, onChange }: { color: ListColor | null; onChange: (color: ListColor | null) => void }) {
+function ColorPicker({ color, onChange }: { color: ProjectColor | null; onChange: (color: ProjectColor | null) => void }) {
   const locale = useLocale();
-  const current = color ? t(listColorKey[color], locale) : t("listSettings.noColor", locale);
+  const current = color ? t(projectColorKey[color], locale) : t("projectSettings.noColor", locale);
   const swatch =
     "size-8 rounded-full border-transparent outline-none ring-offset-2 ring-offset-background focus-visible:ring-[3px] focus-visible:ring-ring data-checked:ring-2 data-checked:ring-foreground";
   return (
     <Field className="flex flex-col gap-2">
       <FieldLabel className="text-sm font-medium">
-        {t("listSettings.color", locale)}
+        {t("projectSettings.color", locale)}
         <span aria-hidden="true" className="font-normal text-muted-foreground"> · {current}</span>
       </FieldLabel>
       <RadioGroup
         value={color ?? "none"}
         onValueChange={(value) => {
-          const next = value === "none" || value === null ? null : (value as ListColor);
+          const next = value === "none" || value === null ? null : (value as ProjectColor);
           if (next !== color) onChange(next);
         }}
         className="flex flex-row flex-wrap gap-2.5"
       >
-        <Radio value="none" aria-label={t("listSettings.noColor", locale)} title={t("listSettings.noColor", locale)} className={cn(swatch, "border-input bg-background text-muted-foreground")}>
+        <Radio value="none" aria-label={t("projectSettings.noColor", locale)} title={t("projectSettings.noColor", locale)} className={cn(swatch, "border-input bg-background text-muted-foreground")}>
           <BanIcon aria-hidden="true" className="size-4" />
         </Radio>
-        {LIST_COLORS.map((c) => (
+        {PROJECT_COLORS.map((c) => (
           <Radio
             key={c}
             value={c}
-            aria-label={t(listColorKey[c], locale)}
-            title={t(listColorKey[c], locale)}
+            aria-label={t(projectColorKey[c], locale)}
+            title={t(projectColorKey[c], locale)}
             className={swatch}
-            style={{ background: listColorVar(c) }}
+            style={{ background: projectColorVar(c) }}
           >
             <RadioIndicator className="flex size-auto items-center justify-center bg-transparent">
               <CheckIcon aria-hidden="true" className="size-4 text-background" strokeWidth={3} />
@@ -353,10 +353,10 @@ function ColorPicker({ color, onChange }: { color: ListColor | null; onChange: (
   );
 }
 
-function CompletedSelect({ list }: { list: List }) {
+function CompletedSelect({ project }: { project: Project }) {
   const { user } = useStore();
   const locale = useLocale();
-  const override = prefsOf(list.id).completed ?? null;
+  const override = prefsOf(project.id).completed ?? null;
   const defaultMode = user?.defaultCompleted ?? DEFAULT_COMPLETED_MODE;
   const defaultShort = t(completedModes.find((m) => m.value === defaultMode)!.shortKey, locale);
   const items = [
@@ -365,12 +365,12 @@ function CompletedSelect({ list }: { list: List }) {
   ];
   return (
     <Field className="flex flex-col gap-1.5">
-      <FieldLabel className="text-sm font-medium">{t("list.completedTasks", locale)}</FieldLabel>
+      <FieldLabel className="text-sm font-medium">{t("project.completedTasks", locale)}</FieldLabel>
       <Select
         items={items}
         value={override ?? "default"}
         onValueChange={(value) =>
-          value && void actions.setListPrefs(list.id, { completed: value === "default" ? null : (value as CompletedMode) })
+          value && void actions.setProjectPrefs(project.id, { completed: value === "default" ? null : (value as CompletedMode) })
         }
       >
         <SelectTrigger className={buttonVariants({ variant: "outline", className: "h-9 w-full justify-between font-normal" })}>

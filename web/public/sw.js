@@ -47,7 +47,7 @@ self.addEventListener("fetch", (e) => {
 });
 
 self.addEventListener("push", (e) => {
-  let data = { title: "A1 Todo", body: "A shared list was updated", listId: null, icon: null };
+  let data = { title: "A1 Todo", body: "A shared project was updated", projectId: null, icon: null };
   try {
     if (e.data) data = { ...data, ...e.data.json() };
   } catch {
@@ -59,8 +59,8 @@ self.addEventListener("push", (e) => {
       // The server sends the actor's photo when they have one.
       icon: data.icon || "/icon.svg",
       badge: "/icon.svg",
-      tag: data.listId ? `a1-list-${data.listId}` : "a1-todo",
-      data: { url: data.listId ? `/lists/${data.listId}` : "/" },
+      tag: data.projectId ? `a1-project-${data.projectId}` : "a1-todo",
+      data: { url: data.projectId ? `/projects/${data.projectId}` : "/" },
     }),
   );
 });

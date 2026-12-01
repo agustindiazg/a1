@@ -1,4 +1,4 @@
-// Turns a User-Agent string into a short "Chrome on macOS" label for the Devices list.
+// Turns a User-Agent string into a short "Chrome on macOS" label for the Devices project.
 
 export type DeviceKind = "phone" | "tablet" | "desktop";
 export type DeviceInfo = { browser: string | null; os: string | null; kind: DeviceKind };

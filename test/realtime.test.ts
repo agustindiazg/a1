@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import type { ApiToken, InvitePreview, List, ListPrefs, ServerEventName, ServerEvents, Snapshot, Task, UserSearchResponse } from "../shared/types.ts";
+import type { ApiToken, InvitePreview, Project, ProjectPrefs, ServerEventName, ServerEvents, Snapshot, Task, UserSearchResponse } from "../shared/types.ts";
 
 const PORT = 3900 + Math.floor(Math.random() * 90);
 const BASE = `http://localhost:${PORT}`;
@@ -98,22 +98,22 @@ test("completing a task on one device shows up live on other users and devices",
   assert.equal((await bob("POST", "/api/signup", { username: "bob", password: "password123" })).status, 200);
 
   const { body: state } = await alicePhone<Snapshot>("GET", "/api/state");
-  const listId = state.lists[0]!.id;
-  assert.equal(state.lists[0]!.name, "My tasks");
+  const projectId = state.projects[0]!.id;
+  assert.equal(state.projects[0]!.name, "My tasks");
   const bobId = (await bob<Snapshot>("GET", "/api/state")).body.user.id;
 
-  // Bob can't touch Alice's list before it's shared.
-  assert.equal((await bob("POST", `/api/lists/${listId}/tasks`, { title: "sneaky" })).status, 404);
+  // Bob can't touch Alice's project before it's shared.
+  assert.equal((await bob("POST", `/api/projects/${projectId}/tasks`, { title: "sneaky" })).status, 404);
 
   const laptop = await subscribe(aliceLaptop.cookie);
   const bobStream = await subscribe(bob.cookie);
 
-  const { body: task } = await alicePhone<Task>("POST", `/api/lists/${listId}/tasks`, { title: "Buy milk" });
+  const { body: task } = await alicePhone<Task>("POST", `/api/projects/${projectId}/tasks`, { title: "Buy milk" });
   await laptop.next("task", (d) => d.task.id === task.id);
 
-  // Share with Bob: he gets the list along with its existing tasks.
-  await alicePhone<List>("POST", `/api/lists/${listId}/members`, { username: "bob" });
-  const shared = await bobStream.next("list", (d) => d.tasks !== undefined);
+  // Share with Bob: he gets the project along with its existing tasks.
+  await alicePhone<Project>("POST", `/api/projects/${projectId}/members`, { username: "bob" });
+  const shared = await bobStream.next("project", (d) => d.tasks !== undefined);
   assert.deepEqual(shared.tasks?.map((t) => t.title), ["Buy milk"]);
 
   // Bob marks it done -> Alice's laptop sees it right away.
@@ -124,8 +124,8 @@ test("completing a task on one device shows up live on other users and devices",
   assert.ok(Date.now() - t0 < 500, "update should arrive in well under a second");
 
   // Removing Bob revokes access live.
-  await alicePhone("DELETE", `/api/lists/${listId}/members/${bobId}`);
-  await bobStream.next("list-removed", (d) => d.listId === listId);
+  await alicePhone("DELETE", `/api/projects/${projectId}/members/${bobId}`);
+  await bobStream.next("project-removed", (d) => d.projectId === projectId);
   assert.equal((await bob("PATCH", `/api/tasks/${task.id}`, { done: false })).status, 404);
 
   laptop.close();
@@ -144,7 +144,7 @@ async function signup(username: string) {
   const c = client();
   assert.equal((await c("POST", "/api/signup", { username, password: "password123" })).status, 200);
   const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, listId: body.lists[0]!.id };
+  return { c, id: body.user.id, projectId: body.projects[0]!.id };
 }
 
 const names = (r: { body: UserSearchResponse }) => r.body.users.map((u) => u.username);
@@ -157,23 +157,23 @@ test("user search: your people, fragments, ordering, escaping", async () => {
   await signup("srchXzeta");
   await signup("asrch_other");
 
-  // No shared lists yet: empty q returns nobody.
+  // No shared projects yet: empty q returns nobody.
   assert.deepEqual(names(await me.c<UserSearchResponse>("GET", "/api/users")), []);
 
-  await me.c("POST", `/api/lists/${me.listId}/members`, { username: "srch_pal" });
+  await me.c("POST", `/api/projects/${me.projectId}/members`, { username: "srch_pal" });
   await new Promise((r) => setTimeout(r, 5));
-  const { body: extra } = await me.c<List>("POST", "/api/lists", { name: "Second" });
-  await me.c("POST", `/api/lists/${extra.id}/members`, { username: "srch_pal" });
+  const { body: extra } = await me.c<Project>("POST", "/api/projects", { name: "Second" });
+  await me.c("POST", `/api/projects/${extra.id}/members`, { username: "srch_pal" });
   await new Promise((r) => setTimeout(r, 5));
-  await me.c("POST", `/api/lists/${me.listId}/members`, { username: "Xsrch_pal2" });
+  await me.c("POST", `/api/projects/${me.projectId}/members`, { username: "Xsrch_pal2" });
 
   // Empty / whitespace q: only shared people, most recently connected first, never self.
   for (const path of ["/api/users", "/api/users?q=", "/api/users?q=%20%20"]) {
     const r = await me.c<UserSearchResponse>("GET", path);
     assert.equal(r.status, 200);
     assert.deepEqual(r.body.users, [
-      { id: pal2.id, username: "Xsrch_pal2", displayName: null, avatarVersion: null, sharedLists: 1 },
-      { id: pal.id, username: "srch_pal", displayName: null, avatarVersion: null, sharedLists: 2 },
+      { id: pal2.id, username: "Xsrch_pal2", displayName: null, avatarVersion: null, sharedProjects: 1 },
+      { id: pal.id, username: "srch_pal", displayName: null, avatarVersion: null, sharedProjects: 2 },
     ]);
   }
 
@@ -184,7 +184,7 @@ test("user search: your people, fragments, ordering, escaping", async () => {
   // Exact username (case-insensitive) finds strangers so you can invite someone whose handle you know.
   const exact = await me.c<UserSearchResponse>("GET", "/api/users?q=%20@SRCH_STRANGER");
   assert.deepEqual(names(exact), ["srch_stranger"]);
-  assert.equal(exact.body.users[0]?.sharedLists, 0);
+  assert.equal(exact.body.users[0]?.sharedProjects, 0);
 
   // LIKE wildcards are literal: "%" matches nobody, "_" only matches contacts containing an underscore.
   assert.deepEqual(names(await me.c<UserSearchResponse>("GET", "/api/users?q=%25")), []);
@@ -196,46 +196,46 @@ test("user search: your people, fragments, ordering, escaping", async () => {
   assert.equal((await client()("GET", "/api/users?q=srch")).status, 401);
 });
 
-test("list prefs: snapshot, PATCH, validation, and per-user live sync", async () => {
+test("project prefs: snapshot, PATCH, validation, and per-user live sync", async () => {
   const ann = await signup("prefs_ann");
   const annLaptop = client();
   await annLaptop("POST", "/api/login", { username: "prefs_ann", password: "password123" });
   const ben = await signup("prefs_ben");
-  await ann.c("POST", `/api/lists/${ann.listId}/members`, { username: "prefs_ben" });
+  await ann.c("POST", `/api/projects/${ann.projectId}/members`, { username: "prefs_ben" });
 
   assert.deepEqual((await ann.c<Snapshot>("GET", "/api/state")).body.prefs, {});
 
   const laptop = await subscribe(annLaptop.cookie);
   const benStream = await subscribe(ben.c.cookie);
 
-  const r = await ann.c<ListPrefs>("PATCH", `/api/lists/${ann.listId}/prefs`, { completed: "hide" });
+  const r = await ann.c<ProjectPrefs>("PATCH", `/api/projects/${ann.projectId}/prefs`, { completed: "hide" });
   assert.equal(r.status, 200);
   assert.deepEqual(r.body, { completed: "hide" });
-  assert.deepEqual(await laptop.next("prefs", (d) => d.listId === ann.listId), { listId: ann.listId, prefs: { completed: "hide" } });
+  assert.deepEqual(await laptop.next("prefs", (d) => d.projectId === ann.projectId), { projectId: ann.projectId, prefs: { completed: "hide" } });
   await benStream.none("prefs");
 
-  assert.deepEqual((await ann.c<Snapshot>("GET", "/api/state")).body.prefs, { [ann.listId]: { completed: "hide" } });
+  assert.deepEqual((await ann.c<Snapshot>("GET", "/api/state")).body.prefs, { [ann.projectId]: { completed: "hide" } });
   assert.deepEqual((await ben.c<Snapshot>("GET", "/api/state")).body.prefs, {});
 
   // Empty patch returns the current prefs unchanged.
-  assert.deepEqual((await ann.c<ListPrefs>("PATCH", `/api/lists/${ann.listId}/prefs`, {})).body, { completed: "hide" });
+  assert.deepEqual((await ann.c<ProjectPrefs>("PATCH", `/api/projects/${ann.projectId}/prefs`, {})).body, { completed: "hide" });
 
-  // Clearing the per-list override with null reverts to inheriting the user's global default and drops an empty row.
-  const cleared = await ann.c<ListPrefs>("PATCH", `/api/lists/${ann.listId}/prefs`, { completed: null });
+  // Clearing the per-project override with null reverts to inheriting the user's global default and drops an empty row.
+  const cleared = await ann.c<ProjectPrefs>("PATCH", `/api/projects/${ann.projectId}/prefs`, { completed: null });
   assert.equal(cleared.status, 200);
   assert.deepEqual(cleared.body, {});
-  assert.deepEqual(await laptop.next("prefs", (d) => d.listId === ann.listId), { listId: ann.listId, prefs: {} });
+  assert.deepEqual(await laptop.next("prefs", (d) => d.projectId === ann.projectId), { projectId: ann.projectId, prefs: {} });
   assert.deepEqual((await ann.c<Snapshot>("GET", "/api/state")).body.prefs, {});
 
-  assert.equal((await ann.c("PATCH", `/api/lists/${ann.listId}/prefs`, { completed: "bogus" })).status, 400);
-  assert.equal((await ann.c("PATCH", `/api/lists/${ann.listId}/prefs`, { completed: 1 })).status, 400);
+  assert.equal((await ann.c("PATCH", `/api/projects/${ann.projectId}/prefs`, { completed: "bogus" })).status, 400);
+  assert.equal((await ann.c("PATCH", `/api/projects/${ann.projectId}/prefs`, { completed: 1 })).status, 400);
   const outsider = await signup("prefs_out");
-  assert.equal((await outsider.c("PATCH", `/api/lists/${ann.listId}/prefs`, { completed: "inline" })).status, 404);
+  assert.equal((await outsider.c("PATCH", `/api/projects/${ann.projectId}/prefs`, { completed: "inline" })).status, 404);
 
   // Leaving drops the prefs, so they don't come back on a re-invite.
-  await ben.c("PATCH", `/api/lists/${ann.listId}/prefs`, { completed: "inline" });
-  await ben.c("DELETE", `/api/lists/${ann.listId}/members/${ben.id}`);
-  await ann.c("POST", `/api/lists/${ann.listId}/members`, { username: "prefs_ben" });
+  await ben.c("PATCH", `/api/projects/${ann.projectId}/prefs`, { completed: "inline" });
+  await ben.c("DELETE", `/api/projects/${ann.projectId}/members/${ben.id}`);
+  await ann.c("POST", `/api/projects/${ann.projectId}/members`, { username: "prefs_ben" });
   assert.deepEqual((await ben.c<Snapshot>("GET", "/api/state")).body.prefs, {});
 
   laptop.close();
@@ -248,7 +248,7 @@ test("guest accounts: one click, real user, can't be logged into with a password
   const { body: state } = await guest<Snapshot>("GET", "/api/state");
   assert.equal(state.user.guest, true);
   assert.match(state.user.username, /^guest_[0-9a-f]{8}$/);
-  assert.equal(state.lists[0]?.name, "My tasks");
+  assert.equal(state.projects[0]?.name, "My tasks");
   assert.ok(state.tasks.length > 0, "guest starts with welcome tasks");
 
   // Two guests never collide.
@@ -266,8 +266,8 @@ test("guest accounts: one click, real user, can't be logged into with a password
   assert.equal((await anon("POST", "/api/signup", { username: "guest_12345678", password: "password123" })).status, 400);
 
   // Guests are normal users otherwise: they can be found and invited.
-  await guest("POST", `/api/lists/${state.lists[0]!.id}/members`, { username: otherName });
-  assert.equal((await other<Snapshot>("GET", "/api/state")).body.lists.length, 2);
+  await guest("POST", `/api/projects/${state.projects[0]!.id}/members`, { username: otherName });
+  assert.equal((await other<Snapshot>("GET", "/api/state")).body.projects.length, 2);
 
   // A regular account reports guest: false.
   const reg = client();
@@ -275,7 +275,7 @@ test("guest accounts: one click, real user, can't be logged into with a password
   assert.equal((await reg<Snapshot>("GET", "/api/state")).body.user.guest, false);
 });
 
-test("people search: fuzzy only on your people, exact match for strangers, excludeList hides current members", async () => {
+test("people search: fuzzy only on your people, exact match for strangers, excludeProject hides current members", async () => {
   const me = client();
   const friend = client();
   const stranger = client();
@@ -284,46 +284,46 @@ test("people search: fuzzy only on your people, exact match for strangers, exclu
   await stranger("POST", "/api/signup", { username: "qzstranger", password: "password123" });
 
   const { body: mine } = await me<Snapshot>("GET", "/api/state");
-  const listA = mine.lists[0]!.id;
-  const { body: listB } = await me<List>("POST", "/api/lists", { name: "B" });
-  await me("POST", `/api/lists/${listA}/members`, { username: "qzfriend" });
+  const projectA = mine.projects[0]!.id;
+  const { body: projectB } = await me<Project>("POST", "/api/projects", { name: "B" });
+  await me("POST", `/api/projects/${projectA}/members`, { username: "qzfriend" });
 
   const getNames = async (path: string) =>
     (await me<{ users: { username: string }[] }>("GET", path)).body.users.map((u) => u.username);
 
-  // Partial queries only match people you already share a list with.
+  // Partial queries only match people you already share a project with.
   assert.deepEqual(await getNames("/api/users?q=q"), ["qzfriend"]);
   assert.deepEqual(await getNames("/api/users?q=qzs"), []);
   // Exact username matches strangers (case-insensitive).
   assert.deepEqual(await getNames("/api/users?q=QZSTRANGER"), ["qzstranger"]);
 
-  // "Your people" for list A leaves out A's members; for list B it includes them.
-  assert.deepEqual(await getNames(`/api/users?q=&excludeList=${listA}`), []);
-  assert.deepEqual(await getNames(`/api/users?q=&excludeList=${listB.id}`), ["qzfriend"]);
-  // A list you're not in is ignored rather than leaking its membership.
+  // "Your people" for project A leaves out A's members; for project B it includes them.
+  assert.deepEqual(await getNames(`/api/users?q=&excludeProject=${projectA}`), []);
+  assert.deepEqual(await getNames(`/api/users?q=&excludeProject=${projectB.id}`), ["qzfriend"]);
+  // A project you're not in is ignored rather than leaking its membership.
   const { body: theirs } = await stranger<Snapshot>("GET", "/api/state");
-  assert.deepEqual(await getNames(`/api/users?q=&excludeList=${theirs.lists[0]!.id}`), ["qzfriend"]);
+  assert.deepEqual(await getNames(`/api/users?q=&excludeProject=${theirs.projects[0]!.id}`), ["qzfriend"]);
 });
 
 test("soft-delete restore, bulk paste, uncheck-all, and clear-completed sync live", async () => {
   const owner = await signup("hyg_owner");
   const peer = await signup("hyg_peer");
-  await owner.c("POST", `/api/lists/${owner.listId}/members`, { username: "hyg_peer" });
+  await owner.c("POST", `/api/projects/${owner.projectId}/members`, { username: "hyg_peer" });
   const peerStream = await subscribe(peer.c.cookie);
 
   // Bulk paste creates tasks in order and broadcasts tasks-batch.
-  const bulkRes = await owner.c<{ tasks: Task[] }>("POST", `/api/lists/${owner.listId}/tasks/bulk`, {
+  const bulkRes = await owner.c<{ tasks: Task[] }>("POST", `/api/projects/${owner.projectId}/tasks/bulk`, {
     titles: ["Milk", "Eggs", "Bread"],
   });
   assert.equal(bulkRes.status, 201);
   assert.equal(bulkRes.body.tasks.length, 3);
-  const batchEvent = await peerStream.next("tasks-batch", (d) => d.listId === owner.listId && d.tasks.length === 3);
+  const batchEvent = await peerStream.next("tasks-batch", (d) => d.projectId === owner.projectId && d.tasks.length === 3);
   assert.deepEqual(batchEvent.tasks.map((t) => t.title), ["Milk", "Eggs", "Bread"]);
   assert.ok(batchEvent.tasks[0]!.createdAt > batchEvent.tasks[1]!.createdAt);
 
   // Reject empty or oversized bulk requests.
-  assert.equal((await owner.c("POST", `/api/lists/${owner.listId}/tasks/bulk`, { titles: [] })).status, 400);
-  assert.equal((await owner.c("POST", `/api/lists/${owner.listId}/tasks/bulk`, { titles: Array(51).fill("x") })).status, 400);
+  assert.equal((await owner.c("POST", `/api/projects/${owner.projectId}/tasks/bulk`, { titles: [] })).status, 400);
+  assert.equal((await owner.c("POST", `/api/projects/${owner.projectId}/tasks/bulk`, { titles: Array(51).fill("x") })).status, 400);
 
   // Soft-delete and restore (Undo).
   const milk = bulkRes.body.tasks[0]!;
@@ -342,7 +342,7 @@ test("soft-delete restore, bulk paste, uncheck-all, and clear-completed sync liv
   const eggs = bulkRes.body.tasks[1]!;
   await owner.c("PATCH", `/api/tasks/${milk.id}`, { done: true });
   await owner.c("PATCH", `/api/tasks/${eggs.id}`, { done: true });
-  const uncheckRes = await owner.c<{ tasks: Task[] }>("POST", `/api/lists/${owner.listId}/uncheck-all`);
+  const uncheckRes = await owner.c<{ tasks: Task[] }>("POST", `/api/projects/${owner.projectId}/uncheck-all`);
   assert.equal(uncheckRes.status, 200);
   assert.equal(uncheckRes.body.tasks.length, 2);
   assert.ok(uncheckRes.body.tasks.every((t) => !t.done));
@@ -350,7 +350,7 @@ test("soft-delete restore, bulk paste, uncheck-all, and clear-completed sync liv
 
   // Mark one done again, then clear-completed removes only completed ones.
   await owner.c("PATCH", `/api/tasks/${eggs.id}`, { done: true });
-  const clearRes = await owner.c<{ taskIds: number[] }>("DELETE", `/api/lists/${owner.listId}/tasks?done=1`);
+  const clearRes = await owner.c<{ taskIds: number[] }>("DELETE", `/api/projects/${owner.projectId}/tasks?done=1`);
   assert.equal(clearRes.status, 200);
   assert.deepEqual(clearRes.body.taskIds, [eggs.id]);
   await peerStream.next("tasks-removed", (d) => d.taskIds.includes(eggs.id));
@@ -360,30 +360,30 @@ test("soft-delete restore, bulk paste, uncheck-all, and clear-completed sync liv
   peerStream.close();
 });
 
-test("moving a task between lists updates SSE audiences accurately", async () => {
+test("moving a task between projects updates SSE audiences accurately", async () => {
   const alice = await signup("mv_alice");
   const bob = await signup("mv_bob");
   const carol = await signup("mv_carol");
-  const { body: dest } = await alice.c<List>("POST", "/api/lists", { name: "Dest" });
-  await alice.c("POST", `/api/lists/${alice.listId}/members`, { username: "mv_bob" });
-  await alice.c("POST", `/api/lists/${dest.id}/members`, { username: "mv_carol" });
+  const { body: dest } = await alice.c<Project>("POST", "/api/projects", { name: "Dest" });
+  await alice.c("POST", `/api/projects/${alice.projectId}/members`, { username: "mv_bob" });
+  await alice.c("POST", `/api/projects/${dest.id}/members`, { username: "mv_carol" });
 
-  const { body: task } = await alice.c<Task>("POST", `/api/lists/${alice.listId}/tasks`, { title: "Move me" });
+  const { body: task } = await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Move me" });
   const bobStream = await subscribe(bob.c.cookie);
   const carolStream = await subscribe(carol.c.cookie);
 
-  // Bob can't move the task to a list he's not a member of.
-  assert.equal((await bob.c("PATCH", `/api/tasks/${task.id}`, { listId: dest.id })).status, 404);
+  // Bob can't move the task to a project he's not a member of.
+  assert.equal((await bob.c("PATCH", `/api/tasks/${task.id}`, { projectId: dest.id })).status, 404);
 
-  // Alice moves it from listA (Alice+Bob) -> dest (Alice+Carol).
-  const moved = await alice.c<Task>("PATCH", `/api/tasks/${task.id}`, { listId: dest.id });
+  // Alice moves it from projectA (Alice+Bob) -> dest (Alice+Carol).
+  const moved = await alice.c<Task>("PATCH", `/api/tasks/${task.id}`, { projectId: dest.id });
   assert.equal(moved.status, 200);
-  assert.equal(moved.body.listId, dest.id);
+  assert.equal(moved.body.projectId, dest.id);
 
   // Bob loses it; Carol receives it.
-  await bobStream.next("task-removed", (d) => d.taskId === task.id && d.listId === alice.listId);
+  await bobStream.next("task-removed", (d) => d.taskId === task.id && d.projectId === alice.projectId);
   const got = await carolStream.next("task", (d) => d.task.id === task.id);
-  assert.equal(got.task.listId, dest.id);
+  assert.equal(got.task.projectId, dest.id);
 
   bobStream.close();
   carolStream.close();
@@ -393,26 +393,26 @@ test("ownership transfer and atomic transfer-and-leave", async () => {
   const alice = await signup("own_alice");
   const bob = await signup("own_bob");
   const carol = await signup("own_carol");
-  await alice.c("POST", `/api/lists/${alice.listId}/members`, { username: "own_bob" });
-  await alice.c("POST", `/api/lists/${alice.listId}/members`, { username: "own_carol" });
+  await alice.c("POST", `/api/projects/${alice.projectId}/members`, { username: "own_bob" });
+  await alice.c("POST", `/api/projects/${alice.projectId}/members`, { username: "own_carol" });
 
   // Non-owner cannot transfer ownership.
-  assert.equal((await bob.c("PATCH", `/api/lists/${alice.listId}/owner`, { userId: carol.id })).status, 403);
+  assert.equal((await bob.c("PATCH", `/api/projects/${alice.projectId}/owner`, { userId: carol.id })).status, 403);
   // Owner cannot leave without specifying transferTo.
-  assert.equal((await alice.c("DELETE", `/api/lists/${alice.listId}/members/${alice.id}`)).status, 400);
+  assert.equal((await alice.c("DELETE", `/api/projects/${alice.projectId}/members/${alice.id}`)).status, 400);
 
-  // Transfer ownership to Bob while staying on the list.
-  const transferred = await alice.c<List>("PATCH", `/api/lists/${alice.listId}/owner`, { userId: bob.id });
+  // Transfer ownership to Bob while staying on the project.
+  const transferred = await alice.c<Project>("PATCH", `/api/projects/${alice.projectId}/owner`, { userId: bob.id });
   assert.equal(transferred.status, 200);
   assert.equal(transferred.body.ownerId, bob.id);
 
   // Bob transfers to Carol and leaves atomically.
   const carolStream = await subscribe(carol.c.cookie);
-  const leaveRes = await bob.c("DELETE", `/api/lists/${alice.listId}/members/${bob.id}?transferTo=${carol.id}`);
+  const leaveRes = await bob.c("DELETE", `/api/projects/${alice.projectId}/members/${bob.id}?transferTo=${carol.id}`);
   assert.equal(leaveRes.status, 204);
-  const updated = await carolStream.next("list", (d) => d.list.ownerId === carol.id);
-  assert.equal(updated.list.members.some((m) => m.id === bob.id), false);
-  assert.equal((await bob.c<Snapshot>("GET", "/api/state")).body.lists.some((l) => l.id === alice.listId), false);
+  const updated = await carolStream.next("project", (d) => d.project.ownerId === carol.id);
+  assert.equal(updated.project.members.some((m) => m.id === bob.id), false);
+  assert.equal((await bob.c<Snapshot>("GET", "/api/state")).body.projects.some((l) => l.id === alice.projectId), false);
 
   carolStream.close();
 });
@@ -433,13 +433,13 @@ test("invite links: create, public preview, join, reset, and revoke", async () =
   const friend = await signup("inv_friend");
   const anon = client();
 
-  await owner.c("POST", `/api/lists/${owner.listId}/tasks`, { title: "Secret task" });
+  await owner.c("POST", `/api/projects/${owner.projectId}/tasks`, { title: "Secret task" });
 
   // Initially no link.
-  assert.deepEqual((await owner.c<{ token: string | null }>("GET", `/api/lists/${owner.listId}/invite`)).body, { token: null });
+  assert.deepEqual((await owner.c<{ token: string | null }>("GET", `/api/projects/${owner.projectId}/invite`)).body, { token: null });
 
   // Owner creates invite link.
-  const created = await owner.c<{ token: string }>("POST", `/api/lists/${owner.listId}/invite`);
+  const created = await owner.c<{ token: string }>("POST", `/api/projects/${owner.projectId}/invite`);
   assert.equal(created.status, 200);
   const token1 = created.body.token;
   assert.ok(token1.length >= 16);
@@ -449,55 +449,55 @@ test("invite links: create, public preview, join, reset, and revoke", async () =
   assert.equal(pub.status, 200);
   assert.deepEqual(pub.body, {
     token: token1,
-    listName: "My tasks",
+    projectName: "My tasks",
     ownerUsername: "inv_owner",
     memberCount: 1,
     alreadyMember: false,
   });
 
-  // Friend joins via link and receives list + existing tasks via SSE.
+  // Friend joins via link and receives project + existing tasks via SSE.
   const friendStream = await subscribe(friend.c.cookie);
-  const joined = await friend.c<{ list: List }>("POST", `/api/invites/${token1}/join`);
+  const joined = await friend.c<{ project: Project }>("POST", `/api/invites/${token1}/join`);
   assert.equal(joined.status, 200);
-  assert.equal(joined.body.list.id, owner.listId);
-  const ev = await friendStream.next("list", (d) => d.tasks !== undefined);
+  assert.equal(joined.body.project.id, owner.projectId);
+  const ev = await friendStream.next("project", (d) => d.tasks !== undefined);
   assert.deepEqual(ev.tasks?.map((t) => t.title), ["Secret task"]);
 
-  // Preview for a member reports alreadyMember: true + listId.
+  // Preview for a member reports alreadyMember: true + projectId.
   const afterJoin = await friend.c<InvitePreview>("GET", `/api/invites/${token1}`);
   assert.equal(afterJoin.body.alreadyMember, true);
-  assert.equal(afterJoin.body.listId, owner.listId);
+  assert.equal(afterJoin.body.projectId, owner.projectId);
 
   // Non-owner cannot reset or revoke the link.
-  assert.equal((await friend.c("POST", `/api/lists/${owner.listId}/invite`)).status, 403);
-  assert.equal((await friend.c("DELETE", `/api/lists/${owner.listId}/invite`)).status, 403);
+  assert.equal((await friend.c("POST", `/api/projects/${owner.projectId}/invite`)).status, 403);
+  assert.equal((await friend.c("DELETE", `/api/projects/${owner.projectId}/invite`)).status, 403);
 
   // Reset invalidates old token.
-  const token2 = (await owner.c<{ token: string }>("POST", `/api/lists/${owner.listId}/invite`)).body.token;
+  const token2 = (await owner.c<{ token: string }>("POST", `/api/projects/${owner.projectId}/invite`)).body.token;
   assert.notEqual(token2, token1);
   assert.equal((await anon("GET", `/api/invites/${token1}`)).status, 404);
   assert.equal((await anon("GET", `/api/invites/${token2}`)).status, 200);
 
   // Revoke invalidates active token.
-  assert.equal((await owner.c("DELETE", `/api/lists/${owner.listId}/invite`)).status, 204);
+  assert.equal((await owner.c("DELETE", `/api/projects/${owner.projectId}/invite`)).status, 204);
   assert.equal((await anon("GET", `/api/invites/${token2}`)).status, 404);
 
   friendStream.close();
 });
 
-test("manual ordering for tasks and per-user sidebar lists, plus due dates", async () => {
+test("manual ordering for tasks and per-user sidebar projects, plus due dates", async () => {
   const alice = await signup("ord_alice");
   const bob = await signup("ord_bob");
-  const { body: list2 } = await alice.c<List>("POST", "/api/lists", { name: "Second" });
-  await alice.c("POST", `/api/lists/${alice.listId}/members`, { username: "ord_bob" });
-  await alice.c("POST", `/api/lists/${list2.id}/members`, { username: "ord_bob" });
+  const { body: project2 } = await alice.c<Project>("POST", "/api/projects", { name: "Second" });
+  await alice.c("POST", `/api/projects/${alice.projectId}/members`, { username: "ord_bob" });
+  await alice.c("POST", `/api/projects/${project2.id}/members`, { username: "ord_bob" });
 
   // Create tasks with due dates and validate invalid dates.
-  const t1 = (await alice.c<Task>("POST", `/api/lists/${alice.listId}/tasks`, { title: "First", dueDate: "2026-12-01" })).body;
-  const t2 = (await alice.c<Task>("POST", `/api/lists/${alice.listId}/tasks`, { title: "Second" })).body;
+  const t1 = (await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, { title: "First", dueDate: "2026-12-01" })).body;
+  const t2 = (await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Second" })).body;
   assert.equal(t1.dueDate, "2026-12-01");
   assert.equal(t2.dueDate, null);
-  assert.equal((await alice.c("POST", `/api/lists/${alice.listId}/tasks`, { title: "Bad", dueDate: "2026-02-30" })).status, 400);
+  assert.equal((await alice.c("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Bad", dueDate: "2026-02-30" })).status, 400);
   assert.equal((await alice.c("PATCH", `/api/tasks/${t2.id}`, { dueDate: "not-a-date" })).status, 400);
 
   // Update and clear dueDate.
@@ -511,20 +511,20 @@ test("manual ordering for tasks and per-user sidebar lists, plus due dates", asy
   const reordered = (await alice.c<Task>("PATCH", `/api/tasks/${t1.id}`, { position: t2.position + 1024 })).body;
   assert.ok(reordered.position > t2.position);
   await bobStream.next("task", (d) => d.task.id === t1.id && d.task.position === reordered.position);
-  const aliceTasks = (await alice.c<Snapshot>("GET", "/api/state")).body.tasks.filter((t) => t.listId === alice.listId);
+  const aliceTasks = (await alice.c<Snapshot>("GET", "/api/state")).body.tasks.filter((t) => t.projectId === alice.projectId);
   assert.deepEqual(aliceTasks.map((t) => t.title), ["First", "Second"]);
 
-  // Reorder lists per-user: Alice puts list2 first; Bob's order is untouched.
+  // Reorder projects per-user: Alice puts project2 first; Bob's order is untouched.
   const aliceLaptop = client();
   await aliceLaptop("POST", "/api/login", { username: "ord_alice", password: "password123" });
   const laptopStream = await subscribe(aliceLaptop.cookie);
-  await alice.c("PATCH", "/api/lists/order", { listIds: [list2.id, alice.listId] });
-  const orderEv = await laptopStream.next("lists-order");
-  assert.deepEqual(orderEv.listIds, [list2.id, alice.listId]);
-  await bobStream.none("lists-order");
+  await alice.c("PATCH", "/api/projects/order", { projectIds: [project2.id, alice.projectId] });
+  const orderEv = await laptopStream.next("projects-order");
+  assert.deepEqual(orderEv.projectIds, [project2.id, alice.projectId]);
+  await bobStream.none("projects-order");
 
-  const aliceLists = (await alice.c<Snapshot>("GET", "/api/state")).body.lists.map((l) => l.id);
-  assert.deepEqual(aliceLists, [list2.id, alice.listId]);
+  const aliceProjects = (await alice.c<Snapshot>("GET", "/api/state")).body.projects.map((l) => l.id);
+  assert.deepEqual(aliceProjects, [project2.id, alice.projectId]);
 
   laptopStream.close();
   bobStream.close();
@@ -536,9 +536,9 @@ test("offline idempotency (clientOpId) and SSE Last-Event-ID replay", async () =
   await device2("POST", "/api/login", { username: "off_user", password: "password123" });
 
   // Posting with the same clientOpId twice returns the exact same task without duplicating.
-  const first = await user.c<Task>("POST", `/api/lists/${user.listId}/tasks`, { title: "Queued offline", clientOpId: "op-abc-123" });
+  const first = await user.c<Task>("POST", `/api/projects/${user.projectId}/tasks`, { title: "Queued offline", clientOpId: "op-abc-123" });
   assert.equal(first.status, 201);
-  const retry = await user.c<Task>("POST", `/api/lists/${user.listId}/tasks`, { title: "Queued offline", clientOpId: "op-abc-123" });
+  const retry = await user.c<Task>("POST", `/api/projects/${user.projectId}/tasks`, { title: "Queued offline", clientOpId: "op-abc-123" });
   assert.equal(retry.status, 200);
   assert.equal(retry.body.id, first.body.id);
   const allTasks = (await user.c<Snapshot>("GET", "/api/state")).body.tasks;
@@ -546,12 +546,12 @@ test("offline idempotency (clientOpId) and SSE Last-Event-ID replay", async () =
 
   // SSE Last-Event-ID replays events missed while disconnected.
   const stream1 = await subscribe(device2.cookie);
-  const tA = (await user.c<Task>("POST", `/api/lists/${user.listId}/tasks`, { title: "Before drop" })).body;
+  const tA = (await user.c<Task>("POST", `/api/projects/${user.projectId}/tasks`, { title: "Before drop" })).body;
   await stream1.next("task", (d) => d.task.id === tA.id);
   // Capture sequence id via a fresh event before closing.
-  const tB = (await user.c<Task>("POST", `/api/lists/${user.listId}/tasks`, { title: "Anchor" })).body;
+  const tB = (await user.c<Task>("POST", `/api/projects/${user.projectId}/tasks`, { title: "Anchor" })).body;
   const anchorStream = await subscribe(device2.cookie);
-  const tC = (await user.c<Task>("POST", `/api/lists/${user.listId}/tasks`, { title: "Get id" })).body;
+  const tC = (await user.c<Task>("POST", `/api/projects/${user.projectId}/tasks`, { title: "Get id" })).body;
   await anchorStream.next("task", (d) => d.task.id === tC.id);
   const lastId = anchorStream.lastId();
   anchorStream.close();
@@ -559,24 +559,24 @@ test("offline idempotency (clientOpId) and SSE Last-Event-ID replay", async () =
   assert.ok(tB.id > 0);
 
   // Create a task while device2 has no open stream, then reconnect with Last-Event-ID.
-  const missed = (await user.c<Task>("POST", `/api/lists/${user.listId}/tasks`, { title: "Missed while offline" })).body;
+  const missed = (await user.c<Task>("POST", `/api/projects/${user.projectId}/tasks`, { title: "Missed while offline" })).body;
   const replayed = await subscribe(device2.cookie, lastId);
   const got = await replayed.next("task", (d) => d.task.id === missed.id);
   assert.equal(got.task.title, "Missed while offline");
   replayed.close();
 });
 
-test("assignment, notes, historical usernames, mute, archive, and list-seen", async () => {
+test("assignment, notes, historical usernames, mute, archive, and project-seen", async () => {
   const alice = await signup("f3_alice");
   const bob = await signup("f3_bob");
   const outsider = await signup("f3_out");
   const aliceLaptop = client();
   await aliceLaptop("POST", "/api/login", { username: "f3_alice", password: "password123" });
 
-  await alice.c("POST", `/api/lists/${alice.listId}/members`, { username: "f3_bob" });
+  await alice.c("POST", `/api/projects/${alice.projectId}/members`, { username: "f3_bob" });
 
   // Assign to member + attach notes.
-  const created = await alice.c<Task>("POST", `/api/lists/${alice.listId}/tasks`, {
+  const created = await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, {
     title: "Book hotel",
     assignedTo: bob.id,
     notes: "Check https://example.com before Friday",
@@ -586,41 +586,41 @@ test("assignment, notes, historical usernames, mute, archive, and list-seen", as
   assert.equal(created.body.notes, "Check https://example.com before Friday");
 
   // Reject non-member assignee and oversized notes.
-  assert.equal((await alice.c("POST", `/api/lists/${alice.listId}/tasks`, { title: "Bad", assignedTo: outsider.id })).status, 400);
+  assert.equal((await alice.c("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Bad", assignedTo: outsider.id })).status, 400);
   assert.equal((await alice.c("PATCH", `/api/tasks/${created.body.id}`, { notes: "a".repeat(4001) })).status, 400);
 
-  // Moving task to a private list clears assignee who is not a member of the destination.
-  const { body: privateList } = await alice.c<List>("POST", "/api/lists", { name: "Private" });
-  const moved = await alice.c<Task>("PATCH", `/api/tasks/${created.body.id}`, { listId: privateList.id });
+  // Moving task to a private project clears assignee who is not a member of the destination.
+  const { body: privateProject } = await alice.c<Project>("POST", "/api/projects", { name: "Private" });
+  const moved = await alice.c<Task>("PATCH", `/api/tasks/${created.body.id}`, { projectId: privateProject.id });
   assert.equal(moved.status, 200);
   assert.equal(moved.body.assignedTo, null);
 
   // Bob creates a task and gets assigned another; when Bob leaves, his assignment clears
   // but his historical username remains resolvable in snapshot.users.
-  const bobTask = (await bob.c<Task>("POST", `/api/lists/${alice.listId}/tasks`, { title: "Bob added this", assignedTo: bob.id })).body;
-  await alice.c("DELETE", `/api/lists/${alice.listId}/members/${bob.id}`);
+  const bobTask = (await bob.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Bob added this", assignedTo: bob.id })).body;
+  await alice.c("DELETE", `/api/projects/${alice.projectId}/members/${bob.id}`);
   const snapAfter = (await alice.c<Snapshot>("GET", "/api/state")).body;
   const refreshed = snapAfter.tasks.find((t) => t.id === bobTask.id)!;
   assert.equal(refreshed.assignedTo, null);
   assert.equal(refreshed.createdBy, bob.id);
   assert.deepEqual(snapAfter.users[bob.id], { id: bob.id, username: "f3_bob", displayName: null, avatarVersion: null });
 
-  // Per-user mute, archive, and list-seen sync only to the user's own devices.
+  // Per-user mute, archive, and project-seen sync only to the user's own devices.
   const laptopStream = await subscribe(aliceLaptop.cookie);
-  const muted = await alice.c<ListPrefs>("PATCH", `/api/lists/${alice.listId}/prefs`, { muted: true, archived: true });
+  const muted = await alice.c<ProjectPrefs>("PATCH", `/api/projects/${alice.projectId}/prefs`, { muted: true, archived: true });
   assert.equal(muted.status, 200);
   assert.deepEqual(muted.body, { muted: true, archived: true });
-  const prefEv = await laptopStream.next("prefs", (d) => d.listId === alice.listId);
+  const prefEv = await laptopStream.next("prefs", (d) => d.projectId === alice.projectId);
   assert.deepEqual(prefEv.prefs, { muted: true, archived: true });
-  assert.equal((await alice.c("PATCH", `/api/lists/${alice.listId}/prefs`, { muted: "yes" })).status, 400);
-  assert.equal((await alice.c("PATCH", `/api/lists/${alice.listId}/prefs`, { archived: 1 })).status, 400);
+  assert.equal((await alice.c("PATCH", `/api/projects/${alice.projectId}/prefs`, { muted: "yes" })).status, 400);
+  assert.equal((await alice.c("PATCH", `/api/projects/${alice.projectId}/prefs`, { archived: 1 })).status, 400);
 
-  const seenRes = await alice.c<{ lastSeenAt: number }>("POST", `/api/lists/${alice.listId}/seen`);
+  const seenRes = await alice.c<{ lastSeenAt: number }>("POST", `/api/projects/${alice.projectId}/seen`);
   assert.equal(seenRes.status, 200);
-  const seenEv = await laptopStream.next("list-seen", (d) => d.listId === alice.listId);
+  const seenEv = await laptopStream.next("project-seen", (d) => d.projectId === alice.projectId);
   assert.equal(seenEv.lastSeenAt, seenRes.body.lastSeenAt);
   const snapSeen = (await alice.c<Snapshot>("GET", "/api/state")).body;
-  assert.equal(snapSeen.lastSeen[alice.listId], seenRes.body.lastSeenAt);
+  assert.equal(snapSeen.lastSeen[alice.projectId], seenRes.body.lastSeenAt);
 
   laptopStream.close();
 });
@@ -628,7 +628,7 @@ test("assignment, notes, historical usernames, mute, archive, and list-seen", as
 test("live presence, personal API tokens (Bearer auth), and Web Push subscription", async () => {
   const alice = await signup("f4_alice");
   const bob = await signup("f4_bob");
-  await alice.c("POST", `/api/lists/${alice.listId}/members`, { username: "f4_bob" });
+  await alice.c("POST", `/api/projects/${alice.projectId}/members`, { username: "f4_bob" });
 
   // Presence: Alice sees Bob come online and go offline via SSE and snapshot.onlineUserIds.
   const aliceStream = await subscribe(alice.c.cookie);
@@ -655,7 +655,7 @@ test("live presence, personal API tokens (Bearer auth), and Web Push subscriptio
   const bearerSnap = (await bearerState.json()) as Snapshot;
   assert.equal(bearerSnap.user.username, "f4_alice");
 
-  const bearerAdd = await fetch(`${BASE}/api/lists/${alice.listId}/tasks`, {
+  const bearerAdd = await fetch(`${BASE}/api/projects/${alice.projectId}/tasks`, {
     method: "POST",
     headers: { Authorization: `Bearer ${created.body.secret}`, "Content-Type": "application/json" },
     body: JSON.stringify({ title: "Added via CLI token" }),
@@ -672,7 +672,7 @@ test("live presence, personal API tokens (Bearer auth), and Web Push subscriptio
   });
   assert.equal(revokedRes.status, 401);
 
-  // Web Push: VAPID public key, subscribe, toggle list push pref, unsubscribe.
+  // Web Push: VAPID public key, subscribe, toggle project push pref, unsubscribe.
   const k1 = (await alice.c<{ publicKey: string }>("GET", "/api/push/public-key")).body.publicKey;
   const k2 = (await bob.c<{ publicKey: string }>("GET", "/api/push/public-key")).body.publicKey;
   assert.ok(k1.length > 40);
@@ -684,7 +684,7 @@ test("live presence, personal API tokens (Bearer auth), and Web Push subscriptio
     (await alice.c("POST", "/api/push/subscribe", { endpoint: subEndpoint, keys: { p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U", auth: "tBHItJI5svbpez7KI4CCXg" } })).status,
     201,
   );
-  const pushPref = await alice.c<ListPrefs>("PATCH", `/api/lists/${alice.listId}/prefs`, { push: true });
+  const pushPref = await alice.c<ProjectPrefs>("PATCH", `/api/projects/${alice.projectId}/prefs`, { push: true });
   assert.equal(pushPref.status, 200);
   assert.equal(pushPref.body.push, true);
   assert.equal((await alice.c("DELETE", "/api/push/subscribe", { endpoint: subEndpoint })).status, 204);

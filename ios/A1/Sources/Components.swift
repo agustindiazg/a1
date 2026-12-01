@@ -1,7 +1,7 @@
 import A1Kit
 import SwiftUI
 
-extension ListColor {
+extension ProjectColor {
   var color: Color {
     switch self {
     case .gray: .gray
@@ -17,14 +17,14 @@ extension ListColor {
 }
 
 struct ListIcon: View {
-  let list: TaskList
+  let project: TaskProject
   var body: some View {
-    if let icon = list.icon {
+    if let icon = project.icon {
       Text(icon).frame(width: 28)
     } else {
       Image(systemName: "list.bullet.circle.fill")
         .font(.title2)
-        .foregroundStyle(list.color?.color ?? .accentColor)
+        .foregroundStyle(project.color?.color ?? .accentColor)
         .frame(width: 28)
     }
   }
@@ -117,19 +117,19 @@ struct DueLabel: View {
   }
 }
 
-/// Colored circle with the list's glyph, or its emoji on a neutral circle (web: HomeListRow badge).
-struct ListBadge: View {
-  let list: TaskList
+/// Colored circle with the project's glyph, or its emoji on a neutral circle (web: HomeProjectRow badge).
+struct ProjectBadge: View {
+  let project: TaskProject
   var size: CGFloat = 32
 
   var body: some View {
     ZStack {
-      if let icon = list.icon {
+      if let icon = project.icon {
         Circle().fill(Color.a1TertiaryFill)
         Text(icon).font(.system(size: size * 0.56))
       } else {
-        Circle().fill(list.color?.color ?? .accentColor)
-        Image(systemName: list.members.count > 1 ? "person.2.fill" : "list.bullet")
+        Circle().fill(project.color?.color ?? .accentColor)
+        Image(systemName: project.members.count > 1 ? "person.2.fill" : "list.bullet")
           .font(.system(size: size * 0.42, weight: .semibold))
           .foregroundStyle(.white)
       }
@@ -153,6 +153,6 @@ struct ConnectionBadge: View {
   }
 }
 
-extension TaskList {
+extension TaskProject {
   var displayName: String { [icon, name].compactMap { $0 }.joined(separator: " ") }
 }

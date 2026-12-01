@@ -91,7 +91,7 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
         passwordInput.current?.focus();
         passwordInput.current?.select();
       } else if (err instanceof ApiRequestError && err.status === 409) {
-        // Something changed (e.g. someone joined a list that would have been deleted): show the new plan.
+        // Something changed (e.g. someone joined a project that would have been deleted): show the new plan.
         setFormError(t("danger.planChanged"));
         loadPreview();
       } else if (err instanceof ApiRequestError && err.status === 429) {
@@ -278,11 +278,11 @@ function PreviewSummary({ preview, onRetry }: { preview: Preview; onRetry: () =>
       {transfers.length > 0 && (
         <ul aria-label={t("danger.transfersLabel", locale)} className="flex flex-col gap-1.5">
           {transfers.map((tr) => (
-            <li key={tr.listId} className="flex items-start gap-2">
+            <li key={tr.projectId} className="flex items-start gap-2">
               <UserAvatar user={tr.to} size="xs" className="-mt-0.5" />
               <span className="min-w-0 break-words">
                 {fill(t("danger.transfer", locale), {
-                  list: <strong className="font-semibold">{tr.listName}</strong>,
+                  project: <strong className="font-semibold">{tr.projectName}</strong>,
                   name: <strong className="font-semibold">{nameWithHandle(tr.to)}</strong>,
                 })}
               </span>
@@ -293,8 +293,8 @@ function PreviewSummary({ preview, onRetry }: { preview: Preview; onRetry: () =>
       {deletes.length > 0 && (
         <Group heading="danger.deletesHeading">
           {deletes.map((d) => (
-            <li key={d.listId} className="flex flex-wrap items-baseline gap-x-1.5">
-              <strong className="min-w-0 font-semibold break-words">{d.listName}</strong>
+            <li key={d.projectId} className="flex flex-wrap items-baseline gap-x-1.5">
+              <strong className="min-w-0 font-semibold break-words">{d.projectName}</strong>
               <span className="text-muted-foreground">· {taskCount(d.taskCount)}</span>
             </li>
           ))}
@@ -303,8 +303,8 @@ function PreviewSummary({ preview, onRetry }: { preview: Preview; onRetry: () =>
       {leaves.length > 0 && (
         <Group heading="danger.leavesHeading">
           {leaves.map((l) => (
-            <li key={l.listId}>
-              <strong className="font-semibold break-words">{l.listName}</strong>
+            <li key={l.projectId}>
+              <strong className="font-semibold break-words">{l.projectName}</strong>
             </li>
           ))}
         </Group>

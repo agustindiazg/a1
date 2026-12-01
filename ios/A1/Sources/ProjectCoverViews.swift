@@ -1,8 +1,8 @@
 import A1Kit
 import SwiftUI
 
-/// Notion-style list header: a gradient cover, the list's emoji overlapping it, and the list name.
-extension ListCover {
+/// Notion-style project header: a gradient cover, the project's emoji overlapping it, and the project name.
+extension ProjectCover {
   var label: String {
     switch self {
     case .sunset: "Atardecer"
@@ -36,7 +36,7 @@ extension ListCover {
 
 /// The cover itself, with a soft highlight so flat gradients don't look like a plain block.
 struct CoverFill: View {
-  let cover: ListCover
+  let cover: ProjectCover
   var body: some View {
     cover.gradient
       .overlay(
@@ -45,27 +45,27 @@ struct CoverFill: View {
   }
 }
 
-/// "Portada ▸" submenu: pick a cover, or remove it. Used by the list's ⋯ menu and the header itself.
+/// "Portada ▸" submenu: pick a cover, or remove it. Used by the project's ⋯ menu and the header itself.
 struct CoverMenuItems: View {
   @Environment(AppStore.self) private var store
-  let list: TaskList
+  let project: TaskProject
 
   var body: some View {
-    ForEach(ListCover.allCases, id: \.self) { c in
+    ForEach(ProjectCover.allCases, id: \.self) { c in
       Button {
-        Task { await store.updateList(list.id, ListUpdate(cover: .some(c))) }
+        Task { await store.updateProject(project.id, ProjectUpdate(cover: .some(c))) }
       } label: {
-        if list.cover == c {
+        if project.cover == c {
           Label(c.label, systemImage: "checkmark")
         } else {
           Text(c.label)
         }
       }
     }
-    if list.cover != nil {
+    if project.cover != nil {
       Divider()
       Button(role: .destructive) {
-        Task { await store.updateList(list.id, ListUpdate(cover: .some(nil))) }
+        Task { await store.updateProject(project.id, ProjectUpdate(cover: .some(nil))) }
       } label: {
         Label("Quitar portada", systemImage: "xmark")
       }
@@ -73,19 +73,19 @@ struct CoverMenuItems: View {
   }
 }
 
-/// Grid of covers for "Ajustes de la lista".
+/// Grid of covers for "Ajustes del proyecto".
 struct CoverPicker: View {
-  @Binding var cover: ListCover?
+  @Binding var cover: ProjectCover?
 
   var body: some View {
     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
       tile(nil)
-      ForEach(ListCover.allCases, id: \.self) { tile($0) }
+      ForEach(ProjectCover.allCases, id: \.self) { tile($0) }
     }
     .buttonStyle(.borderless)
   }
 
-  private func tile(_ c: ListCover?) -> some View {
+  private func tile(_ c: ProjectCover?) -> some View {
     let selected = cover == c
     return Button { cover = c } label: {
       ZStack {
@@ -111,17 +111,17 @@ struct CoverPicker: View {
 }
 
 #if os(iOS)
-/// Top of a list with a cover: full-bleed cover (tap to change it), the emoji overlapping its bottom
-/// edge, and the list name as a big title — like a Notion page.
-struct ListCoverHeader: View {
-  let list: TaskList
+/// Top of a project with a cover: full-bleed cover (tap to change it), the emoji overlapping its bottom
+/// edge, and the project name as a big title — like a Notion page.
+struct ProjectCoverHeader: View {
+  let project: TaskProject
   var coverHeight: CGFloat = 150
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      if let cover = list.cover {
+      if let cover = project.cover {
         Menu {
-          CoverMenuItems(list: list)
+          CoverMenuItems(project: project)
         } label: {
           CoverFill(cover: cover)
             .frame(maxWidth: .infinity)
@@ -132,18 +132,18 @@ struct ListCoverHeader: View {
       }
 
       VStack(alignment: .leading, spacing: 6) {
-        if let icon = list.icon {
+        if let icon = project.icon {
           Text(icon)
             .font(.system(size: 54))
             .frame(width: 76, height: 76)
             .background(Color.a1SurfaceBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .padding(.top, list.cover != nil ? -38 : 8)
+            .padding(.top, project.cover != nil ? -38 : 8)
             .accessibilityHidden(true)
         }
-        Text(list.name)
+        Text(project.name)
           .font(.largeTitle.weight(.bold))
           .fixedSize(horizontal: false, vertical: true)
-          .padding(.top, list.icon == nil ? 16 : 0)
+          .padding(.top, project.icon == nil ? 16 : 0)
           .accessibilityAddTraits(.isHeader)
       }
       .padding(.horizontal, 20)

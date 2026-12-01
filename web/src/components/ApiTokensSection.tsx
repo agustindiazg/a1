@@ -26,17 +26,17 @@ const EXPIRIES: { value: ExpiryChoice; label: I18nKey; days: number | null }[] =
   { value: "never", label: "tokens.expiry.never", days: null },
 ];
 
-/** Settings › API tokens: create scoped/expiring/list-restricted Bearer tokens, copy (once) and revoke. */
+/** Settings › API tokens: create scoped/expiring/project-restricted Bearer tokens, copy (once) and revoke. */
 export function ApiTokensSection() {
   const locale = useLocale();
-  const { lists } = useStore();
+  const { projects } = useStore();
   const headingId = useId();
   const [tokens, setTokens] = useState<ApiToken[]>([]);
   const [name, setName] = useState("");
   const [preset, setPreset] = useState<TokenScopePreset>("tasks");
   const [expiry, setExpiry] = useState<ExpiryChoice>("90");
-  const [listMode, setListMode] = useState<"all" | "selected">("all");
-  const [selectedListIds, setSelectedListIds] = useState<Set<number>>(new Set());
+  const [projectMode, setProjectMode] = useState<"all" | "selected">("all");
+  const [selectedProjectIds, setSelectedProjectIds] = useState<Set<number>>(new Set());
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -49,7 +49,7 @@ export function ApiTokensSection() {
     let active = true;
     actions
       .listApiTokens()
-      .then((list) => active && setTokens(list))
+      .then((project) => active && setTokens(project))
       .catch(() => active && setError(t("tokens.loadError")))
       .finally(() => active && setLoading(false));
     return () => {
@@ -57,11 +57,11 @@ export function ApiTokensSection() {
     };
   }, []);
 
-  const allLists = [...lists.values()];
-  const listSelectionInvalid = listMode === "selected" && selectedListIds.size === 0;
+  const allProjects = [...projects.values()];
+  const projectSelectionInvalid = projectMode === "selected" && selectedProjectIds.size === 0;
 
-  function setListChecked(id: number, checked: boolean) {
-    setSelectedListIds((cur) => {
+  function setProjectChecked(id: number, checked: boolean) {
+    setSelectedProjectIds((cur) => {
       const next = new Set(cur);
       if (checked) next.add(id);
       else next.delete(id);
@@ -72,22 +72,22 @@ export function ApiTokensSection() {
   async function onCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const label = name.trim();
-    if (!label || listSelectionInvalid) return;
+    if (!label || projectSelectionInvalid) return;
     setBusy(true);
     setError("");
     const expiresInDays = EXPIRIES.find((e) => e.value === expiry)?.days ?? null;
-    const allowedListIds = listMode === "selected" ? [...selectedListIds] : null;
+    const allowedProjectIds = projectMode === "selected" ? [...selectedProjectIds] : null;
     try {
       const res = await actions.createApiToken(label, {
         scopes: [...TOKEN_SCOPE_PRESETS[preset]],
         expiresInDays,
-        allowedListIds,
+        allowedProjectIds,
       });
       setTokens((cur) => [res.token, ...cur]);
       setCreatedSecret(res.secret);
       setName("");
-      setListMode("all");
-      setSelectedListIds(new Set());
+      setProjectMode("all");
+      setSelectedProjectIds(new Set());
       setAnnouncement(tf("tokens.created", { name: res.token.name }));
       // The secret is shown once: put focus on it so it's read out and easy to copy.
       requestAnimationFrame(() => secretBox.current?.focus());
@@ -177,13 +177,13 @@ export function ApiTokensSection() {
   const formatDate = (ts: number) =>
     new Date(ts).toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
 
-  const formatListRestriction = (ids: number[] | null) => {
+  const formatProjectRestriction = (ids: number[] | null) => {
     if (!ids || ids.length === 0) return null;
     const names = ids
-      .map((id) => lists.get(id)?.name)
+      .map((id) => projects.get(id)?.name)
       .filter((n): n is string => Boolean(n));
     const countLabel =
-      ids.length === 1 ? t("tokens.listsBadgeOne", locale) : tf("tokens.listsBadgeMany", { n: ids.length }, locale);
+      ids.length === 1 ? t("tokens.projectsBadgeOne", locale) : tf("tokens.projectsBadgeMany", { n: ids.length }, locale);
     return names.length > 0 ? `${countLabel}: ${names.slice(0, 2).join(", ")}${names.length > 2 ? "…" : ""}` : countLabel;
   };
 
@@ -222,27 +222,27 @@ export function ApiTokensSection() {
           </FieldDescription>
         </Field>
 
-        {allLists.length > 0 && (
+        {allProjects.length > 0 && (
           <Field className="flex flex-col gap-2">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <FieldLabel className="text-sm font-medium">{t("tokens.listsAccessLabel", locale)}</FieldLabel>
-              <SegmentedControl value={listMode} onValueChange={(v) => v && setListMode(v as "all" | "selected")}>
+              <FieldLabel className="text-sm font-medium">{t("tokens.projectsAccessLabel", locale)}</FieldLabel>
+              <SegmentedControl value={projectMode} onValueChange={(v) => v && setProjectMode(v as "all" | "selected")}>
                 <SegmentedControlIndicator />
-                <SegmentedControlItem value="all">{t("tokens.listsAll", locale)}</SegmentedControlItem>
-                <SegmentedControlItem value="selected">{t("tokens.listsSelected", locale)}</SegmentedControlItem>
+                <SegmentedControlItem value="all">{t("tokens.projectsAll", locale)}</SegmentedControlItem>
+                <SegmentedControlItem value="selected">{t("tokens.projectsSelected", locale)}</SegmentedControlItem>
               </SegmentedControl>
             </div>
-            {listMode === "selected" && (
+            {projectMode === "selected" && (
               <div className="flex flex-col gap-1.5">
                 <FieldDescription className="text-xs text-muted-foreground">
-                  {t("tokens.listsSelectHint", locale)}
+                  {t("tokens.projectsSelectHint", locale)}
                 </FieldDescription>
                 <div className="max-h-36 divide-y overflow-y-auto rounded-lg border">
-                  {allLists.map((l) => (
+                  {allProjects.map((l) => (
                     <label key={l.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm">
                       <Checkbox
-                        checked={selectedListIds.has(l.id)}
-                        onCheckedChange={(value) => setListChecked(l.id, value === true)}
+                        checked={selectedProjectIds.has(l.id)}
+                        onCheckedChange={(value) => setProjectChecked(l.id, value === true)}
                         className="size-4 shrink-0 rounded-[0.25rem]"
                       >
                         <CheckboxIndicator />
@@ -274,7 +274,7 @@ export function ApiTokensSection() {
         <div>
           <Button
             type="submit"
-            disabled={busy || !name.trim() || listSelectionInvalid}
+            disabled={busy || !name.trim() || projectSelectionInvalid}
             focusableWhenDisabled
             className="h-9"
           >
@@ -358,7 +358,7 @@ export function ApiTokensSection() {
           <ul className="divide-y rounded-lg border" aria-labelledby={headingId}>
             {tokens.map((tok) => {
               const expired = tok.expiresAt !== null && tok.expiresAt <= now;
-              const listLabel = formatListRestriction(tok.allowedListIds);
+              const projectLabel = formatProjectRestriction(tok.allowedProjectIds);
               return (
                 <li key={tok.id} className="flex items-start gap-3 px-3 py-2.5 text-sm">
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -388,9 +388,9 @@ export function ApiTokensSection() {
                           {scope}
                         </Badge>
                       ))}
-                      {listLabel && (
+                      {projectLabel && (
                         <Badge variant="outline" className="text-[11px]">
-                          {listLabel}
+                          {projectLabel}
                         </Badge>
                       )}
                     </div>

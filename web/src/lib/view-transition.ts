@@ -3,7 +3,7 @@ import type { ActiveView } from "./store";
 
 export type NavTransitionKind = "push" | "pop" | "tab" | "none";
 
-const ROOT_TABS = new Set<ActiveView>(["lists", "today", "search", "profile"]);
+const ROOT_TABS = new Set<ActiveView>(["projects", "today", "search", "profile"]);
 
 function isMobileViewport(): boolean {
   return typeof matchMedia === "function" && matchMedia("(max-width: 767px)").matches;
@@ -15,18 +15,18 @@ function prefersReducedMotion(): boolean {
 
 /**
  * Classifies a view navigation into an iOS-native transition kind:
- * - "push": drilling deeper into a list, smart detail view, or Settings (slides in from right)
- * - "pop": returning back to Lists home or leaving Settings (top page slides off to right)
+ * - "push": drilling deeper into a project, smart detail view, or Settings (slides in from right)
+ * - "pop": returning back to Projects home or leaving Settings (top page slides off to right)
  * - "tab": switching peer bottom-bar tabs (fast, subtle crossfade)
- * - "none": same view/list or non-animated updates
+ * - "none": same view/project or non-animated updates
  */
 export function classifyNavTransition(
   fromView: ActiveView,
-  fromListId: number | null,
+  fromProjectId: number | null,
   toView: ActiveView,
-  toListId: number | null,
+  toProjectId: number | null,
 ): NavTransitionKind {
-  if (fromView === toView && (toView !== "list" || fromListId === toListId)) return "none";
+  if (fromView === toView && (toView !== "project" || fromProjectId === toProjectId)) return "none";
 
   // Entering Settings from anywhere pushes cleanly; leaving Settings pops back.
   if (toView === "settings") return "push";
@@ -35,16 +35,16 @@ export function classifyNavTransition(
   const fromRoot = ROOT_TABS.has(fromView);
   const toRoot = ROOT_TABS.has(toView);
 
-  // Returning to Lists home from a detail page (list / upcoming / assigned / join) pops.
-  if (!fromRoot && toView === "lists") return "pop";
+  // Returning to Projects home from a detail page (project / upcoming / assigned / join) pops.
+  if (!fromRoot && toView === "projects") return "pop";
 
-  // Drilling from a root tab (Lists, Today, Search) into a detail page pushes.
+  // Drilling from a root tab (Projects, Today, Search) into a detail page pushes.
   if (fromRoot && !toRoot) return "push";
 
-  // Navigating from one detail view into a list (e.g. tapping a list badge inside Upcoming/Assigned) pushes.
-  if (!fromRoot && toView === "list") return "push";
+  // Navigating from one detail view into a project (e.g. tapping a project badge inside Upcoming/Assigned) pushes.
+  if (!fromRoot && toView === "project") return "push";
 
-  // Switching peer root tabs (or jumping from a list directly to Today / Search via bottom dock) crossfades.
+  // Switching peer root tabs (or jumping from a project directly to Today / Search via bottom dock) crossfades.
   if (toRoot) return "tab";
 
   return "tab";

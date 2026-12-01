@@ -1,14 +1,14 @@
 import Foundation
 
-/// PATCH /api/lists/:id. `nil` leaves a field alone; `.some(nil)` clears icon/color/cover.
-public struct ListUpdate: Encodable, Sendable {
+/// PATCH /api/projects/:id. `nil` leaves a field alone; `.some(nil)` clears icon/color/cover.
+public struct ProjectUpdate: Encodable, Sendable {
   public var name: String?
   public var icon: String??
-  public var color: ListColor??
-  public var cover: ListCover??
+  public var color: ProjectColor??
+  public var cover: ProjectCover??
   public var invitePolicy: InvitePolicy?
 
-  public init(name: String? = nil, icon: String?? = nil, color: ListColor?? = nil, cover: ListCover?? = nil, invitePolicy: InvitePolicy? = nil) {
+  public init(name: String? = nil, icon: String?? = nil, color: ProjectColor?? = nil, cover: ProjectCover?? = nil, invitePolicy: InvitePolicy? = nil) {
     self.name = name
     self.icon = icon
     self.color = color
@@ -28,8 +28,8 @@ public struct ListUpdate: Encodable, Sendable {
   }
 }
 
-/// PATCH /api/lists/:id/prefs. `completed: .some(nil)` goes back to the account default.
-public struct ListPrefsPatch: Encodable, Sendable {
+/// PATCH /api/projects/:id/prefs. `completed: .some(nil)` goes back to the account default.
+public struct ProjectPrefsPatch: Encodable, Sendable {
   public var completed: CompletedMode??
   public var muted: Bool?
   public var archived: Bool?
@@ -103,7 +103,7 @@ public enum TokenScopePreset: String, CaseIterable, Sendable {
     switch self {
     case .read: ["read"]
     case .tasks: ["read", "tasks:write"]
-    case .full: ["read", "tasks:write", "lists:write", "sharing"]
+    case .full: ["read", "tasks:write", "projects:write", "sharing"]
     }
   }
 }
@@ -113,7 +113,7 @@ public struct ApiToken: Codable, Hashable, Sendable, Identifiable {
   public var name: String
   public var prefix: String
   public var scopes: [String]
-  public var allowedListIds: [ListID]?
+  public var allowedProjectIds: [ProjectID]?
   public var createdAt: Double
   public var lastUsedAt: Double?
   public var expiresAt: Double?
@@ -130,7 +130,7 @@ public struct OAuthAppGrant: Codable, Hashable, Sendable, Identifiable {
   public var clientName: String
   public var clientUri: String?
   public var scopes: [String]
-  public var allowedListIds: [ListID]?
+  public var allowedProjectIds: [ProjectID]?
   public var createdAt: Double
   public var lastUsedAt: Double?
   public var expiresAt: Double
@@ -143,16 +143,16 @@ public struct UserSearchResult: Codable, Hashable, Sendable, Identifiable {
   public var username: String
   public var displayName: String?
   public var avatarVersion: Int?
-  /// How many lists you already share with them (0 for strangers).
-  public var sharedLists: Int
+  /// How many projects you already share with them (0 for strangers).
+  public var sharedProjects: Int
 
   public var profile: Profile { Profile(id: id, username: username, displayName: displayName, avatarVersion: avatarVersion) }
 }
 
 public struct DeletionPreview: Codable, Sendable {
-  public struct Transfer: Codable, Sendable, Hashable { public var listId: ListID; public var listName: String; public var to: Profile }
-  public struct Delete: Codable, Sendable, Hashable { public var listId: ListID; public var listName: String; public var taskCount: Int }
-  public struct Leave: Codable, Sendable, Hashable { public var listId: ListID; public var listName: String }
+  public struct Transfer: Codable, Sendable, Hashable { public var projectId: ProjectID; public var projectName: String; public var to: Profile }
+  public struct Delete: Codable, Sendable, Hashable { public var projectId: ProjectID; public var projectName: String; public var taskCount: Int }
+  public struct Leave: Codable, Sendable, Hashable { public var projectId: ProjectID; public var projectName: String }
   public var planToken: String
   public var transfers: [Transfer]
   public var deletes: [Delete]
@@ -161,22 +161,22 @@ public struct DeletionPreview: Codable, Sendable {
 
 public struct QuickAddResult: Sendable, Equatable {
   public var task: TaskItem
-  public var list: TaskList
+  public var project: TaskProject
 
-  public init(task: TaskItem, list: TaskList) {
+  public init(task: TaskItem, project: TaskProject) {
     self.task = task
-    self.list = list
+    self.project = project
   }
 }
 
 public enum QuickAddError: Error, Equatable, LocalizedError {
   case emptyTitle
-  case noListAvailable
+  case noProjectAvailable
 
   public var errorDescription: String? {
     switch self {
     case .emptyTitle: "Escribí un título para la tarea."
-    case .noListAvailable: "No tenés ninguna lista disponible en A1."
+    case .noProjectAvailable: "No tenés ningún proyecto disponible en A1."
     }
   }
 }
@@ -185,7 +185,7 @@ extension APIClient {
   // MARK: tasks
 
   public func createTask(
-    listId: ListID,
+    projectId: ProjectID,
     title: String,
     dueDate: String?,
     dueTime: String? = nil,
@@ -213,7 +213,7 @@ extension APIClient {
     }
     return try await send(
       "POST",
-      "/api/lists/\(listId)/tasks",
+      "/api/projects/\(projectId)/tasks",
       body: Body(
         title: title, dueDate: dueDate, dueTime: dueTime, dueTz: dueTz,
         priority: priority, recurrence: recurrence, subtasks: subtasks, reminders: reminders,
@@ -261,7 +261,7 @@ extension APIClient {
     return r.task
   }
 
-  /// Resolves the user's default inbox list from `/api/state` and creates a task in it.
+  /// Resolves the user's default inbox project from `/api/state` and creates a task in it.
   /// Intended for background entry points (Siri, Shortcuts) that share the app's session cookie.
   public func quickAddTask(
     title: String,
@@ -274,83 +274,83 @@ extension APIClient {
     let finalNotes = (cleanNotes?.isEmpty ?? true) ? nil : cleanNotes
 
     let snapshot = try await state()
-    guard let inbox = snapshot.inboxList else { throw QuickAddError.noListAvailable }
+    guard let inbox = snapshot.inboxProject else { throw QuickAddError.noProjectAvailable }
     let task = try await createTask(
-      listId: inbox.id,
+      projectId: inbox.id,
       title: cleanTitle,
       dueDate: dueDate,
       notes: finalNotes,
       assignedTo: nil,
       clientOpId: UUID().uuidString
     )
-    return QuickAddResult(task: task, list: inbox)
+    return QuickAddResult(task: task, project: inbox)
   }
 
-  public func uncheckAll(listId: ListID) async throws {
-    try await sendIgnoringBody("POST", "/api/lists/\(listId)/uncheck-all")
+  public func uncheckAll(projectId: ProjectID) async throws {
+    try await sendIgnoringBody("POST", "/api/projects/\(projectId)/uncheck-all")
   }
 
-  /// Soft-deletes every completed task in the list (for everyone).
-  public func clearCompleted(listId: ListID) async throws {
-    try await sendIgnoringBody("DELETE", "/api/lists/\(listId)/tasks?done=1")
+  /// Soft-deletes every completed task in the project (for everyone).
+  public func clearCompleted(projectId: ProjectID) async throws {
+    try await sendIgnoringBody("DELETE", "/api/projects/\(projectId)/tasks?done=1")
   }
 
-  // MARK: lists
+  // MARK: projects
 
-  public func updateList(id: ListID, _ update: ListUpdate) async throws -> TaskList {
-    try await send("PATCH", "/api/lists/\(id)", body: update)
+  public func updateProject(id: ProjectID, _ update: ProjectUpdate) async throws -> TaskProject {
+    try await send("PATCH", "/api/projects/\(id)", body: update)
   }
 
-  public func deleteList(id: ListID) async throws {
-    try await sendIgnoringBody("DELETE", "/api/lists/\(id)")
+  public func deleteProject(id: ProjectID) async throws {
+    try await sendIgnoringBody("DELETE", "/api/projects/\(id)")
   }
 
-  public func setListPrefs(id: ListID, _ patch: ListPrefsPatch) async throws -> ListPrefs {
-    try await send("PATCH", "/api/lists/\(id)/prefs", body: patch)
+  public func setProjectPrefs(id: ProjectID, _ patch: ProjectPrefsPatch) async throws -> ProjectPrefs {
+    try await send("PATCH", "/api/projects/\(id)/prefs", body: patch)
   }
 
   // MARK: sharing
 
-  /// GET /api/users: people you share lists with (empty query), or matches (fuzzy among them, exact username for anyone).
-  public func searchUsers(_ query: String, excludeList: ListID?) async throws -> [UserSearchResult] {
+  /// GET /api/users: people you share projects with (empty query), or matches (fuzzy among them, exact username for anyone).
+  public func searchUsers(_ query: String, excludeProject: ProjectID?) async throws -> [UserSearchResult] {
     var allowed = CharacterSet.urlQueryAllowed
     allowed.remove(charactersIn: "&+=?#")
     var path = "/api/users?q=\(query.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")"
-    if let excludeList { path += "&excludeList=\(excludeList)" }
+    if let excludeProject { path += "&excludeProject=\(excludeProject)" }
     struct R: Decodable { var users: [UserSearchResult] }
     let r: R = try await send("GET", path)
     return r.users
   }
 
-  public func addMember(listId: ListID, userId: UserID) async throws -> TaskList {
-    try await send("POST", "/api/lists/\(listId)/members", body: ["userId": userId])
+  public func addMember(projectId: ProjectID, userId: UserID) async throws -> TaskProject {
+    try await send("POST", "/api/projects/\(projectId)/members", body: ["userId": userId])
   }
 
-  public func addMember(listId: ListID, username: String) async throws -> TaskList {
-    try await send("POST", "/api/lists/\(listId)/members", body: ["username": username])
+  public func addMember(projectId: ProjectID, username: String) async throws -> TaskProject {
+    try await send("POST", "/api/projects/\(projectId)/members", body: ["username": username])
   }
 
-  /// Removes a member, or leaves (your own id). The owner leaves only by handing the list on (`transferTo`).
-  public func removeMember(listId: ListID, userId: UserID, transferTo: UserID? = nil) async throws {
+  /// Removes a member, or leaves (your own id). The owner leaves only by handing the project on (`transferTo`).
+  public func removeMember(projectId: ProjectID, userId: UserID, transferTo: UserID? = nil) async throws {
     let suffix = transferTo.map { "?transferTo=\($0)" } ?? ""
-    try await sendIgnoringBody("DELETE", "/api/lists/\(listId)/members/\(userId)\(suffix)")
+    try await sendIgnoringBody("DELETE", "/api/projects/\(projectId)/members/\(userId)\(suffix)")
   }
 
-  public func inviteToken(listId: ListID) async throws -> String? {
+  public func inviteToken(projectId: ProjectID) async throws -> String? {
     struct R: Decodable { var token: String? }
-    let r: R = try await send("GET", "/api/lists/\(listId)/invite")
+    let r: R = try await send("GET", "/api/projects/\(projectId)/invite")
     return r.token
   }
 
-  /// Creates the list's invite link, or replaces it (old copies stop working). Owner only.
-  public func resetInvite(listId: ListID) async throws -> String {
+  /// Creates the project's invite link, or replaces it (old copies stop working). Owner only.
+  public func resetInvite(projectId: ProjectID) async throws -> String {
     struct R: Decodable { var token: String }
-    let r: R = try await send("POST", "/api/lists/\(listId)/invite")
+    let r: R = try await send("POST", "/api/projects/\(projectId)/invite")
     return r.token
   }
 
-  public func disableInvite(listId: ListID) async throws {
-    try await sendIgnoringBody("DELETE", "/api/lists/\(listId)/invite")
+  public func disableInvite(projectId: ProjectID) async throws {
+    try await sendIgnoringBody("DELETE", "/api/projects/\(projectId)/invite")
   }
 
   public func inviteURL(token: String) -> URL { baseURL.appending(path: "/join/\(token)") }
@@ -411,26 +411,26 @@ extension APIClient {
     name: String,
     scopes: [String],
     expiresInDays: Int?,
-    allowedListIds: [ListID]? = nil
+    allowedProjectIds: [ProjectID]? = nil
   ) async throws -> CreatedApiToken {
     struct Body: Encodable {
       var name: String
       var scopes: [String]
       var expiresInDays: Int?
-      var allowedListIds: [ListID]?
+      var allowedProjectIds: [ProjectID]?
       func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(name, forKey: .name)
         try c.encode(scopes, forKey: .scopes)
         try c.encode(expiresInDays, forKey: .expiresInDays)
-        try c.encode(allowedListIds, forKey: .allowedListIds)
+        try c.encode(allowedProjectIds, forKey: .allowedProjectIds)
       }
-      enum CodingKeys: String, CodingKey { case name, scopes, expiresInDays, allowedListIds }
+      enum CodingKeys: String, CodingKey { case name, scopes, expiresInDays, allowedProjectIds }
     }
     return try await send(
       "POST",
       "/api/tokens",
-      body: Body(name: name, scopes: scopes, expiresInDays: expiresInDays, allowedListIds: allowedListIds)
+      body: Body(name: name, scopes: scopes, expiresInDays: expiresInDays, allowedProjectIds: allowedProjectIds)
     )
   }
 

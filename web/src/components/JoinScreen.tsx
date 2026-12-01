@@ -8,7 +8,7 @@ import { actions, useStore } from "@/lib/store";
 import type { InvitePreview } from "../../../shared/types.ts";
 
 export function JoinScreen({ token }: { token: string }) {
-  const { lists } = useStore();
+  const { projects } = useStore();
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [error, setError] = useState("");
   const [joining, setJoining] = useState(false);
@@ -28,18 +28,18 @@ export function JoinScreen({ token }: { token: string }) {
 
   function goBack() {
     setPendingInvite(null);
-    const first = lists.keys().next().value ?? null;
-    if (first !== null) actions.selectList(first);
+    const first = projects.keys().next().value ?? null;
+    if (first !== null) actions.selectProject(first);
     else actions.selectView("today");
   }
 
   async function join() {
     setJoining(true);
     try {
-      const list = await actions.joinInvite(token);
-      toast.success(`Joined "${list.name}"`);
+      const project = await actions.joinInvite(token);
+      toast.success(`Joined "${project.name}"`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't join this list");
+      setError(err instanceof Error ? err.message : "Couldn't join this project");
       setJoining(false);
     }
   }
@@ -59,11 +59,11 @@ export function JoinScreen({ token }: { token: string }) {
           ) : !preview ? (
             <>
               <CardTitle className="text-xl">Loading invite…</CardTitle>
-              <CardDescription>Checking list details.</CardDescription>
+              <CardDescription>Checking project details.</CardDescription>
             </>
           ) : (
             <>
-              <CardTitle className="text-xl">Join “{preview.listName}”</CardTitle>
+              <CardTitle className="text-xl">Join “{preview.projectName}”</CardTitle>
               <CardDescription>
                 Shared by @{preview.ownerUsername} · {preview.memberCount}{" "}
                 {preview.memberCount === 1 ? "member" : "members"}
@@ -73,18 +73,18 @@ export function JoinScreen({ token }: { token: string }) {
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
           {preview && !error && (
-            preview.alreadyMember && preview.listId !== undefined ? (
-              <Button className="w-full" onClick={() => actions.selectList(preview.listId!)}>
-                Open list
+            preview.alreadyMember && preview.projectId !== undefined ? (
+              <Button className="w-full" onClick={() => actions.selectProject(preview.projectId!)}>
+                Open project
               </Button>
             ) : (
               <Button className="w-full" disabled={joining} focusableWhenDisabled onClick={() => void join()}>
-                {joining ? "Joining…" : "Join list"}
+                {joining ? "Joining…" : "Join project"}
               </Button>
             )
           )}
           <Button variant="outline" className="w-full" onClick={goBack}>
-            Back to my lists
+            Back to my projects
           </Button>
         </CardContent>
       </Card>

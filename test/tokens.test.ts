@@ -9,7 +9,7 @@ import {
   TOKEN_SCOPES,
   TOKEN_SCOPE_PRESETS,
   type ApiToken,
-  type List,
+  type Project,
   type Snapshot,
   type Task,
   type TokenScope,
@@ -34,7 +34,7 @@ async function signup(username: string) {
   const c = client(BASE);
   assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
   const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, listId: body.lists[0]!.id };
+  return { c, id: body.user.id, projectId: body.projects[0]!.id };
 }
 
 async function createToken(
@@ -80,10 +80,10 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/me": "read",
   "GET /api/events": "read",
 
-  "POST /api/lists/:id/tasks": "tasks:write",
-  "POST /api/lists/:id/tasks/bulk": "tasks:write",
-  "DELETE /api/lists/:id/tasks": "tasks:write",
-  "POST /api/lists/:id/uncheck-all": "tasks:write",
+  "POST /api/projects/:id/tasks": "tasks:write",
+  "POST /api/projects/:id/tasks/bulk": "tasks:write",
+  "DELETE /api/projects/:id/tasks": "tasks:write",
+  "POST /api/projects/:id/uncheck-all": "tasks:write",
   "PATCH /api/tasks/:id": "tasks:write",
   "DELETE /api/tasks/:id": "tasks:write",
   "POST /api/tasks/:id/restore": "tasks:write",
@@ -96,21 +96,21 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "DELETE /api/reminders/:id": "tasks:write",
   "POST /api/reminders/:id/snooze": "tasks:write",
 
-  "POST /api/lists": "lists:write",
-  "PATCH /api/lists/order": "lists:write",
-  "PATCH /api/lists/:id": "lists:write",
-  "DELETE /api/lists/:id": "lists:write",
-  "POST /api/lists/:id/seen": "lists:write",
-  "PATCH /api/lists/:id/prefs": "lists:write",
+  "POST /api/projects": "projects:write",
+  "PATCH /api/projects/order": "projects:write",
+  "PATCH /api/projects/:id": "projects:write",
+  "DELETE /api/projects/:id": "projects:write",
+  "POST /api/projects/:id/seen": "projects:write",
+  "PATCH /api/projects/:id/prefs": "projects:write",
 
   "GET /api/users": "sharing",
-  "POST /api/lists/:id/members": "sharing",
-  "GET /api/lists/:id/invite": "sharing",
-  "POST /api/lists/:id/invite": "sharing",
-  "DELETE /api/lists/:id/invite": "sharing",
+  "POST /api/projects/:id/members": "sharing",
+  "GET /api/projects/:id/invite": "sharing",
+  "POST /api/projects/:id/invite": "sharing",
+  "DELETE /api/projects/:id/invite": "sharing",
   "POST /api/invites/:token/join": "sharing",
-  "PATCH /api/lists/:id/owner": "sharing",
-  "DELETE /api/lists/:id/members/:userId": "sharing",
+  "PATCH /api/projects/:id/owner": "sharing",
+  "DELETE /api/projects/:id/members/:userId": "sharing",
 
   "POST /api/logout": "session-only",
   "PATCH /api/me": "session-only",
@@ -168,14 +168,14 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
   const bob = await signup("mx_bob");
 
   // Prepare real resources so authorized calls hit the handlers and return 2xx/expected non-auth statuses.
-  const { body: extraList } = await alice.c<List>("POST", "/api/lists", { name: "Extra" });
-  const { body: task1 } = await alice.c<Task>("POST", `/api/lists/${alice.listId}/tasks`, {
+  const { body: extraProject } = await alice.c<Project>("POST", "/api/projects", { name: "Extra" });
+  const { body: task1 } = await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, {
     title: "Task 1",
     dueDate: "2026-12-10",
     dueTime: "10:00",
     dueTz: "UTC",
   });
-  const { body: taskSub } = await alice.c<Task>("POST", `/api/lists/${alice.listId}/tasks`, {
+  const { body: taskSub } = await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, {
     title: "Task Sub",
     dueDate: "2026-12-10",
     dueTime: "10:00",
@@ -183,26 +183,26 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
     subtasks: ["Sub A", "Sub B", "Sub C"],
     reminders: [{ offsetMinutes: 15 }, { offsetMinutes: 60 }],
   });
-  const { body: taskDeleted } = await alice.c<Task>("POST", `/api/lists/${alice.listId}/tasks`, { title: "Task 2" });
+  const { body: taskDeleted } = await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Task 2" });
   await alice.c("DELETE", `/api/tasks/${taskDeleted.id}`);
-  const { body: invite } = await bob.c<{ token: string }>("POST", `/api/lists/${bob.listId}/invite`);
+  const { body: invite } = await bob.c<{ token: string }>("POST", `/api/projects/${bob.projectId}/invite`);
 
   // One token per single write scope, one read-only, one full-access, and one missing each specific write scope.
   const readOnly = await createToken(alice.c, "read-only", { scopes: ["read"] });
   const tasksOnly = await createToken(alice.c, "tasks-only", { scopes: ["tasks:write"] });
-  const listsOnly = await createToken(alice.c, "lists-only", { scopes: ["lists:write"] });
+  const projectsOnly = await createToken(alice.c, "projects-only", { scopes: ["projects:write"] });
   const sharingOnly = await createToken(alice.c, "sharing-only", { scopes: ["sharing"] });
   const full = await createToken(alice.c, "full", { scopes: [...TOKEN_SCOPE_PRESETS.full] });
 
   const withoutScope: Record<Exclude<TokenScope, "read">, string> = {
-    "tasks:write": (await createToken(alice.c, "no-tasks", { scopes: ["read", "lists:write", "sharing"] })).secret,
-    "lists:write": (await createToken(alice.c, "no-lists", { scopes: ["read", "tasks:write", "sharing"] })).secret,
-    sharing: (await createToken(alice.c, "no-sharing", { scopes: ["read", "tasks:write", "lists:write"] })).secret,
+    "tasks:write": (await createToken(alice.c, "no-tasks", { scopes: ["read", "projects:write", "sharing"] })).secret,
+    "projects:write": (await createToken(alice.c, "no-projects", { scopes: ["read", "tasks:write", "sharing"] })).secret,
+    sharing: (await createToken(alice.c, "no-sharing", { scopes: ["read", "tasks:write", "projects:write"] })).secret,
   };
   const withScope: Record<TokenScope, string> = {
     read: readOnly.secret,
     "tasks:write": tasksOnly.secret,
-    "lists:write": listsOnly.secret,
+    "projects:write": projectsOnly.secret,
     sharing: sharingOnly.secret,
   };
 
@@ -256,38 +256,38 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
         return { path: "/api/push/subscribe", body: { endpoint: "https://example.invalid/p", keys: { p256dh: "a", auth: "b" } } };
       case "DELETE /api/push/subscribe":
         return { path: "/api/push/subscribe", body: { endpoint: "https://example.invalid/p" } };
-      case "POST /api/lists":
-        return { path: "/api/lists", body: { name: "Via token" } };
-      case "PATCH /api/lists/order":
-        return { path: "/api/lists/order", body: { listIds: [alice.listId, extraList.id] } };
-      case "PATCH /api/lists/:id":
-        return { path: `/api/lists/${alice.listId}`, body: { name: "Renamed via token" } };
-      case "DELETE /api/lists/:id":
-        return { path: `/api/lists/${extraList.id}` };
-      case "POST /api/lists/:id/seen":
-        return { path: `/api/lists/${alice.listId}/seen` };
-      case "PATCH /api/lists/:id/prefs":
-        return { path: `/api/lists/${alice.listId}/prefs`, body: { muted: true } };
-      case "POST /api/lists/:id/members":
-        return { path: `/api/lists/${alice.listId}/members`, body: { username: "mx_bob" } };
-      case "GET /api/lists/:id/invite":
-      case "POST /api/lists/:id/invite":
-      case "DELETE /api/lists/:id/invite":
-        return { path: `/api/lists/${alice.listId}/invite` };
+      case "POST /api/projects":
+        return { path: "/api/projects", body: { name: "Via token" } };
+      case "PATCH /api/projects/order":
+        return { path: "/api/projects/order", body: { projectIds: [alice.projectId, extraProject.id] } };
+      case "PATCH /api/projects/:id":
+        return { path: `/api/projects/${alice.projectId}`, body: { name: "Renamed via token" } };
+      case "DELETE /api/projects/:id":
+        return { path: `/api/projects/${extraProject.id}` };
+      case "POST /api/projects/:id/seen":
+        return { path: `/api/projects/${alice.projectId}/seen` };
+      case "PATCH /api/projects/:id/prefs":
+        return { path: `/api/projects/${alice.projectId}/prefs`, body: { muted: true } };
+      case "POST /api/projects/:id/members":
+        return { path: `/api/projects/${alice.projectId}/members`, body: { username: "mx_bob" } };
+      case "GET /api/projects/:id/invite":
+      case "POST /api/projects/:id/invite":
+      case "DELETE /api/projects/:id/invite":
+        return { path: `/api/projects/${alice.projectId}/invite` };
       case "POST /api/invites/:token/join":
         return { path: `/api/invites/${invite.token}/join` };
-      case "PATCH /api/lists/:id/owner":
-        return { path: `/api/lists/${alice.listId}/owner`, body: { userId: bob.id } };
-      case "DELETE /api/lists/:id/members/:userId":
-        return { path: `/api/lists/${bob.listId}/members/${alice.id}` };
-      case "POST /api/lists/:id/tasks":
-        return { path: `/api/lists/${alice.listId}/tasks`, body: { title: "Token task" } };
-      case "POST /api/lists/:id/tasks/bulk":
-        return { path: `/api/lists/${alice.listId}/tasks/bulk`, body: { titles: ["Bulk A"] } };
-      case "DELETE /api/lists/:id/tasks":
-        return { path: `/api/lists/${alice.listId}/tasks?done=1` };
-      case "POST /api/lists/:id/uncheck-all":
-        return { path: `/api/lists/${alice.listId}/uncheck-all` };
+      case "PATCH /api/projects/:id/owner":
+        return { path: `/api/projects/${alice.projectId}/owner`, body: { userId: bob.id } };
+      case "DELETE /api/projects/:id/members/:userId":
+        return { path: `/api/projects/${bob.projectId}/members/${alice.id}` };
+      case "POST /api/projects/:id/tasks":
+        return { path: `/api/projects/${alice.projectId}/tasks`, body: { title: "Token task" } };
+      case "POST /api/projects/:id/tasks/bulk":
+        return { path: `/api/projects/${alice.projectId}/tasks/bulk`, body: { titles: ["Bulk A"] } };
+      case "DELETE /api/projects/:id/tasks":
+        return { path: `/api/projects/${alice.projectId}/tasks?done=1` };
+      case "POST /api/projects/:id/uncheck-all":
+        return { path: `/api/projects/${alice.projectId}/uncheck-all` };
       case "PATCH /api/tasks/:id":
         return { path: `/api/tasks/${task1.id}`, body: { done: true } };
       case "DELETE /api/tasks/:id":
@@ -371,11 +371,11 @@ test("guest accounts: can create tokens for tasks, but tokens cannot upgrade or 
   const g = client(BASE);
   assert.equal((await g("POST", "/api/guest")).status, 200);
   const { body: snap } = await g<Snapshot>("GET", "/api/state");
-  const listId = snap.lists[0]!.id;
+  const projectId = snap.projects[0]!.id;
 
   const tok = await createToken(g, "Guest assistant", { scopes: [...TOKEN_SCOPE_PRESETS.full] });
   assert.equal((await bearerFetch(tok.secret, "GET", "/api/me")).status, 200);
-  assert.equal((await bearerFetch(tok.secret, "POST", `/api/lists/${listId}/tasks`, { title: "Guest MCP task" })).status, 201);
+  assert.equal((await bearerFetch(tok.secret, "POST", `/api/projects/${projectId}/tasks`, { title: "Guest MCP task" })).status, 201);
 
   // Cannot upgrade the guest account or mint new tokens via API token.
   assert.equal(
@@ -489,11 +489,11 @@ test("expired API tokens are rejected with 401 and do not update lastUsedAt", as
       // Login via session and confirm the expired token is still listed with expiresAt in the past and lastUsedAt = null.
       const c = client(expSrv2.base);
       assert.equal((await c("POST", "/api/login", { username: "exp_alice", password: PW })).status, 200);
-      const list = (await c<{ tokens: ApiToken[] }>("GET", "/api/tokens")).body.tokens;
-      assert.equal(list.length, 1);
-      assert.equal(list[0]!.id, expiredId);
-      assert.equal(list[0]!.lastUsedAt, null);
-      assert.equal(list[0]!.expiresAt, past);
+      const project = (await c<{ tokens: ApiToken[] }>("GET", "/api/tokens")).body.tokens;
+      assert.equal(project.length, 1);
+      assert.equal(project[0]!.id, expiredId);
+      assert.equal(project[0]!.lastUsedAt, null);
+      assert.equal(project[0]!.expiresAt, past);
     } finally {
       await expSrv2.stop();
     }
@@ -502,39 +502,39 @@ test("expired API tokens are rejected with 401 and do not update lastUsedAt", as
   }
 });
 
-test("per-list token restrictions (allowedListIds) isolate REST state, writes, and live SSE events", async () => {
-  const alice = await signup("listscope_alice");
-  const { body: listB } = await alice.c<List>("POST", "/api/lists", { name: "Private List B" });
-  const { body: taskA } = await alice.c<Task>("POST", `/api/lists/${alice.listId}/tasks`, { title: "Task on A" });
-  const { body: taskB } = await alice.c<Task>("POST", `/api/lists/${listB.id}/tasks`, { title: "Secret on B" });
+test("per-project token restrictions (allowedProjectIds) isolate REST state, writes, and live SSE events", async () => {
+  const alice = await signup("projectscope_alice");
+  const { body: projectB } = await alice.c<Project>("POST", "/api/projects", { name: "Private Project B" });
+  const { body: taskA } = await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Task on A" });
+  const { body: taskB } = await alice.c<Task>("POST", `/api/projects/${projectB.id}/tasks`, { title: "Secret on B" });
 
-  // Validation: empty array or foreign list id rejected.
-  assert.equal((await alice.c("POST", "/api/tokens", { name: "empty", allowedListIds: [] })).status, 400);
-  assert.equal((await alice.c("POST", "/api/tokens", { name: "foreign", allowedListIds: [999999] })).status, 400);
+  // Validation: empty array or foreign project id rejected.
+  assert.equal((await alice.c("POST", "/api/tokens", { name: "empty", allowedProjectIds: [] })).status, 400);
+  assert.equal((await alice.c("POST", "/api/tokens", { name: "foreign", allowedProjectIds: [999999] })).status, 400);
 
   const scopedRes = await alice.c<{ token: ApiToken; secret: string }>("POST", "/api/tokens", {
-    name: "Only List A",
+    name: "Only Project A",
     scopes: [...TOKEN_SCOPE_PRESETS.full],
-    allowedListIds: [alice.listId],
+    allowedProjectIds: [alice.projectId],
   });
   assert.equal(scopedRes.status, 201);
-  assert.deepEqual(scopedRes.body.token.allowedListIds, [alice.listId]);
+  assert.deepEqual(scopedRes.body.token.allowedProjectIds, [alice.projectId]);
   const secret = scopedRes.body.secret;
 
-  // GET /api/state only exposes List A and its tasks.
+  // GET /api/state only exposes Project A and its tasks.
   const snapRes = await bearerFetch(secret, "GET", "/api/state");
   assert.equal(snapRes.status, 200);
   const snap = (await snapRes.json()) as Snapshot;
-  assert.deepEqual(snap.lists.map((l) => l.id), [alice.listId]);
+  assert.deepEqual(snap.projects.map((l) => l.id), [alice.projectId]);
   assert.deepEqual(snap.tasks.map((t) => t.id), [taskA.id]);
 
-  // Allowed list writes succeed; disallowed list writes return 404; creating new lists returns 403.
+  // Allowed project writes succeed; disallowed project writes return 404; creating new projects returns 403.
   assert.equal((await bearerFetch(secret, "PATCH", `/api/tasks/${taskA.id}`, { done: true })).status, 200);
   assert.equal((await bearerFetch(secret, "PATCH", `/api/tasks/${taskB.id}`, { done: true })).status, 404);
-  assert.equal((await bearerFetch(secret, "POST", `/api/lists/${listB.id}/tasks`, { title: "Leak" })).status, 404);
-  assert.equal((await bearerFetch(secret, "POST", "/api/lists", { name: "New" })).status, 403);
+  assert.equal((await bearerFetch(secret, "POST", `/api/projects/${projectB.id}/tasks`, { title: "Leak" })).status, 404);
+  assert.equal((await bearerFetch(secret, "POST", "/api/projects", { name: "New" })).status, 403);
 
-  // SSE stream with restricted token receives List A events and NEVER receives List B events.
+  // SSE stream with restricted token receives Project A events and NEVER receives Project B events.
   const ctrl = new AbortController();
   const sse = await fetch(`${BASE}/api/events`, {
     headers: { Authorization: `Bearer ${secret}` },
@@ -550,8 +550,8 @@ test("per-list token restrictions (allowedListIds) isolate REST state, writes, a
       // aborted
     }
   })();
-  await alice.c("POST", `/api/lists/${listB.id}/tasks`, { title: "HIDDEN_SECRET_B" });
-  await alice.c("POST", `/api/lists/${alice.listId}/tasks`, { title: "VISIBLE_TASK_A" });
+  await alice.c("POST", `/api/projects/${projectB.id}/tasks`, { title: "HIDDEN_SECRET_B" });
+  await alice.c("POST", `/api/projects/${alice.projectId}/tasks`, { title: "VISIBLE_TASK_A" });
   const deadline = Date.now() + 2000;
   while (!chunks.join("").includes("VISIBLE_TASK_A") && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 15));
@@ -559,6 +559,6 @@ test("per-list token restrictions (allowedListIds) isolate REST state, writes, a
   ctrl.abort();
   await reader;
   const fullStream = chunks.join("");
-  assert.ok(fullStream.includes("VISIBLE_TASK_A"), "allowed list event should arrive");
-  assert.ok(!fullStream.includes("HIDDEN_SECRET_B"), "disallowed list event must never leak over SSE");
+  assert.ok(fullStream.includes("VISIBLE_TASK_A"), "allowed project event should arrive");
+  assert.ok(!fullStream.includes("HIDDEN_SECRET_B"), "disallowed project event must never leak over SSE");
 });

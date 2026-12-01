@@ -8,7 +8,7 @@ struct TaskRow: View {
   @Environment(Nav.self) private var nav
   @AppStorage("a1.density") private var densityRaw = AppDensity.comfortable.rawValue
   let task: TaskItem
-  let showList: Bool
+  let showProject: Bool
   var hideTodayDue = false
   #if os(macOS)
   @State private var hovering = false
@@ -27,7 +27,7 @@ struct TaskRow: View {
   #if os(macOS)
   @ViewBuilder private var macBody: some View {
     let selected = nav.selectedTaskId == task.id
-    let accent = store.lists[task.listId]?.color?.color ?? Color.accentColor
+    let accent = store.projects[task.projectId]?.color?.color ?? Color.accentColor
 
     HStack(alignment: .firstTextBaseline, spacing: 11) {
       Button { store.toggle(task.id) } label: {
@@ -132,7 +132,7 @@ struct TaskRow: View {
   #if os(iOS)
   @ViewBuilder private var iosBody: some View {
     let selected = nav.split && nav.selectedTaskId == task.id
-    let accent = store.lists[task.listId]?.color?.color ?? Color.accentColor
+    let accent = store.projects[task.projectId]?.color?.color ?? Color.accentColor
     let vPad: CGFloat = compact ? 8 : 11
 
     HStack(alignment: .top, spacing: 0) {
@@ -254,12 +254,12 @@ struct TaskRow: View {
   }
 
   @ViewBuilder private var meta: some View {
-    let list = showList ? store.lists[task.listId] : nil
+    let project = showProject ? store.projects[task.projectId] : nil
     let doneBy = task.done ? store.profile(task.completedBy).flatMap { $0.id == store.me?.id ? nil : $0 } : nil
     let showDue = !task.done && (task.dueDate.map { !(hideTodayDue && DueDates.isToday($0) && task.dueTime == nil && !task.hasPendingReminder && task.recurrence == nil) } == true)
     let subTotal = task.subtasks.count
     let subDone = task.subtasks.filter(\.done).count
-    if showDue || subTotal > 0 || list != nil || doneBy != nil {
+    if showDue || subTotal > 0 || project != nil || doneBy != nil {
       HStack(spacing: 6) {
         if showDue, let due = task.dueDate {
           DueLabel(iso: due, dueTime: task.dueTime, hasReminder: task.hasPendingReminder, hasRecurrence: task.recurrence != nil)
@@ -276,26 +276,26 @@ struct TaskRow: View {
           }
           .foregroundStyle(.secondary)
         }
-        if let list {
+        if let project {
           if showDue || subTotal > 0 {
             Text("·").font(.caption).foregroundStyle(.tertiary)
           }
           HStack(spacing: 4) {
-            if let icon = list.icon {
+            if let icon = project.icon {
               Text(icon).font(.caption2)
             } else {
               Circle()
-                .fill(list.color?.color ?? Color.accentColor)
+                .fill(project.color?.color ?? Color.accentColor)
                 .frame(width: 7, height: 7)
             }
-            Text(list.name)
+            Text(project.name)
               .font(.caption)
               .foregroundStyle(.secondary)
               .lineLimit(1)
           }
         }
         if let doneBy {
-          if showDue || subTotal > 0 || list != nil {
+          if showDue || subTotal > 0 || project != nil {
             Text("·").font(.caption).foregroundStyle(.tertiary)
           }
           Text("Completada por \(doneBy.name)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -312,7 +312,7 @@ struct TaskMenuItems: View {
   let task: TaskItem
 
   var body: some View {
-    let list = store.lists[task.listId]
+    let project = store.projects[task.projectId]
     Section {
       Button { nav.selectTask(task.id) } label: { Label("Detalles", systemImage: "sidebar.trailing") }
       Button { store.toggle(task.id) } label: {
@@ -352,9 +352,9 @@ struct TaskMenuItems: View {
       } label: {
         Label("Prioridad", systemImage: "flag")
       }
-      if let list, list.members.count > 1 {
+      if let project, project.members.count > 1 {
         Menu {
-          ForEach(list.members) { m in
+          ForEach(project.members) { m in
             Button {
               store.setAssignee(task.id, task.assignedTo == m.id ? nil : m.id)
             } label: {
@@ -373,7 +373,7 @@ struct TaskMenuItems: View {
           Label("Asignar a", systemImage: "person.crop.circle.badge.checkmark")
         }
       }
-      let others = store.orderedLists.filter { $0.id != task.listId }
+      let others = store.orderedProjects.filter { $0.id != task.projectId }
       if !others.isEmpty {
         Menu {
           ForEach(others) { target in

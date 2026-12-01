@@ -55,15 +55,15 @@ import { toast } from "@/components/ui/toaster";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { DueDateDialog } from "@/components/DueDateDialog";
-import { ListGlyph } from "@/components/ListGlyph";
-import { ListMenuItems, runListAction } from "@/components/ListMenu";
+import { ProjectGlyph } from "@/components/ProjectGlyph";
+import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
 import { SortMenu } from "@/components/SortMenu";
 import { MobileTopActions } from "@/components/MobileTopActions";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, formatDueDate, localTimezone, todayIso } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
-import { listColorVar } from "@/lib/list-style";
+import { projectColorVar } from "@/lib/project-style";
 import { useCanSplitDetail } from "@/lib/media";
 import { ensurePushSubscription } from "@/lib/push";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
@@ -72,7 +72,7 @@ import { compareBySort } from "@/lib/task-sort";
 import { actions, completedModeOf, displayName, displayNameOf, getState, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { parseQuickInput, type QuickTokenKind } from "../../../shared/quick-parse.ts";
-import type { CompletedMode, List, ListSortMode, Task, TaskPriority } from "../../../shared/types.ts";
+import type { CompletedMode, Project, ProjectSortMode, Task, TaskPriority } from "../../../shared/types.ts";
 
 const INLINE_DURATION = 24 * 60 * 60 * 1000;
 
@@ -82,7 +82,7 @@ const modeAnnouncement: Record<CompletedMode, string> = {
   hide: "Completed tasks: hidden",
 };
 
-/** Parse pasted multi-line text (plain lists, bullets, markdown checklists) into individual titles. */
+/** Parse pasted multi-line text (plain projects, bullets, markdown checklists) into individual titles. */
 function parsePastedLines(raw: string): string[] {
   if (!raw.includes("\n")) return [];
   const items = raw
@@ -103,21 +103,21 @@ function positionForInsert(orderedDesc: Task[], draggedId: number, insertIndex: 
   return (above + below) / 2;
 }
 
-export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () => void }) {
-  const { lists, tasks, user, onlineUsers, flashing, settling, density, smartCapture, status, pendingOps, selectedTaskId, quickActions } = useStore();
+export function ProjectView({ project, onOpenProjects }: { project: Project; onOpenProjects: () => void }) {
+  const { projects, tasks, user, onlineUsers, flashing, settling, density, smartCapture, status, pendingOps, selectedTaskId, quickActions } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
   const canSplit = useCanSplitDetail(sidebarCollapsed);
   const splitOpen = canSplit && selectedTaskId !== null && tasks.has(selectedTaskId);
-  const mode = completedModeOf(list.id);
-  const shared = list.members.length > 1;
+  const mode = completedModeOf(project.id);
+  const shared = project.members.length > 1;
   const compact = density === "compact";
   const addInput = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState("");
   const [draftDue, setDraftDue] = useState<string | null>(null);
   const [dismissedTokens, setDismissedTokens] = useState<ReadonlySet<QuickTokenKind>>(() => new Set());
-  const sortKey = `listSort:${list.id}`;
-  const [sortMode, setSortMode] = useState<ListSortMode>(() => {
+  const sortKey = `projectSort:${project.id}`;
+  const [sortMode, setSortMode] = useState<ProjectSortMode>(() => {
     const saved = storageGet(sortKey);
     return saved === "priority" || saved === "due" ? saved : "manual";
   });
@@ -126,7 +126,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   const [editingNotesId, setEditingNotesId] = useState<number | null>(null);
   const [dueDateTaskId, setDueDateTaskId] = useState<number | null>(null);
   const [taskMenu] = useState(() => createMenuController<Task>());
-  const sectionKey = `completedOpen:${list.id}`;
+  const sectionKey = `completedOpen:${project.id}`;
   const [sectionOpen, setSectionOpen] = useState(() => storageGet(sectionKey) === "1");
   const [temporaryOpen, setTemporaryOpen] = useState<CompletedMode | null>(null);
   const expanded = mode === "section" ? sectionOpen : temporaryOpen === mode;
@@ -147,13 +147,13 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   const dropIndicatorRef = useRef(dropIndicator);
   dropIndicatorRef.current = dropIndicator;
 
-  // Mark list seen when opened.
+  // Mark project seen when opened.
   useEffect(() => {
-    void actions.markListSeen(list.id);
-  }, [list.id]);
+    void actions.markProjectSeen(project.id);
+  }, [project.id]);
 
-  // Clear assignee filter if the filtered member leaves the list.
-  const activeFilter = assigneeFilter !== null && list.members.some((m) => m.id === assigneeFilter) ? assigneeFilter : null;
+  // Clear assignee filter if the filtered member leaves the project.
+  const activeFilter = assigneeFilter !== null && project.members.some((m) => m.id === assigneeFilter) ? assigneeFilter : null;
 
   // Keyboard shortcut: `n` or `c` focuses the "Add a task" input when not typing.
   useEffect(() => {
@@ -175,14 +175,14 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  function changeSortMode(next: ListSortMode) {
+  function changeSortMode(next: ProjectSortMode) {
     setSortMode(next);
     storageSet(sortKey, next === "manual" ? "" : next);
   }
 
   const { all, open, done } = useMemo(() => {
     const mine = [...tasks.values()].filter(
-      (task) => task.listId === list.id && (activeFilter === null || task.assignedTo === activeFilter),
+      (task) => task.projectId === project.id && (activeFilter === null || task.assignedTo === activeFilter),
     );
     // A task the local user just checked stays with the open ones for a moment.
     const isOpen = (task: Task) => !task.done || settling.has(task.id);
@@ -193,7 +193,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
       open: mine.filter(isOpen).sort(bySelectedSort),
       done: mine.filter((task) => !isOpen(task)).sort(byPos),
     };
-  }, [tasks, settling, list.id, activeFilter, sortMode]);
+  }, [tasks, settling, project.id, activeFilter, sortMode]);
 
   const now = Date.now();
   const keepInline = mode === "inline" && !expanded;
@@ -216,18 +216,18 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
     };
   }, [nextExpiry]);
 
-  const otherLists = useMemo(() => [...lists.values()].filter((l) => l.id !== list.id), [lists, list.id]);
+  const otherProjects = useMemo(() => [...projects.values()].filter((l) => l.id !== project.id), [projects, project.id]);
 
   const parsedDraft = useMemo(
     () =>
       parseQuickInput(draft, {
-        members: list.members,
+        members: project.members,
         todayIso: todayIso(),
         locale,
         dismissed: dismissedTokens,
         enableSmartTokens: smartCapture,
       }),
-    [draft, list.members, locale, dismissedTokens, smartCapture],
+    [draft, project.members, locale, dismissedTokens, smartCapture],
   );
 
   // If the user is typing something already sitting in Completed (e.g. groceries), offer 1-tap restore.
@@ -239,13 +239,13 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
 
   const sharedSubtitle = useMemo(() => {
     if (!shared) return null;
-    const peers = list.members.filter((m) => m.id !== user?.id);
-    if (peers.length === 1) return tf("list.sharedWith", { names: displayName(peers[0]!) }, locale);
+    const peers = project.members.filter((m) => m.id !== user?.id);
+    if (peers.length === 1) return tf("project.sharedWith", { names: displayName(peers[0]!) }, locale);
     if (peers.length === 2) {
-      return tf("list.sharedWith", { names: `${displayName(peers[0]!)} & ${displayName(peers[1]!)}` }, locale);
+      return tf("project.sharedWith", { names: `${displayName(peers[0]!)} & ${displayName(peers[1]!)}` }, locale);
     }
-    return tf("list.membersCount", { n: list.members.length }, locale);
-  }, [shared, list.members, user?.id, locale]);
+    return tf("project.membersCount", { n: project.members.length }, locale);
+  }, [shared, project.members, user?.id, locale]);
 
   // Tell screen readers when the mode changes (not on first render).
   const [announcement, setAnnouncement] = useState("");
@@ -275,7 +275,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
     setDraft("");
     setDraftDue(null);
     setDismissedTokens(new Set());
-    const ok = await actions.addTask(list.id, parsed.title, {
+    const ok = await actions.addTask(project.id, parsed.title, {
       dueDate: due,
       dueTime,
       dueTz,
@@ -297,7 +297,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
     if (items.length < 2) return;
     event.preventDefault();
     try {
-      const count = await actions.addTasksBulk(list.id, items);
+      const count = await actions.addTasksBulk(project.id, items);
       toast.success(`Added ${count} tasks`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't add pasted tasks");
@@ -305,19 +305,19 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   }
 
   async function clearCompleted() {
-    const count = [...tasks.values()].filter(task => task.listId === list.id && task.done).length;
+    const count = [...tasks.values()].filter(task => task.projectId === project.id && task.done).length;
     if (!count) return;
     if (
       await confirm({
         title: `Clear ${count} completed ${count === 1 ? "task" : "tasks"}?`,
         description: shared
-          ? "Completed tasks will be removed from this list for everyone."
-          : "Completed tasks will be removed from this list.",
+          ? "Completed tasks will be removed from this project for everyone."
+          : "Completed tasks will be removed from this project.",
         action: "Clear completed",
         destructive: true,
       })
     ) {
-      await actions.clearCompleted(list.id);
+      await actions.clearCompleted(project.id);
     }
   }
 
@@ -343,16 +343,16 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
     }
     if (value.startsWith("move:")) {
       const targetId = Number(value.slice(5));
-      const target = lists.get(targetId);
-      if (!target || targetId === task.listId) return;
-      void actions.updateTask(task.id, { listId: targetId }).then((ok) => {
+      const target = projects.get(targetId);
+      if (!target || targetId === task.projectId) return;
+      void actions.updateTask(task.id, { projectId: targetId }).then((ok) => {
         if (ok) toast.info(`Moved to "${target.name}"`, { description: task.title });
       });
     }
   }
 
-  function startTaskDrag(task: Task, event: ReactPointerEvent<HTMLButtonElement>, sourceList: Task[]) {
-    if (event.button !== 0 || sourceList.length < 2) return;
+  function startTaskDrag(task: Task, event: ReactPointerEvent<HTMLButtonElement>, sourceProject: Task[]) {
+    if (event.button !== 0 || sourceProject.length < 2) return;
     const ul = event.currentTarget.closest("ul");
     if (!ul) return;
     event.preventDefault();
@@ -383,11 +383,11 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
       setDraggingId(null);
       setDropIndicator(null);
       if (event.type === "pointercancel" || !drop) return;
-      const rest = sourceList.filter((item) => item.id !== task.id);
+      const rest = sourceProject.filter((item) => item.id !== task.id);
       const idx = rest.findIndex((item) => item.id === drop.id);
       if (idx < 0) return;
       const insertIndex = drop.edge === "before" ? idx : idx + 1;
-      const nextPos = positionForInsert(sourceList, task.id, insertIndex);
+      const nextPos = positionForInsert(sourceProject, task.id, insertIndex);
       actions.reorderTask(task.id, nextPos);
     };
 
@@ -396,11 +396,11 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
     window.addEventListener("pointercancel", onEnd);
   }
 
-  function moveTaskByKey(task: Task, direction: -1 | 1, sourceList: Task[]) {
-    const idx = sourceList.findIndex((item) => item.id === task.id);
+  function moveTaskByKey(task: Task, direction: -1 | 1, sourceProject: Task[]) {
+    const idx = sourceProject.findIndex((item) => item.id === task.id);
     const nextIdx = idx + direction;
-    if (idx < 0 || nextIdx < 0 || nextIdx >= sourceList.length) return;
-    const nextPos = positionForInsert(sourceList, task.id, nextIdx);
+    if (idx < 0 || nextIdx < 0 || nextIdx >= sourceProject.length) return;
+    const nextPos = positionForInsert(sourceProject, task.id, nextIdx);
     actions.reorderTask(task.id, nextPos);
     setAnnouncement(`Moved "${task.title}" ${direction < 0 ? "up" : "down"}.`);
   }
@@ -408,8 +408,8 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
   const reserveDragSpace =
     sortMode === "manual" && activeFilter === null && (mainRows.length > 1 || (expanded && done.length > 1));
 
-  const renderRow = (task: Task, reorderableList?: Task[]) => {
-    const canDrag = Boolean(sortMode === "manual" && reorderableList && reorderableList.length > 1 && activeFilter === null);
+  const renderRow = (task: Task, reorderableProject?: Task[]) => {
+    const canDrag = Boolean(sortMode === "manual" && reorderableProject && reorderableProject.length > 1 && activeFilter === null);
     const dragState =
       draggingId === task.id
         ? "dragging"
@@ -425,7 +425,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
         shared={shared}
         compact={compact}
         selected={selectedTaskId === task.id}
-        accentColor={list.color ? listColorVar(list.color) : undefined}
+        accentColor={project.color ? projectColorVar(project.color) : undefined}
         onSelect={(opts) => actions.selectTask(task.id, opts)}
         flashing={flashing.has(task.id)}
         leaving={mode !== "inline" && settling.get(task.id) === "leave"}
@@ -441,8 +441,8 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
         draggable={canDrag}
         reserveDragSpace={reserveDragSpace}
         dragState={dragState}
-        onDragHandlePointerDown={canDrag ? (e) => startTaskDrag(task, e, reorderableList!) : undefined}
-        onMoveByKey={canDrag ? (dir) => moveTaskByKey(task, dir, reorderableList!) : undefined}
+        onDragHandlePointerDown={canDrag ? (e) => startTaskDrag(task, e, reorderableProject!) : undefined}
+        onMoveByKey={canDrag ? (dir) => moveTaskByKey(task, dir, reorderableProject!) : undefined}
         onAction={quickActions ? (value) => runTaskAction(task, value) : undefined}
       />
     );
@@ -452,7 +452,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
 
   const memberAvatars = shared && (
     <div className="flex items-center -space-x-1.5" role="group" aria-label="Filter by member">
-      {list.members.slice(0, 5).map((m) => {
+      {project.members.slice(0, 5).map((m) => {
         const selected = activeFilter === m.id;
         const online = m.id !== user?.id && onlineUsers.has(m.id);
         const name = displayName(m);
@@ -491,14 +491,14 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
           </button>
         );
       })}
-      {list.members.length > 5 && (
+      {project.members.length > 5 && (
         <button
           type="button"
-          onClick={() => actions.openDialog("share", list.id)}
+          onClick={() => actions.openDialog("share", project.id)}
           className="inline-flex size-6 items-center justify-center rounded-full bg-muted text-[0.6875rem] font-medium text-muted-foreground ring-2 ring-[var(--app-canvas)] md:ring-background"
-          aria-label={`${list.members.length} members`}
+          aria-label={`${project.members.length} members`}
         >
-          +{list.members.length - 5}
+          +{project.members.length - 5}
         </button>
       )}
     </div>
@@ -511,15 +511,15 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
         splitOpen ? "max-w-none md:px-7 md:py-7" : "max-w-[960px] md:px-10 md:py-8",
       )}
     >
-      {/* Mobile iOS 26 fixed floating Liquid Glass top bar: < Lists on left, Share/Options + Create Task on right */}
+      {/* Mobile iOS 26 fixed floating Liquid Glass top bar: < Projects on left, Share/Options + Create Task on right */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-3 md:hidden">
         <button
           type="button"
-          onClick={onOpenLists}
+          onClick={onOpenProjects}
           className="ios-glass-pill liquid-glass"
         >
           <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
-          <span>{t("nav.lists", locale)}</span>
+          <span>{t("nav.projects", locale)}</span>
         </button>
 
         <div className="flex items-center gap-2">
@@ -527,17 +527,17 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
             <button
               type="button"
               className="ios-glass-icon-btn"
-              aria-label={t("list.share", locale)}
-              onClick={() => actions.openDialog("share", list.id)}
+              aria-label={t("project.share", locale)}
+              onClick={() => actions.openDialog("share", project.id)}
             >
               <ShareIcon aria-hidden="true" />
             </button>
-            <Menu presentation="auto" onAction={(value) => void runListAction(list, value)}>
-              <MenuTrigger aria-label="List options" className="ios-glass-icon-btn">
+            <Menu presentation="auto" onAction={(value) => void runProjectAction(project, value)}>
+              <MenuTrigger aria-label="Project options" className="ios-glass-icon-btn">
                 <EllipsisIcon aria-hidden="true" />
               </MenuTrigger>
               <MenuContent align="end" collisionPadding={8}>
-                <ListMenuItems list={list} />
+                <ProjectMenuItems project={project} />
               </MenuContent>
             </Menu>
           </div>
@@ -566,23 +566,23 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
             data-list-heading
             className="flex min-w-0 flex-1 items-center gap-2.5 text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
           >
-            {(list.icon || list.color) && <ListGlyph list={list} size="lg" fallback={null} />}
-            <span className="truncate">{list.name}</span>
+            {(project.icon || project.color) && <ProjectGlyph project={project} size="lg" fallback={null} />}
+            <span className="truncate">{project.name}</span>
           </h1>
 
           {/* Desktop-only header controls */}
           <div className="hidden items-center gap-2 md:flex">
             <SortMenu value={sortMode} onChange={changeSortMode} />
-            <Button variant="outline" size="sm" onClick={() => actions.openDialog("share", list.id)}>
+            <Button variant="outline" size="sm" onClick={() => actions.openDialog("share", project.id)}>
               <UserPlusIcon />
-              <span>{t("list.share", locale)}</span>
+              <span>{t("project.share", locale)}</span>
             </Button>
-            <Menu presentation="auto" onAction={(value) => void runListAction(list, value)}>
-              <MenuTrigger aria-label="List options" className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
+            <Menu presentation="auto" onAction={(value) => void runProjectAction(project, value)}>
+              <MenuTrigger aria-label="Project options" className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
                 <MoreHorizontalIcon />
               </MenuTrigger>
               <MenuContent align="end" collisionPadding={8}>
-                <ListMenuItems list={list} />
+                <ProjectMenuItems project={project} />
               </MenuContent>
             </Menu>
           </div>
@@ -595,7 +595,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
             {sharedSubtitle && (
               <button
                 type="button"
-                onClick={() => actions.openDialog("share", list.id)}
+                onClick={() => actions.openDialog("share", project.id)}
                 className="inline-flex items-center gap-0.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground active:opacity-60"
               >
                 <span>{sharedSubtitle}</span>
@@ -726,10 +726,10 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
               const toneCls =
                 tok.kind === "priority"
                   ? parsedDraft.priority === 3
-                    ? "border-[var(--list-red)]/35 bg-[var(--list-red)]/10 text-[var(--list-red)]"
+                    ? "border-[var(--project-red)]/35 bg-[var(--project-red)]/10 text-[var(--project-red)]"
                     : parsedDraft.priority === 2
-                      ? "border-[var(--list-orange)]/35 bg-[var(--list-orange)]/10 text-[var(--list-orange)]"
-                      : "border-[var(--list-blue)]/35 bg-[var(--list-blue)]/10 text-[var(--list-blue)]"
+                      ? "border-[var(--project-orange)]/35 bg-[var(--project-orange)]/10 text-[var(--project-orange)]"
+                      : "border-[var(--project-blue)]/35 bg-[var(--project-blue)]/10 text-[var(--project-blue)]"
                   : "border-border bg-muted/45 text-foreground";
               return (
                 <span key={tok.kind} className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium", toneCls)}>
@@ -866,15 +866,15 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
                     </MenuItemIcon>
                   </MenuSubTrigger>
                   <MenuSubContent collisionPadding={8}>
-                    <MenuItem value="prio:3" className="text-[var(--list-red)]">
+                    <MenuItem value="prio:3" className="text-[var(--project-red)]">
                       !!! {t("prio.high", locale)}
                       {live.priority === 3 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
                     </MenuItem>
-                    <MenuItem value="prio:2" className="text-[var(--list-orange)]">
+                    <MenuItem value="prio:2" className="text-[var(--project-orange)]">
                       !! {t("prio.medium", locale)}
                       {live.priority === 2 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
                     </MenuItem>
-                    <MenuItem value="prio:1" className="text-[var(--list-blue)]">
+                    <MenuItem value="prio:1" className="text-[var(--project-blue)]">
                       ! {t("prio.low", locale)}
                       {live.priority === 1 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
                     </MenuItem>
@@ -903,7 +903,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
                       </MenuItemIcon>
                     </MenuSubTrigger>
                     <MenuSubContent collisionPadding={8}>
-                      {list.members.map((m) => (
+                      {project.members.map((m) => (
                         <AssigneeMenuItem key={m.id} member={m} checked={live.assignedTo === m.id} />
                       ))}
                       {live.assignedTo !== null && (
@@ -920,7 +920,7 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
                     </MenuSubContent>
                   </MenuSub>
                 )}
-                {otherLists.length > 0 && (
+                {otherProjects.length > 0 && (
                   <MenuSub>
                     <MenuSubTrigger className="after:hidden">
                       <MenuItemIcon>
@@ -932,10 +932,10 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
                       </MenuItemIcon>
                     </MenuSubTrigger>
                     <MenuSubContent collisionPadding={8}>
-                      {otherLists.map((target) => (
+                      {otherProjects.map((target) => (
                         <MenuItem key={target.id} value={`move:${target.id}`}>
                           <MenuItemIcon>
-                            <ListGlyph list={target} />
+                            <ProjectGlyph project={target} />
                           </MenuItemIcon>
                           {target.name}
                         </MenuItem>
@@ -968,17 +968,17 @@ export function ListView({ list, onOpenLists }: { list: List; onOpenLists: () =>
 function TaskCard({
   label,
   className,
-  listRef,
+  projectRef,
   children,
 }: {
   label: string;
   className?: string;
-  listRef?: RefObject<HTMLUListElement | null>;
+  projectRef?: RefObject<HTMLUListElement | null>;
   children: ReactNode;
 }) {
   return (
     <div className={cn("task-list-group", className)}>
-      <ul ref={listRef} className="task-list-ul" aria-label={label}>
+      <ul ref={projectRef} className="task-list-ul" aria-label={label}>
         {children}
       </ul>
     </div>
@@ -1021,12 +1021,12 @@ function CompletedSection({
   );
 }
 
-type FocusedRow = { row: HTMLElement; list: HTMLElement; index: number };
+type FocusedRow = { row: HTMLElement; project: HTMLElement; index: number };
 
 /**
  * When the focused task row leaves the DOM (checked into another section, hidden, removed by
  * someone else), focus the next row, else the previous one, else the "Add a task" input.
- * Spread the returned handlers on the element around the task lists.
+ * Spread the returned handlers on the element around the task projects.
  */
 function useFocusFixup(fallback: RefObject<HTMLInputElement | null>) {
   const focused = useRef<FocusedRow | null>(null);
@@ -1036,15 +1036,15 @@ function useFocusFixup(fallback: RefObject<HTMLInputElement | null>) {
     if (!f || f.row.isConnected) return;
     focused.current = null;
     if (document.activeElement && document.activeElement !== document.body) return;
-    const rows = f.list.isConnected ? [...f.list.querySelectorAll<HTMLElement>(":scope > li[data-task-id]")] : [];
+    const rows = f.project.isConnected ? [...f.project.querySelectorAll<HTMLElement>(":scope > li[data-task-id]")] : [];
     (rows[f.index] ?? rows[f.index - 1] ?? fallback.current)?.focus();
   });
 
   return {
     onFocus(e: FocusEvent) {
       const row = (e.target as HTMLElement).closest<HTMLElement>("li[data-task-id]");
-      const list = row?.parentElement;
-      focused.current = row && list ? { row, list, index: [...list.children].indexOf(row) } : null;
+      const project = row?.parentElement;
+      focused.current = row && project ? { row, project, index: [...project.children].indexOf(row) } : null;
     },
     onBlur(e: FocusEvent) {
       if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget)) return; // onFocus takes over

@@ -25,69 +25,69 @@ import Testing
   }
 
   @Test func decodesNumericKeyedRecords() throws {
-    let json = #"{"user":{"id":1,"username":"a","displayName":null,"avatarVersion":null,"guest":false,"email":null,"defaultCompleted":"section","startView":"last"},"lists":[],"tasks":[],"prefs":{"7":{"muted":true}},"users":{"1":{"id":1,"username":"a","displayName":null,"avatarVersion":null}},"lastSeen":{"7":123},"onlineUserIds":[]}"#
+    let json = #"{"user":{"id":1,"username":"a","displayName":null,"avatarVersion":null,"guest":false,"email":null,"defaultCompleted":"section","startView":"last"},"projects":[],"tasks":[],"prefs":{"7":{"muted":true}},"users":{"1":{"id":1,"username":"a","displayName":null,"avatarVersion":null}},"lastSeen":{"7":123},"onlineUserIds":[]}"#
     let s = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
     #expect(s.prefs[7]?.muted == true)
     #expect(s.users[1]?.username == "a")
     #expect(s.lastSeen[7] == 123)
   }
 
-  @Test func snapshotResolvesInboxList() throws {
+  @Test func snapshotResolvesInboxProject() throws {
     let me = Me(id: 1, username: "a", displayName: nil, avatarVersion: nil, guest: false, email: nil, defaultCompleted: .section, startView: .last)
-    let shared = TaskList(id: 1, name: "Shared", icon: nil, color: nil, invitePolicy: .members, ownerId: 2, position: 0, members: [])
-    let archivedOwned = TaskList(id: 2, name: "Old", icon: nil, color: nil, invitePolicy: .members, ownerId: 1, position: 1024, members: [])
-    let activeOwned = TaskList(id: 3, name: "My tasks", icon: nil, color: nil, invitePolicy: .members, ownerId: 1, position: 2048, members: [])
-    let newerOwned = TaskList(id: 4, name: "Work", icon: nil, color: nil, invitePolicy: .members, ownerId: 1, position: 3072, members: [])
+    let shared = TaskProject(id: 1, name: "Shared", icon: nil, color: nil, invitePolicy: .members, ownerId: 2, position: 0, members: [])
+    let archivedOwned = TaskProject(id: 2, name: "Old", icon: nil, color: nil, invitePolicy: .members, ownerId: 1, position: 1024, members: [])
+    let activeOwned = TaskProject(id: 3, name: "My tasks", icon: nil, color: nil, invitePolicy: .members, ownerId: 1, position: 2048, members: [])
+    let newerOwned = TaskProject(id: 4, name: "Work", icon: nil, color: nil, invitePolicy: .members, ownerId: 1, position: 3072, members: [])
 
     let s1 = Snapshot(
       user: me,
-      lists: [shared, archivedOwned, newerOwned, activeOwned],
+      projects: [shared, archivedOwned, newerOwned, activeOwned],
       tasks: [],
-      prefs: [2: ListPrefs(archived: true)],
+      prefs: [2: ProjectPrefs(archived: true)],
       users: [:],
       lastSeen: [:],
       onlineUserIds: []
     )
-    #expect(s1.inboxList?.id == 3)
+    #expect(s1.inboxProject?.id == 3)
 
-    let s2 = Snapshot(user: me, lists: [shared], tasks: [], prefs: [:], users: [:], lastSeen: [:], onlineUserIds: [])
-    #expect(s2.inboxList?.id == 1)
+    let s2 = Snapshot(user: me, projects: [shared], tasks: [], prefs: [:], users: [:], lastSeen: [:], onlineUserIds: [])
+    #expect(s2.inboxProject?.id == 1)
 
-    let s3 = Snapshot(user: me, lists: [], tasks: [], prefs: [:], users: [:], lastSeen: [:], onlineUserIds: [])
-    #expect(s3.inboxList == nil)
+    let s3 = Snapshot(user: me, projects: [], tasks: [], prefs: [:], users: [:], lastSeen: [:], onlineUserIds: [])
+    #expect(s3.inboxProject == nil)
   }
 
-  @Test func decodesApiTokenAllowedListsAndOAuthAppGrant() throws {
-    let tokJson = #"{"id":4,"name":"Groceries Bot","prefix":"a1_abc12345","scopes":["read","tasks:write"],"allowedListIds":[1,5],"createdAt":1000,"lastUsedAt":null,"expiresAt":null}"#
+  @Test func decodesApiTokenAllowedProjectsAndOAuthAppGrant() throws {
+    let tokJson = #"{"id":4,"name":"Groceries Bot","prefix":"a1_abc12345","scopes":["read","tasks:write"],"allowedProjectIds":[1,5],"createdAt":1000,"lastUsedAt":null,"expiresAt":null}"#
     let tok = try JSONDecoder().decode(ApiToken.self, from: Data(tokJson.utf8))
-    #expect(tok.allowedListIds == [1, 5])
+    #expect(tok.allowedProjectIds == [1, 5])
 
     let legacyTokJson = #"{"id":5,"name":"Old","prefix":"a1_legacy12","scopes":["read"],"createdAt":1000,"lastUsedAt":null,"expiresAt":null}"#
     let legacyTok = try JSONDecoder().decode(ApiToken.self, from: Data(legacyTokJson.utf8))
-    #expect(legacyTok.allowedListIds == nil)
+    #expect(legacyTok.allowedProjectIds == nil)
 
-    let appJson = #"{"familyId":"fam_123","clientId":"a1c_abc","clientName":"Claude","clientUri":"https://claude.ai","scopes":["read","tasks:write"],"allowedListIds":[2],"createdAt":1000,"lastUsedAt":2000,"expiresAt":999999}"#
+    let appJson = #"{"familyId":"fam_123","clientId":"a1c_abc","clientName":"Claude","clientUri":"https://claude.ai","scopes":["read","tasks:write"],"allowedProjectIds":[2],"createdAt":1000,"lastUsedAt":2000,"expiresAt":999999}"#
     let app = try JSONDecoder().decode(OAuthAppGrant.self, from: Data(appJson.utf8))
     #expect(app.id == "fam_123")
     #expect(app.clientName == "Claude")
-    #expect(app.allowedListIds == [2])
+    #expect(app.allowedProjectIds == [2])
   }
 
   @Test @MainActor func allTasksReturnsEveryTaskUnfiltered() {
     let me = Me(id: 1, username: "a", displayName: nil, avatarVersion: nil, guest: false, email: nil, defaultCompleted: .section, startView: .last)
-    let listA = TaskList(id: 1, name: "Personal", icon: nil, color: nil, invitePolicy: .members, ownerId: 1, position: 0, members: [])
-    let listB = TaskList(id: 2, name: "Archived", icon: nil, color: nil, invitePolicy: .members, ownerId: 1, position: 1024, members: [])
-    let t1 = TaskItem(id: 10, listId: 1, title: "Old undated", done: false, position: 100, createdAt: 100, updatedAt: 100)
-    let t2 = TaskItem(id: 11, listId: 2, title: "Archived open", done: false, position: 200, dueDate: "2026-12-01", assignedTo: 99, createdAt: 300, updatedAt: 300)
-    let t3 = TaskItem(id: 12, listId: 1, title: "Done earlier", done: true, position: 300, createdAt: 200, updatedAt: 400)
-    let t4 = TaskItem(id: 13, listId: 2, title: "Done later", done: true, position: 400, createdAt: 250, updatedAt: 500)
+    let projectA = TaskProject(id: 1, name: "Personal", icon: nil, color: nil, invitePolicy: .members, ownerId: 1, position: 0, members: [])
+    let projectB = TaskProject(id: 2, name: "Archived", icon: nil, color: nil, invitePolicy: .members, ownerId: 1, position: 1024, members: [])
+    let t1 = TaskItem(id: 10, projectId: 1, title: "Old undated", done: false, position: 100, createdAt: 100, updatedAt: 100)
+    let t2 = TaskItem(id: 11, projectId: 2, title: "Archived open", done: false, position: 200, dueDate: "2026-12-01", assignedTo: 99, createdAt: 300, updatedAt: 300)
+    let t3 = TaskItem(id: 12, projectId: 1, title: "Done earlier", done: true, position: 300, createdAt: 200, updatedAt: 400)
+    let t4 = TaskItem(id: 13, projectId: 2, title: "Done later", done: true, position: 400, createdAt: 250, updatedAt: 500)
 
     let store = AppStore(api: APIClient(baseURL: URL(string: "http://localhost:3000")!, configuration: .ephemeral))
     store.apply(Snapshot(
       user: me,
-      lists: [listA, listB],
+      projects: [projectA, projectB],
       tasks: [t1, t2, t3, t4],
-      prefs: [2: ListPrefs(archived: true)],
+      prefs: [2: ProjectPrefs(archived: true)],
       users: [:],
       lastSeen: [:],
       onlineUserIds: []
@@ -119,7 +119,7 @@ import Testing
     try await phone.continueAsGuest()
     #expect(phone.phase == .ready)
     #expect(phone.me?.guest == true)
-    let inbox = try #require(phone.inboxListId)
+    let inbox = try #require(phone.inboxProjectId)
     #expect(phone.openTasks(in: inbox).count == 3)
     await phone.logout()
     #expect(phone.phase == .signedOut)
@@ -138,7 +138,7 @@ import Testing
     try await phone.signup(username: username, password: "correct horse")
     try await laptop.login(username: username, password: "correct horse")
     try await eventually("both live") { phone.connection == .live && laptop.connection == .live }
-    let inbox = try #require(phone.inboxListId)
+    let inbox = try #require(phone.inboxProjectId)
 
     // Add on the phone → appears on the laptop with the real id.
     phone.addTask(title: "Buy milk", to: inbox, dueDate: DueDates.today())
@@ -166,9 +166,9 @@ import Testing
     undo()
     try await eventually("restore reaches laptop") { laptop.tasks[id] != nil }
 
-    // A new list shows up on the other device.
-    let list = try #require(await phone.createList(name: "Groceries"))
-    try await eventually("list reaches laptop") { laptop.lists[list.id]?.name == "Groceries" }
+    // A new project shows up on the other device.
+    let project = try #require(await phone.createProject(name: "Groceries"))
+    try await eventually("project reaches laptop") { laptop.projects[project.id]?.name == "Groceries" }
 
     // Signing out on one device doesn't affect the other.
     await phone.logout()
@@ -195,7 +195,7 @@ import Testing
       notes: "En grano"
     )
     #expect(result.task.title == "Comprar café")
-    #expect(result.task.listId == result.list.id)
+    #expect(result.task.projectId == result.project.id)
     #expect(result.task.dueDate == DueDates.today())
     #expect(result.task.notes == "En grano")
 

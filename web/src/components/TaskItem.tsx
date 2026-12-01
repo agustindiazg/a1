@@ -16,7 +16,7 @@ import {
   RotateCcwIcon,
   Trash2Icon,
 } from "lucide-react";
-import { ListGlyph } from "@/components/ListGlyph";
+import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { TaskAssignButton, TaskQuickActions } from "@/components/TaskQuickActions";
 import { Button } from "@/components/ui/button";
 import { UserAvatar } from "@/components/ui/user-avatar";
@@ -25,7 +25,7 @@ import { t, tf, useLocale } from "@/lib/i18n";
 import { actions, displayName, displayNameOf, getState, profileOf } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { formatRecurrenceSummary } from "../../../shared/recurrence.ts";
-import type { List, Task, TaskPriority } from "../../../shared/types.ts";
+import type { Project, Task, TaskPriority } from "../../../shared/types.ts";
 
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
 const SWIPE_WIDTH = 92;
@@ -71,7 +71,7 @@ type Props = {
   onStopEditNotes?: () => void;
   onOpenDueDate?: () => void;
   onAssigneeClick?: (userId: number) => void;
-  listBadge?: List;
+  projectBadge?: Project;
   draggable?: boolean;
   /** Reserve the left drag-handle column even when this single row cannot be dragged (keeps checkboxes aligned). */
   reserveDragSpace?: boolean;
@@ -100,7 +100,7 @@ export function TaskItem({
   onStopEditNotes,
   onOpenDueDate,
   onAssigneeClick,
-  listBadge,
+  projectBadge,
   draggable = false,
   reserveDragSpace = false,
   dragState = null,
@@ -308,8 +308,8 @@ export function TaskItem({
     }
   }
 
-  // Who did it: shown in shared lists, when created via an API/MCP token (e.g. "Added by Claude"),
-  // and anywhere it was someone else (e.g. a list passed on from a deleted account).
+  // Who did it: shown in shared projects, when created via an API/MCP token (e.g. "Added by Claude"),
+  // and anywhere it was someone else (e.g. a project passed on from a deleted account).
   const me = getState().user?.id;
   const actor = task.done ? task.completedBy : task.createdBy;
   let meta: ReactNode = null;
@@ -372,9 +372,9 @@ export function TaskItem({
   const showSwipeLayer = isSwiping || swipeAction !== null;
   const hasDragSlot = draggable || reserveDragSpace;
   const hasAssignee = Boolean(assignee || assigneeGone);
-  const hasMetaLine = Boolean(meta || due || task.recurrence || hasPendingReminder || subtaskTotal > 0 || listBadge || task.notes);
+  const hasMetaLine = Boolean(meta || due || task.recurrence || hasPendingReminder || subtaskTotal > 0 || projectBadge || task.notes);
   const showQuickActions = Boolean(onAction && !editing && !task.done && dragState !== "dragging");
-  // Desktop hover controls in the right-hand column (delete, ⋯ and, in shared lists, the assign circle).
+  // Desktop hover controls in the right-hand column (delete, ⋯ and, in shared projects, the assign circle).
   const deskControls = Boolean(onAction && showQuickActions);
   const deskAssign = deskControls && shared;
 
@@ -577,9 +577,9 @@ export function TaskItem({
                     title={`${t("prio.label", locale)}: ${prioLabel}`}
                     className={cn(
                       "ml-1.5 inline-block text-[11px] font-bold tracking-tighter align-baseline",
-                      task.priority === 3 && "text-[var(--list-red)]",
-                      task.priority === 2 && "text-[var(--list-orange)]",
-                      task.priority === 1 && "text-[var(--list-blue)]",
+                      task.priority === 3 && "text-[var(--project-red)]",
+                      task.priority === 2 && "text-[var(--project-orange)]",
+                      task.priority === 1 && "text-[var(--project-blue)]",
                     )}
                   >
                     {"!".repeat(task.priority)}
@@ -633,19 +633,19 @@ export function TaskItem({
                     </span>
                   </button>
                 )}
-                {listBadge && (
+                {projectBadge && (
                   <button
                     type="button"
                     tabIndex={-1}
-                    onClick={() => actions.selectList(listBadge.id)}
+                    onClick={() => actions.selectProject(projectBadge.id)}
                     // Not an action on the task (moving it is the "Move to…" chip), so it steps aside on hover too.
                     className={cn(
                       "inline-flex min-w-0 items-center gap-1 text-muted-foreground hover:text-foreground",
                       showQuickActions && "qa-hide-on-hover",
                     )}
                   >
-                    {(listBadge.icon || listBadge.color) && <ListGlyph list={listBadge} size="sm" fallback={null} />}
-                    <span className="truncate">{listBadge.name}</span>
+                    {(projectBadge.icon || projectBadge.color) && <ProjectGlyph project={projectBadge} size="sm" fallback={null} />}
+                    <span className="truncate">{projectBadge.name}</span>
                   </button>
                 )}
                 {task.notes && (

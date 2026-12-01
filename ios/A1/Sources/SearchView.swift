@@ -1,7 +1,7 @@
 import A1Kit
 import SwiftUI
 
-/// "Buscar" tab (web: SearchView): go to a list or view, find tasks (title and notes), run an action.
+/// "Buscar" tab (web: SearchView): go to a project or view, find tasks (title and notes), run an action.
 struct SearchView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -11,8 +11,8 @@ struct SearchView: View {
     let q = query.trimmingCharacters(in: .whitespaces).lowercased()
     let matches: (String) -> Bool = { q.isEmpty || $0.lowercased().contains(q) }
     let views = viewResults.filter { matches($0.keywords) }
-    let lists = (store.orderedLists + store.archivedLists).filter {
-      matches($0.name + ((store.prefs[$0.id]?.archived ?? false) ? " archived archivada" : ""))
+    let projects = (store.orderedProjects + store.archivedProjects).filter {
+      matches($0.name + ((store.prefs[$0.id]?.archived ?? false) ? " archived archivado archivada" : ""))
     }
     let tasks = q.isEmpty ? [] : store.tasks.values
       .filter { $0.id > 0 && matches("\($0.title) \($0.notes ?? "")") }
@@ -42,19 +42,19 @@ struct SearchView: View {
           }
         }
       }
-      if !lists.isEmpty {
-        Section("Listas") {
-          ForEach(lists) { list in
-            let archived = store.prefs[list.id]?.archived ?? false
-            Button { nav.openFromSearch(.list(list.id)) } label: {
+      if !projects.isEmpty {
+        Section("Proyectos") {
+          ForEach(projects) { project in
+            let archived = store.prefs[project.id]?.archived ?? false
+            Button { nav.openFromSearch(.project(project.id)) } label: {
               HStack(spacing: 12) {
-                ListBadge(list: list, size: 28)
-                Text(list.name).foregroundStyle(archived ? .secondary : .primary)
+                ProjectBadge(project: project, size: 28)
+                Text(project.name).foregroundStyle(archived ? .secondary : .primary)
                 Spacer()
                 if archived {
-                  Text("Archivadas").font(.caption).foregroundStyle(.secondary)
-                } else if list.members.count > 1 {
-                  Text("\(list.members.count) personas").font(.caption).foregroundStyle(.secondary)
+                  Text("Archivados").font(.caption).foregroundStyle(.secondary)
+                } else if project.members.count > 1 {
+                  Text("\(project.members.count) personas").font(.caption).foregroundStyle(.secondary)
                 }
               }
             }
@@ -75,8 +75,8 @@ struct SearchView: View {
                   Text(task.title)
                     .strikethrough(task.done)
                     .foregroundStyle(task.done ? .secondary : .primary)
-                  if let list = store.lists[task.listId] {
-                    Text(list.displayName).font(.caption).foregroundStyle(.secondary)
+                  if let project = store.projects[task.projectId] {
+                    Text(project.displayName).font(.caption).foregroundStyle(.secondary)
                   }
                 }
               }
@@ -105,12 +105,12 @@ struct SearchView: View {
     .a1ListStyle()
     .a1PlainListButtons()
     .overlay {
-      if !q.isEmpty && views.isEmpty && lists.isEmpty && tasks.isEmpty && actions.isEmpty {
+      if !q.isEmpty && views.isEmpty && projects.isEmpty && tasks.isEmpty && actions.isEmpty {
         ContentUnavailableView.search(text: query)
       }
     }
     .navigationTitle("Buscar")
-    .a1Searchable(text: Bindable(nav).searchQuery, prompt: "Listas, tareas o acciones")
+    .a1Searchable(text: Bindable(nav).searchQuery, prompt: "Proyectos, tareas o acciones")
   }
 
   private struct Result {
@@ -133,7 +133,7 @@ struct SearchView: View {
         nav.openFromSearch(.all)
       },
     ]
-    if store.hasSharedList {
+    if store.hasSharedProject {
       r.append(Result(title: "Asignadas a mí", symbol: "person.crop.circle.badge.checkmark", keywords: "assigned asignadas to me mine") {
         nav.openFromSearch(.assigned)
       })
@@ -144,7 +144,7 @@ struct SearchView: View {
   private var actionResults: [Result] {
     [
       Result(title: "Nueva tarea", symbol: "plus.circle", keywords: "new task nueva tarea agregar") { nav.sheet = .capture },
-      Result(title: "Nueva lista", symbol: "plus.rectangle.on.rectangle", keywords: "new list nueva lista crear") { nav.creatingList = true },
+      Result(title: "Nuevo proyecto", symbol: "plus.rectangle.on.rectangle", keywords: "new project nuevo proyecto crear lista") { nav.creatingProject = true },
       Result(title: "Perfil", symbol: "person.crop.circle", keywords: "profile perfil nombre") { nav.showProfile() },
       Result(title: "Configuración", symbol: "gearshape", keywords: "settings configuración ajustes preferencias") {
         nav.showProfile(.settings)

@@ -21,7 +21,7 @@ const CLIENT_STEPS: Record<GuideClient, I18nKey[]> = {
 /** Settings › AI assistants: remote MCP URLs, clear step-by-step setup, and OAuth connected apps. */
 export function AiAssistantsSection() {
   const locale = useLocale();
-  const { lists } = useStore();
+  const { projects } = useStore();
   const appsHeadingId = useId();
   const [guideClient, setGuideClient] = useState<GuideClient>("claude");
   const [oauthApps, setOauthApps] = useState<OAuthAppGrant[]>([]);
@@ -32,7 +32,7 @@ export function AiAssistantsSection() {
     let active = true;
     actions
       .listOAuthApps()
-      .then((list) => active && setOauthApps(list))
+      .then((project) => active && setOauthApps(project))
       .catch(() => active && setError(t("tokens.loadError")))
       .finally(() => active && setLoading(false));
     return () => {
@@ -77,13 +77,13 @@ export function AiAssistantsSection() {
   const formatDate = (ts: number) =>
     new Date(ts).toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
 
-  const formatListRestriction = (ids: number[] | null) => {
+  const formatProjectRestriction = (ids: number[] | null) => {
     if (!ids || ids.length === 0) return null;
     const names = ids
-      .map((id) => lists.get(id)?.name)
+      .map((id) => projects.get(id)?.name)
       .filter((n): n is string => Boolean(n));
     const countLabel =
-      ids.length === 1 ? t("tokens.listsBadgeOne", locale) : tf("tokens.listsBadgeMany", { n: ids.length }, locale);
+      ids.length === 1 ? t("tokens.projectsBadgeOne", locale) : tf("tokens.projectsBadgeMany", { n: ids.length }, locale);
     return names.length > 0 ? `${countLabel}: ${names.slice(0, 2).join(", ")}${names.length > 2 ? "…" : ""}` : countLabel;
   };
 
@@ -200,7 +200,7 @@ export function AiAssistantsSection() {
         ) : (
           <ul className="divide-y rounded-lg border" aria-labelledby={appsHeadingId}>
             {oauthApps.map((app) => {
-              const listLabel = formatListRestriction(app.allowedListIds);
+              const projectLabel = formatProjectRestriction(app.allowedProjectIds);
               return (
                 <li key={app.familyId} className="flex items-start gap-3 px-3 py-2.5 text-sm">
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -217,9 +217,9 @@ export function AiAssistantsSection() {
                           {scope}
                         </Badge>
                       ))}
-                      {listLabel && (
+                      {projectLabel && (
                         <Badge variant="outline" className="text-[11px]">
-                          {listLabel}
+                          {projectLabel}
                         </Badge>
                       )}
                     </div>

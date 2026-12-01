@@ -102,25 +102,25 @@ final class QuickCaptureCoordinator {
 
 enum A1IntentError: Error, CustomLocalizedStringResourceConvertible {
   case signedOut
-  case noList
+  case noProject
   case failed(String)
 
   var localizedStringResource: LocalizedStringResource {
     switch self {
     case .signedOut:
       "Iniciá sesión en A1 antes de agregar tareas."
-    case .noList:
-      "No tenés ninguna lista disponible en A1."
+    case .noProject:
+      "No tenés ningún proyecto disponible en A1."
     case let .failed(message):
       "\(message)"
     }
   }
 }
 
-/// Creates a task directly in the user's default inbox list without opening the app.
+/// Creates a task directly in the user's default inbox project without opening the app.
 struct AddTaskIntent: AppIntent {
   static let title: LocalizedStringResource = "Agregar tarea"
-  static let description = IntentDescription("Guarda una tarea rápida en tu lista principal de A1.")
+  static let description = IntentDescription("Guarda una tarea rápida en tu proyecto principal de A1.")
   static let openAppWhenRun = false
 
   @Parameter(title: "Tarea", requestValueDialog: IntentDialog("¿Qué tarea querés agregar?"))
@@ -151,13 +151,13 @@ struct AddTaskIntent: AppIntent {
     do {
       let result = try await client.quickAddTask(title: cleanTitle, dueDate: dueISO, notes: notes)
       await QuickCaptureCoordinator.shared.ingest(result.task)
-      return .result(dialog: IntentDialog("Listo, agregué «\(result.task.title)» a \(result.list.name)."))
+      return .result(dialog: IntentDialog("Listo, agregué «\(result.task.title)» a \(result.project.name)."))
     } catch APIError.unauthorized {
       throw A1IntentError.signedOut
     } catch QuickAddError.emptyTitle {
       throw $title.needsValueError("¿Qué tarea querés agregar?")
-    } catch QuickAddError.noListAvailable {
-      throw A1IntentError.noList
+    } catch QuickAddError.noProjectAvailable {
+      throw A1IntentError.noProject
     } catch {
       let message = (error as? LocalizedError)?.errorDescription ?? "No se pudo guardar la tarea."
       throw A1IntentError.failed(message)

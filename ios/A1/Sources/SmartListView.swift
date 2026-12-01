@@ -16,7 +16,7 @@ enum SmartKind: Hashable {
 
 /// Hoy · Próximos · Todas · Asignadas a mí (web: SmartView). Overdue tasks get their own section with
 /// "Pasar todas a Hoy"; Próximos groups the next 7 days by day, then "Más adelante"; Todas shows every
-/// task in one unified list with a collapsible Completed section.
+/// task in one unified project with a collapsible Completed section.
 struct SmartListView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -221,7 +221,7 @@ struct SmartListView: View {
   private func macTaskStack(_ items: [TaskItem], hideTodayDue: Bool = false) -> some View {
     LazyVStack(spacing: 0) {
       ForEach(Array(items.enumerated()), id: \.element.id) { index, task in
-        TaskRow(task: task, showList: true, hideTodayDue: hideTodayDue)
+        TaskRow(task: task, showProject: true, hideTodayDue: hideTodayDue)
         if index < items.count - 1 {
           Divider().padding(.leading, 38)
         }
@@ -236,7 +236,7 @@ struct SmartListView: View {
       if kind == .all {
         if !g.allOpen.isEmpty {
           Section {
-            ForEach(g.allOpen) { TaskRow(task: $0, showList: true) }
+            ForEach(g.allOpen) { TaskRow(task: $0, showProject: true) }
           }
           .listSectionSeparator(.hidden)
         } else if !g.allDone.isEmpty {
@@ -273,7 +273,7 @@ struct SmartListView: View {
 
             if completedAllOpen {
               ForEach(g.allDone) { task in
-                TaskRow(task: task, showList: true)
+                TaskRow(task: task, showProject: true)
                   .opacity(0.75)
               }
             }
@@ -282,7 +282,7 @@ struct SmartListView: View {
         }
       } else if kind == .assigned {
         Section {
-          ForEach(g.assigned) { TaskRow(task: $0, showList: true) }
+          ForEach(g.assigned) { TaskRow(task: $0, showProject: true) }
         }
         .listSectionSeparator(.hidden)
       } else {
@@ -304,7 +304,7 @@ struct SmartListView: View {
             .listRowSeparator(.hidden)
             .listRowBackground(Color.a1SurfaceBackground)
 
-            ForEach(g.overdue) { TaskRow(task: $0, showList: true, hideTodayDue: kind == .today) }
+            ForEach(g.overdue) { TaskRow(task: $0, showProject: true, hideTodayDue: kind == .today) }
           }
           .listSectionSeparator(.hidden)
         }
@@ -331,7 +331,7 @@ struct SmartListView: View {
               if !g.overdue.isEmpty {
                 smartSectionHeader("Para hoy", topPadding: 18)
               }
-              ForEach(g.today) { TaskRow(task: $0, showList: true, hideTodayDue: true) }
+              ForEach(g.today) { TaskRow(task: $0, showProject: true, hideTodayDue: true) }
             }
             .listSectionSeparator(.hidden)
           }
@@ -359,7 +359,7 @@ struct SmartListView: View {
 
               if completedTodayOpen {
                 ForEach(g.completedToday) { task in
-                  TaskRow(task: task, showList: true, hideTodayDue: true)
+                  TaskRow(task: task, showProject: true, hideTodayDue: true)
                     .opacity(0.75)
                 }
               }
@@ -370,14 +370,14 @@ struct SmartListView: View {
           ForEach(Array(g.days.enumerated()), id: \.element.day) { idx, day in
             Section {
               smartSectionHeader(dayTitle(day.day), topPadding: (idx == 0 && g.overdue.isEmpty) ? 6 : 18)
-              ForEach(day.tasks) { TaskRow(task: $0, showList: true) }
+              ForEach(day.tasks) { TaskRow(task: $0, showProject: true) }
             }
             .listSectionSeparator(.hidden)
           }
           if !g.later.isEmpty {
             Section {
               smartSectionHeader("Más adelante", topPadding: (g.overdue.isEmpty && g.days.isEmpty) ? 6 : 18)
-              ForEach(g.later) { TaskRow(task: $0, showList: true) }
+              ForEach(g.later) { TaskRow(task: $0, showProject: true) }
             }
             .listSectionSeparator(.hidden)
           }
@@ -422,11 +422,11 @@ struct SmartListView: View {
       return g
     }
     let today = DueDates.today(), weekEnd = DueDates.addingDays(7)
-    let visible = Set(store.orderedLists.map(\.id))
+    let visible = Set(store.orderedProjects.map(\.id))
     let myId = store.me?.id
     let cal = Calendar.current
 
-    let allVisible = store.tasks.values.filter { visible.contains($0.listId) }
+    let allVisible = store.tasks.values.filter { visible.contains($0.projectId) }
     let open = allVisible.filter { !$0.done }
     let dated = open.filter { $0.dueDate != nil }
       .sorted { ($0.dueDate!, -$0.position) < ($1.dueDate!, -$1.position) }
@@ -483,18 +483,18 @@ struct SmartListView: View {
     case .all:
       #if os(macOS)
       ContentUnavailableView("Todavía no hay tareas.", systemImage: "tray",
-                             description: Text("Hacé clic en + o presioná ⌘N para ver todo junto en una sola lista."))
+                             description: Text("Hacé clic en + o presioná ⌘N para ver todo junto en un solo lugar."))
       #else
       ContentUnavailableView("Todavía no hay tareas.", systemImage: "tray",
-                             description: Text("Tocá + para ver todo junto en una sola lista."))
+                             description: Text("Tocá + para ver todo junto en un solo lugar."))
       #endif
     case .assigned:
       #if os(macOS)
       ContentUnavailableView("No tenés tareas asignadas.", systemImage: "person.crop.circle.badge.checkmark",
-                             description: Text("En una lista compartida, hacé clic derecho en una tarea › Asignar a."))
+                             description: Text("En un proyecto compartido, hacé clic derecho en una tarea › Asignar a."))
       #else
       ContentUnavailableView("No tenés tareas asignadas.", systemImage: "person.crop.circle.badge.checkmark",
-                             description: Text("En una lista compartida, mantené presionada una tarea › Asignar a."))
+                             description: Text("En un proyecto compartido, mantené presionada una tarea › Asignar a."))
       #endif
     }
   }

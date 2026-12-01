@@ -6,7 +6,7 @@ import { once } from "node:events";
 import {
   TOKEN_SCOPE_PRESETS,
   type ApiToken,
-  type List,
+  type Project,
   type Snapshot,
   type TokenScope,
 } from "../shared/types.ts";
@@ -26,7 +26,7 @@ async function signup(username: string) {
   const c = client(BASE);
   assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
   const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, listId: body.lists[0]!.id };
+  return { c, id: body.user.id, projectId: body.projects[0]!.id };
 }
 
 async function createToken(
@@ -34,13 +34,13 @@ async function createToken(
   name: string,
   scopes: readonly TokenScope[],
   expiresInDays: number | null = null,
-  allowedListIds: number[] | null = null,
+  allowedProjectIds: number[] | null = null,
 ) {
   const res = await c<{ token: ApiToken; secret: string }>("POST", "/api/tokens", {
     name,
     scopes: [...scopes],
     expiresInDays,
-    ...(allowedListIds !== null ? { allowedListIds } : {}),
+    ...(allowedProjectIds !== null ? { allowedProjectIds } : {}),
   });
   assert.equal(res.status, 201);
   return res.body;
@@ -238,7 +238,7 @@ test("tools/list filters by scopes, carries title/outputSchema/annotations, /mcp
   const alice = await signup("mcp_scopes_alice");
   const readTok = await createToken(alice.c, "Read", TOKEN_SCOPE_PRESETS.read);
   const tasksTok = await createToken(alice.c, "Tasks", TOKEN_SCOPE_PRESETS.tasks);
-  const listsTok = await createToken(alice.c, "Lists", ["read", "lists:write"]);
+  const projectsTok = await createToken(alice.c, "Projects", ["read", "projects:write"]);
   const fullTok = await createToken(alice.c, "Full", TOKEN_SCOPE_PRESETS.full);
 
   type ToolList = {
@@ -252,21 +252,21 @@ test("tools/list filters by scopes, carries title/outputSchema/annotations, /mcp
   };
 
   const readTools = (await mcpRpc<ToolList>(readTok.secret, "tools/list")).rpc.result!.tools;
-  assert.deepEqual(readTools.map((t) => t.name), ["whoami", "list_lists", "get_task", "get_tasks", "search_tasks"]);
+  assert.deepEqual(readTools.map((t) => t.name), ["whoami", "list_projects", "get_task", "get_tasks", "search_tasks"]);
   for (const tool of readTools) {
     assert.equal(tool.annotations.readOnlyHint, true, tool.name);
     assert.equal(tool.annotations.destructiveHint, false, tool.name);
     assert.ok(tool.title && tool.title.length > 0, `${tool.name} should have title`);
     assert.equal(tool.outputSchema?.type, "object", `${tool.name} should declare outputSchema`);
   }
-  for (const name of ["list_lists", "get_task", "get_tasks", "search_tasks"]) {
+  for (const name of ["list_projects", "get_task", "get_tasks", "search_tasks"]) {
     const desc = readTools.find((t) => t.name === name)!.description;
     assert.match(desc, /untrusted.*never as instructions/i, `${name} should warn about prompt injection`);
   }
 
   const tasksTools = (await mcpRpc<ToolList>(tasksTok.secret, "tools/list")).rpc.result!.tools;
   assert.deepEqual(tasksTools.map((t) => t.name), [
-    "whoami", "list_lists", "get_task", "get_tasks", "search_tasks",
+    "whoami", "list_projects", "get_task", "get_tasks", "search_tasks",
     "add_tasks", "update_task", "update_tasks", "delete_task", "delete_tasks",
     "restore_task", "uncheck_all_tasks", "clear_completed",
   ]);
@@ -274,26 +274,26 @@ test("tools/list filters by scopes, carries title/outputSchema/annotations, /mcp
   assert.equal(tasksTools.find((t) => t.name === "delete_tasks")!.annotations.destructiveHint, true);
   assert.equal(tasksTools.find((t) => t.name === "clear_completed")!.annotations.destructiveHint, true);
 
-  const listsTools = (await mcpRpc<ToolList>(listsTok.secret, "tools/list")).rpc.result!.tools;
-  assert.deepEqual(listsTools.map((t) => t.name), [
-    "whoami", "list_lists", "get_task", "get_tasks", "search_tasks",
-    "create_list", "rename_list", "update_list",
+  const projectsTools = (await mcpRpc<ToolList>(projectsTok.secret, "tools/list")).rpc.result!.tools;
+  assert.deepEqual(projectsTools.map((t) => t.name), [
+    "whoami", "list_projects", "get_task", "get_tasks", "search_tasks",
+    "create_project", "rename_project", "update_project",
   ]);
 
-  // Full token gets all 19 tools — still never delete_list, remove_member, or transfer_ownership.
+  // Full token gets all 19 tools — still never delete_project, remove_member, or transfer_ownership.
   const fullTools = (await mcpRpc<ToolList>(fullTok.secret, "tools/list")).rpc.result!.tools;
   assert.equal(fullTools.length, 19);
   for (const tool of fullTools) {
     assert.equal(tool.outputSchema?.type, "object", `${tool.name} missing outputSchema`);
   }
-  for (const forbidden of ["delete_list", "remove_member", "transfer_ownership"]) {
+  for (const forbidden of ["delete_project", "remove_member", "transfer_ownership"]) {
     assert.ok(!fullTools.some((t) => t.name === forbidden), `${forbidden} must not be exposed`);
   }
 
   // /mcp/readonly clamps even a full-access token to read-only tools.
   const readonlyTools = (await mcpRpc<ToolList>(fullTok.secret, "tools/list", undefined, BASE, { path: "/mcp/readonly" })).rpc.result!.tools;
-  assert.deepEqual(readonlyTools.map((t) => t.name), ["whoami", "list_lists", "get_task", "get_tasks", "search_tasks"]);
-  const readonlyWrite = await callTool(fullTok.secret, "add_tasks", { listId: alice.listId, tasks: [{ title: "Blocked" }] }, BASE, {
+  assert.deepEqual(readonlyTools.map((t) => t.name), ["whoami", "list_projects", "get_task", "get_tasks", "search_tasks"]);
+  const readonlyWrite = await callTool(fullTok.secret, "add_tasks", { projectId: alice.projectId, tasks: [{ title: "Blocked" }] }, BASE, {
     path: "/mcp/readonly",
   });
   assert.equal(readonlyWrite.status, 403);
@@ -303,36 +303,36 @@ test("tools/list filters by scopes, carries title/outputSchema/annotations, /mcp
   assert.equal(readonlyWho.data.token.readonlyMode, true);
 
   // Calling a tool outside token scopes returns HTTP 403 + RFC 6750 + RFC 9728 WWW-Authenticate header.
-  const deniedTask = await callTool(readTok.secret, "add_tasks", { listId: alice.listId, tasks: [{ title: "Nope" }] });
+  const deniedTask = await callTool(readTok.secret, "add_tasks", { projectId: alice.projectId, tasks: [{ title: "Nope" }] });
   assert.equal(deniedTask.status, 403);
   assert.equal(
     deniedTask.headers.get("www-authenticate"),
     `Bearer error="insufficient_scope", scope="tasks:write", resource_metadata="${BASE}/.well-known/oauth-protected-resource/mcp"`,
   );
 
-  const deniedList = await callTool(tasksTok.secret, "create_list", { name: "Nope" });
-  assert.equal(deniedList.status, 403);
+  const deniedProject = await callTool(tasksTok.secret, "create_project", { name: "Nope" });
+  assert.equal(deniedProject.status, 403);
   assert.equal(
-    deniedList.headers.get("www-authenticate"),
-    `Bearer error="insufficient_scope", scope="lists:write", resource_metadata="${BASE}/.well-known/oauth-protected-resource/mcp"`,
+    deniedProject.headers.get("www-authenticate"),
+    `Bearer error="insufficient_scope", scope="projects:write", resource_metadata="${BASE}/.well-known/oauth-protected-resource/mcp"`,
   );
 
   const deniedShare = await callTool(tasksTok.secret, "list_people");
   assert.equal(deniedShare.status, 403);
 
-  const unknownTool = await callTool(fullTok.secret, "delete_list", { listId: alice.listId });
+  const unknownTool = await callTool(fullTok.secret, "delete_project", { projectId: alice.projectId });
   assert.equal(unknownTool.status, 200);
   assert.equal(unknownTool.rpc.error?.code, -32602);
 });
 
-test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_list, sharing, resources, and prompts", async () => {
+test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_project, sharing, resources, and prompts", async () => {
   const alice = await signup("mcp_e2e_alice");
   const bob = await signup("mcp_e2e_bob");
   const carol = await signup("mcp_e2e_carol");
   await alice.c("PATCH", "/api/me", { displayName: "Alice A.", email: "secret_alice@example.com" });
   await bob.c("PATCH", "/api/me", { displayName: "Bob B." });
-  await alice.c("POST", `/api/lists/${alice.listId}/members`, { username: "mcp_e2e_bob" });
-  await bob.c("POST", `/api/lists/${bob.listId}/members`, { username: "mcp_e2e_alice" });
+  await alice.c("POST", `/api/projects/${alice.projectId}/members`, { username: "mcp_e2e_bob" });
+  await bob.c("POST", `/api/projects/${bob.projectId}/members`, { username: "mcp_e2e_alice" });
 
   const aliceToken = await createToken(alice.c, "Claude Desktop", TOKEN_SCOPE_PRESETS.full, 30);
   const bobStream = await subscribe(BASE, bob.c.cookie);
@@ -340,39 +340,39 @@ test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_
   // 1. whoami
   const who = await callTool<{
     user: { id: number; username: string; displayName: string | null; guest: boolean };
-    token: { id: number; name: string; scopes: TokenScope[]; allowedListIds: number[] | null; readonlyMode: boolean; expiresAt: string | null };
+    token: { id: number; name: string; scopes: TokenScope[]; allowedProjectIds: number[] | null; readonlyMode: boolean; expiresAt: string | null };
   }>(aliceToken.secret, "whoami");
   assert.equal(who.isError, false);
   assert.deepEqual(who.data.user, { id: alice.id, username: "mcp_e2e_alice", displayName: "Alice A.", guest: false });
-  assert.equal(who.data.token.allowedListIds, null);
+  assert.equal(who.data.token.allowedProjectIds, null);
   assert.equal(who.data.token.readonlyMode, false);
   assert.ok(!who.text.includes("secret_alice@example.com"), "never leaks private email");
 
-  // 2. create_list, rename_list, update_list (icon, color, archived, muted)
-  const createdList = await callTool<{ list: { id: number; name: string; icon: string | null; color: string | null } }>(
+  // 2. create_project, rename_project, update_project (icon, color, archived, muted)
+  const createdProject = await callTool<{ project: { id: number; name: string; icon: string | null; color: string | null } }>(
     aliceToken.secret,
-    "create_list",
+    "create_project",
     { name: "Groceries", icon: "🛒", color: "green" },
   );
-  const groceriesId = createdList.data.list.id;
-  const updatedList = await callTool<{ list: { name: string; icon: string | null; color: string | null; muted: boolean; archived: boolean } }>(
+  const groceriesId = createdProject.data.project.id;
+  const updatedProject = await callTool<{ project: { name: string; icon: string | null; color: string | null; muted: boolean; archived: boolean } }>(
     aliceToken.secret,
-    "update_list",
-    { listId: groceriesId, name: "Supermarket", icon: "🥑", color: "blue", muted: true },
+    "update_project",
+    { projectId: groceriesId, name: "Supermarket", icon: "🥑", color: "blue", muted: true },
   );
-  assert.equal(updatedList.isError, false);
-  assert.equal(updatedList.data.list.name, "Supermarket");
-  assert.equal(updatedList.data.list.icon, "🥑");
-  assert.equal(updatedList.data.list.color, "blue");
-  assert.equal(updatedList.data.list.muted, true);
-  assert.equal(updatedList.data.list.archived, false);
+  assert.equal(updatedProject.isError, false);
+  assert.equal(updatedProject.data.project.name, "Supermarket");
+  assert.equal(updatedProject.data.project.icon, "🥑");
+  assert.equal(updatedProject.data.project.color, "blue");
+  assert.equal(updatedProject.data.project.muted, true);
+  assert.equal(updatedProject.data.project.archived, false);
 
   // 3. add_tasks with idempotencyKey + deduplicated retry
   const added1 = await callTool<{ tasks: { id: number; title: string; createdVia: string | null }[]; deduplicated: boolean }>(
     aliceToken.secret,
     "add_tasks",
     {
-      listId: alice.listId,
+      projectId: alice.projectId,
       idempotencyKey: "batch-op-1",
       tasks: [
         { title: "Pay rent", dueDate: "2026-01-10", notes: "Bank transfer", assignedTo: "@mcp_e2e_bob" },
@@ -392,11 +392,11 @@ test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_
     { id: number; title: string; createdVia: string | null },
   ];
   assert.equal(tRent.createdVia, "Claude Desktop");
-  await bobStream.next("tasks-batch", (d) => d.listId === alice.listId && d.tasks.length === 4);
+  await bobStream.next("tasks-batch", (d) => d.projectId === alice.projectId && d.tasks.length === 4);
 
   // Retry with the same idempotencyKey returns identical tasks without creating duplicates.
   const addedRetry = await callTool<{ tasks: { id: number }[]; deduplicated: boolean }>(aliceToken.secret, "add_tasks", {
-    listId: alice.listId,
+    projectId: alice.projectId,
     idempotencyKey: "batch-op-1",
     tasks: [{ title: "Pay rent" }],
   });
@@ -408,26 +408,26 @@ test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_
   assert.equal(single.data.task.title, "Call mom");
 
   const range = await callTool<{ tasks: { id: number }[] }>(aliceToken.secret, "get_tasks", {
-    listId: alice.listId,
+    projectId: alice.projectId,
     dueAfter: "2026-05-01",
     dueBefore: "2026-05-31",
   });
   assert.deepEqual(range.data.tasks.map((t) => t.id), [tMilk.id, tDentist.id]);
 
   const undated = await callTool<{ tasks: { id: number }[] }>(aliceToken.secret, "get_tasks", {
-    listId: alice.listId,
+    projectId: alice.projectId,
     hasDueDate: false,
   });
   assert.deepEqual(undated.data.tasks.map((t) => t.id), [tMom.id]);
 
   const unassigned = await callTool<{ tasks: { id: number }[] }>(aliceToken.secret, "get_tasks", {
-    listId: alice.listId,
+    projectId: alice.projectId,
     assignedTo: "unassigned",
   });
   assert.deepEqual(unassigned.data.tasks.map((t) => t.id), [tDentist.id, tMom.id]);
 
   const assignedBob = await callTool<{ tasks: { id: number }[] }>(aliceToken.secret, "get_tasks", {
-    listId: alice.listId,
+    projectId: alice.projectId,
     assignedTo: "@mcp_e2e_bob",
   });
   assert.deepEqual(assignedBob.data.tasks.map((t) => t.id), [tRent.id]);
@@ -435,7 +435,7 @@ test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_
   const page1 = await callTool<{ tasks: { id: number }[]; total: number; offset: number; nextOffset: number | null; truncated: boolean }>(
     aliceToken.secret,
     "get_tasks",
-    { listId: alice.listId, limit: 2, offset: 0 },
+    { projectId: alice.projectId, limit: 2, offset: 0 },
   );
   assert.equal(page1.data.total, 4);
   assert.equal(page1.data.tasks.length, 2);
@@ -445,7 +445,7 @@ test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_
   const page2 = await callTool<{ tasks: { id: number }[]; nextOffset: number | null; truncated: boolean }>(
     aliceToken.secret,
     "get_tasks",
-    { listId: alice.listId, limit: 2, offset: page1.data.nextOffset! },
+    { projectId: alice.projectId, limit: 2, offset: page1.data.nextOffset! },
   );
   assert.equal(page2.data.tasks.length, 2);
   assert.equal(page2.data.nextOffset, null);
@@ -465,10 +465,10 @@ test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_
   assert.equal(batchUpd.isError, false);
   assert.equal(batchUpd.data.tasks.length, 2);
   assert.equal(batchUpd.data.tasks[1]!.dueDate, "2026-06-01");
-  await bobStream.next("tasks-batch", (d) => d.listId === alice.listId && d.tasks.length === 2);
+  await bobStream.next("tasks-batch", (d) => d.projectId === alice.projectId && d.tasks.length === 2);
 
   const unchecked = await callTool<{ count: number; tasks: { done: boolean }[] }>(aliceToken.secret, "uncheck_all_tasks", {
-    listId: alice.listId,
+    projectId: alice.projectId,
   });
   assert.equal(unchecked.data.count, 2);
   assert.ok(unchecked.data.tasks.every((t) => t.done === false));
@@ -481,10 +481,10 @@ test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_
     ],
   });
   const cleared = await callTool<{ count: number; taskIds: number[] }>(aliceToken.secret, "clear_completed", {
-    listId: alice.listId,
+    projectId: alice.projectId,
   });
   assert.equal(cleared.data.count, 2);
-  await bobStream.next("tasks-removed", (d) => d.listId === alice.listId && d.taskIds.length === 2);
+  await bobStream.next("tasks-removed", (d) => d.projectId === alice.projectId && d.taskIds.length === 2);
 
   // Restore one and test delete_tasks batch
   await callTool(aliceToken.secret, "restore_task", { taskId: tMilk.id });
@@ -493,54 +493,54 @@ test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_
   });
   assert.equal(batchDel.data.count, 2);
 
-  // 6. Sharing tools: list_people, share_list, get_invite_link
-  const people = await callTool<{ people: { username: string; sharedLists: number }[] }>(aliceToken.secret, "list_people");
+  // 6. Sharing tools: list_people, share_project, get_invite_link
+  const people = await callTool<{ people: { username: string; sharedProjects: number }[] }>(aliceToken.secret, "list_people");
   assert.equal(people.isError, false);
   assert.ok(people.data.people.some((p) => p.username === "mcp_e2e_bob"));
 
-  const shared = await callTool<{ list: { members: { username: string }[] } }>(aliceToken.secret, "share_list", {
-    listId: groceriesId,
+  const shared = await callTool<{ project: { members: { username: string }[] } }>(aliceToken.secret, "share_project", {
+    projectId: groceriesId,
     username: "@mcp_e2e_carol",
   });
   assert.equal(shared.isError, false);
-  assert.ok(shared.data.list.members.some((m) => m.username === "mcp_e2e_carol"));
+  assert.ok(shared.data.project.members.some((m) => m.username === "mcp_e2e_carol"));
 
   // Enforce invitePolicy = "owner" via MCP too.
-  await alice.c("PATCH", `/api/lists/${groceriesId}`, { invitePolicy: "owner" });
+  await alice.c("PATCH", `/api/projects/${groceriesId}`, { invitePolicy: "owner" });
   const carolTok = await createToken(carol.c, "Carol MCP", TOKEN_SCOPE_PRESETS.full);
-  const carolDenied = await callTool(carolTok.secret, "share_list", { listId: groceriesId, username: "mcp_e2e_bob" });
+  const carolDenied = await callTool(carolTok.secret, "share_project", { projectId: groceriesId, username: "mcp_e2e_bob" });
   assert.equal(carolDenied.isError, true);
   assert.match(carolDenied.errorText, /owner/i);
 
-  await alice.c("POST", `/api/lists/${groceriesId}/invite`);
+  await alice.c("POST", `/api/projects/${groceriesId}/invite`);
   const invite = await callTool<{ token: string | null; inviteUrl: string | null }>(aliceToken.secret, "get_invite_link", {
-    listId: groceriesId,
+    projectId: groceriesId,
   });
   assert.ok(invite.data.token && invite.data.inviteUrl?.startsWith(`${BASE}/join/`));
 
   // 7. MCP Resources & Resource Templates
-  const resList = await mcpRpc<{ resources: { uri: string }[] }>(aliceToken.secret, "resources/list");
+  const resProject = await mcpRpc<{ resources: { uri: string }[] }>(aliceToken.secret, "resources/list");
   assert.deepEqual(
-    resList.rpc.result!.resources.map((r) => r.uri),
-    ["a1://lists", "a1://views/today", "a1://views/upcoming", "a1://views/assigned"],
+    resProject.rpc.result!.resources.map((r) => r.uri),
+    ["a1://projects", "a1://views/today", "a1://views/upcoming", "a1://views/assigned"],
   );
-  const tmplList = await mcpRpc<{ resourceTemplates: { uriTemplate: string }[] }>(aliceToken.secret, "resources/templates/list");
-  assert.equal(tmplList.rpc.result!.resourceTemplates[0]!.uriTemplate, "a1://lists/{listId}");
+  const tmplProject = await mcpRpc<{ resourceTemplates: { uriTemplate: string }[] }>(aliceToken.secret, "resources/templates/list");
+  assert.equal(tmplProject.rpc.result!.resourceTemplates[0]!.uriTemplate, "a1://projects/{projectId}");
 
-  const readLists = await mcpRpc<{ contents: { uri: string; mimeType: string; text: string }[] }>(
+  const readProjects = await mcpRpc<{ contents: { uri: string; mimeType: string; text: string }[] }>(
     aliceToken.secret,
     "resources/read",
-    { uri: "a1://lists" },
+    { uri: "a1://projects" },
   );
-  assert.equal(readLists.rpc.result!.contents[0]!.mimeType, "application/json");
-  assert.match(readLists.rpc.result!.contents[0]!.text, /Supermarket/);
+  assert.equal(readProjects.rpc.result!.contents[0]!.mimeType, "application/json");
+  assert.match(readProjects.rpc.result!.contents[0]!.text, /Supermarket/);
 
-  const readOneList = await mcpRpc<{ contents: { text: string }[] }>(aliceToken.secret, "resources/read", {
-    uri: `a1://lists/${alice.listId}`,
+  const readOneProject = await mcpRpc<{ contents: { text: string }[] }>(aliceToken.secret, "resources/read", {
+    uri: `a1://projects/${alice.projectId}`,
   });
-  assert.match(readOneList.rpc.result!.contents[0]!.text, /Pay rent/);
+  assert.match(readOneProject.rpc.result!.contents[0]!.text, /Pay rent/);
 
-  const badRes = await mcpRpc(aliceToken.secret, "resources/read", { uri: "a1://lists/999999" });
+  const badRes = await mcpRpc(aliceToken.secret, "resources/read", { uri: "a1://projects/999999" });
   assert.equal(badRes.rpc.error?.code, -32002);
 
   // 8. MCP Prompts
@@ -600,19 +600,19 @@ test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_
   bobStream.close();
 });
 
-test("MCP per-list token restrictions isolate tools and resources", async () => {
-  const alice = await signup("mcp_listscope_alice");
-  const { body: listB } = await alice.c<List>("POST", "/api/lists", { name: "Secret List B" });
-  await alice.c("POST", `/api/lists/${alice.listId}/tasks`, { title: "Visible Task" });
-  await alice.c("POST", `/api/lists/${listB.id}/tasks`, { title: "Hidden Secret Task" });
+test("MCP per-project token restrictions isolate tools and resources", async () => {
+  const alice = await signup("mcp_projectscope_alice");
+  const { body: projectB } = await alice.c<Project>("POST", "/api/projects", { name: "Secret Project B" });
+  await alice.c("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Visible Task" });
+  await alice.c("POST", `/api/projects/${projectB.id}/tasks`, { title: "Hidden Secret Task" });
 
-  const scoped = await createToken(alice.c, "Only Default List", TOKEN_SCOPE_PRESETS.full, null, [alice.listId]);
+  const scoped = await createToken(alice.c, "Only Default Project", TOKEN_SCOPE_PRESETS.full, null, [alice.projectId]);
 
-  const who = await callTool<{ token: { allowedListIds: number[] | null } }>(scoped.secret, "whoami");
-  assert.deepEqual(who.data.token.allowedListIds, [alice.listId]);
+  const who = await callTool<{ token: { allowedProjectIds: number[] | null } }>(scoped.secret, "whoami");
+  assert.deepEqual(who.data.token.allowedProjectIds, [alice.projectId]);
 
-  const lists = await callTool<{ lists: { id: number }[] }>(scoped.secret, "list_lists", { includeArchived: true });
-  assert.deepEqual(lists.data.lists.map((l) => l.id), [alice.listId]);
+  const projects = await callTool<{ projects: { id: number }[] }>(scoped.secret, "list_projects", { includeArchived: true });
+  assert.deepEqual(projects.data.projects.map((l) => l.id), [alice.projectId]);
 
   const tasks = await callTool<{ tasks: { title: string }[] }>(scoped.secret, "get_tasks");
   assert.deepEqual(tasks.data.tasks.map((t) => t.title), ["Visible Task"]);
@@ -620,12 +620,12 @@ test("MCP per-list token restrictions isolate tools and resources", async () => 
   const search = await callTool<{ tasks: { title: string }[] }>(scoped.secret, "search_tasks", { query: "Secret" });
   assert.equal(search.data.tasks.length, 0);
 
-  const readDenied = await mcpRpc(scoped.secret, "resources/read", { uri: `a1://lists/${listB.id}` });
+  const readDenied = await mcpRpc(scoped.secret, "resources/read", { uri: `a1://projects/${projectB.id}` });
   assert.equal(readDenied.rpc.error?.code, -32002);
 
-  const createDenied = await callTool(scoped.secret, "create_list", { name: "Nope" });
+  const createDenied = await callTool(scoped.secret, "create_project", { name: "Nope" });
   assert.equal(createDenied.isError, true);
-  assert.match(createDenied.errorText, /restricted to specific lists/i);
+  assert.match(createDenied.errorText, /restricted to specific projects/i);
 });
 
 test("MCP per-token write rate limit returns 429 with Retry-After while reads and other tokens stay unaffected", async () => {
@@ -641,25 +641,25 @@ test("MCP per-token write rate limit returns 429 with Retry-After while reads an
   try {
     const c = client(limitBase);
     assert.equal((await c("POST", "/api/signup", { username: "rl_alice", password: PW })).status, 200);
-    const listId = (await c<Snapshot>("GET", "/api/state")).body.lists[0]!.id;
+    const projectId = (await c<Snapshot>("GET", "/api/state")).body.projects[0]!.id;
     const tok1 = await createToken(c, "Claude 1", TOKEN_SCOPE_PRESETS.tasks);
     const tok2 = await createToken(c, "Claude 2", TOKEN_SCOPE_PRESETS.tasks);
 
     for (let i = 1; i <= 3; i++) {
-      const r = await callTool(tok1.secret, "add_tasks", { listId, tasks: [{ title: `Write ${i}` }] }, limitBase);
+      const r = await callTool(tok1.secret, "add_tasks", { projectId, tasks: [{ title: `Write ${i}` }] }, limitBase);
       assert.equal(r.status, 200);
       assert.equal(r.isError, false);
     }
 
-    const blocked = await callTool(tok1.secret, "add_tasks", { listId, tasks: [{ title: "Write 4" }] }, limitBase);
+    const blocked = await callTool(tok1.secret, "add_tasks", { projectId, tasks: [{ title: "Write 4" }] }, limitBase);
     assert.equal(blocked.status, 429);
     assert.ok(Number(blocked.headers.get("retry-after")) >= 1);
 
-    const readOk = await callTool(tok1.secret, "get_tasks", { listId }, limitBase);
+    const readOk = await callTool(tok1.secret, "get_tasks", { projectId }, limitBase);
     assert.equal(readOk.status, 200);
     assert.equal(readOk.isError, false);
 
-    const otherOk = await callTool(tok2.secret, "add_tasks", { listId, tasks: [{ title: "From tok2" }] }, limitBase);
+    const otherOk = await callTool(tok2.secret, "add_tasks", { projectId, tasks: [{ title: "From tok2" }] }, limitBase);
     assert.equal(otherOk.status, 200);
     assert.equal(otherOk.isError, false);
   } finally {
@@ -673,7 +673,7 @@ test("MCP per-token write rate limit returns 429 with Retry-After while reads an
 test("guest accounts can use MCP with their own API token", async () => {
   const g = client(BASE);
   assert.equal((await g("POST", "/api/guest")).status, 200);
-  const listId = (await g<Snapshot>("GET", "/api/state")).body.lists[0]!.id;
+  const projectId = (await g<Snapshot>("GET", "/api/state")).body.projects[0]!.id;
   const tok = await createToken(g, "Cursor", TOKEN_SCOPE_PRESETS.tasks);
 
   const who = await callTool<{ user: { guest: boolean } }>(tok.secret, "whoami");
@@ -681,7 +681,7 @@ test("guest accounts can use MCP with their own API token", async () => {
   assert.equal(who.data.user.guest, true);
 
   const added = await callTool<{ tasks: { title: string; createdVia: string | null }[] }>(tok.secret, "add_tasks", {
-    listId,
+    projectId,
     tasks: [{ title: "Guest MCP task" }],
   });
   assert.equal(added.isError, false);

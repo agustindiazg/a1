@@ -5,15 +5,15 @@ import { UserAvatar } from "@/components/ui/user-avatar";
 import { t, useLocale } from "@/lib/i18n";
 import { actions, displayName, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import type { List } from "../../../shared/types.ts";
+import type { Project } from "../../../shared/types.ts";
 
-type Props = { list: List; open: boolean; onOpenChange: (open: boolean) => void; onClosed?: () => void };
+type Props = { project: Project; open: boolean; onOpenChange: (open: boolean) => void; onClosed?: () => void };
 
-/** Lets a list owner pick a new owner before leaving a shared list. */
-export function TransferOwnerDialog({ list, open, onOpenChange, onClosed }: Props) {
+/** Lets a project owner pick a new owner before leaving a shared project. */
+export function TransferOwnerDialog({ project, open, onOpenChange, onClosed }: Props) {
   const { user } = useStore();
   const locale = useLocale();
-  const candidates = list.members.filter((m) => m.id !== user?.id);
+  const candidates = project.members.filter((m) => m.id !== user?.id);
   const [selected, setSelected] = useState<number | null>(() => candidates[0]?.id ?? null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -27,11 +27,11 @@ export function TransferOwnerDialog({ list, open, onOpenChange, onClosed }: Prop
     setPending(true);
     setError("");
     try {
-      await actions.leaveListAsOwner(list.id, effectiveSelected);
+      await actions.leaveProjectAsOwner(project.id, effectiveSelected);
       onOpenChange(false);
       requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-list-heading]")?.focus());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't leave the list");
+      setError(err instanceof Error ? err.message : "Couldn't leave the project");
       setPending(false);
     }
   }
@@ -47,11 +47,11 @@ export function TransferOwnerDialog({ list, open, onOpenChange, onClosed }: Prop
           setPending(false);
         }
       }}
-      title={locale === "es" ? `¿Salir de “${list.name}”?` : `Leave "${list.name}"?`}
+      title={locale === "es" ? `¿Salir de “${project.name}”?` : `Leave "${project.name}"?`}
       description={
         locale === "es"
-          ? "Elegí quién quedará como dueño de esta lista. Vas a perder el acceso hasta que vuelvan a compartirla con vos."
-          : "Choose who will own this list after you leave. You'll lose access until someone shares it with you again."
+          ? "Elegí quién quedará como dueño de este proyecto. Vas a perder el acceso hasta que vuelvan a compartirlo con vos."
+          : "Choose who will own this project after you leave. You'll lose access until someone shares it with you again."
       }
       closeLabel={t("common.cancel", locale)}
       footer={null}

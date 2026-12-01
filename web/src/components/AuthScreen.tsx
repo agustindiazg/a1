@@ -71,7 +71,7 @@ export function AuthScreen() {
             <div className="mb-4 flex items-center gap-2.5 rounded-lg border bg-muted/50 px-3 py-2 text-xs">
               <UsersIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
               <p className="min-w-0 text-muted-foreground">
-                Sign in or create an account to join <span className="font-medium text-foreground">“{invite.listName}”</span>{" "}
+                Sign in or create an account to join <span className="font-medium text-foreground">“{invite.projectName}”</span>{" "}
                 shared by @{invite.ownerUsername}.
               </p>
             </div>

@@ -1,13 +1,13 @@
 import { ListTodoIcon, UsersIcon, type LucideIcon } from "lucide-react";
-import { listColorVar } from "@/lib/list-style";
+import { projectColorVar } from "@/lib/project-style";
 import { cn } from "@/lib/utils";
-import type { List } from "../../../shared/types.ts";
+import type { Project } from "../../../shared/types.ts";
 
 type Props = {
-  list: Pick<List, "icon" | "color" | "members">;
-  /** "sm" for badges and menu rows (14px), "md" for sidebar rows (16px), "lg" for the list header. */
+  project: Pick<Project, "icon" | "color" | "members">;
+  /** "sm" for badges and menu rows (14px), "md" for sidebar rows (16px), "lg" for the project header. */
   size?: "sm" | "md" | "lg";
-  /** Shown when the list has no emoji. Defaults to the shared/unshared list icon; null shows nothing but the color. */
+  /** Shown when the project has no emoji. Defaults to the shared/unshared project icon; null shows nothing but the color. */
   fallback?: LucideIcon | null;
   className?: string;
 };
@@ -16,16 +16,16 @@ const box = { sm: "size-3.5 text-xs", md: "size-4 text-sm", lg: "size-6 text-xl"
 const dot = { sm: "size-1.5", md: "size-2", lg: "size-2.5" } as const;
 
 /**
- * A list's emoji (or a generic icon tinted with its color), next to its name. Decorative: the
- * name says what the list is, so screen readers skip it. Colors are named only where they're chosen.
+ * A project's emoji (or a generic icon tinted with its color), next to its name. Decorative: the
+ * name says what the project is, so screen readers skip it. Colors are named only where they're chosen.
  */
-export function ListGlyph({ list, size = "md", fallback, className }: Props) {
-  const color = list.color ? listColorVar(list.color) : undefined;
-  const Icon = fallback === undefined ? (list.members.length > 1 ? UsersIcon : ListTodoIcon) : fallback;
-  if (list.icon) {
+export function ProjectGlyph({ project, size = "md", fallback, className }: Props) {
+  const color = project.color ? projectColorVar(project.color) : undefined;
+  const Icon = fallback === undefined ? (project.members.length > 1 ? UsersIcon : ListTodoIcon) : fallback;
+  if (project.icon) {
     return (
       <span aria-hidden="true" className={cn("relative inline-flex shrink-0 items-center justify-center leading-none", box[size], className)}>
-        {list.icon}
+        {project.icon}
         {color && (
           <span
             className={cn("absolute -right-0.5 -bottom-0.5 rounded-full ring-2 ring-background", dot[size])}

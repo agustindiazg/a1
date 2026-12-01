@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 // MARK: - Devices (active sessions)
 
-/// Settings › Dispositivos: lists every active session, lets you revoke one or sign out all others.
+/// Settings › Dispositivos: projects every active session, lets you revoke one or sign out all others.
 struct DevicesSettingsView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -214,7 +214,7 @@ struct AiAssistantsSettingsView: View {
         [
           "Copiá la URL MCP de arriba.",
           "Abrí Plugins en la barra lateral izquierda de Claude (o Configuración → Plugins → Browse plugins), entrá a Connectors y tocá + → Add custom connector.",
-          "Pegá la URL (dejá vacíos Client ID y Client Secret) y tocá Connect: se va a abrir A1 Todo para aprobar permisos y elegir listas.",
+          "Pegá la URL (dejá vacíos Client ID y Client Secret) y tocá Connect: se va a abrir A1 Todo para aprobar permisos y elegir proyectos.",
           "En un chat, tocá + → Connectors para activar A1 Todo si no se habilita solo.",
         ]
       case .codex:
@@ -227,7 +227,7 @@ struct AiAssistantsSettingsView: View {
         [
           "Copiá la URL MCP de arriba.",
           "En ChatGPT web abrí Configuración → Apps y conectores y agregá un conector personalizado con esta URL MCP.",
-          "Completá la autorización en A1 Todo para aprobar permisos y (opcionalmente) limitar a listas específicas.",
+          "Completá la autorización en A1 Todo para aprobar permisos y (opcionalmente) limitar a proyectos específicos.",
         ]
       case .cursor:
         [
@@ -334,7 +334,7 @@ struct AiAssistantsSettingsView: View {
                 Text(appMetaLine(app))
                   .font(.caption)
                   .foregroundStyle(.secondary)
-                ScopePillsView(scopes: app.scopes, allowedListIds: app.allowedListIds)
+                ScopePillsView(scopes: app.scopes, allowedProjectIds: app.allowedProjectIds)
               }
               Spacer(minLength: 4)
               Button(role: .destructive) {
@@ -416,7 +416,7 @@ struct AiAssistantsSettingsView: View {
 private struct ScopePillsView: View {
   @Environment(AppStore.self) private var store
   let scopes: [String]
-  let allowedListIds: [ListID]?
+  let allowedProjectIds: [ProjectID]?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
@@ -430,7 +430,7 @@ private struct ScopePillsView: View {
             .foregroundStyle(.secondary)
         }
       }
-      if let badge = listRestrictionLabel(allowedListIds) {
+      if let badge = projectRestrictionLabel(allowedProjectIds) {
         Text(badge)
           .font(.caption2.weight(.medium))
           .padding(.horizontal, 7)
@@ -441,10 +441,10 @@ private struct ScopePillsView: View {
     }
   }
 
-  private func listRestrictionLabel(_ ids: [ListID]?) -> String? {
+  private func projectRestrictionLabel(_ ids: [ProjectID]?) -> String? {
     guard let ids, !ids.isEmpty else { return nil }
-    let names = ids.compactMap { store.lists[$0]?.name }
-    let countLabel = ids.count == 1 ? "1 lista" : "\(ids.count) listas"
+    let names = ids.compactMap { store.projects[$0]?.name }
+    let countLabel = ids.count == 1 ? "1 proyecto" : "\(ids.count) proyectos"
     if names.isEmpty { return countLabel }
     let shown = names.prefix(2).joined(separator: ", ")
     return "\(countLabel): \(shown)\(names.count > 2 ? "…" : "")"
@@ -453,7 +453,7 @@ private struct ScopePillsView: View {
 
 // MARK: - API Tokens
 
-/// Settings › Tokens de API: create scoped/expiring/list-restricted Bearer tokens, copy once, and revoke.
+/// Settings › Tokens de API: create scoped/expiring/project-restricted Bearer tokens, copy once, and revoke.
 struct ApiTokensSettingsView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -480,13 +480,13 @@ struct ApiTokensSettingsView: View {
     }
   }
 
-  private enum ListAccessMode: String, CaseIterable, Identifiable {
+  private enum ProjectAccessMode: String, CaseIterable, Identifiable {
     case all, selected
     var id: String { rawValue }
     var label: String {
       switch self {
-      case .all: "Todas las listas"
-      case .selected: "Listas específicas"
+      case .all: "Todos los proyectos"
+      case .selected: "Proyectos específicos"
       }
     }
   }
@@ -496,8 +496,8 @@ struct ApiTokensSettingsView: View {
   @State private var name = ""
   @State private var preset: TokenScopePreset = .tasks
   @State private var expiry: ExpiryOption = .days90
-  @State private var listAccessMode: ListAccessMode = .all
-  @State private var selectedListIds: Set<ListID> = []
+  @State private var projectAccessMode: ProjectAccessMode = .all
+  @State private var selectedProjectIds: Set<ProjectID> = []
   @State private var createdSecret: String?
   @State private var busy = false
   @State private var error: String?
@@ -505,8 +505,8 @@ struct ApiTokensSettingsView: View {
 
   var body: some View {
     let nowMs = Date.now.timeIntervalSince1970 * 1000
-    let sortedLists = store.lists.values.sorted { ($0.position, $0.id) < ($1.position, $1.id) }
-    let listSelectionInvalid = listAccessMode == .selected && selectedListIds.isEmpty
+    let sortedProjects = store.projects.values.sorted { ($0.position, $0.id) < ($1.position, $1.id) }
+    let projectSelectionInvalid = projectAccessMode == .selected && selectedProjectIds.isEmpty
 
     Form {
       Section {
@@ -516,22 +516,22 @@ struct ApiTokensSettingsView: View {
           Text("Tareas").tag(TokenScopePreset.tasks)
           Text("Acceso completo").tag(TokenScopePreset.full)
         }
-        if !sortedLists.isEmpty {
-          Picker("Acceso a listas", selection: $listAccessMode) {
-            ForEach(ListAccessMode.allCases) { mode in
+        if !sortedProjects.isEmpty {
+          Picker("Acceso a proyectos", selection: $projectAccessMode) {
+            ForEach(ProjectAccessMode.allCases) { mode in
               Text(mode.label).tag(mode)
             }
           }
-          if listAccessMode == .selected {
-            ForEach(sortedLists) { list in
-              let picked = selectedListIds.contains(list.id)
+          if projectAccessMode == .selected {
+            ForEach(sortedProjects) { project in
+              let picked = selectedProjectIds.contains(project.id)
               Button {
-                if picked { selectedListIds.remove(list.id) } else { selectedListIds.insert(list.id) }
+                if picked { selectedProjectIds.remove(project.id) } else { selectedProjectIds.insert(project.id) }
               } label: {
                 HStack(spacing: 10) {
                   Image(systemName: picked ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(picked ? Color.accentColor : Color.secondary)
-                  Text(list.icon.map { "\($0) \(list.name)" } ?? list.name)
+                  Text(project.icon.map { "\($0) \(project.name)" } ?? project.name)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                   Spacer()
@@ -555,13 +555,13 @@ struct ApiTokensSettingsView: View {
             if busy { ProgressView() }
           }
         }
-        .disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty || listSelectionInvalid)
+        .disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty || projectSelectionInvalid)
       } header: {
         Text("Nuevo token")
       } footer: {
         Text(
-          listAccessMode == .selected
-            ? "\(presetDescription) Los tokens restringidos no pueden crear listas nuevas ni ver otras listas."
+          projectAccessMode == .selected
+            ? "\(presetDescription) Los tokens restringidos no pueden crear proyectos nuevos ni ver otros proyectos."
             : presetDescription
         )
       }
@@ -650,7 +650,7 @@ struct ApiTokensSettingsView: View {
                 Text(tokenMetaLine(tok, expired: expired))
                   .font(.caption)
                   .foregroundStyle(.secondary)
-                ScopePillsView(scopes: tok.scopes, allowedListIds: tok.allowedListIds)
+                ScopePillsView(scopes: tok.scopes, allowedProjectIds: tok.allowedProjectIds)
               }
               Spacer(minLength: 4)
               Button(role: .destructive) {
@@ -696,9 +696,9 @@ struct ApiTokensSettingsView: View {
 
   private var presetDescription: String {
     switch preset {
-    case .read: "Ver tus listas, tareas y actualizaciones en vivo."
+    case .read: "Ver tus proyectos, tareas y actualizaciones en vivo."
     case .tasks: "Recomendado para asistentes. Ver todo y crear, editar, completar o eliminar tareas."
-    case .full: "Gestionar tareas, listas y uso compartido. La configuración de cuenta sigue requiriendo sesión."
+    case .full: "Gestionar tareas, proyectos y uso compartido. La configuración de cuenta sigue requiriendo sesión."
     }
   }
 
@@ -715,8 +715,8 @@ struct ApiTokensSettingsView: View {
   private func createToken() async {
     let trimmed = name.trimmingCharacters(in: .whitespaces)
     guard !trimmed.isEmpty else { return }
-    let allowed: [ListID]? = listAccessMode == .selected ? Array(selectedListIds).sorted() : nil
-    if listAccessMode == .selected, (allowed?.isEmpty ?? true) { return }
+    let allowed: [ProjectID]? = projectAccessMode == .selected ? Array(selectedProjectIds).sorted() : nil
+    if projectAccessMode == .selected, (allowed?.isEmpty ?? true) { return }
     busy = true
     error = nil
     do {
@@ -724,13 +724,13 @@ struct ApiTokensSettingsView: View {
         name: trimmed,
         scopes: preset.scopes,
         expiresInDays: expiry.days,
-        allowedListIds: allowed
+        allowedProjectIds: allowed
       )
       tokens.insert(created.token, at: 0)
       createdSecret = created.secret
       name = ""
-      listAccessMode = .all
-      selectedListIds = []
+      projectAccessMode = .all
+      selectedProjectIds = []
       nav.show("Token “\(created.token.name)” creado")
     } catch {
       self.error = (error as? LocalizedError)?.errorDescription ?? "No pudimos crear el token."
@@ -813,7 +813,7 @@ struct KeyboardShortcutsView: View {
 
   private let taskItems = [
     Item(keys: "⌘ N", label: "Nueva tarea"),
-    Item(keys: "⇧ ⌘ N", label: "Nueva lista"),
+    Item(keys: "⇧ ⌘ N", label: "Nuevo proyecto"),
     Item(keys: "Esc", label: "Cerrar panel de detalles"),
     Item(keys: "⌘ R", label: "Actualizar"),
   ]
@@ -823,7 +823,7 @@ struct KeyboardShortcutsView: View {
       Section("Navegación") {
         ForEach(navItems) { item in shortcutRow(item) }
       }
-      Section("Tareas y listas") {
+      Section("Tareas y proyectos") {
         ForEach(taskItems) { item in shortcutRow(item) }
       }
     }

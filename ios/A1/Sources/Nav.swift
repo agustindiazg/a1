@@ -2,18 +2,18 @@ import A1Kit
 import Foundation
 import Observation
 
-/// Navigation + presentation state shared by every screen, so any menu (list ⋯, task long-press,
+/// Navigation + presentation state shared by every screen, so any menu (project ⋯, task long-press,
 /// search actions) can open the same sheets and confirmations the web app opens with `openDialog`.
 @MainActor @Observable
 final class Nav {
-  enum AppTab: Hashable, CaseIterable { case lists, today, search, profile }
+  enum AppTab: Hashable, CaseIterable { case projects, today, search, profile }
 
   enum DetailFocusField: Hashable { case title, notes }
 
   enum ProfileRoute: Hashable { case saveAccount, editProfile, password, settings, devices, aiAssistants, apiTokens, shortcuts }
 
   enum Route: Hashable {
-    case list(ListID)
+    case project(ProjectID)
     case today
     case upcoming
     case all
@@ -24,11 +24,11 @@ final class Nav {
   /// tab plus a path, so menus and search can say "go here" without knowing the layout.
   enum Place: Hashable {
     case today, upcoming, all, assigned, search, profile
-    case list(ListID)
+    case project(ProjectID)
 
     init(_ route: Route) {
       switch route {
-      case let .list(id): self = .list(id)
+      case let .project(id): self = .project(id)
       case .today: self = .today
       case .upcoming: self = .upcoming
       case .all: self = .all
@@ -39,9 +39,9 @@ final class Nav {
 
   enum Sheet: Identifiable {
     case capture
-    case share(ListID)
-    case listSettings(ListID)
-    case transferLeave(ListID)
+    case share(ProjectID)
+    case projectSettings(ProjectID)
+    case transferLeave(ProjectID)
     case editTask(TaskID)
     case dueDate(TaskID)
 
@@ -49,7 +49,7 @@ final class Nav {
       switch self {
       case .capture: "capture"
       case let .share(id): "share-\(id)"
-      case let .listSettings(id): "settings-\(id)"
+      case let .projectSettings(id): "settings-\(id)"
       case let .transferLeave(id): "transfer-\(id)"
       case let .editTask(id): "edit-\(id)"
       case let .dueDate(id): "due-\(id)"
@@ -58,15 +58,15 @@ final class Nav {
   }
 
   enum Confirm: Identifiable {
-    case deleteList(ListID)
-    case leaveList(ListID)
-    case clearCompleted(ListID)
+    case deleteProject(ProjectID)
+    case leaveProject(ProjectID)
+    case clearCompleted(ProjectID)
     case guestSignOut
 
     var id: String {
       switch self {
-      case let .deleteList(id): "delete-\(id)"
-      case let .leaveList(id): "leave-\(id)"
+      case let .deleteProject(id): "delete-\(id)"
+      case let .leaveProject(id): "leave-\(id)"
       case let .clearCompleted(id): "clear-\(id)"
       case .guestSignOut: "guest-sign-out"
       }
@@ -95,8 +95,8 @@ final class Nav {
   var detailFocusField: DetailFocusField?
   var detailFocusToken = 0
 
-  var tab: AppTab = .lists
-  var listsPath: [Route] = []
+  var tab: AppTab = .projects
+  var projectsPath: [Route] = []
   var todayPath: [Route] = []
   var searchPath: [Route] = []
   var searchQuery = ""
@@ -105,20 +105,20 @@ final class Nav {
   /// Optional prefill when opening `.capture` from Siri, Shortcuts, Quick Actions, or `a1://new`.
   var capturePrefill: QuickCaptureDraft?
   var confirm: Confirm?
-  var renamingList: ListID?
-  var creatingList = false
+  var renamingProject: ProjectID?
+  var creatingProject = false
   /// The full-screen welcome, shown in place of the app right after a new guest account is created.
   var guestOnboarding = false
   var toast: Toast?
-  /// The list on screen, so "+" (new task) starts there, like the web's capture sheet.
-  var currentListId: ListID?
+  /// The project on screen, so "+" (new task) starts there, like the web's capture sheet.
+  var currentProjectId: ProjectID?
 
   func openCapture(_ prefill: QuickCaptureDraft? = nil) {
     capturePrefill = prefill
     sheet = .capture
   }
 
-  func open(_ list: ListID) { go(.list(list)) }
+  func open(_ project: ProjectID) { go(.project(project)) }
 
   /// Shows a top-level place in whichever layout is on screen.
   func go(_ place: Place) {
@@ -133,10 +133,10 @@ final class Nav {
     }
     switch place {
     case .today: tab = .today; todayPath = []
-    case .upcoming: tab = .lists; listsPath = [.upcoming]
-    case .all: tab = .lists; listsPath = [.all]
-    case .assigned: tab = .lists; listsPath = [.assigned]
-    case let .list(id): tab = .lists; listsPath = [.list(id)]
+    case .upcoming: tab = .projects; projectsPath = [.upcoming]
+    case .all: tab = .projects; projectsPath = [.all]
+    case .assigned: tab = .projects; projectsPath = [.assigned]
+    case let .project(id): tab = .projects; projectsPath = [.project(id)]
     case .search: tab = .search
     case .profile: tab = .profile
     }
@@ -153,14 +153,14 @@ final class Nav {
     }
   }
 
-  /// Jumps from Search to a task's list and opens its details when in split layout.
+  /// Jumps from Search to a task's project and opens its details when in split layout.
   func openTaskFromSearch(_ task: TaskItem) {
     if split {
-      selection = .list(task.listId)
+      selection = .project(task.projectId)
       detailPath = []
       selectTask(task.id)
     } else {
-      searchPath.append(.list(task.listId))
+      searchPath.append(.project(task.projectId))
       selectTask(task.id)
     }
   }
@@ -179,17 +179,17 @@ final class Nav {
   var onToday: Bool {
     if split { return selection == .today && detailPath.isEmpty }
     return (tab == .today && todayPath.isEmpty)
-      || (tab == .lists && listsPath.last == .today)
+      || (tab == .projects && projectsPath.last == .today)
       || (tab == .search && searchPath.last == .today)
   }
 
-  /// The list is going away (deleted, left): don't leave its screen open.
-  func close(_ list: ListID) {
-    listsPath.removeAll { $0 == .list(list) }
-    todayPath.removeAll { $0 == .list(list) }
-    searchPath.removeAll { $0 == .list(list) }
-    detailPath.removeAll { $0 == .list(list) }
-    if selection == .list(list) { selection = .today }
+  /// The project is going away (deleted, left): don't leave its screen open.
+  func close(_ project: ProjectID) {
+    projectsPath.removeAll { $0 == .project(project) }
+    todayPath.removeAll { $0 == .project(project) }
+    searchPath.removeAll { $0 == .project(project) }
+    detailPath.removeAll { $0 == .project(project) }
+    if selection == .project(project) { selection = .today }
   }
 
   /// Switches layouts (rotation, Stage Manager, Split View) keeping the same place on screen.
@@ -200,7 +200,7 @@ final class Nav {
       place = selection
     } else {
       switch tab {
-      case .lists: place = listsPath.last.map(Place.init)
+      case .projects: place = projectsPath.last.map(Place.init)
       case .today: place = .today
       case .profile: place = .profile
       case .search: place = .search
@@ -212,13 +212,13 @@ final class Nav {
     } else if let place {
       go(place)
     } else {
-      tab = .lists; listsPath = []
+      tab = .projects; projectsPath = []
     }
   }
 
   func reset() {
-    listsPath = []; todayPath = []; searchPath = []; profilePath = []; detailPath = []
-    tab = .lists; selection = .today
+    projectsPath = []; todayPath = []; searchPath = []; profilePath = []; detailPath = []
+    tab = .projects; selection = .today
     selectedTaskId = nil; detailFocusField = nil
     sheet = nil
     capturePrefill = nil
@@ -236,19 +236,19 @@ final class Nav {
 
   // MARK: start view
 
-  private static let lastListKey = "a1.lastList"
+  private static let lastProjectKey = "a1.lastProject"
 
-  func rememberLastList(_ id: ListID) { UserDefaults.standard.set(id, forKey: Self.lastListKey) }
+  func rememberLastProject(_ id: ProjectID) { UserDefaults.standard.set(id, forKey: Self.lastProjectKey) }
 
   /// Settings › Preferences › "Abrir al iniciar" (shared with the web through `Me.startView`).
-  func applyStartView(_ start: StartView, lists: [ListID: TaskList]) {
+  func applyStartView(_ start: StartView, projects: [ProjectID: TaskProject]) {
     switch start {
     case .today: go(.today)
     case .upcoming: go(.upcoming)
     case .assigned: go(.assigned)
     case .last:
-      let id = UserDefaults.standard.integer(forKey: Self.lastListKey)
-      if lists[id] != nil { open(id) }
+      let id = UserDefaults.standard.integer(forKey: Self.lastProjectKey)
+      if projects[id] != nil { open(id) }
     }
   }
 }

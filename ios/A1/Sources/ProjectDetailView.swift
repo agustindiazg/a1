@@ -1,12 +1,12 @@
 import A1Kit
 import SwiftUI
 
-/// One list (web: ListView on mobile). Top bar: Share + ⋯. Shared lists get the member avatars as an
+/// One project (web: ProjectView on mobile). Top bar: Share + ⋯. Shared projects get the member avatars as an
 /// assignee filter. New tasks come from the floating "+" (no inline composer, like the web on mobile).
-struct ListDetailView: View {
+struct ProjectDetailView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
-  let listId: ListID
+  let projectId: ProjectID
 
   @State private var filter: UserID?
   @State private var completedOpen = false
@@ -20,10 +20,10 @@ struct ListDetailView: View {
   #endif
 
   var body: some View {
-    if let list = store.lists[listId] {
-      content(list)
+    if let project = store.projects[projectId] {
+      content(project)
     } else {
-      ContentUnavailableView("Esta lista ya no está disponible", systemImage: "list.bullet")
+      ContentUnavailableView("Este proyecto ya no está disponible", systemImage: "list.bullet")
     }
   }
 
@@ -35,12 +35,12 @@ struct ListDetailView: View {
     }
   }
 
-  private func content(_ list: TaskList) -> some View {
-    let shared = list.members.count > 1
-    let mode = store.completedMode(for: listId)
+  private func content(_ project: TaskProject) -> some View {
+    let shared = project.members.count > 1
+    let mode = store.completedMode(for: projectId)
     let matches: (TaskItem) -> Bool = { filter == nil || $0.assignedTo == filter }
-    let open = store.openTasks(in: listId).filter(matches)
-    let done = store.completedTasks(in: listId).filter(matches)
+    let open = store.openTasks(in: projectId).filter(matches)
+    let done = store.completedTasks(in: projectId).filter(matches)
     let expanded = mode == .section ? completedOpen : temporaryOpen == mode
     let now = max(clock, Date.now).timeIntervalSince1970 * 1000
     let duration = 24.0 * 60 * 60 * 1000
@@ -50,9 +50,9 @@ struct ListDetailView: View {
 
     return Group {
       #if os(macOS)
-      macContent(list: list, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded)
+      macContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded)
       #else
-      iosContent(list: list, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded)
+      iosContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded)
       #endif
     }
     .task(id: expiry) {
@@ -68,51 +68,51 @@ struct ListDetailView: View {
     #if os(macOS)
     .navigationTitle("")
     #else
-    .navigationTitle(list.cover == nil || headerScrolledAway ? list.displayName : "")
-    .navigationBarTitleDisplayMode(list.cover == nil ? .automatic : .inline)
+    .navigationTitle(project.cover == nil || headerScrolledAway ? project.displayName : "")
+    .navigationBarTitleDisplayMode(project.cover == nil ? .automatic : .inline)
     #endif
     .toolbar {
       ToolbarItemGroup(placement: .a1Trailing) {
-        Button { nav.sheet = .share(listId) } label: { Image(systemName: "square.and.arrow.up") }
+        Button { nav.sheet = .share(projectId) } label: { Image(systemName: "square.and.arrow.up") }
           .help("Compartir")
           .accessibilityLabel("Compartir")
         Menu {
-          ListMenuItems(listId: listId)
+          ProjectMenuItems(projectId: projectId)
         } label: {
           Image(systemName: "ellipsis")
         }
         .menuIndicator(.hidden)
-        .help("Opciones de la lista")
-        .accessibilityLabel("Opciones de la lista")
+        .help("Opciones del proyecto")
+        .accessibilityLabel("Opciones del proyecto")
       }
       ToolbarSpacer(.fixed, placement: .a1Trailing)
       NewTaskToolbarItem()
     }
     .refreshable { store.resume() }
     .onAppear {
-      nav.currentListId = listId
-      nav.rememberLastList(listId)
-      completedOpen = UserDefaults.standard.bool(forKey: "a1.completedOpen.\(listId)")
-      store.markSeen(listId)
+      nav.currentProjectId = projectId
+      nav.rememberLastProject(projectId)
+      completedOpen = UserDefaults.standard.bool(forKey: "a1.completedOpen.\(projectId)")
+      store.markSeen(projectId)
     }
     .onDisappear {
-      if nav.currentListId == listId { nav.currentListId = nil }
-      store.markSeen(listId)
+      if nav.currentProjectId == projectId { nav.currentProjectId = nil }
+      store.markSeen(projectId)
     }
     .onChange(of: completedOpen) { _, open in
-      UserDefaults.standard.set(open, forKey: "a1.completedOpen.\(listId)")
+      UserDefaults.standard.set(open, forKey: "a1.completedOpen.\(projectId)")
     }
   }
 
   #if os(macOS)
   private func macContent(
-    list: TaskList, shared: Bool, mode: CompletedMode,
+    project: TaskProject, shared: Bool, mode: CompletedMode,
     open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool
   ) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
-        if let cover = list.cover {
-          Menu { CoverMenuItems(list: list) } label: {
+        if let cover = project.cover {
+          Menu { CoverMenuItems(project: project) } label: {
             CoverFill(cover: cover)
               .frame(maxWidth: .infinity)
               .frame(height: 120)
@@ -124,11 +124,11 @@ struct ListDetailView: View {
           .help("Cambiar portada")
         }
 
-        // Header: large list title, count, and shared member avatars (like macOS Reminders + A1 web).
+        // Header: large project title, count, and shared member avatars (like macOS Reminders + A1 web).
         VStack(alignment: .leading, spacing: 10) {
           HStack(alignment: .center, spacing: 12) {
-            ListBadge(list: list, size: 32)
-            Text(list.name)
+            ProjectBadge(project: project, size: 32)
+            Text(project.name)
               .font(.system(size: 26, weight: .bold))
               .lineLimit(1)
             Spacer()
@@ -142,9 +142,9 @@ struct ListDetailView: View {
 
           if shared {
             HStack(spacing: 10) {
-              MemberFilter(list: list, filter: $filter)
-              Button { nav.sheet = .share(listId) } label: {
-                Text("Compartida · \(list.members.count) personas")
+              MemberFilter(project: project, filter: $filter)
+              Button { nav.sheet = .share(projectId) } label: {
+                Text("Compartido · \(project.members.count) personas")
                   .font(.caption)
                   .foregroundStyle(.secondary)
               }
@@ -176,7 +176,7 @@ struct ListDetailView: View {
         if open.isEmpty && done.isEmpty {
           VStack(spacing: 6) {
             if let filter {
-              Text("No hay tareas asignadas a \(store.profile(filter)?.name ?? "Usuario eliminado") en esta lista.")
+              Text("No hay tareas asignadas a \(store.profile(filter)?.name ?? "Usuario eliminado") en este proyecto.")
                 .foregroundStyle(.secondary)
             } else {
               Text("Todavía no hay tareas acá.").font(.headline)
@@ -214,7 +214,7 @@ struct ListDetailView: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Button("Limpiar") { nav.confirm = .clearCompleted(listId) }
+                Button("Limpiar") { nav.confirm = .clearCompleted(projectId) }
                   .buttonStyle(.borderless)
                   .font(.caption.weight(.medium))
                   .foregroundStyle(.secondary)
@@ -298,7 +298,7 @@ struct ListDetailView: View {
   private func submitDraft() {
     let title = draft.trimmingCharacters(in: .whitespaces)
     guard !title.isEmpty else { return }
-    store.addTask(title: title, to: listId, dueDate: draftDue, notes: nil, assignedTo: filter)
+    store.addTask(title: title, to: projectId, dueDate: draftDue, notes: nil, assignedTo: filter)
     draft = ""
     draftDue = nil
   }
@@ -306,7 +306,7 @@ struct ListDetailView: View {
   private func macTaskStack(_ items: [TaskItem]) -> some View {
     LazyVStack(spacing: 0) {
       ForEach(Array(items.enumerated()), id: \.element.id) { index, task in
-        TaskRow(task: task, showList: false)
+        TaskRow(task: task, showProject: false)
         if index < items.count - 1 {
           Divider().padding(.leading, 38)
         }
@@ -317,12 +317,12 @@ struct ListDetailView: View {
 
   #if os(iOS)
   private func iosContent(
-    list: TaskList, shared: Bool, mode: CompletedMode,
+    project: TaskProject, shared: Bool, mode: CompletedMode,
     open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool
   ) -> some View {
     List {
-      if list.cover != nil {
-        ListCoverHeader(list: list)
+      if project.cover != nil {
+        ProjectCoverHeader(project: project)
           .padding(.bottom, 14)
           .listRowInsets(EdgeInsets())
           .listRowSeparator(.hidden)
@@ -331,9 +331,9 @@ struct ListDetailView: View {
 
       if shared {
         HStack(spacing: 10) {
-          MemberFilter(list: list, filter: $filter)
-          Button { nav.sheet = .share(listId) } label: {
-            Text("\(list.members.count) personas")
+          MemberFilter(project: project, filter: $filter)
+          Button { nav.sheet = .share(projectId) } label: {
+            Text("\(project.members.count) personas")
               .font(.footnote)
               .foregroundStyle(.secondary)
           }
@@ -374,7 +374,7 @@ struct ListDetailView: View {
       if open.isEmpty && done.isEmpty {
         VStack(spacing: 6) {
           if let filter {
-            Text("No hay tareas asignadas a \(store.profile(filter)?.name ?? "Usuario eliminado") en esta lista.")
+            Text("No hay tareas asignadas a \(store.profile(filter)?.name ?? "Usuario eliminado") en este proyecto.")
               .font(.subheadline)
               .foregroundStyle(.secondary)
               .multilineTextAlignment(.center)
@@ -401,7 +401,7 @@ struct ListDetailView: View {
               .listRowSeparator(.hidden)
               .listRowBackground(Color.a1SurfaceBackground)
           }
-          ForEach(rows) { TaskRow(task: $0, showList: false) }
+          ForEach(rows) { TaskRow(task: $0, showProject: false) }
         }
         .listSectionSeparator(.hidden)
 
@@ -423,7 +423,7 @@ struct ListDetailView: View {
               }
               .buttonStyle(.plain)
               Spacer()
-              Button("Limpiar") { nav.confirm = .clearCompleted(listId) }
+              Button("Limpiar") { nav.confirm = .clearCompleted(projectId) }
                 .buttonStyle(.borderless)
                 .font(.footnote.weight(.medium))
             }
@@ -432,7 +432,7 @@ struct ListDetailView: View {
             .listRowBackground(Color.a1SurfaceBackground)
 
             if expanded {
-              ForEach(done) { TaskRow(task: $0, showList: false) }
+              ForEach(done) { TaskRow(task: $0, showProject: false) }
             }
           }
           .listSectionSeparator(.hidden)
@@ -452,11 +452,11 @@ struct ListDetailView: View {
   #endif
 }
 
-/// Member avatars of a shared list; tapping one shows only the tasks assigned to them.
+/// Member avatars of a shared project; tapping one shows only the tasks assigned to them.
 struct MemberFilter: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
-  let list: TaskList
+  let project: TaskProject
   @Binding var filter: UserID?
 
   private var ringColor: Color {
@@ -469,7 +469,7 @@ struct MemberFilter: View {
 
   var body: some View {
     HStack(spacing: -6) {
-      ForEach(list.members.prefix(5)) { m in
+      ForEach(project.members.prefix(5)) { m in
         let selected = filter == m.id
         let online = m.id != store.me?.id && store.onlineUsers.contains(m.id)
         Button {
@@ -486,8 +486,8 @@ struct MemberFilter: View {
         .accessibilityLabel("Mostrar tareas asignadas a \(m.name)\(online ? " · En línea" : "")")
         .accessibilityAddTraits(selected ? .isSelected : [])
       }
-      if list.members.count > 5 {
-        Button("+\(list.members.count - 5)") { nav.sheet = .share(list.id) }
+      if project.members.count > 5 {
+        Button("+\(project.members.count - 5)") { nav.sheet = .share(project.id) }
           .font(.caption2.weight(.medium))
           .frame(width: 28, height: 28)
           .background(Color.a1TertiaryFill, in: Circle())

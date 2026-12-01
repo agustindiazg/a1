@@ -35,7 +35,7 @@ import {
 } from "lucide-react";
 import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { DueDateDialog } from "@/components/DueDateDialog";
-import { ListGlyph } from "@/components/ListGlyph";
+import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { UserAvatar } from "@/components/ui/user-avatar";
@@ -47,7 +47,7 @@ import { storageGet, storageSet } from "@/lib/storage";
 import { actions, displayName, displayNameOf, prefsOf, profileOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { formatRecurrenceSummary } from "../../../shared/recurrence.ts";
-import type { List, Task, TaskPriority } from "../../../shared/types.ts";
+import type { Project, Task, TaskPriority } from "../../../shared/types.ts";
 
 const URL_EXTRACT_RE = /https?:\/\/[^\s<>"')]+/g;
 const DETAIL_WIDTH_KEY = "detailPaneWidth";
@@ -90,7 +90,7 @@ function autoResizeTextarea(el: HTMLTextAreaElement | null) {
  * - Mobile (< 768px): presents as a native bottom drawer sheet.
  */
 export function TaskDetailPane() {
-  const { selectedTaskId, tasks, lists } = useStore();
+  const { selectedTaskId, tasks, projects } = useStore();
   const isMobile = useIsMobile();
   const sidebarCollapsed = useSidebarCollapsed();
   const canSplit = useCanSplitDetail(sidebarCollapsed);
@@ -100,12 +100,12 @@ export function TaskDetailPane() {
   const [resizing, setResizing] = useState(false);
 
   const task = selectedTaskId !== null ? (tasks.get(selectedTaskId) ?? null) : null;
-  const list = task ? (lists.get(task.listId) ?? null) : null;
+  const project = task ? (projects.get(task.projectId) ?? null) : null;
 
   // Keep the last task around briefly while the mobile drawer animates closed.
   const [drawerTask, setDrawerTask] = useState<Task | null>(task);
   if (task && task !== drawerTask) setDrawerTask(task);
-  const drawerList = drawerTask ? (lists.get(drawerTask.listId) ?? null) : null;
+  const drawerProject = drawerTask ? (projects.get(drawerTask.projectId) ?? null) : null;
 
   // Escape closes the detail inspector on desktop (unless a dialog/menu is open).
   useEffect(() => {
@@ -176,15 +176,15 @@ export function TaskDetailPane() {
           <div className="flex flex-col items-center bg-[var(--app-detail-header)] pt-2.5 pb-1">
             <DrawerHandle aria-label={t("task.closeDetails", locale)} />
           </div>
-          {drawerTask && drawerList && (
-            <TaskDetailContent key={drawerTask.id} task={drawerTask} list={drawerList} onClose={() => actions.selectTask(null)} />
+          {drawerTask && drawerProject && (
+            <TaskDetailContent key={drawerTask.id} task={drawerTask} project={drawerProject} onClose={() => actions.selectTask(null)} />
           )}
         </DrawerContent>
       </Drawer>
     );
   }
 
-  if (!task || !list) return null;
+  if (!task || !project) return null;
 
   if (canSplit) {
     return (
@@ -214,7 +214,7 @@ export function TaskDetailPane() {
             )}
           />
         </div>
-        <TaskDetailContent key={task.id} task={task} list={list} onClose={() => actions.selectTask(null)} />
+        <TaskDetailContent key={task.id} task={task} project={project} onClose={() => actions.selectTask(null)} />
       </aside>
     );
   }
@@ -232,16 +232,16 @@ export function TaskDetailPane() {
         data-task-detail="overlay"
         className="task-detail-pane fixed top-2.5 right-2.5 bottom-2.5 z-40 flex w-[min(420px,calc(100vw-28px))] flex-col overflow-hidden rounded-2xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] shadow-2xl"
       >
-        <TaskDetailContent key={task.id} task={task} list={list} onClose={() => actions.selectTask(null)} />
+        <TaskDetailContent key={task.id} task={task} project={project} onClose={() => actions.selectTask(null)} />
       </aside>
     </>
   );
 }
 
-function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; onClose: () => void }) {
-  const { lists, user, detailFocus } = useStore();
+function TaskDetailContent({ task, project, onClose }: { task: Task; project: Project; onClose: () => void }) {
+  const { projects, user, detailFocus } = useStore();
   const locale = useLocale();
-  const shared = list.members.length > 1;
+  const shared = project.members.length > 1;
 
   const [titleDraft, setTitleDraft] = useState(task.title);
   const [notesDraft, setNotesDraft] = useState(task.notes ?? "");
@@ -382,9 +382,9 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
     }
   }
 
-  const allLists = useMemo(() => {
-    return [...lists.values()].filter((l) => !prefsOf(l.id).archived || l.id === list.id);
-  }, [lists, list.id]);
+  const allProjects = useMemo(() => {
+    return [...projects.values()].filter((l) => !prefsOf(l.id).archived || l.id === project.id);
+  }, [projects, project.id]);
 
   const due =
     task.dueDate && !task.done
@@ -436,14 +436,14 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
 
   const accessSummary = useMemo(() => {
     if (!shared) return t("task.onlyYouAccess", locale);
-    const peers = list.members.filter((m) => m.id !== user?.id);
+    const peers = project.members.filter((m) => m.id !== user?.id);
     if (peers.length === 1) return tf("task.sharedAccessOne", { names: displayName(peers[0]!) }, locale);
     if (peers.length === 2) {
       const sep = locale === "es" ? " y " : " & ";
       return tf("task.sharedAccess", { names: `${displayName(peers[0]!)}${sep}${displayName(peers[1]!)}` }, locale);
     }
-    return tf("task.sharedAccessCount", { n: list.members.length }, locale);
-  }, [shared, list.members, user?.id, locale]);
+    return tf("task.sharedAccessCount", { n: project.members.length }, locale);
+  }, [shared, project.members, user?.id, locale]);
 
   const createdDate = useMemo(() => {
     const dt = new Date(task.createdAt);
@@ -481,11 +481,11 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
     if ([0, 1, 2, 3].includes(prio)) void actions.updateTask(task.id, { priority: prio });
   }
 
-  function handleListMove(targetId: number) {
-    if (targetId === task.listId) return;
-    const target = lists.get(targetId);
+  function handleProjectMove(targetId: number) {
+    if (targetId === task.projectId) return;
+    const target = projects.get(targetId);
     if (!target) return;
-    void actions.updateTask(task.id, { listId: targetId }).then((ok) => {
+    void actions.updateTask(task.id, { projectId: targetId }).then((ok) => {
       if (ok) toast.info(`Moved to "${target.name}"`, { description: task.title });
     });
   }
@@ -502,7 +502,7 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
 
   function handleMoreAction(value: string) {
     if (value === "toggle") actions.checkTask(task.id, !task.done);
-    else if (value === "share") actions.openDialog("share", list.id);
+    else if (value === "share") actions.openDialog("share", project.id);
     else if (value === "delete") {
       onClose();
       void actions.deleteTask(task.id);
@@ -529,17 +529,17 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
             {shared && (
               <button
                 type="button"
-                onClick={() => actions.openDialog("share", list.id)}
+                onClick={() => actions.openDialog("share", project.id)}
                 title={accessSummary}
                 aria-label={accessSummary}
                 className="flex items-center -space-x-1.5 rounded-full transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
-                {list.members.slice(0, 3).map((m) => (
+                {project.members.slice(0, 3).map((m) => (
                   <UserAvatar key={m.id} user={m} size="xs" className="ring-2 ring-[var(--app-detail-header)]" />
                 ))}
-                {list.members.length > 3 && (
+                {project.members.length > 3 && (
                   <span className="inline-flex size-5 items-center justify-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground ring-2 ring-[var(--app-detail-header)]">
-                    +{list.members.length - 3}
+                    +{project.members.length - 3}
                   </span>
                 )}
               </button>
@@ -567,7 +567,7 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
                   <MenuItemIcon>
                     <UserRoundIcon />
                   </MenuItemIcon>
-                  {t("list.share", locale)}
+                  {t("project.share", locale)}
                 </MenuItem>
                 <MenuSeparator />
                 <MenuItem value="delete" destructive>
@@ -623,23 +623,23 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
 
         {/* Interactive metadata pill row (Superlist style) */}
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          {/* List chip */}
-          <Menu presentation="auto" onAction={(v) => handleListMove(Number(v))}>
+          {/* Project chip */}
+          <Menu presentation="auto" onAction={(v) => handleProjectMove(Number(v))}>
             <MenuTrigger
-              aria-label={`${t("task.list", locale)}: ${list.name}`}
+              aria-label={`${t("task.project", locale)}: ${project.name}`}
               className="task-detail-chip task-detail-chip-filled"
             >
-              <ListGlyph list={list} size="sm" />
-              <span className="max-w-[160px] truncate">{list.name}</span>
+              <ProjectGlyph project={project} size="sm" />
+              <span className="max-w-[160px] truncate">{project.name}</span>
             </MenuTrigger>
             <MenuContent align="start" collisionPadding={8}>
-              {allLists.map((target) => (
+              {allProjects.map((target) => (
                 <MenuItem key={target.id} value={String(target.id)} className="gap-2">
                   <MenuItemIcon>
-                    <ListGlyph list={target} size="sm" />
+                    <ProjectGlyph project={target} size="sm" />
                   </MenuItemIcon>
                   <span className="truncate">{target.name}</span>
-                  {target.id === list.id && <CheckIcon aria-hidden="true" className="ml-auto size-3.5 text-muted-foreground" />}
+                  {target.id === project.id && <CheckIcon aria-hidden="true" className="ml-auto size-3.5 text-muted-foreground" />}
                 </MenuItem>
               ))}
             </MenuContent>
@@ -690,24 +690,24 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
               className={cn(
                 "task-detail-chip",
                 task.priority > 0 ? "task-detail-chip-filled" : "task-detail-chip-empty",
-                task.priority === 3 && "text-[var(--list-red)]",
-                task.priority === 2 && "text-[var(--list-orange)]",
-                task.priority === 1 && "text-[var(--list-blue)]",
+                task.priority === 3 && "text-[var(--project-red)]",
+                task.priority === 2 && "text-[var(--project-orange)]",
+                task.priority === 1 && "text-[var(--project-blue)]",
               )}
             >
               {task.priority === 0 && <FlagIcon aria-hidden="true" className="size-3.5 shrink-0" />}
               <span>{prioText}</span>
             </MenuTrigger>
             <MenuContent align="start" collisionPadding={8}>
-              <MenuItem value="3" className="text-[var(--list-red)]">
+              <MenuItem value="3" className="text-[var(--project-red)]">
                 !!! {t("prio.high", locale)}
                 {task.priority === 3 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
               </MenuItem>
-              <MenuItem value="2" className="text-[var(--list-orange)]">
+              <MenuItem value="2" className="text-[var(--project-orange)]">
                 !! {t("prio.medium", locale)}
                 {task.priority === 2 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
               </MenuItem>
-              <MenuItem value="1" className="text-[var(--list-blue)]">
+              <MenuItem value="1" className="text-[var(--project-blue)]">
                 ! {t("prio.low", locale)}
                 {task.priority === 1 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
               </MenuItem>
@@ -725,7 +725,7 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
             </MenuContent>
           </Menu>
 
-          {/* Assignee chip (for shared lists) */}
+          {/* Assignee chip (for shared projects) */}
           {shared && (
             <Menu presentation="auto" onAction={handleAssign}>
               <MenuTrigger
@@ -757,7 +757,7 @@ function TaskDetailContent({ task, list, onClose }: { task: Task; list: List; on
                 )}
               </MenuTrigger>
               <MenuContent align="start" collisionPadding={8}>
-                {list.members.map((m) => (
+                {project.members.map((m) => (
                   <AssigneeMenuItem key={m.id} member={m} checked={task.assignedTo === m.id} />
                 ))}
                 {task.assignedTo !== null && (

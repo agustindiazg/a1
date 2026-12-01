@@ -1,4 +1,4 @@
-// Lightweight URL sync for /lists/:id, /today, /upcoming, /all, /assigned, /settings[/:section] and /join/:token.
+// Lightweight URL sync for /projects/:id, /today, /upcoming, /all, /assigned, /settings[/:section] and /join/:token.
 
 export const SETTINGS_SECTIONS = [
   "profile",
@@ -14,8 +14,8 @@ export const SETTINGS_SECTIONS = [
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export type RouteTarget =
-  | { kind: "lists" }
-  | { kind: "list"; listId: number }
+  | { kind: "projects" }
+  | { kind: "project"; projectId: number }
   | { kind: "today" }
   | { kind: "upcoming" }
   | { kind: "all" }
@@ -27,7 +27,7 @@ export type RouteTarget =
   | { kind: "oauth-authorize" }
   | { kind: "default" };
 
-const LIST_PATH = /^\/lists\/(\d+)\/?$/;
+const PROJECT_PATH = /^\/projects\/(\d+)\/?$/;
 const JOIN_PATH = /^\/join\/([a-zA-Z0-9_-]+)\/?$/;
 const SETTINGS_PATH = /^\/settings(?:\/([a-z]+))?\/?$/;
 
@@ -37,7 +37,7 @@ function isSection(value: string | undefined): value is SettingsSection {
 
 export function parseRoute(pathname = location.pathname): RouteTarget {
   if (pathname === "/oauth/authorize" || pathname === "/oauth/authorize/") return { kind: "oauth-authorize" };
-  if (pathname === "/lists" || pathname === "/lists/") return { kind: "lists" };
+  if (pathname === "/projects" || pathname === "/projects/") return { kind: "projects" };
   if (pathname === "/today" || pathname === "/today/") return { kind: "today" };
   if (pathname === "/upcoming" || pathname === "/upcoming/") return { kind: "upcoming" };
   if (pathname === "/all" || pathname === "/all/") return { kind: "all" };
@@ -48,17 +48,17 @@ export function parseRoute(pathname = location.pathname): RouteTarget {
   if (settingsMatch) return { kind: "settings", section: isSection(settingsMatch[1]) ? settingsMatch[1] : null };
   const joinMatch = JOIN_PATH.exec(pathname);
   if (joinMatch) return { kind: "join", token: joinMatch[1]! };
-  const listMatch = LIST_PATH.exec(pathname);
-  if (listMatch) return { kind: "list", listId: Number(listMatch[1]) };
+  const projectMatch = PROJECT_PATH.exec(pathname);
+  if (projectMatch) return { kind: "project", projectId: Number(projectMatch[1]) };
   return { kind: "default" };
 }
 
 export function routeToPath(target: RouteTarget): string {
   switch (target.kind) {
-    case "lists":
-      return "/lists";
-    case "list":
-      return `/lists/${target.listId}`;
+    case "projects":
+      return "/projects";
+    case "project":
+      return `/projects/${target.projectId}`;
     case "today":
       return "/today";
     case "upcoming":

@@ -2,7 +2,7 @@ import A1Kit
 import SwiftUI
 import UserNotifications
 
-/// "Editar" / "Agregar nota": title, notes, date, list, assignee. Title and notes save on close.
+/// "Editar" / "Agregar nota": title, notes, date, project, assignee. Title and notes save on close.
 struct EditTaskSheet: View {
   @Environment(AppStore.self) private var store
   @Environment(\.dismiss) private var dismiss
@@ -41,15 +41,15 @@ struct EditTaskSheet: View {
             } label: {
               Label("Prioridad", systemImage: "flag")
             }
-            Picker(selection: Binding(get: { task.listId }, set: { store.move(task.id, to: $0) })) {
-              ForEach(store.orderedLists) { Text($0.displayName).tag($0.id) }
+            Picker(selection: Binding(get: { task.projectId }, set: { store.move(task.id, to: $0) })) {
+              ForEach(store.orderedProjects) { Text($0.displayName).tag($0.id) }
             } label: {
-              Label("Lista", systemImage: "list.bullet")
+              Label("Proyecto", systemImage: "list.bullet")
             }
-            if let list = store.lists[task.listId], list.members.count > 1 {
+            if let project = store.projects[task.projectId], project.members.count > 1 {
               Picker(selection: Binding(get: { task.assignedTo }, set: { store.setAssignee(task.id, $0) })) {
                 Text("Sin asignar").tag(UserID?.none)
-                ForEach(list.members) { Text($0.name).tag(UserID?.some($0.id)) }
+                ForEach(project.members) { Text($0.name).tag(UserID?.some($0.id)) }
               } label: {
                 Label("Asignar a", systemImage: "person.crop.circle.badge.checkmark")
               }

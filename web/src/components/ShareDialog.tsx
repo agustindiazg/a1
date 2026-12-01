@@ -34,15 +34,15 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toaster";
 import { UserAvatar } from "@/components/ui/user-avatar";
-import { ListGlyph } from "@/components/ListGlyph";
+import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { ApiRequestError } from "@/lib/api";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { useIsMobile } from "@/lib/media";
 import { actions, displayName, profileOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import type { List, Member, UserSearchResult } from "../../../shared/types.ts";
+import type { Project, Member, UserSearchResult } from "../../../shared/types.ts";
 
-type Props = { list: List; open: boolean; onOpenChange: (open: boolean) => void; onClosed?: () => void };
+type Props = { project: Project; open: boolean; onOpenChange: (open: boolean) => void; onClosed?: () => void };
 
 type Person = { value: string; label: string; disabled: boolean; user: UserSearchResult };
 
@@ -54,24 +54,24 @@ const clean = (q: string) => q.trim().replace(/^@/, "").trim();
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
+export function ShareDialog({ project, open, onOpenChange, onClosed }: Props) {
   const { user, onlineUsers } = useStore();
   const locale = useLocale();
   const isMobile = useIsMobile();
   const es = locale === "es";
-  const isOwner = list.ownerId === user?.id;
-  /** "Only me" lists: only the owner invites by username. The server checks too (403). */
-  const canInvite = isOwner || list.invitePolicy !== "owner";
+  const isOwner = project.ownerId === user?.id;
+  /** "Only me" projects: only the owner invites by username. The server checks too (403). */
+  const canInvite = isOwner || project.invitePolicy !== "owner";
   // Losing the right to invite (live policy change) also hides any link loaded before.
   useEffect(() => {
     if (!canInvite) setInviteToken(null);
   }, [canInvite]);
-  const owner = profileOf(list.ownerId);
+  const owner = profileOf(project.ownerId);
   const helpId = useId();
 
   const search = useCallback(
-    (q: string, options: { signal: AbortSignal }) => actions.searchUsers(list.id, q, options),
-    [list.id],
+    (q: string, options: { signal: AbortSignal }) => actions.searchUsers(project.id, q, options),
+    [project.id],
   );
   const people = useAsyncOptions(search, { immediate: true, debounce: 200 });
   const [query, setQuery] = useState("");
@@ -95,13 +95,13 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
     if (open) {
       if (!wasOpen.current) reload();
       actions
-        .getInvite(list.id)
+        .getInvite(project.id)
         .then((token) => isOpen.current && setInviteToken(token))
         // 403: the owner switched to "Only me"; don't keep showing a link from before.
         .catch(() => isOpen.current && setInviteToken(null));
     }
     wasOpen.current = open;
-  }, [open, reload, list.id]);
+  }, [open, reload, project.id]);
 
   const inviteUrl = inviteToken ? `${location.origin}/join/${inviteToken}` : null;
 
@@ -109,7 +109,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
     setInviteBusy(true);
     setError("");
     try {
-      const token = await actions.createInvite(list.id);
+      const token = await actions.createInvite(project.id);
       if (!isOpen.current) return;
       setInviteToken(token);
       setAnnouncement("Invite link created.");
@@ -134,7 +134,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
     setInviteBusy(true);
     setError("");
     try {
-      await actions.revokeInvite(list.id);
+      await actions.revokeInvite(project.id);
       if (!isOpen.current) return;
       setInviteToken(null);
       setAnnouncement("Invite link disabled.");
@@ -158,7 +158,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
   async function nativeShareInvite() {
     if (!inviteUrl || typeof navigator.share !== "function") return;
     try {
-      await navigator.share({ title: `Join "${list.name}" on A1 Todo`, url: inviteUrl });
+      await navigator.share({ title: `Join "${project.name}" on A1 Todo`, url: inviteUrl });
     } catch {
       // user cancelled share sheet
     }
@@ -166,11 +166,11 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
 
   const searching = people.query !== "";
   const choices = useMemo(() => {
-    const hasAccess = (u: UserSearchResult) => list.members.some((m) => m.id === u.id) || pending.has(u.id);
+    const hasAccess = (u: UserSearchResult) => project.members.some((m) => m.id === u.id) || pending.has(u.id);
     const all: Person[] = people.items.map((u) => ({ value: valueOf(u), label: displayName(u), disabled: hasAccess(u), user: u }));
     // Keep the server's order, but people who already have access go last.
     return [...all.filter((p) => !p.disabled), ...all.filter((p) => p.disabled)];
-  }, [people.items, list.members, pending]);
+  }, [people.items, project.members, pending]);
   const failed = people.status === "error";
   const items: ListData<string, Person> = failed
     ? []
@@ -197,7 +197,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
     setPending((p) => new Map(p).set(id, person.user));
     try {
       // By id, not username: the person picked is the person invited, even after a rename.
-      await actions.addMember(list.id, id);
+      await actions.addMember(project.id, id);
       if (!isOpen.current) return;
       setAnnouncement(`Invited ${displayName(person.user)}.`);
       setFresh((s) => new Set(s).add(id));
@@ -205,7 +205,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
     } catch (err) {
       if (!isOpen.current) return;
       // A server error carries a useful message; a network failure ("Failed to fetch") doesn't.
-      // 403: the owner switched the list to "Only me" a moment ago.
+      // 403: the owner switched the project to "Only me" a moment ago.
       if (err instanceof ApiRequestError && err.status === 403) return setError(t("share.inviteForbidden"));
       const fromServer = err instanceof Error && !(err instanceof TypeError) && err.message;
       setError(fromServer || `Couldn't invite ${displayName(person.user)}. Try again.`);
@@ -221,7 +221,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
       .map((li) => li?.querySelector<HTMLElement>('button[aria-label^="Remove"]'))
       .find(Boolean);
     try {
-      await actions.removeMember(list.id, member.id);
+      await actions.removeMember(project.id, member.id);
       (neighbor ?? searchBox.current?.querySelector("input"))?.focus();
     } catch (err) {
       setError(err instanceof Error ? err.message : `Couldn't remove ${displayName(member)}.`);
@@ -233,7 +233,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
     if (
       !(await confirm({
         title: `Make ${displayName(member)} the owner?`,
-        description: `They'll be able to delete "${list.name}" and manage members. You'll stay on the list as a member.`,
+        description: `They'll be able to delete "${project.name}" and manage members. You'll stay on the project as a member.`,
         action: "Transfer ownership",
       }))
     ) {
@@ -241,7 +241,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
     }
     setError("");
     try {
-      await actions.transferOwnership(list.id, member.id);
+      await actions.transferOwnership(project.id, member.id);
       if (isOpen.current) setAnnouncement(`${displayName(member)} is now the owner.`);
     } catch (err) {
       if (isOpen.current) setError(err instanceof Error ? err.message : `Couldn't transfer ownership to ${displayName(member)}.`);
@@ -249,7 +249,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
   }
 
   const option = (p: Person) => <PersonOption key={p.value} person={p} pending={pending.has(p.user.id)} />;
-  const pendingRows = [...pending].filter(([id]) => !list.members.some((m) => m.id === id));
+  const pendingRows = [...pending].filter(([id]) => !project.members.some((m) => m.id === id));
 
   function handleOpenChange(next: boolean) {
     onOpenChange(next);
@@ -346,7 +346,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
                     </p>
                     <p className="mt-1 text-xs">
                       {es
-                        ? "Para personas con las que todavía no compartiste listas, escribí su usuario exacto."
+                        ? "Para personas con las que todavía no compartiste proyectos, escribí su usuario exacto."
                         : "For people you haven't shared with yet, type their exact username."}
                     </p>
                   </>
@@ -388,7 +388,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
                 {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
                   <Button type="button" size="sm" variant="secondary" className="h-8 rounded-full md:rounded-md" onClick={() => void nativeShareInvite()}>
                     <Share2Icon />
-                    {t("list.share", locale)}
+                    {t("project.share", locale)}
                   </Button>
                 )}
                 {isOwner && (
@@ -422,7 +422,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
           ) : (
             <div className="ios-grouped-card flex items-center justify-between gap-3 px-4 py-3.5 md:rounded-lg md:border md:border-dashed md:bg-transparent md:px-3 md:py-2.5">
               <p className="text-[13px] leading-snug text-muted-foreground md:text-xs">
-                {es ? "Cualquiera con el enlace puede sumarse a esta lista." : "Anyone with the link can join this list."}
+                {es ? "Cualquiera con el enlace puede sumarse a este proyecto." : "Anyone with the link can join this project."}
               </p>
               <Button type="button" size="sm" variant="secondary" className="shrink-0 rounded-full px-3.5 md:rounded-md" disabled={inviteBusy} onClick={() => void createOrResetInvite()}>
                 <Link2Icon />
@@ -435,10 +435,10 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
 
       <section className="flex flex-col gap-2" aria-labelledby={`${helpId}-access`}>
         <h3 id={`${helpId}-access`} className="text-sm font-medium">
-          {es ? `Personas con acceso · ${list.members.length}` : `People with access · ${list.members.length}`}
+          {es ? `Personas con acceso · ${project.members.length}` : `People with access · ${project.members.length}`}
         </h3>
         <ul className="ios-grouped-card flex flex-col divide-y md:rounded-lg md:border md:bg-transparent md:shadow-none" aria-labelledby={`${helpId}-access`}>
-          {list.members.map((m) => (
+          {project.members.map((m) => (
             <MemberRow
               key={m.id}
               member={m}
@@ -446,7 +446,7 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
               online={m.id !== user?.id && onlineUsers.has(m.id)}
               fresh={fresh.has(m.id)}
             >
-              {m.id === list.ownerId ? (
+              {m.id === project.ownerId ? (
                 <Badge variant="secondary">{es ? "Dueño" : "Owner"}</Badge>
               ) : isOwner ? (
                 <div className="flex items-center gap-0.5">
@@ -500,19 +500,19 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
         {/* Opened from a menu or button: don't auto-focus the search input and pop the keyboard immediately. */}
         <DrawerContent initialFocus="content" className="ios-sheet ios-modal-sheet">
           <div className="flex flex-col items-center pt-2.5 pb-1.5">
-            <DrawerHandle aria-label={tf("share.title", { name: list.name }, locale)} />
+            <DrawerHandle aria-label={tf("share.title", { name: project.name }, locale)} />
           </div>
           <div className="flex items-start justify-between gap-3 px-5 pt-1 pb-3">
             <div className="min-w-0 flex-1">
               <DrawerTitle className="flex min-w-0 items-center gap-2 text-[20px] leading-snug font-bold tracking-[-0.02em]">
-                {(list.icon || list.color) && <ListGlyph list={list} fallback={null} className="text-base" />}
-                <span className="truncate">{tf("share.title", { name: list.name }, locale)}</span>
+                {(project.icon || project.color) && <ProjectGlyph project={project} fallback={null} className="text-base" />}
+                <span className="truncate">{tf("share.title", { name: project.name }, locale)}</span>
               </DrawerTitle>
               <DrawerDescription className="mt-1 text-[13px] leading-snug text-muted-foreground">
-                {es ? "Todos acá ven los cambios de esta lista en vivo." : "Everyone here sees changes to this list live."}
+                {es ? "Todos acá ven los cambios de este proyecto en vivo." : "Everyone here sees changes to this project live."}
               </DrawerDescription>
             </div>
-            <DrawerClose className="ios-sheet-close" aria-label={t("lists.done", locale)}>
+            <DrawerClose className="ios-sheet-close" aria-label={t("projects.done", locale)}>
               <XIcon aria-hidden="true" />
             </DrawerClose>
           </div>
@@ -535,18 +535,18 @@ export function ShareDialog({ list, open, onOpenChange, onClosed }: Props) {
       <DialogContent initialFocus={matchMedia("(pointer: coarse)").matches ? "content" : undefined}>
         <div className="flex flex-col gap-1.5">
           <DialogTitle className="flex min-w-0 items-center gap-2 text-lg font-semibold">
-            {(list.icon || list.color) && <ListGlyph list={list} fallback={null} className="text-base" />}
-            <span className="truncate">{tf("share.title", { name: list.name }, locale)}</span>
+            {(project.icon || project.color) && <ProjectGlyph project={project} fallback={null} className="text-base" />}
+            <span className="truncate">{tf("share.title", { name: project.name }, locale)}</span>
           </DialogTitle>
           <DialogDescription className="text-muted-foreground">
-            {es ? "Todos acá ven los cambios de esta lista en vivo." : "Everyone here sees changes to this list live."}
+            {es ? "Todos acá ven los cambios de este proyecto en vivo." : "Everyone here sees changes to this project live."}
           </DialogDescription>
         </div>
 
         {body}
 
         <div className="flex justify-end">
-          <DialogClose className={buttonVariants({ variant: "outline" })}>{t("lists.done", locale)}</DialogClose>
+          <DialogClose className={buttonVariants({ variant: "outline" })}>{t("projects.done", locale)}</DialogClose>
         </div>
       </DialogContent>
     </Dialog>
@@ -559,8 +559,8 @@ function PersonOption({ person, pending }: { person: Person; pending: boolean })
     ? pending
       ? "inviting"
       : "already has access"
-    : user.sharedLists > 0
-      ? `shares ${plural(user.sharedLists, "list")}`
+    : user.sharedProjects > 0
+      ? `shares ${plural(user.sharedProjects, "project")}`
       : null;
   // "Ana, @ana" with a display name; just "@bob" without one (not "bob, @bob").
   const name = user.displayName ? `${user.displayName}, @${user.username}` : `@${user.username}`;
@@ -582,8 +582,8 @@ function PersonOption({ person, pending }: { person: Person; pending: boolean })
           Has access
           <CheckIcon aria-hidden="true" className="size-3.5" />
         </span>
-      ) : user.sharedLists > 0 ? (
-        <span className="text-xs text-muted-foreground">Shares {plural(user.sharedLists, "list")}</span>
+      ) : user.sharedProjects > 0 ? (
+        <span className="text-xs text-muted-foreground">Shares {plural(user.sharedProjects, "project")}</span>
       ) : null}
     </ComboboxItem>
   );

@@ -72,21 +72,21 @@ private struct OnboardingFeaturesStep: View {
     var items = [
       Item(
         title: "En vivo, en todos tus dispositivos",
-        detail: "Lo que cambiás aparece al instante en tu iPhone, tu compu y para todos los de la lista. Si perdés conexión, se pone al día apenas volvés.",
+        detail: "Lo que cambiás aparece al instante en tu iPhone, tu compu y para todos los del proyecto. Si perdés conexión, se pone al día apenas volvés.",
         example: AnyView(
-          Text("Te dejamos una lista “My tasks” con un par de tareas para probar.")
+          Text("Te dejamos un proyecto “My tasks” con un par de tareas para probar.")
             .font(.subheadline)
             .foregroundStyle(.primary.opacity(0.8))
         )
       ),
       Item(
         title: "Compartí y asigná",
-        detail: "Desde el menú ⋯ de una lista, elegí Compartir… para mandar un link de invitación. En una lista compartida, asigná una tarea desde su menú con Asignar a.",
+        detail: "Desde el menú ⋯ de un proyecto, elegí Compartir… para mandar un link de invitación. En un proyecto compartido, asigná una tarea desde su menú con Asignar a.",
         example: AnyView(TaskRowMock())
       ),
       Item(
         title: "Planificá tus días",
-        detail: "Ponele fecha a una tarea y aparece en Hoy y Próximos, de todas tus listas. Lo que otros te asignan cae en Asignadas a mí.",
+        detail: "Ponele fecha a una tarea y aparece en Hoy y Próximos, de todos tus proyectos. Lo que otros te asignan cae en Asignadas a mí.",
         example: AnyView(
           HStack(spacing: 8) {
             ForEach(["Hoy", "Próximos", "Asignadas a mí"], id: \.self) { Pill(text: $0) }
@@ -111,7 +111,7 @@ private struct OnboardingFeaturesStep: View {
     // On iPhone and iPad it's Siri and Shortcuts (AppIntents.swift: AddTaskIntent, OpenQuickCaptureIntent).
     items.append(Item(
       title: "Anotá con Siri",
-      detail: "Pedile a Siri que agregue una tarea y la guarda en tu lista sin abrir la app. Las mismas acciones están en Atajos, Spotlight y el botón de Acción.",
+      detail: "Pedile a Siri que agregue una tarea y la guarda en tu proyecto sin abrir la app. Las mismas acciones están en Atajos, Spotlight y el botón de Acción.",
       example: AnyView(
         VStack(alignment: .leading, spacing: 10) {
           QuoteBlock(lines: ["“Oye Siri, agregar tarea en A1”", "“Captura rápida en A1”"])
@@ -124,10 +124,10 @@ private struct OnboardingFeaturesStep: View {
     #endif
     items.append(Item(
       title: "Conectá tu agente de IA",
-      detail: "Claude, ChatGPT, Codex, Cursor o Claude Code pueden leer y manejar tus listas por vos.",
+      detail: "Claude, ChatGPT, Codex, Cursor o Claude Code pueden leer y manejar tus proyectos por vos.",
       example: AnyView(
         VStack(alignment: .leading, spacing: 10) {
-          QuoteBlock(lines: ["“agregá leche y huevos a la lista del súper”", "“¿qué vence esta semana?”"])
+          QuoteBlock(lines: ["“agregá leche y huevos al proyecto del súper”", "“¿qué vence esta semana?”"])
           Text("Se configura desde Perfil → Asistentes de IA.")
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -150,7 +150,7 @@ private struct OnboardingClaimStep: View {
   var body: some View {
     OnboardingShell(
       title: "Reclamá tu usuario.",
-      subtitle: Text("Ahora sos \(usernameText(store.me?.username)). Elegí un usuario y una contraseña para entrar desde cualquier dispositivo y que te puedan invitar por nombre. Tus listas quedan como están.")
+      subtitle: Text("Ahora sos \(usernameText(store.me?.username)). Elegí un usuario y una contraseña para entrar desde cualquier dispositivo y que te puedan invitar por nombre. Tus proyectos quedan como están.")
     ) {
       Form {
         GuestAccountFields(values: $fields, onSubmit: save)

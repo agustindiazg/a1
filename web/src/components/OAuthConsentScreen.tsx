@@ -12,22 +12,22 @@ import { TOKEN_SCOPES, type OAuthAuthorizePreview, type TokenScope } from "../..
 const SCOPE_LABELS: Record<TokenScope, { label: I18nKey; desc: I18nKey }> = {
   read: { label: "oauth.scope.read", desc: "oauth.scope.readDesc" },
   "tasks:write": { label: "oauth.scope.tasks:write", desc: "oauth.scope.tasks:writeDesc" },
-  "lists:write": { label: "oauth.scope.lists:write", desc: "oauth.scope.lists:writeDesc" },
+  "projects:write": { label: "oauth.scope.projects:write", desc: "oauth.scope.projects:writeDesc" },
   sharing: { label: "oauth.scope.sharing", desc: "oauth.scope.sharingDesc" },
 };
 
 /** OAuth 2.1 consent screen mounted at /oauth/authorize. */
 export function OAuthConsentScreen() {
   const locale = useLocale();
-  const { user, lists } = useStore();
+  const { user, projects } = useStore();
   const [preview, setPreview] = useState<OAuthAuthorizePreview | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
   const [selectedScopes, setSelectedScopes] = useState<Set<TokenScope>>(new Set(["read", "tasks:write"]));
-  const [listMode, setListMode] = useState<"all" | "selected">("all");
-  const [selectedListIds, setSelectedListIds] = useState<Set<number>>(new Set());
+  const [projectMode, setProjectMode] = useState<"all" | "selected">("all");
+  const [selectedProjectIds, setSelectedProjectIds] = useState<Set<number>>(new Set());
 
   const params = new URLSearchParams(location.search);
   const codeChallenge = params.get("code_challenge") ?? "";
@@ -52,8 +52,8 @@ export function OAuthConsentScreen() {
     };
   }, []);
 
-  const allLists = [...lists.values()];
-  const listSelectionInvalid = listMode === "selected" && selectedListIds.size === 0;
+  const allProjects = [...projects.values()];
+  const projectSelectionInvalid = projectMode === "selected" && selectedProjectIds.size === 0;
 
   function setScopeChecked(scope: TokenScope, checked: boolean) {
     if (scope === "read") return;
@@ -65,8 +65,8 @@ export function OAuthConsentScreen() {
     });
   }
 
-  function setListChecked(id: number, checked: boolean) {
-    setSelectedListIds((cur) => {
+  function setProjectChecked(id: number, checked: boolean) {
+    setSelectedProjectIds((cur) => {
       const next = new Set(cur);
       if (checked) next.add(id);
       else next.delete(id);
@@ -75,7 +75,7 @@ export function OAuthConsentScreen() {
   }
 
   async function onAllow() {
-    if (!preview || listSelectionInvalid) return;
+    if (!preview || projectSelectionInvalid) return;
     setSubmitting(true);
     setError("");
     try {
@@ -85,7 +85,7 @@ export function OAuthConsentScreen() {
         codeChallenge,
         codeChallengeMethod: codeChallengeMethod === "S256" ? "S256" : "S256",
         scopes: TOKEN_SCOPES.filter((s) => selectedScopes.has(s)),
-        allowedListIds: listMode === "selected" ? [...selectedListIds] : null,
+        allowedProjectIds: projectMode === "selected" ? [...selectedProjectIds] : null,
         resource: preview.resource,
         state: preview.state,
       });
@@ -98,7 +98,7 @@ export function OAuthConsentScreen() {
 
   function onDeny() {
     if (!preview) {
-      actions.selectView("lists");
+      actions.selectView("projects");
       return;
     }
     const dest = new URL(preview.redirectUri);
@@ -125,7 +125,7 @@ export function OAuthConsentScreen() {
               <CardDescription>{error}</CardDescription>
             </CardHeader>
             <CardFooter>
-              <Button type="button" variant="outline" onClick={() => actions.selectView("lists")} className="w-full">
+              <Button type="button" variant="outline" onClick={() => actions.selectView("projects")} className="w-full">
                 {t("oauth.backToApp", locale)}
               </Button>
             </CardFooter>
@@ -197,27 +197,27 @@ export function OAuthConsentScreen() {
                 </div>
               </div>
 
-              {allLists.length > 0 && (
+              {allProjects.length > 0 && (
                 <div className="flex flex-col gap-2">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                      {t("tokens.listsAccessLabel", locale)}
+                      {t("tokens.projectsAccessLabel", locale)}
                     </p>
-                    <SegmentedControl value={listMode} onValueChange={(v) => v && setListMode(v as "all" | "selected")}>
+                    <SegmentedControl value={projectMode} onValueChange={(v) => v && setProjectMode(v as "all" | "selected")}>
                       <SegmentedControlIndicator />
-                      <SegmentedControlItem value="all">{t("tokens.listsAll", locale)}</SegmentedControlItem>
-                      <SegmentedControlItem value="selected">{t("tokens.listsSelected", locale)}</SegmentedControlItem>
+                      <SegmentedControlItem value="all">{t("tokens.projectsAll", locale)}</SegmentedControlItem>
+                      <SegmentedControlItem value="selected">{t("tokens.projectsSelected", locale)}</SegmentedControlItem>
                     </SegmentedControl>
                   </div>
-                  {listMode === "selected" && (
+                  {projectMode === "selected" && (
                     <div className="flex flex-col gap-1.5">
-                      <p className="text-xs text-muted-foreground">{t("tokens.listsSelectHint", locale)}</p>
+                      <p className="text-xs text-muted-foreground">{t("tokens.projectsSelectHint", locale)}</p>
                       <div className="max-h-40 divide-y overflow-y-auto rounded-lg border">
-                        {allLists.map((l) => (
+                        {allProjects.map((l) => (
                           <label key={l.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm">
                             <Checkbox
-                              checked={selectedListIds.has(l.id)}
-                              onCheckedChange={(value) => setListChecked(l.id, value === true)}
+                              checked={selectedProjectIds.has(l.id)}
+                              onCheckedChange={(value) => setProjectChecked(l.id, value === true)}
                               className="size-4 shrink-0 rounded-[0.25rem]"
                             >
                               <CheckboxIndicator />
@@ -248,7 +248,7 @@ export function OAuthConsentScreen() {
               <Button
                 type="button"
                 onClick={() => void onAllow()}
-                disabled={submitting || listSelectionInvalid}
+                disabled={submitting || projectSelectionInvalid}
                 className="flex-1"
               >
                 {submitting ? t("oauth.allowing", locale) : t("oauth.allow", locale)}

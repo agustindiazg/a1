@@ -3,7 +3,7 @@ import SwiftUI
 import UserNotifications
 
 /// "Nueva tarea" (web: MobileCapture): × | Nueva tarea | ✓, title + notes, then List, Date chips and
-/// "Asignar a" for shared lists. Starts on the list on screen, and with today's date from "Hoy".
+/// "Asignar a" for shared projects. Starts on the project on screen, and with today's date from "Hoy".
 struct CaptureSheet: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -11,7 +11,7 @@ struct CaptureSheet: View {
 
   @State private var title = ""
   @State private var notes = ""
-  @State private var listId: ListID?
+  @State private var projectId: ProjectID?
   @State private var date: String?
   @State private var customDate = false
   @State private var moreExpanded = false
@@ -27,8 +27,8 @@ struct CaptureSheet: View {
   private var draftKey: String { "a1.capture.\(store.me?.id ?? 0)" }
 
   var body: some View {
-    let available = store.orderedLists
-    let selected = listId.flatMap { store.lists[$0] } ?? available.first
+    let available = store.orderedProjects
+    let selected = projectId.flatMap { store.projects[$0] } ?? available.first
     let shared = (selected?.members.count ?? 0) > 1
     let today = DueDates.today(), tomorrow = DueDates.addingDays(1)
     let isCustom = date != nil && date != today && date != tomorrow
@@ -49,11 +49,11 @@ struct CaptureSheet: View {
         Section {
           if let selected {
             NavigationLink {
-              ListPicker(selection: Binding(get: { selected.id }, set: { listId = $0; assignee = nil }))
+              ProjectPicker(selection: Binding(get: { selected.id }, set: { projectId = $0; assignee = nil }))
             } label: {
-              LabeledContent("Lista") {
+              LabeledContent("Proyecto") {
                 HStack(spacing: 8) {
-                  ListBadge(list: selected, size: 22)
+                  ProjectBadge(project: selected, size: 22)
                   Text(selected.name).foregroundStyle(.primary)
                 }
               }
@@ -189,7 +189,7 @@ struct CaptureSheet: View {
         ready = true
         if let prefill = nav.capturePrefill {
           nav.capturePrefill = nil
-          listId = store.inboxListId ?? nav.currentListId
+          projectId = store.inboxProjectId ?? nav.currentProjectId
           if prefill.hasContent {
             title = prefill.title ?? ""
             notes = prefill.notes ?? ""
@@ -199,7 +199,7 @@ struct CaptureSheet: View {
             title = UserDefaults.standard.string(forKey: draftKey) ?? ""
           }
         } else {
-          listId = nav.currentListId ?? store.inboxListId
+          projectId = nav.currentProjectId ?? store.inboxProjectId
           date = nav.onToday ? today : nil
           title = UserDefaults.standard.string(forKey: draftKey) ?? ""
         }
@@ -208,7 +208,7 @@ struct CaptureSheet: View {
       .onChange(of: nav.capturePrefill) { _, prefill in
         guard let prefill else { return }
         nav.capturePrefill = nil
-        listId = store.inboxListId ?? listId
+        projectId = store.inboxProjectId ?? projectId
         if let t = prefill.title { title = t }
         if let n = prefill.notes { notes = n }
         if let d = prefill.dueDate { date = d }
@@ -220,7 +220,7 @@ struct CaptureSheet: View {
   }
 
   private func submit() {
-    let selected = listId.flatMap { store.lists[$0] } ?? store.orderedLists.first
+    let selected = projectId.flatMap { store.projects[$0] } ?? store.orderedProjects.first
     guard let selected, !title.trimmingCharacters(in: .whitespaces).isEmpty else { return }
     let shared = selected.members.count > 1
     let cleanNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -288,28 +288,28 @@ struct Chip: View {
   }
 }
 
-struct ListPicker: View {
+struct ProjectPicker: View {
   @Environment(AppStore.self) private var store
   @Environment(\.dismiss) private var dismiss
-  @Binding var selection: ListID
+  @Binding var selection: ProjectID
 
   var body: some View {
-    List(store.orderedLists) { list in
+    List(store.orderedProjects) { project in
       Button {
-        selection = list.id
+        selection = project.id
         dismiss()
       } label: {
         HStack(spacing: 12) {
-          ListBadge(list: list)
-          Text(list.name).fontWeight(list.id == selection ? .semibold : .regular)
+          ProjectBadge(project: project)
+          Text(project.name).fontWeight(project.id == selection ? .semibold : .regular)
           Spacer()
-          if list.id == selection { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).fontWeight(.semibold) }
+          if project.id == selection { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).fontWeight(.semibold) }
         }
       }
       .tint(.primary)
     }
     .a1PlainListButtons()
-    .navigationTitle("Elegir lista")
+    .navigationTitle("Elegir proyecto")
     .inlineNavigationTitle()
   }
 }

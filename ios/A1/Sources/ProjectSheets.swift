@@ -1,23 +1,23 @@
 import A1Kit
 import SwiftUI
 
-/// Curated emoji set matching the web's LIST_EMOJIS for quick list customization.
-private let curatedListEmojis = [
+/// Curated emoji set matching the web's PROJECT_EMOJIS for quick project customization.
+private let curatedProjectEmojis = [
   "📋", "🛒", "🏠", "💼", "💡", "🎯", "⭐", "🔥",
   "✈️", "🎁", "🍳", "💪", "📚", "💻", "🐶", "🌱",
   "🎉", "❤️", "🧹", "🔧", "💰", "📅", "🎵", "🎨",
 ]
 
-/// "Nueva lista": bottom sheet/drawer matching CaptureSheet (× | Nueva lista | ✓) with live preview,
-/// color swatches, and quick emoji picker so users immediately discover list customization.
-struct CreateListSheet: View {
+/// "Nuevo proyecto": bottom sheet/drawer matching CaptureSheet (× | Nuevo proyecto | ✓) with live preview,
+/// color swatches, and quick emoji picker so users immediately discover project customization.
+struct CreateProjectSheet: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   @Environment(\.dismiss) private var dismiss
 
   @State private var name = ""
   @State private var icon = ""
-  @State private var color: ListColor?
+  @State private var color: ProjectColor?
   @State private var busy = false
   @FocusState private var nameFocused: Bool
 
@@ -45,7 +45,7 @@ struct CreateListSheet: View {
             .animation(.easeInOut(duration: 0.16), value: color)
             .animation(.easeInOut(duration: 0.16), value: icon)
 
-            TextField("Nombre de la lista", text: $name)
+            TextField("Nombre del proyecto", text: $name)
               .font(.title3.weight(.semibold))
               .multilineTextAlignment(.center)
               .focused($nameFocused)
@@ -61,7 +61,7 @@ struct CreateListSheet: View {
         Section("Color") {
           HStack(spacing: 0) {
             Swatch(color: nil, selected: color == nil) { color = nil }.frame(maxWidth: .infinity)
-            ForEach(ListColor.allCases, id: \.self) { c in
+            ForEach(ProjectColor.allCases, id: \.self) { c in
               Swatch(color: c, selected: color == c) { color = c }.frame(maxWidth: .infinity)
             }
           }
@@ -70,11 +70,11 @@ struct CreateListSheet: View {
         }
 
         Section("Ícono") {
-          ListEmojiPicker(icon: $icon)
+          ProjectEmojiPicker(icon: $icon)
         }
       }
       .a1SheetFrame(minWidth: 440, minHeight: 460)
-      .navigationTitle("Nueva lista")
+      .navigationTitle("Nuevo proyecto")
       .inlineNavigationTitle()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -90,7 +90,7 @@ struct CreateListSheet: View {
             }
           }
           .disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty)
-          .accessibilityLabel("Crear lista")
+          .accessibilityLabel("Crear proyecto")
         }
       }
       .onAppear {
@@ -107,9 +107,9 @@ struct CreateListSheet: View {
     busy = true
     Task {
       let chosenIcon = icon.isEmpty ? nil : icon
-      if let list = await store.createList(name: trimmed, icon: chosenIcon, color: color) {
+      if let project = await store.createProject(name: trimmed, icon: chosenIcon, color: color) {
         dismiss()
-        nav.open(list.id)
+        nav.open(project.id)
       } else {
         busy = false
       }
@@ -117,8 +117,8 @@ struct CreateListSheet: View {
   }
 }
 
-/// Curated emoji grid + custom emoji input shared by CreateListSheet and ListSettingsSheet.
-struct ListEmojiPicker: View {
+/// Curated emoji grid + custom emoji input shared by CreateProjectSheet and ProjectSettingsSheet.
+struct ProjectEmojiPicker: View {
   @Binding var icon: String
 
   private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 8)
@@ -126,7 +126,7 @@ struct ListEmojiPicker: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       LazyVGrid(columns: columns, spacing: 8) {
-        ForEach(curatedListEmojis, id: \.self) { emoji in
+        ForEach(curatedProjectEmojis, id: \.self) { emoji in
           let active = icon == emoji
           Button {
             icon = active ? "" : emoji
@@ -165,11 +165,11 @@ struct ListEmojiPicker: View {
   }
 }
 
-/// "Compartir “Lista”" (web: ShareDialog): members, invite by username, and the invite link.
+/// "Compartir “Proyecto”" (web: ShareDialog): members, invite by username, and the invite link.
 struct ShareSheet: View {
   @Environment(AppStore.self) private var store
   @Environment(\.dismiss) private var dismiss
-  let listId: ListID
+  let projectId: ProjectID
 
   @State private var query = ""
   @State private var results: [UserSearchResult] = []
@@ -178,9 +178,9 @@ struct ShareSheet: View {
 
   var body: some View {
     NavigationStack {
-      if let list = store.lists[listId] {
-        let isOwner = store.isOwner(listId)
-        let canInvite = store.canInvite(listId)
+      if let project = store.projects[projectId] {
+        let isOwner = store.isOwner(projectId)
+        let canInvite = store.canInvite(projectId)
         Form {
           if canInvite {
             Section {
@@ -190,7 +190,7 @@ struct ShareSheet: View {
               ForEach(results) { person in
                 Button {
                   Task {
-                    if await store.addMember(person.id, to: listId) {
+                    if await store.addMember(person.id, to: projectId) {
                       query = ""
                       await search()
                     }
@@ -211,17 +211,17 @@ struct ShareSheet: View {
             } header: {
               Text("Invitar personas")
             } footer: {
-              Text(query.isEmpty ? "Personas con las que ya compartís listas." : "Escribí el usuario exacto para invitar a alguien nuevo.")
+              Text(query.isEmpty ? "Personas con las que ya compartís proyectos." : "Escribí el usuario exacto para invitar a alguien nuevo.")
             }
           } else {
             Section {
-              Text("Solo \(store.profile(list.ownerId)?.name ?? "el dueño") puede invitar personas a esta lista.")
+              Text("Solo \(store.profile(project.ownerId)?.name ?? "el dueño") puede invitar personas a este proyecto.")
                 .foregroundStyle(.secondary)
             }
           }
 
-          Section("Personas · \(list.members.count)") {
-            ForEach(list.members) { m in
+          Section("Personas · \(project.members.count)") {
+            ForEach(project.members) { m in
               HStack(spacing: 12) {
                 Avatar(profile: m, size: 32)
                   .overlay(alignment: .bottomTrailing) {
@@ -234,11 +234,11 @@ struct ShareSheet: View {
                   Text("@\(m.username)").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if m.id == list.ownerId { Text("Dueño").font(.caption).foregroundStyle(.secondary) }
+                if m.id == project.ownerId { Text("Dueño").font(.caption).foregroundStyle(.secondary) }
               }
               .swipeActions {
                 if isOwner && m.id != store.me?.id {
-                  Button("Quitar", role: .destructive) { Task { await store.removeMember(m.id, from: listId) } }
+                  Button("Quitar", role: .destructive) { Task { await store.removeMember(m.id, from: projectId) } }
                 }
               }
             }
@@ -248,17 +248,17 @@ struct ShareSheet: View {
             Section {
               if let token = inviteToken {
                 let url = store.api.inviteURL(token: token)
-                ShareLink(item: url, subject: Text(list.name), message: Text("Sumate a “\(list.name)” en A1")) {
+                ShareLink(item: url, subject: Text(project.name), message: Text("Sumate a “\(project.name)” en A1")) {
                   Label("Compartir link de invitación", systemImage: "square.and.arrow.up")
                 }
                 Button { Pasteboard.copy(url) } label: { Label("Copiar link", systemImage: "link") }
                 if isOwner {
-                  Button { Task { inviteToken = try? await store.api.resetInvite(listId: listId) } } label: {
+                  Button { Task { inviteToken = try? await store.api.resetInvite(projectId: projectId) } } label: {
                     Label("Restablecer link", systemImage: "arrow.clockwise")
                   }
                   Button(role: .destructive) {
                     Task {
-                      try? await store.api.disableInvite(listId: listId)
+                      try? await store.api.disableInvite(projectId: projectId)
                       inviteToken = nil
                     }
                   } label: {
@@ -266,22 +266,22 @@ struct ShareSheet: View {
                   }
                 }
               } else if isOwner {
-                Button { Task { inviteToken = try? await store.api.resetInvite(listId: listId) } } label: {
+                Button { Task { inviteToken = try? await store.api.resetInvite(projectId: projectId) } } label: {
                   Label("Crear link de invitación", systemImage: "link")
                 }
               } else if loadedInvite {
-                Text("Todavía no hay un link de invitación. Pedile a \(store.profile(list.ownerId)?.name ?? "el dueño") que cree uno.")
+                Text("Todavía no hay un link de invitación. Pedile a \(store.profile(project.ownerId)?.name ?? "el dueño") que cree uno.")
                   .foregroundStyle(.secondary)
               }
             } header: {
               Text("Link de invitación")
             } footer: {
-              Text("Cualquiera con el link puede sumarse y ver y editar la lista.")
+              Text("Cualquiera con el link puede sumarse y ver y editar el proyecto.")
             }
           }
         }
         .a1SheetFrame(minWidth: 460, minHeight: 420)
-        .navigationTitle("Compartir “\(list.name)”")
+        .navigationTitle("Compartir “\(project.name)”")
         .inlineNavigationTitle()
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Listo", role: .confirm) { dismiss() } } }
         .task(id: query) {
@@ -291,53 +291,53 @@ struct ShareSheet: View {
         }
         .task {
           guard canInvite else { return }
-          inviteToken = try? await store.api.inviteToken(listId: listId)
+          inviteToken = try? await store.api.inviteToken(projectId: projectId)
           loadedInvite = true
         }
       } else {
-        ContentUnavailableView("Esta lista ya no está disponible", systemImage: "list.bullet")
+        ContentUnavailableView("Este proyecto ya no está disponible", systemImage: "list.bullet")
       }
     }
   }
 
   private func search() async {
     let q = query.trimmingCharacters(in: .whitespaces)
-    let found = (try? await store.api.searchUsers(q, excludeList: listId)) ?? []
-    let members = Set(store.lists[listId]?.members.map(\.id) ?? [])
+    let found = (try? await store.api.searchUsers(q, excludeProject: projectId)) ?? []
+    let members = Set(store.projects[projectId]?.members.map(\.id) ?? [])
     results = found.filter { !members.contains($0.id) }
   }
 }
 
-/// "Ajustes de la lista" (web: ListSettingsDialog). "Para todos": name, icon, color, cover, who can invite.
+/// "Ajustes del proyecto" (web: ProjectSettingsDialog). "Para todos": name, icon, color, cover, who can invite.
 /// "Solo para vos": completed tasks, mute, archive.
-struct ListSettingsSheet: View {
+struct ProjectSettingsSheet: View {
   @Environment(AppStore.self) private var store
   @Environment(\.dismiss) private var dismiss
-  let listId: ListID
+  let projectId: ProjectID
 
   @State private var name = ""
   @State private var icon = ""
-  @State private var color: ListColor?
-  @State private var cover: ListCover?
+  @State private var color: ProjectColor?
+  @State private var cover: ProjectCover?
   @State private var policy: InvitePolicy = .members
   @State private var loaded = false
 
   var body: some View {
     NavigationStack {
-      if let list = store.lists[listId] {
-        let isOwner = store.isOwner(listId)
+      if let project = store.projects[projectId] {
+        let isOwner = store.isOwner(projectId)
         Form {
           Section {
             TextField("Nombre", text: $name)
             VStack(alignment: .leading, spacing: 10) {
               Text("Ícono")
-              ListEmojiPicker(icon: $icon)
+              ProjectEmojiPicker(icon: $icon)
             }
             VStack(alignment: .leading, spacing: 10) {
               Text("Color")
               HStack(spacing: 0) {
                 Swatch(color: nil, selected: color == nil) { color = nil }.frame(maxWidth: .infinity)
-                ForEach(ListColor.allCases, id: \.self) { c in
+                ForEach(ProjectColor.allCases, id: \.self) { c in
                   Swatch(color: c, selected: color == c) { color = c }.frame(maxWidth: .infinity)
                 }
               }
@@ -355,65 +355,65 @@ struct ListSettingsSheet: View {
           } header: {
             Text("Para todos")
           } footer: {
-            if !isOwner { Text("Solo \(store.profile(list.ownerId)?.name ?? "el dueño") puede cambiar quién invita.") }
+            if !isOwner { Text("Solo \(store.profile(project.ownerId)?.name ?? "el dueño") puede cambiar quién invita.") }
           }
 
           Section {
-            CompletedModePicker(listId: listId, inForm: true)
-            if list.members.count > 1 {
+            CompletedModePicker(projectId: projectId, inForm: true)
+            if project.members.count > 1 {
               Toggle("Silenciar alertas en vivo", isOn: Binding(
-                get: { store.prefs[listId]?.muted ?? false },
-                set: { store.setPrefs(listId, ListPrefsPatch(muted: $0)) }
+                get: { store.prefs[projectId]?.muted ?? false },
+                set: { store.setPrefs(projectId, ProjectPrefsPatch(muted: $0)) }
               ))
             }
-            Toggle("Archivar lista", isOn: Binding(
-              get: { store.prefs[listId]?.archived ?? false },
-              set: { store.setPrefs(listId, ListPrefsPatch(archived: $0)) }
+            Toggle("Archivar proyecto", isOn: Binding(
+              get: { store.prefs[projectId]?.archived ?? false },
+              set: { store.setPrefs(projectId, ProjectPrefsPatch(archived: $0)) }
             ))
           } header: {
             Text("Solo para vos")
           }
         }
         .a1SheetFrame(minWidth: 440, minHeight: 420)
-        .navigationTitle("Ajustes de la lista")
+        .navigationTitle("Ajustes del proyecto")
         .inlineNavigationTitle()
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Cancelar", role: .cancel) { dismiss() } }
           ToolbarItem(placement: .confirmationAction) {
-            Button("Guardar", role: .confirm) { save(list) }
+            Button("Guardar", role: .confirm) { save(project) }
               .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
           }
         }
         .onAppear {
           guard !loaded else { return }
-          name = list.name
-          icon = list.icon ?? ""
-          color = list.color
-          cover = list.cover
-          policy = list.invitePolicy
+          name = project.name
+          icon = project.icon ?? ""
+          color = project.color
+          cover = project.cover
+          policy = project.invitePolicy
           loaded = true
         }
       }
     }
   }
 
-  private func save(_ list: TaskList) {
+  private func save(_ project: TaskProject) {
     let trimmedName = name.trimmingCharacters(in: .whitespaces)
     let newIcon: String? = icon.isEmpty ? nil : icon
-    let update = ListUpdate(
-      name: trimmedName != list.name ? trimmedName : nil,
-      icon: newIcon != list.icon ? .some(newIcon) : nil,
-      color: color != list.color ? .some(color) : nil,
-      cover: cover != list.cover ? .some(cover) : nil,
-      invitePolicy: store.isOwner(list.id) && policy != list.invitePolicy ? policy : nil
+    let update = ProjectUpdate(
+      name: trimmedName != project.name ? trimmedName : nil,
+      icon: newIcon != project.icon ? .some(newIcon) : nil,
+      color: color != project.color ? .some(color) : nil,
+      cover: cover != project.cover ? .some(cover) : nil,
+      invitePolicy: store.isOwner(project.id) && policy != project.invitePolicy ? policy : nil
     )
     dismiss()
-    Task { await store.updateList(list.id, update) }
+    Task { await store.updateProject(project.id, update) }
   }
 }
 
 struct Swatch: View {
-  let color: ListColor?
+  let color: ProjectColor?
   let selected: Bool
   let action: () -> Void
 
@@ -431,18 +431,18 @@ struct Swatch: View {
   }
 }
 
-/// Owner leaving a shared list: pick who takes it over (web: TransferOwnerDialog).
+/// Owner leaving a shared project: pick who takes it over (web: TransferOwnerDialog).
 struct TransferLeaveSheet: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   @Environment(\.dismiss) private var dismiss
-  let listId: ListID
+  let projectId: ProjectID
   @State private var heir: UserID?
 
   var body: some View {
     NavigationStack {
-      if let list = store.lists[listId] {
-        let others = list.members.filter { $0.id != store.me?.id }
+      if let project = store.projects[projectId] {
+        let others = project.members.filter { $0.id != store.me?.id }
         Form {
           Section {
             Picker("Nuevo dueño", selection: $heir) {
@@ -453,22 +453,22 @@ struct TransferLeaveSheet: View {
             .pickerStyle(.inline)
             .labelsHidden()
           } header: {
-            Text("¿Quién queda a cargo de “\(list.name)”?")
+            Text("¿Quién queda a cargo de “\(project.name)”?")
           } footer: {
-            Text("La lista pasa a esa persona y vos salís. Vas a perder el acceso hasta que alguien te la vuelva a compartir.")
+            Text("El proyecto pasa a esa persona y vos salís. Vas a perder el acceso hasta que alguien te la vuelva a compartir.")
           }
           Section {
             Button("Transferir y salir", role: .destructive) {
               guard let heir else { return }
               dismiss()
-              nav.close(listId)
-              Task { await store.leaveList(listId, transferTo: heir) }
+              nav.close(projectId)
+              Task { await store.leaveProject(projectId, transferTo: heir) }
             }
             .disabled(heir == nil)
           }
         }
         .a1SheetFrame(minWidth: 420, minHeight: 300)
-        .navigationTitle("Salir de la lista")
+        .navigationTitle("Salir del proyecto")
         .inlineNavigationTitle()
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar", role: .cancel) { dismiss() } } }
         .onAppear { heir = heir ?? others.first?.id }

@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { AVATAR_MAX_BYTES, type List, type Me, type SessionInfo, type Snapshot, type Task, type UserSearchResponse } from "../shared/types.ts";
+import { AVATAR_MAX_BYTES, type Project, type Me, type SessionInfo, type Snapshot, type Task, type UserSearchResponse } from "../shared/types.ts";
 import { client, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
@@ -17,7 +17,7 @@ async function signup(username: string, ua?: string) {
   const c = client(BASE, ua);
   assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
   const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, listId: body.lists[0]!.id };
+  return { c, id: body.user.id, projectId: body.projects[0]!.id };
 }
 
 async function login(username: string, password = PW, ua?: string) {
@@ -30,7 +30,7 @@ async function guest() {
   const c = client(BASE);
   assert.equal((await c("POST", "/api/guest")).status, 200);
   const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, listId: body.lists[0]!.id, username: body.user.username };
+  return { c, id: body.user.id, projectId: body.projects[0]!.id, username: body.user.username };
 }
 
 const PNG = (extra = 16) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array<number>(extra).fill(7)]);
@@ -108,13 +108,13 @@ test("PATCH /api/me: username, display name, email rules", async () => {
   assert.equal((await g.c<Me>("GET", "/api/me")).body.username, g.username);
 });
 
-test("renaming keeps lists, tasks and memberships; peers get `user` live, never the email", async () => {
+test("renaming keeps projects, tasks and memberships; peers get `user` live, never the email", async () => {
   const alice = await signup("rn_alice");
   const bob = await signup("rn_bob");
   const carol = await signup("rn_carol"); // shares nothing with alice
   await alice.c("PATCH", "/api/me", { email: "rn_alice@example.com" });
-  await alice.c("POST", `/api/lists/${alice.listId}/members`, { username: "rn_bob" });
-  const { body: task } = await alice.c<Task>("POST", `/api/lists/${alice.listId}/tasks`, { title: "Keep me" });
+  await alice.c("POST", `/api/projects/${alice.projectId}/members`, { username: "rn_bob" });
+  const { body: task } = await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Keep me" });
 
   const laptop = await login("rn_alice");
   const laptopStream = await subscribe(BASE, laptop.c.cookie);
@@ -140,9 +140,9 @@ test("renaming keeps lists, tasks and memberships; peers get `user` live, never 
   assert.equal((await laptopStream.next("me")).me.email, "rn_new@example.com");
   await bobStream.none("user");
 
-  // Same list, task and membership, by id.
+  // Same project, task and membership, by id.
   const bobState = (await bob.c<Snapshot>("GET", "/api/state")).body;
-  const shared = bobState.lists.find((l) => l.id === alice.listId)!;
+  const shared = bobState.projects.find((l) => l.id === alice.projectId)!;
   assert.deepEqual(shared.members.find((m) => m.id === alice.id), { id: alice.id, username: "rn_alicia", displayName: "Alicia", avatarVersion: null });
   assert.equal(bobState.tasks.find((t) => t.id === task.id)?.createdBy, alice.id);
   assert.deepEqual(bobState.users[alice.id], { id: alice.id, username: "rn_alicia", displayName: "Alicia", avatarVersion: null });
@@ -150,11 +150,11 @@ test("renaming keeps lists, tasks and memberships; peers get `user` live, never 
   assert.equal(aliceState.user.username, "rn_alicia");
   assert.equal(aliceState.user.email, "rn_new@example.com");
   assert.ok(aliceState.tasks.some((t) => t.id === task.id));
-  assert.ok(aliceState.lists.some((l) => l.id === alice.listId));
+  assert.ok(aliceState.projects.some((l) => l.id === alice.projectId));
 
   // Search by the new name; the profile carries no email.
   const search = await bob.c<UserSearchResponse>("GET", "/api/users?q=rn_ali");
-  assert.deepEqual(search.body.users, [{ id: alice.id, username: "rn_alicia", displayName: "Alicia", avatarVersion: null, sharedLists: 1 }]);
+  assert.deepEqual(search.body.users, [{ id: alice.id, username: "rn_alicia", displayName: "Alicia", avatarVersion: null, sharedProjects: 1 }]);
 
   // Login follows the rename; the old name is free (and gone).
   assert.equal((await login("rn_alice")).status, 401);
@@ -162,7 +162,7 @@ test("renaming keeps lists, tasks and memberships; peers get `user` live, never 
 
   // The email never shows up anywhere a peer can see it.
   const peerPayloads = [bobStream.raw(), JSON.stringify(bobState), JSON.stringify(search.body),
-    JSON.stringify((await bob.c<List>("PATCH", `/api/lists/${alice.listId}`, { name: "Renamed list" })).body)];
+    JSON.stringify((await bob.c<Project>("PATCH", `/api/projects/${alice.projectId}`, { name: "Renamed project" })).body)];
   for (const p of peerPayloads) assert.ok(!p.includes("rn_alice@example.com") && !p.includes("rn_new@example.com"), p);
   assert.ok(!bobStream.raw().includes('"email"'), "no email field in any peer event");
   assert.ok(!("email" in bobState.users[alice.id]!));
@@ -175,7 +175,7 @@ test("renaming keeps lists, tasks and memberships; peers get `user` live, never 
 test("avatar: upload, type and size checks, serving, version bump, delete", async () => {
   const alice = await signup("av_alice");
   const bob = await signup("av_bob");
-  await alice.c("POST", `/api/lists/${alice.listId}/members`, { username: "av_bob" });
+  await alice.c("POST", `/api/projects/${alice.projectId}/members`, { username: "av_bob" });
   const bobStream = await subscribe(BASE, bob.c.cookie);
 
   const png = PNG(64);
@@ -217,7 +217,7 @@ test("avatar: upload, type and size checks, serving, version bump, delete", asyn
   assert.ok(v4 > v3);
   assert.equal((await bob.c.fetch(`/api/users/${alice.id}/avatar?v=${v4}`)).headers.get("content-type"), "image/webp");
   const bobState = (await bob.c<Snapshot>("GET", "/api/state")).body;
-  assert.equal(bobState.lists.find((l) => l.id === alice.listId)!.members.find((m) => m.id === alice.id)!.avatarVersion, v4);
+  assert.equal(bobState.projects.find((l) => l.id === alice.projectId)!.members.find((m) => m.id === alice.id)!.avatarVersion, v4);
   assert.equal(bobState.users[alice.id]!.avatarVersion, v4);
 
   // Delete → null, 404, peers told. A later upload still gets a higher version than any before.
@@ -272,11 +272,11 @@ test("password change: verifies the current one, signs out other sessions, keeps
   phoneStream.close();
 });
 
-test("guest upgrade: same user, lists and session; then a normal account", async () => {
+test("guest upgrade: same user, projects and session; then a normal account", async () => {
   const bob = await signup("up_bob");
   const g = await guest();
-  await g.c("POST", `/api/lists/${g.listId}/members`, { username: "up_bob" });
-  const { body: task } = await g.c<Task>("POST", `/api/lists/${g.listId}/tasks`, { title: "Guest task" });
+  await g.c("POST", `/api/projects/${g.projectId}/members`, { username: "up_bob" });
+  const { body: task } = await g.c<Task>("POST", `/api/projects/${g.projectId}/tasks`, { title: "Guest task" });
   const before = (await g.c<Snapshot>("GET", "/api/state")).body;
   const bobStream = await subscribe(BASE, bob.c.cookie);
   const guestStream = await subscribe(BASE, g.c.cookie);
@@ -310,10 +310,10 @@ test("guest upgrade: same user, lists and session; then a normal account", async
   assert.equal((await guestStream.next("me")).me.guest, false);
   assert.ok(!bobStream.raw().includes("gina@example.com"));
 
-  // Same session, same lists and tasks.
+  // Same session, same projects and tasks.
   const after = (await g.c<Snapshot>("GET", "/api/state")).body;
   assert.equal(after.user.guest, false);
-  assert.deepEqual(after.lists.map((l) => l.id), before.lists.map((l) => l.id));
+  assert.deepEqual(after.projects.map((l) => l.id), before.projects.map((l) => l.id));
   assert.deepEqual(after.tasks.map((t) => t.id).sort(), before.tasks.map((t) => t.id).sort());
   assert.ok(after.tasks.some((t) => t.id === task.id && t.createdBy === g.id));
   assert.equal(guestStream.ended(), false);
@@ -335,7 +335,7 @@ test("guest upgrade: same user, lists and session; then a normal account", async
   guestStream.close();
 });
 
-test("sessions: list with current flag, revoke one, can't revoke current, revoke all others", async () => {
+test("sessions: project with current flag, revoke one, can't revoke current, revoke all others", async () => {
   const a = await signup("ss_user", "Device A");
   await new Promise((r) => setTimeout(r, 5));
   const b = await login("ss_user", PW, "Device B");
@@ -392,12 +392,12 @@ test("QA: invite by userId reaches the person picked, even if someone takes thei
   // Carol renames; Mallory grabs her old name.
   assert.equal((await carol.c("PATCH", "/api/me", { username: "qa_carol_new" })).status, 200);
   const mallory = await signup("qa_carol");
-  const res = await alice.c<List>("POST", `/api/lists/${alice.listId}/members`, { userId: carol.id });
+  const res = await alice.c<Project>("POST", `/api/projects/${alice.projectId}/members`, { userId: carol.id });
   assert.equal(res.status, 200);
   const ids = res.body.members.map((m) => m.id);
   assert.ok(ids.includes(carol.id) && !ids.includes(mallory.id));
-  assert.equal((await alice.c("POST", `/api/lists/${alice.listId}/members`, { userId: 999999 })).status, 404);
-  assert.equal((await alice.c("POST", `/api/lists/${alice.listId}/members`, { userId: "1" })).status, 400);
+  assert.equal((await alice.c("POST", `/api/projects/${alice.projectId}/members`, { userId: 999999 })).status, 404);
+  assert.equal((await alice.c("POST", `/api/projects/${alice.projectId}/members`, { userId: "1" })).status, 400);
 });
 
 test("QA: display names reject invisible/direction characters and a leading @", async () => {
@@ -427,7 +427,7 @@ test("QA: two simultaneous guest upgrades: one wins, the other gets 409", async 
   assert.equal((await login(winner.name, winner.pw)).status, 200);
 });
 
-test("QA: a photo is only served to its owner and people who share a list with them", async () => {
+test("QA: a photo is only served to its owner and people who share a project with them", async () => {
   const owner = await signup("qa_photo");
   const friend = await signup("qa_friend");
   const stranger = await signup("qa_stranger");
@@ -439,7 +439,7 @@ test("QA: a photo is only served to its owner and people who share a list with t
   // Exact-name search shows the stranger's profile but doesn't point at a photo they can't load.
   const found = await stranger.c<UserSearchResponse>("GET", "/api/users?q=qa_photo");
   assert.equal(found.body.users.find((x) => x.id === owner.id)?.avatarVersion, null);
-  await owner.c("POST", `/api/lists/${owner.listId}/members`, { userId: friend.id });
+  await owner.c("POST", `/api/projects/${owner.projectId}/members`, { userId: friend.id });
   assert.equal((await friend.c.fetch(path)).status, 200);
 });
 
@@ -468,25 +468,25 @@ test("temporary password: session-only, own account, replaces prior credential a
   assert.equal((await login("temporary_alice")).status, 401);
 });
 
-test("signing out of a guest account deletes it; shared lists pass to the other members", async () => {
+test("signing out of a guest account deletes it; shared projects pass to the other members", async () => {
   const g = await guest();
   const ann = await signup("guestout_ann");
-  // The guest owns a list shared with Ann, and has a private one.
-  await g.c("POST", `/api/lists/${g.listId}/members`, { username: "guestout_ann" });
-  const priv = (await g.c<List>("POST", "/api/lists", { name: "Private" })).body;
+  // The guest owns a project shared with Ann, and has a private one.
+  await g.c("POST", `/api/projects/${g.projectId}/members`, { username: "guestout_ann" });
+  const priv = (await g.c<Project>("POST", "/api/projects", { name: "Private" })).body;
 
   assert.equal((await g.c("POST", "/api/logout")).status, 200);
   assert.equal((await g.c("GET", "/api/me")).status, 401);
 
   const annState = (await ann.c<Snapshot>("GET", "/api/state")).body;
-  const shared = annState.lists.find((l) => l.id === g.listId);
-  assert.ok(shared, "the shared list stays for Ann");
+  const shared = annState.projects.find((l) => l.id === g.projectId);
+  assert.ok(shared, "the shared project stays for Ann");
   assert.equal(shared.ownerId, ann.id);
   assert.deepEqual(shared.members.map((m) => m.id), [ann.id]);
-  assert.equal(annState.lists.some((l) => l.id === priv.id), false);
+  assert.equal(annState.projects.some((l) => l.id === priv.id), false);
 
   // The user is gone: they can't be invited any more.
-  assert.equal((await ann.c("POST", `/api/lists/${g.listId}/members`, { username: g.username })).status, 404);
+  assert.equal((await ann.c("POST", `/api/projects/${g.projectId}/members`, { username: g.username })).status, 404);
 
   // A regular account's sign-out only ends the session.
   assert.equal((await ann.c("POST", "/api/logout")).status, 200);

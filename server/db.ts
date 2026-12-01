@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { TOKEN_SCOPES, type CompletedMode, type InvitePolicy, type ListColor, type ListCover, type StartView } from "../shared/types.ts";
+import { TOKEN_SCOPES, type CompletedMode, type InvitePolicy, type ProjectColor, type ProjectCover, type StartView } from "../shared/types.ts";
 
 const file = process.env.DATABASE_PATH ?? "data/todo.db";
 if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
@@ -11,7 +11,51 @@ export const db = new DatabaseSync(file);
 db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
+`);
 
+function hasTable(name: string): boolean {
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+}
+
+function hasColumn(table: string, column: string): boolean {
+  return (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column);
+}
+
+// ---------- lists → projects (December 2026) ----------
+// Lists were renamed to projects everywhere. Databases created before that are renamed in place:
+// ALTER TABLE … RENAME keeps every row and rewrites foreign keys and indexes that point at the old names.
+// It runs before the CREATE TABLE IF NOT EXISTS below, which would otherwise add empty `projects` tables.
+if (hasTable("lists") && !hasTable("projects")) {
+  tx(() => {
+    db.exec(`
+      ALTER TABLE lists RENAME TO projects;
+      ALTER TABLE list_members RENAME TO project_members;
+      ALTER TABLE project_members RENAME COLUMN list_id TO project_id;
+      ALTER TABLE list_prefs RENAME TO project_prefs;
+      ALTER TABLE project_prefs RENAME COLUMN list_id TO project_id;
+      ALTER TABLE tasks RENAME COLUMN list_id TO project_id;
+      DROP INDEX IF EXISTS tasks_list;
+    `);
+    if (hasTable("list_invites")) {
+      db.exec(`
+        ALTER TABLE list_invites RENAME TO project_invites;
+        ALTER TABLE project_invites RENAME COLUMN list_id TO project_id;
+      `);
+    }
+    // Token restrictions and scopes: allowed_list_ids → allowed_project_ids, "lists:write" → "projects:write".
+    for (const table of ["api_tokens", "oauth_codes", "oauth_refresh_tokens"]) {
+      if (!hasTable(table)) continue;
+      if (hasColumn(table, "allowed_list_ids")) {
+        db.exec(`ALTER TABLE ${table} RENAME COLUMN allowed_list_ids TO allowed_project_ids`);
+      }
+      db.exec(`UPDATE ${table} SET scopes = replace(scopes, 'lists:write', 'projects:write') WHERE scopes LIKE '%lists:write%'`);
+    }
+    // Cached MCP responses use the old field names; they are only replay protection, so drop them.
+    if (hasTable("mcp_idempotency_keys")) db.exec("DELETE FROM mcp_idempotency_keys");
+  });
+}
+
+db.exec(`
   CREATE TABLE IF NOT EXISTS users (
     id            INTEGER PRIMARY KEY,
     username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -25,22 +69,22 @@ db.exec(`
     created_at INTEGER NOT NULL
   );
 
-  CREATE TABLE IF NOT EXISTS lists (
+  CREATE TABLE IF NOT EXISTS projects (
     id         INTEGER PRIMARY KEY,
     name       TEXT NOT NULL,
     owner_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at INTEGER NOT NULL
   );
 
-  CREATE TABLE IF NOT EXISTS list_members (
-    list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+  CREATE TABLE IF NOT EXISTS project_members (
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    PRIMARY KEY (list_id, user_id)
+    PRIMARY KEY (project_id, user_id)
   );
 
   CREATE TABLE IF NOT EXISTS tasks (
     id           INTEGER PRIMARY KEY,
-    list_id      INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+    project_id      INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     title        TEXT NOT NULL,
     done         INTEGER NOT NULL DEFAULT 0,
     created_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -49,36 +93,32 @@ db.exec(`
     updated_at   INTEGER NOT NULL
   );
 
-  -- One row per (user, list) the user customized; absent means DEFAULT_LIST_PREFS.
+  -- One row per (user, project) the user customized; absent means DEFAULT_PROJECT_PREFS.
   -- completed IS NULL inherits users.default_completed.
-  CREATE TABLE IF NOT EXISTS list_prefs (
+  CREATE TABLE IF NOT EXISTS project_prefs (
     user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    list_id   INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+    project_id   INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     completed TEXT CHECK (completed IS NULL OR completed IN ('inline', 'section', 'hide')),
-    PRIMARY KEY (user_id, list_id)
+    PRIMARY KEY (user_id, project_id)
   );
 
-  CREATE INDEX IF NOT EXISTS tasks_list ON tasks(list_id);
-  CREATE INDEX IF NOT EXISTS members_user ON list_members(user_id);
+  CREATE INDEX IF NOT EXISTS tasks_project ON tasks(project_id);
+  CREATE INDEX IF NOT EXISTS members_user ON project_members(user_id);
 `);
 
 // ---------- migrations for databases created before a column existed ----------
 
-function hasColumn(table: string, column: string): boolean {
-  return (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column);
-}
-
-// list_members.joined_at: when the user joined the list (orders "your people" by recency).
-// Existing memberships are backfilled with the list's creation time, the best estimate available.
-if (!hasColumn("list_members", "joined_at")) {
+// project_members.joined_at: when the user joined the project (orders "your people" by recency).
+// Existing memberships are backfilled with the project's creation time, the best estimate available.
+if (!hasColumn("project_members", "joined_at")) {
   tx(() => {
-    db.exec("ALTER TABLE list_members ADD COLUMN joined_at INTEGER NOT NULL DEFAULT 0");
-    db.exec("UPDATE list_members SET joined_at = (SELECT created_at FROM lists WHERE lists.id = list_members.list_id)");
+    db.exec("ALTER TABLE project_members ADD COLUMN joined_at INTEGER NOT NULL DEFAULT 0");
+    db.exec("UPDATE project_members SET joined_at = (SELECT created_at FROM projects WHERE projects.id = project_members.project_id)");
   });
 }
 
 // users.is_guest: guest accounts are created with one click and have no password yet
-// (password_hash is ""). Upgrading one later keeps the same id, so its lists and tasks stay.
+// (password_hash is ""). Upgrading one later keeps the same id, so its projects and tasks stay.
 if (!hasColumn("users", "is_guest")) {
   db.exec("ALTER TABLE users ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 0");
 }
@@ -88,7 +128,7 @@ if (!hasColumn("tasks", "deleted_at")) {
   db.exec("ALTER TABLE tasks ADD COLUMN deleted_at INTEGER");
 }
 
-// tasks.position: manual ordering within a list (higher appears first, matching created_at DESC).
+// tasks.position: manual ordering within a project (higher appears first, matching created_at DESC).
 if (!hasColumn("tasks", "position")) {
   tx(() => {
     db.exec("ALTER TABLE tasks ADD COLUMN position REAL NOT NULL DEFAULT 0");
@@ -102,15 +142,15 @@ if (!hasColumn("tasks", "due_date")) {
 }
 db.exec("CREATE INDEX IF NOT EXISTS tasks_due ON tasks(due_date) WHERE due_date IS NOT NULL AND deleted_at IS NULL");
 
-// list_members.position: per-user sidebar ordering of lists (lower appears first, matching created_at ASC).
-if (!hasColumn("list_members", "position")) {
+// project_members.position: per-user sidebar ordering of projects (lower appears first, matching created_at ASC).
+if (!hasColumn("project_members", "position")) {
   tx(() => {
-    db.exec("ALTER TABLE list_members ADD COLUMN position REAL NOT NULL DEFAULT 0");
-    db.exec("UPDATE list_members SET position = (SELECT created_at FROM lists WHERE lists.id = list_members.list_id)");
+    db.exec("ALTER TABLE project_members ADD COLUMN position REAL NOT NULL DEFAULT 0");
+    db.exec("UPDATE project_members SET position = (SELECT created_at FROM projects WHERE projects.id = project_members.project_id)");
   });
 }
 
-// tasks.assigned_to: optional member responsible for the task in a shared list.
+// tasks.assigned_to: optional member responsible for the task in a shared project.
 if (!hasColumn("tasks", "assigned_to")) {
   db.exec("ALTER TABLE tasks ADD COLUMN assigned_to INTEGER REFERENCES users(id) ON DELETE SET NULL");
 }
@@ -120,49 +160,49 @@ if (!hasColumn("tasks", "notes")) {
   db.exec("ALTER TABLE tasks ADD COLUMN notes TEXT");
 }
 
-// list_prefs.muted & list_prefs.archived: per-user per-list notification mute and archive flags.
-if (!hasColumn("list_prefs", "muted")) {
-  db.exec("ALTER TABLE list_prefs ADD COLUMN muted INTEGER NOT NULL DEFAULT 0");
+// project_prefs.muted & project_prefs.archived: per-user per-project notification mute and archive flags.
+if (!hasColumn("project_prefs", "muted")) {
+  db.exec("ALTER TABLE project_prefs ADD COLUMN muted INTEGER NOT NULL DEFAULT 0");
 }
-if (!hasColumn("list_prefs", "archived")) {
-  db.exec("ALTER TABLE list_prefs ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
+if (!hasColumn("project_prefs", "archived")) {
+  db.exec("ALTER TABLE project_prefs ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
 }
-if (!hasColumn("list_prefs", "push")) {
-  db.exec("ALTER TABLE list_prefs ADD COLUMN push INTEGER NOT NULL DEFAULT 0");
+if (!hasColumn("project_prefs", "push")) {
+  db.exec("ALTER TABLE project_prefs ADD COLUMN push INTEGER NOT NULL DEFAULT 0");
 }
 
-// list_prefs.completed: make nullable so NULL inherits users.default_completed.
+// project_prefs.completed: make nullable so NULL inherits users.default_completed.
 // Older DBs had NOT NULL and wrote 'section' even when only muted/archived/push changed.
-const completedCol = (db.prepare("PRAGMA table_info(list_prefs)").all() as { name: string; notnull: number }[]).find(
+const completedCol = (db.prepare("PRAGMA table_info(project_prefs)").all() as { name: string; notnull: number }[]).find(
   (c) => c.name === "completed",
 );
 if (completedCol && completedCol.notnull === 1) {
   tx(() => {
     db.exec(`
-      CREATE TABLE list_prefs_new (
+      CREATE TABLE project_prefs_new (
         user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        list_id   INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+        project_id   INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
         completed TEXT CHECK (completed IS NULL OR completed IN ('inline', 'section', 'hide')),
         muted     INTEGER NOT NULL DEFAULT 0,
         archived  INTEGER NOT NULL DEFAULT 0,
         push      INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (user_id, list_id)
+        PRIMARY KEY (user_id, project_id)
       );
-      INSERT INTO list_prefs_new (user_id, list_id, completed, muted, archived, push)
-      SELECT user_id, list_id, CASE WHEN completed = 'section' THEN NULL ELSE completed END, muted, archived, push
-      FROM list_prefs;
-      DROP TABLE list_prefs;
-      ALTER TABLE list_prefs_new RENAME TO list_prefs;
-      DELETE FROM list_prefs WHERE completed IS NULL AND muted = 0 AND archived = 0 AND push = 0;
+      INSERT INTO project_prefs_new (user_id, project_id, completed, muted, archived, push)
+      SELECT user_id, project_id, CASE WHEN completed = 'section' THEN NULL ELSE completed END, muted, archived, push
+      FROM project_prefs;
+      DROP TABLE project_prefs;
+      ALTER TABLE project_prefs_new RENAME TO project_prefs;
+      DELETE FROM project_prefs WHERE completed IS NULL AND muted = 0 AND archived = 0 AND push = 0;
     `);
   });
 }
 
-// list_members.last_seen_at: per-user timestamp for subtle unread activity dot on shared lists.
-if (!hasColumn("list_members", "last_seen_at")) {
+// project_members.last_seen_at: per-user timestamp for subtle unread activity dot on shared projects.
+if (!hasColumn("project_members", "last_seen_at")) {
   tx(() => {
-    db.exec("ALTER TABLE list_members ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0");
-    db.prepare("UPDATE list_members SET last_seen_at = ?").run(Date.now());
+    db.exec("ALTER TABLE project_members ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0");
+    db.prepare("UPDATE project_members SET last_seen_at = ?").run(Date.now());
   });
 }
 
@@ -203,10 +243,10 @@ if (!hasColumn("api_tokens", "scopes")) {
 if (!hasColumn("api_tokens", "expires_at")) {
   db.exec("ALTER TABLE api_tokens ADD COLUMN expires_at INTEGER");
 }
-// api_tokens.allowed_list_ids, oauth_client_id, oauth_family_id, resource:
-// Per-list restriction (JSON number[] or NULL for all lists) and OAuth 2.1 grant linkage.
-if (!hasColumn("api_tokens", "allowed_list_ids")) {
-  db.exec("ALTER TABLE api_tokens ADD COLUMN allowed_list_ids TEXT");
+// api_tokens.allowed_project_ids, oauth_client_id, oauth_family_id, resource:
+// Per-project restriction (JSON number[] or NULL for all projects) and OAuth 2.1 grant linkage.
+if (!hasColumn("api_tokens", "allowed_project_ids")) {
+  db.exec("ALTER TABLE api_tokens ADD COLUMN allowed_project_ids TEXT");
 }
 if (!hasColumn("api_tokens", "oauth_client_id")) {
   db.exec("ALTER TABLE api_tokens ADD COLUMN oauth_client_id TEXT");
@@ -237,7 +277,7 @@ db.exec(`
     user_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     redirect_uri     TEXT NOT NULL,
     scopes           TEXT NOT NULL,
-    allowed_list_ids TEXT,
+    allowed_project_ids TEXT,
     resource         TEXT,
     code_challenge   TEXT NOT NULL,
     expires_at       INTEGER NOT NULL,
@@ -252,7 +292,7 @@ db.exec(`
     client_name      TEXT NOT NULL,
     user_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     scopes           TEXT NOT NULL,
-    allowed_list_ids TEXT,
+    allowed_project_ids TEXT,
     resource         TEXT,
     created_at       INTEGER NOT NULL,
     last_used_at     INTEGER,
@@ -273,10 +313,10 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS oauth_refresh_family ON oauth_refresh_tokens(family_id);
 `);
 
-// Shareable revocable invite link per list, and idempotency keys for safe offline retries.
+// Shareable revocable invite link per project, and idempotency keys for safe offline retries.
 db.exec(`
-  CREATE TABLE IF NOT EXISTS list_invites (
-    list_id    INTEGER PRIMARY KEY REFERENCES lists(id) ON DELETE CASCADE,
+  CREATE TABLE IF NOT EXISTS project_invites (
+    project_id    INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
     token      TEXT NOT NULL UNIQUE,
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at INTEGER NOT NULL
@@ -305,7 +345,7 @@ db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email COLLATE NO
 if (!hasColumn("users", "password_changed_at")) {
   db.exec("ALTER TABLE users ADD COLUMN password_changed_at INTEGER");
 }
-// users.default_completed: per-user default completed-tasks mode across lists (lists can override in list_prefs).
+// users.default_completed: per-user default completed-tasks mode across projects (projects can override in project_prefs).
 if (!hasColumn("users", "default_completed")) {
   db.exec("ALTER TABLE users ADD COLUMN default_completed TEXT NOT NULL DEFAULT 'section' CHECK (default_completed IN ('inline', 'section', 'hide'))");
 }
@@ -354,26 +394,26 @@ if (!hasColumn("sessions", "id")) {
 }
 db.exec("CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id)");
 
-// ---------- list settings (Phase 3) ----------
+// ---------- project settings (Phase 3) ----------
 
-// lists.icon / color / cover / invite_policy: shared list settings (validated in server/index.ts against
+// projects.icon / color / cover / invite_policy: shared project settings (validated in server/index.ts against
 // shared/types.ts, so new colors or policies don't need a table rebuild).
-if (!hasColumn("lists", "icon")) {
-  db.exec("ALTER TABLE lists ADD COLUMN icon TEXT");
+if (!hasColumn("projects", "icon")) {
+  db.exec("ALTER TABLE projects ADD COLUMN icon TEXT");
 }
-if (!hasColumn("lists", "color")) {
-  db.exec("ALTER TABLE lists ADD COLUMN color TEXT");
+if (!hasColumn("projects", "color")) {
+  db.exec("ALTER TABLE projects ADD COLUMN color TEXT");
 }
-if (!hasColumn("lists", "cover")) {
-  db.exec("ALTER TABLE lists ADD COLUMN cover TEXT");
+if (!hasColumn("projects", "cover")) {
+  db.exec("ALTER TABLE projects ADD COLUMN cover TEXT");
 }
-if (!hasColumn("lists", "invite_policy")) {
-  db.exec("ALTER TABLE lists ADD COLUMN invite_policy TEXT NOT NULL DEFAULT 'members'");
+if (!hasColumn("projects", "invite_policy")) {
+  db.exec("ALTER TABLE projects ADD COLUMN invite_policy TEXT NOT NULL DEFAULT 'members'");
 }
-// list_members.role: the member's role in the list ("member" for everyone today; the owner is
-// lists.owner_id, not a role). Read by can() in server/index.ts.
-if (!hasColumn("list_members", "role")) {
-  db.exec("ALTER TABLE list_members ADD COLUMN role TEXT NOT NULL DEFAULT 'member'");
+// project_members.role: the member's role in the project ("member" for everyone today; the owner is
+// projects.owner_id, not a role). Read by can() in server/index.ts.
+if (!hasColumn("project_members", "role")) {
+  db.exec("ALTER TABLE project_members ADD COLUMN role TEXT NOT NULL DEFAULT 'member'");
 }
 // users.start_view: what the app opens on start (one of START_VIEWS).
 if (!hasColumn("users", "start_view")) {
@@ -451,19 +491,19 @@ export type UserRow = {
   start_view: StartView;
   timezone: string | null;
 };
-export type ListRow = {
+export type ProjectRow = {
   id: number;
   name: string;
   icon: string | null;
-  color: ListColor | null;
-  cover: ListCover | null;
+  color: ProjectColor | null;
+  cover: ProjectCover | null;
   invite_policy: InvitePolicy;
   owner_id: number;
   created_at: number;
 };
-export type ListPrefsRow = {
+export type ProjectPrefsRow = {
   user_id: number;
-  list_id: number;
+  project_id: number;
   completed: CompletedMode | null;
   muted: 0 | 1;
   archived: 0 | 1;
@@ -476,7 +516,7 @@ export type ApiTokenRow = {
   prefix: string;
   token_hash: string;
   scopes: string;
-  allowed_list_ids: string | null;
+  allowed_project_ids: string | null;
   oauth_client_id: string | null;
   oauth_family_id: string | null;
   resource: string | null;
@@ -499,7 +539,7 @@ export type OAuthCodeRow = {
   user_id: number;
   redirect_uri: string;
   scopes: string;
-  allowed_list_ids: string | null;
+  allowed_project_ids: string | null;
   resource: string | null;
   code_challenge: string;
   expires_at: number;
@@ -513,7 +553,7 @@ export type OAuthRefreshTokenRow = {
   client_name: string;
   user_id: number;
   scopes: string;
-  allowed_list_ids: string | null;
+  allowed_project_ids: string | null;
   resource: string | null;
   created_at: number;
   last_used_at: number | null;
@@ -548,7 +588,7 @@ export type TaskReminderRow = {
 };
 export type TaskRow = {
   id: number;
-  list_id: number;
+  project_id: number;
   title: string;
   done: 0 | 1;
   position: number;

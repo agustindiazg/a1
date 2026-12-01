@@ -66,8 +66,8 @@ struct A1App: App {
       CommandGroup(replacing: .newItem) {
         Button("Nueva tarea") { nav.sheet = .capture }
           .keyboardShortcut("n")
-          .disabled(store.phase != .ready || store.orderedLists.isEmpty)
-        Button("Nueva lista") { nav.creatingList = true }
+          .disabled(store.phase != .ready || store.orderedProjects.isEmpty)
+        Button("Nuevo proyecto") { nav.creatingProject = true }
           .keyboardShortcut("n", modifiers: [.command, .shift])
           .disabled(store.phase != .ready)
       }
@@ -87,7 +87,7 @@ struct A1App: App {
           .disabled(store.phase != .ready)
         Button("Todas") { nav.go(.all) }.keyboardShortcut("3")
           .disabled(store.phase != .ready)
-        if store.hasSharedList {
+        if store.hasSharedProject {
           Button("Asignadas a mí") { nav.go(.assigned) }.keyboardShortcut("4")
             .disabled(store.phase != .ready)
         }
@@ -127,7 +127,7 @@ struct A1App: App {
     case .all:
       if store.phase == .ready { nav.go(.all) }
     case .assigned:
-      if store.phase == .ready, store.hasSharedList { nav.go(.assigned) }
+      if store.phase == .ready, store.hasSharedProject { nav.go(.assigned) }
     case .search:
       if store.phase == .ready { nav.go(.search) }
     }
@@ -227,7 +227,7 @@ struct RootView: View {
     .onChange(of: store.me?.id) { _, id in
       guard id != nil, !appliedStartView, let me = store.me else { return }
       appliedStartView = true
-      nav.applyStartView(me.startView, lists: store.lists)
+      nav.applyStartView(me.startView, projects: store.projects)
     }
     .alert("Algo salió mal", isPresented: Binding(get: { store.lastError != nil }, set: { if !$0 { store.lastError = nil } })) {
       Button("OK", role: .cancel) {}
@@ -237,7 +237,7 @@ struct RootView: View {
   }
 
   private func consumePendingCaptureIfReady() {
-    guard store.phase == .ready, !store.orderedLists.isEmpty else { return }
+    guard store.phase == .ready, !store.orderedProjects.isEmpty else { return }
     guard let draft = coordinator.consumeCapture() else { return }
     nav.openCapture(draft)
   }

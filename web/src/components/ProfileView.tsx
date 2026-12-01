@@ -13,15 +13,15 @@ import { actions, displayName, prefsOf, useStore } from "@/lib/store";
  * Houses user identity, quick counts, Settings entry point, PWA update shortcut, and Sign out.
  */
 export function ProfileView() {
-  const { user, lists, tasks, prefs, status, pendingOps } = useStore();
+  const { user, projects, tasks, prefs, status, pendingOps } = useStore();
   const locale = useLocale();
   const update = usePwaUpdate();
   const [guestSignOutOpen, setGuestSignOutOpen] = useState(false);
 
   const stats = useMemo(() => {
-    let activeLists = 0;
-    for (const l of lists.values()) {
-      if (!prefsOf(l.id).archived) activeLists++;
+    let activeProjects = 0;
+    for (const l of projects.values()) {
+      if (!prefsOf(l.id).archived) activeProjects++;
     }
     let open = 0;
     let done = 0;
@@ -29,8 +29,8 @@ export function ProfileView() {
       if (task.done) done++;
       else open++;
     }
-    return { activeLists, open, done };
-  }, [lists, tasks, prefs]);
+    return { activeProjects, open, done };
+  }, [projects, tasks, prefs]);
 
   if (!user) return null;
 
@@ -88,11 +88,11 @@ export function ProfileView() {
       <section className="grid grid-cols-3 gap-2.5">
         <button
           type="button"
-          onClick={() => actions.selectView("lists")}
+          onClick={() => actions.selectView("projects")}
           className="ios-smart-tile items-center gap-1 py-3 text-center"
         >
-          <span className="text-[22px] leading-none font-bold tracking-tight tabular-nums">{stats.activeLists}</span>
-          <span className="text-[12px] font-medium text-muted-foreground">{t("profile.statsLists", locale)}</span>
+          <span className="text-[22px] leading-none font-bold tracking-tight tabular-nums">{stats.activeProjects}</span>
+          <span className="text-[12px] font-medium text-muted-foreground">{t("profile.statsProjects", locale)}</span>
         </button>
         <button
           type="button"

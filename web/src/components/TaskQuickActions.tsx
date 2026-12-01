@@ -2,7 +2,7 @@ import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger }
 import { BellIcon, CalendarIcon, CheckIcon, FileTextIcon, FlagIcon, FolderInputIcon, RepeatIcon, UserPlusIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
-import { ListGlyph } from "@/components/ListGlyph";
+import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { formatDueDateTime } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
@@ -55,9 +55,9 @@ function ActionMenu({
  */
 export function TaskQuickActions({ task, onAction }: { task: Task; onAction: (value: string) => void }) {
   const locale = useLocale();
-  const { lists } = useStore();
-  const members = lists.get(task.listId)?.members ?? [];
-  const moveTargets = [...lists.values()].filter((l) => l.id !== task.listId);
+  const { projects } = useStore();
+  const members = projects.get(task.projectId)?.members ?? [];
+  const moveTargets = [...projects.values()].filter((l) => l.id !== task.projectId);
   // Chips show the task's current value when it has one; set ones stay visible without hover.
   const due = task.dueDate ? formatDueDateTime(task.dueDate, task.dueTime, locale) : null;
   const hasReminder = task.reminders.some((r) => r.sentAt === null);
@@ -106,21 +106,21 @@ export function TaskQuickActions({ task, onAction }: { task: Task; onAction: (va
         icon={<FlagIcon className={cn(task.priority > 0 && "fill-current")} />}
         label={task.priority > 0 ? prioName : t("prio.label", locale)}
         className={cn(
-          task.priority === 3 && "text-[var(--list-red)] hover:text-[var(--list-red)]",
-          task.priority === 2 && "text-[var(--list-orange)] hover:text-[var(--list-orange)]",
-          task.priority === 1 && "text-[var(--list-blue)] hover:text-[var(--list-blue)]",
+          task.priority === 3 && "text-[var(--project-red)] hover:text-[var(--project-red)]",
+          task.priority === 2 && "text-[var(--project-orange)] hover:text-[var(--project-orange)]",
+          task.priority === 1 && "text-[var(--project-blue)] hover:text-[var(--project-blue)]",
         )}
         onAction={onAction}
       >
-        <MenuItem value="prio:3" className="text-[var(--list-red)]">
+        <MenuItem value="prio:3" className="text-[var(--project-red)]">
           !!! {t("prio.high", locale)}
           {task.priority === 3 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
         </MenuItem>
-        <MenuItem value="prio:2" className="text-[var(--list-orange)]">
+        <MenuItem value="prio:2" className="text-[var(--project-orange)]">
           !! {t("prio.medium", locale)}
           {task.priority === 2 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
         </MenuItem>
-        <MenuItem value="prio:1" className="text-[var(--list-blue)]">
+        <MenuItem value="prio:1" className="text-[var(--project-blue)]">
           ! {t("prio.low", locale)}
           {task.priority === 1 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
         </MenuItem>
@@ -142,7 +142,7 @@ export function TaskQuickActions({ task, onAction }: { task: Task; onAction: (va
           {moveTargets.map((target) => (
             <MenuItem key={target.id} value={`move:${target.id}`}>
               <MenuItemIcon>
-                <ListGlyph list={target} />
+                <ProjectGlyph project={target} />
               </MenuItemIcon>
               {target.name}
             </MenuItem>
@@ -159,7 +159,7 @@ export function TaskQuickActions({ task, onAction }: { task: Task; onAction: (va
 }
 
 /**
- * The row's assignee circle as the "Assign to" menu (desktop, shared lists): the usual avatar when
+ * The row's assignee circle as the "Assign to" menu (desktop, shared projects): the usual avatar when
  * assigned, a dashed add-person circle when not. Same values as the task menu (`assign:*`).
  */
 export function TaskAssignButton({
@@ -172,8 +172,8 @@ export function TaskAssignButton({
   className?: string;
 }) {
   const locale = useLocale();
-  const { lists } = useStore();
-  const members = lists.get(task.listId)?.members ?? [];
+  const { projects } = useStore();
+  const members = projects.get(task.projectId)?.members ?? [];
   const assignee = task.assignedTo !== null ? members.find((m) => m.id === task.assignedTo) : undefined;
   const label = assignee ? `${t("task.assignTo", locale)}: ${displayName(assignee)}` : t("task.assignTo", locale);
 

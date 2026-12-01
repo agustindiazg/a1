@@ -21,7 +21,7 @@ public struct TaskPatch: Encodable, Sendable {
   public var title: String?
   public var done: Bool?
   public var position: Double?
-  public var listId: ListID?
+  public var projectId: ProjectID?
   public var dueDate: String??
   public var dueTime: String??
   public var dueTz: String??
@@ -32,7 +32,7 @@ public struct TaskPatch: Encodable, Sendable {
   public var notes: String??
 
   public init(
-    title: String? = nil, done: Bool? = nil, position: Double? = nil, listId: ListID? = nil,
+    title: String? = nil, done: Bool? = nil, position: Double? = nil, projectId: ProjectID? = nil,
     dueDate: String?? = nil, dueTime: String?? = nil, dueTz: String?? = nil,
     priority: TaskPriority? = nil, recurrence: RecurrenceRule?? = nil, reminders: [ReminderInput]? = nil,
     assignedTo: UserID?? = nil, notes: String?? = nil
@@ -40,7 +40,7 @@ public struct TaskPatch: Encodable, Sendable {
     self.title = title
     self.done = done
     self.position = position
-    self.listId = listId
+    self.projectId = projectId
     self.dueDate = dueDate
     self.dueTime = dueTime
     self.dueTz = dueTz
@@ -52,7 +52,7 @@ public struct TaskPatch: Encodable, Sendable {
   }
 
   enum CodingKeys: String, CodingKey {
-    case title, done, position, listId, dueDate, dueTime, dueTz, priority, recurrence, reminders, assignedTo, notes
+    case title, done, position, projectId, dueDate, dueTime, dueTz, priority, recurrence, reminders, assignedTo, notes
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -60,7 +60,7 @@ public struct TaskPatch: Encodable, Sendable {
     try c.encodeIfPresent(title, forKey: .title)
     try c.encodeIfPresent(done, forKey: .done)
     try c.encodeIfPresent(position, forKey: .position)
-    try c.encodeIfPresent(listId, forKey: .listId)
+    try c.encodeIfPresent(projectId, forKey: .projectId)
     // Double optionals: present-but-nil must go out as an explicit JSON null.
     if let dueDate { try c.encode(dueDate, forKey: .dueDate) }
     if let dueTime { try c.encode(dueTime, forKey: .dueTime) }
@@ -114,13 +114,13 @@ public final class APIClient: Sendable {
     try await send("GET", "/api/state")
   }
 
-  public func createList(name: String) async throws -> TaskList {
-    try await send("POST", "/api/lists", body: ["name": name])
+  public func createProject(name: String) async throws -> TaskProject {
+    try await send("POST", "/api/projects", body: ["name": name])
   }
 
-  public func createTask(listId: ListID, title: String, dueDate: String? = nil, clientOpId: String) async throws -> TaskItem {
+  public func createTask(projectId: ProjectID, title: String, dueDate: String? = nil, clientOpId: String) async throws -> TaskItem {
     struct Body: Encodable { var title: String; var dueDate: String?; var clientOpId: String }
-    return try await send("POST", "/api/lists/\(listId)/tasks", body: Body(title: title, dueDate: dueDate, clientOpId: clientOpId))
+    return try await send("POST", "/api/projects/\(projectId)/tasks", body: Body(title: title, dueDate: dueDate, clientOpId: clientOpId))
   }
 
   public func updateTask(id: TaskID, _ patch: TaskPatch) async throws -> TaskItem {
@@ -139,9 +139,9 @@ public final class APIClient: Sendable {
     try await send("POST", "/api/tasks/\(id)/restore")
   }
 
-  /// Clears this list's unread dot on all of the user's devices.
-  public func markSeen(listId: ListID) async throws {
-    try await sendIgnoringBody("POST", "/api/lists/\(listId)/seen")
+  /// Clears this project's unread dot on all of the user's devices.
+  public func markSeen(projectId: ProjectID) async throws {
+    try await sendIgnoringBody("POST", "/api/projects/\(projectId)/seen")
   }
 
   // MARK: plumbing

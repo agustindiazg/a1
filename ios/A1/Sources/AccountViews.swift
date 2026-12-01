@@ -166,7 +166,7 @@ struct EditProfileView: View {
         } header: {
           Text("Foto")
         } footer: {
-          Text("Se recorta automáticamente en un cuadrado para mostrarla a las personas con las que compartís listas.")
+          Text("Se recorta automáticamente en un cuadrado para mostrarla a las personas con las que compartís proyectos.")
         }
 
         Section {
@@ -177,7 +177,7 @@ struct EditProfileView: View {
             TextField("Usuario", text: $username).noAutocapitalization().autocorrectionDisabled()
           }
         } footer: {
-          Text("Las personas con las que compartís listas ven tu nombre y tu usuario.")
+          Text("Las personas con las que compartís proyectos ven tu nombre y tu usuario.")
         }
 
         Section {
@@ -317,7 +317,7 @@ struct GuestAccountFields: View {
         .onSubmit(onSubmit)
         .accessibilityIdentifier("account.email")
     } footer: {
-      Text("Tus listas, tareas y las listas compartidas quedan igual. El correo es opcional y privado.")
+      Text("Tus proyectos, tareas y proyectos compartidos quedan igual. El correo es opcional y privado.")
     }
   }
 }
@@ -427,7 +427,7 @@ struct SettingsView: View {
             get: { me.startView },
             set: { view in run(nil, message: $message, error: $error) { try await store.updateMe(MeUpdate(startView: view)) } }
           )) {
-            Text("Última lista").tag(StartView.last)
+            Text("Último proyecto").tag(StartView.last)
             Text("Hoy").tag(StartView.today)
             Text("Próximos").tag(StartView.upcoming)
             Text("Asignadas a mí").tag(StartView.assigned)
@@ -481,7 +481,7 @@ struct SettingsView: View {
         } header: {
           Text("Zona de peligro")
         } footer: {
-          Text("La exportación incluye tu perfil, listas, tareas y nombres de tokens (nunca contraseñas ni secretos).")
+          Text("La exportación incluye tu perfil, proyectos, tareas y nombres de tokens (nunca contraseñas ni secretos).")
         }
       }
       .onAppear {
@@ -549,18 +549,18 @@ struct DeleteAccountSheet: View {
         if let preview {
           if !preview.transfers.isEmpty {
             Section("Pasan a otra persona") {
-              ForEach(preview.transfers, id: \.listId) { Text("“\($0.listName)” → \($0.to.name)") }
+              ForEach(preview.transfers, id: \.projectId) { Text("“\($0.projectName)” → \($0.to.name)") }
             }
           }
           if !preview.deletes.isEmpty {
             Section("Se eliminan") {
-              ForEach(preview.deletes, id: \.listId) { d in
-                Text("“\(d.listName)” · \(d.taskCount) \(d.taskCount == 1 ? "tarea" : "tareas")")
+              ForEach(preview.deletes, id: \.projectId) { d in
+                Text("“\(d.projectName)” · \(d.taskCount) \(d.taskCount == 1 ? "tarea" : "tareas")")
               }
             }
           }
           if !preview.leaves.isEmpty {
-            Section("Salís de") { ForEach(preview.leaves, id: \.listId) { Text("“\($0.listName)”") } }
+            Section("Salís de") { ForEach(preview.leaves, id: \.projectId) { Text("“\($0.projectName)”") } }
           }
           Section {
             if store.me?.guest == false {

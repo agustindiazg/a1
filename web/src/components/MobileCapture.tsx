@@ -14,11 +14,11 @@ import {
   UserCheckIcon,
   XIcon,
 } from "lucide-react";
-import { ListGlyph } from "@/components/ListGlyph";
+import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { addDaysIso, formatDueDate, localTimezone, todayIso } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
-import { listColorVar } from "@/lib/list-style";
+import { projectColorVar } from "@/lib/project-style";
 import { ensurePushSubscription } from "@/lib/push";
 import { storageGet, storageSet } from "@/lib/storage";
 import { actions, displayName, prefsOf, useStore } from "@/lib/store";
@@ -26,21 +26,21 @@ import { cn } from "@/lib/utils";
 import { parseQuickInput, type QuickTokenKind } from "../../../shared/quick-parse.ts";
 import type { RecurrenceRule, TaskPriority } from "../../../shared/types.ts";
 
-type CaptureStep = "form" | "list" | "assignee";
+type CaptureStep = "form" | "project" | "assignee";
 
 /**
  * Global native Apple Reminders-style New Task bottom drawer, opened from the top-right `+` button.
- * Uses in-sheet drill-down for List & Assignee selection (never broken native <select> popups).
+ * Uses in-sheet drill-down for Project & Assignee selection (never broken native <select> popups).
  * Mounted per account (`key={user.id}`) so drafts never cross account boundaries.
  */
 export function MobileCapture({ userId }: { userId: number }) {
-  const { lists, currentListId, view, captureOpen, smartCapture } = useStore();
+  const { projects, currentProjectId, view, captureOpen, smartCapture } = useStore();
   const locale = useLocale();
   const es = locale === "es";
   const key = `capture:${userId}`;
   const [title, setTitle] = useState(() => storageGet(key) ?? "");
   const [notes, setNotes] = useState("");
-  const [listId, setListId] = useState<number | null>(null);
+  const [projectId, setProjectId] = useState<number | null>(null);
   const [date, setDate] = useState("");
   const [showCustomDate, setShowCustomDate] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -55,12 +55,12 @@ export function MobileCapture({ userId }: { userId: number }) {
   const [error, setError] = useState("");
   const sending = useRef(false);
 
-  const available = [...lists.values()].filter((l) => !prefsOf(l.id).archived);
-  const defaultList =
-    (view === "list" && currentListId !== null ? available.find((l) => l.id === currentListId) : undefined) ??
-    available.find((l) => l.id === currentListId) ??
+  const available = [...projects.values()].filter((l) => !prefsOf(l.id).archived);
+  const defaultProject =
+    (view === "project" && currentProjectId !== null ? available.find((l) => l.id === currentProjectId) : undefined) ??
+    available.find((l) => l.id === currentProjectId) ??
     available[0];
-  const selected = (listId !== null ? available.find((l) => l.id === listId) : undefined) ?? defaultList;
+  const selected = (projectId !== null ? available.find((l) => l.id === projectId) : undefined) ?? defaultProject;
   const isShared = (selected?.members.length ?? 0) > 1;
   const effectiveAssignee =
     isShared && assigneeId !== null && selected?.members.some((m) => m.id === assigneeId) ? assigneeId : null;
@@ -84,8 +84,8 @@ export function MobileCapture({ userId }: { userId: number }) {
 
   useEffect(() => {
     if (!captureOpen) return;
-    // Always start on the currently viewed list instead of a stale previous selection.
-    setListId(defaultList?.id ?? null);
+    // Always start on the currently viewed project instead of a stale previous selection.
+    setProjectId(defaultProject?.id ?? null);
     setDate(view === "today" ? todayIso() : "");
     setShowCustomDate(false);
     setMoreOpen(false);
@@ -243,18 +243,18 @@ export function MobileCapture({ userId }: { userId: number }) {
                 />
               </div>
 
-              {/* Grouped Details card: List drill-down, Date chips + inline picker, Assignee drill-down */}
+              {/* Grouped Details card: Project drill-down, Date chips + inline picker, Assignee drill-down */}
               <div className="ios-grouped-card flex flex-col">
                 {selected && (
                   <button
                     type="button"
                     disabled={pending || available.length <= 1}
-                    onClick={() => setStep("list")}
+                    onClick={() => setStep("project")}
                     className="flex min-h-[50px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left active:bg-muted/40 disabled:opacity-100"
                   >
-                    <span className="text-[15px] text-muted-foreground">{es ? "Lista" : "List"}</span>
+                    <span className="text-[15px] text-muted-foreground">{es ? "Proyecto" : "Project"}</span>
                     <span className="flex min-w-0 items-center gap-2 text-[15px] font-medium text-foreground">
-                      <ListGlyph list={selected} size="sm" />
+                      <ProjectGlyph project={selected} size="sm" />
                       <span className="truncate">{selected.name}</span>
                       {available.length > 1 && <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/50" />}
                     </span>
@@ -494,9 +494,9 @@ export function MobileCapture({ userId }: { userId: number }) {
               )}
             </form>
           </>
-        ) : step === "list" ? (
+        ) : step === "project" ? (
           <>
-            {/* In-sheet List picker subview */}
+            {/* In-sheet Project picker subview */}
             <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 pt-1 pb-3">
               <button
                 type="button"
@@ -506,7 +506,7 @@ export function MobileCapture({ userId }: { userId: number }) {
                 <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.2]" />
                 <span>{es ? "Atrás" : "Back"}</span>
               </button>
-              <DrawerTitle className="text-[17px] font-semibold tracking-[-0.015em]">{es ? "Elegir lista" : "Choose list"}</DrawerTitle>
+              <DrawerTitle className="text-[17px] font-semibold tracking-[-0.015em]">{es ? "Elegir proyecto" : "Choose project"}</DrawerTitle>
               <span />
             </div>
 
@@ -514,13 +514,13 @@ export function MobileCapture({ userId }: { userId: number }) {
               <div className="ios-grouped-card">
                 {available.map((l) => {
                   const isSelected = l.id === selected?.id;
-                  const color = l.color ? listColorVar(l.color) : "var(--app-tint)";
+                  const color = l.color ? projectColorVar(l.color) : "var(--app-tint)";
                   return (
                     <button
                       key={l.id}
                       type="button"
                       onClick={() => {
-                        setListId(l.id);
+                        setProjectId(l.id);
                         setAssigneeId(null);
                         setStep("form");
                       }}
@@ -535,7 +535,7 @@ export function MobileCapture({ userId }: { userId: number }) {
                             {l.icon}
                           </span>
                         ) : (
-                          <ListGlyph list={{ ...l, color: null }} size="md" className="text-white" />
+                          <ProjectGlyph project={{ ...l, color: null }} size="md" className="text-white" />
                         )}
                       </span>
                       <span className={cn("min-w-0 flex-1 truncate text-[16px]", isSelected && "font-semibold")}>

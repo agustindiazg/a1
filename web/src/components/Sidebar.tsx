@@ -32,17 +32,17 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { ListGlyph } from "@/components/ListGlyph";
-import { ListMenuItems, runListAction } from "@/components/ListMenu";
+import { ProjectGlyph } from "@/components/ProjectGlyph";
+import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
 import { UserAvatar } from "@/components/ui/user-avatar";
-import { CreateListDialog } from "@/components/CreateListDialog";
+import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
 import { APP_ICON_URL } from "@/lib/env";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { toggleSidebarKeepingFocus } from "@/lib/sidebar";
 import { actions, displayName, prefsOf, useStore, type ConnectionStatus } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import type { List } from "../../../shared/types.ts";
+import type { Project } from "../../../shared/types.ts";
 
 export function ConnectionBadge({
   status,
@@ -84,33 +84,33 @@ export function ConnectionBadge({
   );
 }
 
-/** Lists navigation. Rendered in the desktop sidebar and inside the mobile drawer. */
+/** Projects navigation. Rendered in the desktop sidebar and inside the mobile drawer. */
 export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () => void; collapsible?: boolean }) {
-  const { lists, tasks, prefs, lastSeen, view, currentListId, user, status, pendingOps } = useStore();
+  const { projects, tasks, prefs, lastSeen, view, currentProjectId, user, status, pendingOps } = useStore();
   const locale = useLocale();
   const [creating, setCreating] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
-  // One menu for every row; each row's triggers pass the row's list as the payload.
-  const [listMenu] = useState(() => createMenuController<List>());
-  const navListRef = useRef<HTMLDivElement>(null);
-  const [draggingListId, setDraggingListId] = useState<number | null>(null);
-  const [dropList, setDropList] = useState<{ id: number; edge: "before" | "after" } | null>(null);
-  const dropListRef = useRef(dropList);
-  dropListRef.current = dropList;
+  // One menu for every row; each row's triggers pass the row's project as the payload.
+  const [projectMenu] = useState(() => createMenuController<Project>());
+  const navProjectRef = useRef<HTMLDivElement>(null);
+  const [draggingProjectId, setDraggingProjectId] = useState<number | null>(null);
+  const [dropProject, setDropProject] = useState<{ id: number; edge: "before" | "after" } | null>(null);
+  const dropProjectRef = useRef(dropProject);
+  dropProjectRef.current = dropProject;
 
-  const { activeLists, archivedLists, hasSharedList } = useMemo(() => {
-    const active: List[] = [];
-    const archived: List[] = [];
+  const { activeProjects, archivedProjects, hasSharedProject } = useMemo(() => {
+    const active: Project[] = [];
+    const archived: Project[] = [];
     let shared = false;
-    for (const l of lists.values()) {
+    for (const l of projects.values()) {
       if (l.members.length > 1) shared = true;
       if (prefsOf(l.id).archived) archived.push(l);
       else active.push(l);
     }
-    return { activeLists: active, archivedLists: archived, hasSharedList: shared };
-  }, [lists, prefs]);
+    return { activeProjects: active, archivedProjects: archived, hasSharedProject: shared };
+  }, [projects, prefs]);
 
-  const { openCounts, todayCount, upcomingCount, allOpenCount, assignedCount, unreadLists } = useMemo(() => {
+  const { openCounts, todayCount, upcomingCount, allOpenCount, assignedCount, unreadProjects } = useMemo(() => {
     const counts = new Map<number, number>();
     const unread = new Set<number>();
     let today = 0;
@@ -118,60 +118,60 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
     let allOpen = 0;
     let assigned = 0;
     for (const t of tasks.values()) {
-      const list = lists.get(t.listId);
-      const isShared = (list?.members.length ?? 0) > 1;
-      if (isShared && !(view === "list" && currentListId === t.listId)) {
-        const seenAt = lastSeen.get(t.listId) ?? 0;
+      const project = projects.get(t.projectId);
+      const isShared = (project?.members.length ?? 0) > 1;
+      if (isShared && !(view === "project" && currentProjectId === t.projectId)) {
+        const seenAt = lastSeen.get(t.projectId) ?? 0;
         const actor = t.done ? t.completedBy : t.createdBy;
-        if (t.updatedAt > seenAt && actor !== user?.id) unread.add(t.listId);
+        if (t.updatedAt > seenAt && actor !== user?.id) unread.add(t.projectId);
       }
       if (t.done) continue;
       allOpen++;
-      counts.set(t.listId, (counts.get(t.listId) ?? 0) + 1);
+      counts.set(t.projectId, (counts.get(t.projectId) ?? 0) + 1);
       if (isDueTodayOrOverdue(t.dueDate)) today++;
       if (isUpcoming(t.dueDate, 7)) upcoming++;
       if (user && t.assignedTo === user.id) assigned++;
     }
-    return { openCounts: counts, todayCount: today, upcomingCount: upcoming, allOpenCount: allOpen, assignedCount: assigned, unreadLists: unread };
-  }, [tasks, lists, lastSeen, view, currentListId, user]);
+    return { openCounts: counts, todayCount: today, upcomingCount: upcoming, allOpenCount: allOpen, assignedCount: assigned, unreadProjects: unread };
+  }, [tasks, projects, lastSeen, view, currentProjectId, user]);
 
-  function startListDrag(list: List, event: ReactPointerEvent<HTMLButtonElement>) {
-    if (event.button !== 0 || activeLists.length < 2) return;
+  function startProjectDrag(project: Project, event: ReactPointerEvent<HTMLButtonElement>) {
+    if (event.button !== 0 || activeProjects.length < 2) return;
     event.preventDefault();
-    setDraggingListId(list.id);
-    setDropList(null);
+    setDraggingProjectId(project.id);
+    setDropProject(null);
 
     const onMove = (e: PointerEvent) => {
-      const container = navListRef.current;
+      const container = navProjectRef.current;
       if (!container) return;
-      const rows = [...container.querySelectorAll<HTMLElement>("[data-sidebar-list-id]")];
+      const rows = [...container.querySelectorAll<HTMLElement>("[data-sidebar-project-id]")];
       let hit: { id: number; edge: "before" | "after" } | null = null;
       for (const el of rows) {
         const rect = el.getBoundingClientRect();
         if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
-          const id = Number(el.dataset.sidebarListId);
-          if (id !== list.id) {
+          const id = Number(el.dataset.sidebarProjectId);
+          if (id !== project.id) {
             hit = { id, edge: e.clientY < rect.top + rect.height / 2 ? "before" : "after" };
           }
           break;
         }
       }
-      setDropList(hit);
+      setDropProject(hit);
     };
 
     const onEnd = (event: PointerEvent) => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onEnd);
       window.removeEventListener("pointercancel", onEnd);
-      const drop = dropListRef.current;
-      setDraggingListId(null);
-      setDropList(null);
+      const drop = dropProjectRef.current;
+      setDraggingProjectId(null);
+      setDropProject(null);
       if (event.type === "pointercancel" || !drop) return;
-      const ids = activeLists.map((l) => l.id).filter((id) => id !== list.id);
+      const ids = activeProjects.map((l) => l.id).filter((id) => id !== project.id);
       const idx = ids.indexOf(drop.id);
       if (idx < 0) return;
-      ids.splice(drop.edge === "before" ? idx : idx + 1, 0, list.id);
-      void actions.reorderLists([...ids, ...archivedLists.map((l) => l.id)]);
+      ids.splice(drop.edge === "before" ? idx : idx + 1, 0, project.id);
+      void actions.reorderProjects([...ids, ...archivedProjects.map((l) => l.id)]);
     };
 
     window.addEventListener("pointermove", onMove);
@@ -179,14 +179,14 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
     window.addEventListener("pointercancel", onEnd);
   }
 
-  function moveListByKey(list: List, direction: -1 | 1) {
-    const ids = activeLists.map((l) => l.id);
-    const idx = ids.indexOf(list.id);
+  function moveProjectByKey(project: Project, direction: -1 | 1) {
+    const ids = activeProjects.map((l) => l.id);
+    const idx = ids.indexOf(project.id);
     const nextIdx = idx + direction;
     if (idx < 0 || nextIdx < 0 || nextIdx >= ids.length) return;
     ids.splice(idx, 1);
-    ids.splice(nextIdx, 0, list.id);
-    void actions.reorderLists([...ids, ...archivedLists.map((l) => l.id)]);
+    ids.splice(nextIdx, 0, project.id);
+    void actions.reorderProjects([...ids, ...archivedProjects.map((l) => l.id)]);
   }
 
   return (
@@ -223,7 +223,7 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
         <kbd className="hidden rounded border bg-muted px-1 py-0.5 font-mono text-[0.625rem] sm:inline">⌘K</kbd>
       </button>
 
-      <nav aria-label="Lists" className="flex flex-1 flex-col gap-0.5 overflow-y-auto">
+      <nav aria-label="Projects" className="flex flex-1 flex-col gap-0.5 overflow-y-auto">
         <div className="mb-2 flex flex-col gap-0.5">
           <SmartViewRow
             icon={CalendarIcon}
@@ -255,7 +255,7 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
               onNavigate?.();
             }}
           />
-          {hasSharedList && (
+          {hasSharedProject && (
             <SmartViewRow
               icon={UserCheckIcon}
               label={t("nav.assigned", locale)}
@@ -270,64 +270,64 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
         </div>
 
         <div className="flex items-center justify-between px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase">
-          {t("nav.lists", locale)}
-          <Button variant="ghost" size="icon-sm" className="size-6" aria-label={t("nav.newList", locale)} onClick={() => setCreating(true)}>
+          {t("nav.projects", locale)}
+          <Button variant="ghost" size="icon-sm" className="size-6" aria-label={t("nav.newProject", locale)} onClick={() => setCreating(true)}>
             <PlusIcon />
           </Button>
         </div>
 
-        <div ref={navListRef} className="flex flex-col gap-0.5">
-          {activeLists.map((l) => (
-            <ListRow
+        <div ref={navProjectRef} className="flex flex-col gap-0.5">
+          {activeProjects.map((l) => (
+            <ProjectRow
               key={l.id}
-              list={l}
-              menu={listMenu}
-              active={view === "list" && l.id === currentListId}
+              project={l}
+              menu={projectMenu}
+              active={view === "project" && l.id === currentProjectId}
               count={openCounts.get(l.id) ?? 0}
-              unread={unreadLists.has(l.id)}
-              canReorder={activeLists.length > 1}
-              reserveDragSpace={activeLists.length > 1}
+              unread={unreadProjects.has(l.id)}
+              canReorder={activeProjects.length > 1}
+              reserveDragSpace={activeProjects.length > 1}
               dragState={
-                draggingListId === l.id
+                draggingProjectId === l.id
                   ? "dragging"
-                  : dropList?.id === l.id
-                    ? dropList.edge === "before"
+                  : dropProject?.id === l.id
+                    ? dropProject.edge === "before"
                       ? "drop-before"
                       : "drop-after"
                     : null
               }
-              onDragHandlePointerDown={(e) => startListDrag(l, e)}
-              onMoveByKey={(dir) => moveListByKey(l, dir)}
+              onDragHandlePointerDown={(e) => startProjectDrag(l, e)}
+              onMoveByKey={(dir) => moveProjectByKey(l, dir)}
               onSelect={() => {
-                actions.selectList(l.id);
+                actions.selectProject(l.id);
                 onNavigate?.();
               }}
             />
           ))}
         </div>
 
-        {archivedLists.length > 0 && (
+        {archivedProjects.length > 0 && (
           <Collapsible open={archivedOpen} onOpenChange={setArchivedOpen} className="mt-3">
             <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground">
               <ArchiveIcon aria-hidden="true" className="size-3.5" />
               <span>
-                {t("nav.archived", locale)} ({archivedLists.length})
+                {t("nav.archived", locale)} ({archivedProjects.length})
               </span>
             </CollapsibleTrigger>
             <CollapsiblePanel className="mt-0.5 flex flex-col gap-0.5">
-              {archivedLists.map((l) => (
-                <ListRow
+              {archivedProjects.map((l) => (
+                <ProjectRow
                   key={l.id}
-                  list={l}
-                  menu={listMenu}
-                  active={view === "list" && l.id === currentListId}
+                  project={l}
+                  menu={projectMenu}
+                  active={view === "project" && l.id === currentProjectId}
                   count={openCounts.get(l.id) ?? 0}
                   unread={false}
                   canReorder={false}
-                  reserveDragSpace={activeLists.length > 1}
+                  reserveDragSpace={activeProjects.length > 1}
                   dragState={null}
                   onSelect={() => {
-                    actions.selectList(l.id);
+                    actions.selectProject(l.id);
                     onNavigate?.();
                   }}
                 />
@@ -336,15 +336,15 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
           </Collapsible>
         )}
 
-        {/* The payload is a snapshot from when the menu opened; read the live list by id instead. */}
+        {/* The payload is a snapshot from when the menu opened; read the live project by id instead. */}
         <Menu
-          controller={listMenu}
-          onAction={(value) => void runListAction(lists.get(listMenu.getPayload()?.id ?? -1), value)}
+          controller={projectMenu}
+          onAction={(value) => void runProjectAction(projects.get(projectMenu.getPayload()?.id ?? -1), value)}
         >
-          <MenuContent<List> collisionPadding={8}>
+          <MenuContent<Project> collisionPadding={8}>
             {(s) => {
-              const live = s.payload && lists.get(s.payload.id);
-              return live && <ListMenuItems list={live} />;
+              const live = s.payload && projects.get(s.payload.id);
+              return live && <ProjectMenuItems project={live} />;
             }}
           </MenuContent>
         </Menu>
@@ -354,7 +354,7 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
         <AccountFooter onNavigate={onNavigate} />
       )}
 
-      <CreateListDialog
+      <CreateProjectDialog
         open={creating}
         onOpenChange={setCreating}
         onCreated={() => onNavigate?.()}
@@ -393,9 +393,9 @@ function SmartViewRow({
   );
 }
 
-type ListRowProps = {
-  list: List;
-  menu: ReturnType<typeof createMenuController<List>>;
+type ProjectRowProps = {
+  project: Project;
+  menu: ReturnType<typeof createMenuController<Project>>;
   active: boolean;
   count: number;
   unread: boolean;
@@ -407,9 +407,9 @@ type ListRowProps = {
   onSelect: () => void;
 };
 
-/** A sidebar row: navigates on click, opens the list menu on right-click, long press, Shift+F10 or its ⋯. */
-function ListRow({
-  list,
+/** A sidebar row: navigates on click, opens the project menu on right-click, long press, Shift+F10 or its ⋯. */
+function ProjectRow({
+  project,
   menu,
   active,
   count,
@@ -420,7 +420,7 @@ function ListRow({
   onDragHandlePointerDown,
   onMoveByKey,
   onSelect,
-}: ListRowProps) {
+}: ProjectRowProps) {
   const locale = useLocale();
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
     if (!canReorder || !onMoveByKey || !event.altKey) return;
@@ -436,8 +436,8 @@ function ListRow({
   return (
     <MenuContextTrigger
       controller={menu}
-      payload={list}
-      data-sidebar-list-id={list.id}
+      payload={project}
+      data-sidebar-project-id={project.id}
       className={cn(
         "group relative flex items-center rounded-md transition-colors hover:bg-muted data-open:bg-muted data-open:ring-1 data-open:ring-border",
         dragState === "dragging" && "bg-muted opacity-60",
@@ -449,7 +449,7 @@ function ListRow({
         <button
           type="button"
           tabIndex={-1}
-          aria-label={`Reorder ${list.name}`}
+          aria-label={`Reorder ${project.name}`}
           title="Drag to reorder (or Alt+↑/↓)"
           onPointerDown={onDragHandlePointerDown}
           className="absolute left-0.5 z-10 hidden size-5 touch-none cursor-grab items-center justify-center rounded text-muted-foreground/60 opacity-0 transition-opacity hover:text-foreground active:cursor-grabbing pointer-fine:flex pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100"
@@ -468,13 +468,13 @@ function ListRow({
           active ? "sidebar-nav-active" : "text-foreground/90",
         )}
       >
-        <ListGlyph list={list} />
+        <ProjectGlyph project={project} />
         <span className="min-w-0 flex-1 truncate">
-          {list.name}
-          {list.members.length > 1 && <span className="sr-only">{t("sidebar.sharedSuffix", locale)}</span>}
+          {project.name}
+          {project.members.length > 1 && <span className="sr-only">{t("sidebar.sharedSuffix", locale)}</span>}
         </span>
-        {/* With an emoji in the generic icon's place, still show that the list is shared. */}
-        {list.icon && list.members.length > 1 && (
+        {/* With an emoji in the generic icon's place, still show that the project is shared. */}
+        {project.icon && project.members.length > 1 && (
           <UsersIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
         )}
         {unread && <span aria-label="New activity" className="size-1.5 shrink-0 rounded-full bg-primary" />}
@@ -492,8 +492,8 @@ function ListRow({
       </button>
       <MenuTrigger
         controller={menu}
-        payload={list}
-        aria-label={`Options for ${list.name}`}
+        payload={project}
+        aria-label={`Options for ${project.name}`}
         className={buttonVariants({
           variant: "ghost",
           size: "icon-sm",

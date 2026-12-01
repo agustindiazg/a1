@@ -82,7 +82,7 @@ function encryptAes128Gcm(plaintext: Buffer, clientPublicKeyB64: string, authSec
 
 const qSubsForUsers = db.prepare(`
   SELECT s.* FROM push_subscriptions s
-  JOIN list_prefs p ON p.user_id = s.user_id AND p.list_id = ?1
+  JOIN project_prefs p ON p.user_id = s.user_id AND p.project_id = ?1
   WHERE p.push = 1 AND p.muted = 0 AND s.user_id != ?2
 `);
 const qSubsForSingleUser = db.prepare("SELECT * FROM push_subscriptions WHERE user_id = ?");
@@ -92,18 +92,18 @@ const qActor = db.prepare(`
   FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id = ?`);
 
 /** What the service worker receives. `icon` is the actor's photo URL (same origin), when they have one. */
-export type PushPayload = { title: string; body: string; listId: number; icon?: string };
-export type PushEvent = { action: "added to" | "completed in"; listName: string; body: string };
+export type PushPayload = { title: string; body: string; projectId: number; icon?: string };
+export type PushEvent = { action: "added to" | "completed in"; projectName: string; body: string };
 
 /** Builds the notification for an action by `actorId`: "Ana (@ana) added to Groceries" (or "@ana ..." without a display name). */
-export function buildPushPayload(listId: number, actorId: number, event: PushEvent): PushPayload {
+export function buildPushPayload(projectId: number, actorId: number, event: PushEvent): PushPayload {
   const actor = one<{ username: string; display_name: string | null; avatar_version: number | null }>(qActor, actorId);
   // Always carry the @username: display names aren't unique, so the name alone could pass as someone else.
   const name = !actor ? "Someone" : actor.display_name ? `${actor.display_name} (@${actor.username})` : `@${actor.username}`;
   return {
-    title: `${name} ${event.action} ${event.listName}`,
+    title: `${name} ${event.action} ${event.projectName}`,
     body: event.body,
-    listId,
+    projectId,
     ...(actor?.avatar_version != null ? { icon: avatarUrl(actorId, actor.avatar_version) } : {}),
   };
 }
@@ -134,11 +134,11 @@ function deliverPush(subs: PushSubscriptionRow[], payload: PushPayload): void {
   }
 }
 
-/** Fire-and-forget Web Push delivery to subscribed list members (other than actor). */
-export function notifyListPush(listId: number, actorId: number, event: PushEvent): void {
-  const subs = all<PushSubscriptionRow>(qSubsForUsers, listId, actorId);
+/** Fire-and-forget Web Push delivery to subscribed project members (other than actor). */
+export function notifyProjectPush(projectId: number, actorId: number, event: PushEvent): void {
+  const subs = all<PushSubscriptionRow>(qSubsForUsers, projectId, actorId);
   if (subs.length === 0) return;
-  deliverPush(subs, buildPushPayload(listId, actorId, event));
+  deliverPush(subs, buildPushPayload(projectId, actorId, event));
 }
 
 /** Fire-and-forget Web Push delivery for a personal task reminder. */

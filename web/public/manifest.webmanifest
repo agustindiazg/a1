@@ -1,7 +1,7 @@
 {
   "name": "A1 Todo",
   "short_name": "A1 Todo",
-  "description": "Shared todo lists that update live on every device.",
+  "description": "Shared projects that update live on every device.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

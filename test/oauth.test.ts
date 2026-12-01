@@ -5,7 +5,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import type { List, OAuthAppGrant, OAuthAuthorizePreview, Snapshot } from "../shared/types.ts";
+import type { Project, OAuthAppGrant, OAuthAuthorizePreview, Snapshot } from "../shared/types.ts";
 import { client, startServer, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
@@ -28,7 +28,7 @@ async function signup(base: string, username: string) {
   const c = client(base);
   assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
   const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, listId: body.lists[0]!.id };
+  return { c, id: body.user.id, projectId: body.projects[0]!.id };
 }
 
 async function callMcpWhoami(base: string, token: string, path = "/mcp") {
@@ -109,9 +109,9 @@ test("OAuth 2.1 discovery metadata (RFC 9728 + RFC 8414) and DCR validation (RFC
   assert.equal(reg.client_name, "Claude Web");
 });
 
-test("OAuth 2.1 full PKCE flow, list scoping, RFC 8707 resource binding, refresh rotation + reuse detection, and app revocation", async () => {
+test("OAuth 2.1 full PKCE flow, project scoping, RFC 8707 resource binding, refresh rotation + reuse detection, and app revocation", async () => {
   const alice = await signup(BASE, "oauth_alice");
-  const { body: listB } = await alice.c<List>("POST", "/api/lists", { name: "Private B" });
+  const { body: projectB } = await alice.c<Project>("POST", "/api/projects", { name: "Private B" });
 
   // Register client via DCR.
   const regRes = await fetch(`${BASE}/oauth/register`, {
@@ -145,14 +145,14 @@ test("OAuth 2.1 full PKCE flow, list scoping, RFC 8707 resource binding, refresh
   assert.deepEqual(preview.body.requestedScopes, ["read", "tasks:write"]);
   assert.equal(preview.body.resource, `${BASE}/mcp`);
 
-  // User approves with restriction to only their default list.
+  // User approves with restriction to only their default project.
   const approved = await alice.c<{ redirectTo: string }>("POST", "/api/oauth/authorize", {
     clientId,
     redirectUri,
     codeChallenge: pkce.challenge,
     codeChallengeMethod: "S256",
     scopes: ["read", "tasks:write"],
-    allowedListIds: [alice.listId],
+    allowedProjectIds: [alice.projectId],
     resource: `${BASE}/mcp`,
     state: "xyz123",
   });
@@ -203,11 +203,11 @@ test("OAuth 2.1 full PKCE flow, list scoping, RFC 8707 resource binding, refresh
   assert.ok(tok1.access_token.startsWith("a1o_"));
   assert.ok(tok1.refresh_token.startsWith("a1r_"));
 
-  // Access token works on /mcp, reflects OAuth client name and list restriction, and doesn't clutter personal API tokens.
+  // Access token works on /mcp, reflects OAuth client name and project restriction, and doesn't clutter personal API tokens.
   const who = await callMcpWhoami(BASE, tok1.access_token);
   assert.equal(who.status, 200);
   assert.equal(who.body.result.structuredContent.token.name, "Claude Desktop OAuth");
-  assert.deepEqual(who.body.result.structuredContent.token.allowedListIds, [alice.listId]);
+  assert.deepEqual(who.body.result.structuredContent.token.allowedProjectIds, [alice.projectId]);
 
   // Task created via OAuth token gets createdVia = "Claude Desktop OAuth".
   const addRes = await fetch(`${BASE}/mcp`, {
@@ -217,7 +217,7 @@ test("OAuth 2.1 full PKCE flow, list scoping, RFC 8707 resource binding, refresh
       jsonrpc: "2.0",
       id: 2,
       method: "tools/call",
-      params: { name: "add_tasks", arguments: { listId: alice.listId, tasks: [{ title: "OAuth task" }] } },
+      params: { name: "add_tasks", arguments: { projectId: alice.projectId, tasks: [{ title: "OAuth task" }] } },
     }),
   });
   const addBody = (await addRes.json()) as { result: { structuredContent: { tasks: { createdVia: string }[] } } };
@@ -231,19 +231,19 @@ test("OAuth 2.1 full PKCE flow, list scoping, RFC 8707 resource binding, refresh
       jsonrpc: "2.0",
       id: 3,
       method: "tools/call",
-      params: { name: "add_tasks", arguments: { listId: listB.id, tasks: [{ title: "Nope" }] } },
+      params: { name: "add_tasks", arguments: { projectId: projectB.id, tasks: [{ title: "Nope" }] } },
     }),
   });
   const addDeniedBody = (await addDenied.json()) as { result: { isError: boolean } };
   assert.equal(addDeniedBody.result.isError, true);
 
-  // Personal API tokens list stays empty; connected OAuth apps list shows 1 grant.
+  // Personal API tokens project stays empty; connected OAuth apps project shows 1 grant.
   const personal = await alice.c<{ tokens: unknown[] }>("GET", "/api/tokens");
   assert.equal(personal.body.tokens.length, 0);
   const apps = await alice.c<{ apps: OAuthAppGrant[] }>("GET", "/api/oauth/apps");
   assert.equal(apps.body.apps.length, 1);
   assert.equal(apps.body.apps[0]!.clientName, "Claude Desktop OAuth");
-  assert.deepEqual(apps.body.apps[0]!.allowedListIds, [alice.listId]);
+  assert.deepEqual(apps.body.apps[0]!.allowedProjectIds, [alice.projectId]);
 
   // Refresh token rotation: old access token stops working, new access token works.
   const rotRes = await fetch(`${BASE}/oauth/token`, {

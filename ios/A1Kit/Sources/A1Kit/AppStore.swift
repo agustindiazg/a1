@@ -15,17 +15,17 @@ public final class AppStore {
   public private(set) var phase: Phase = .loading
   public private(set) var connection: ConnectionStatus = .connecting
   public private(set) var me: Me?
-  public private(set) var lists: [ListID: TaskList] = [:]
+  public private(set) var projects: [ProjectID: TaskProject] = [:]
   public private(set) var tasks: [TaskID: TaskItem] = [:]
-  public private(set) var prefs: [ListID: ListPrefs] = [:]
+  public private(set) var prefs: [ProjectID: ProjectPrefs] = [:]
   public private(set) var users: [UserID: Profile] = [:]
-  public private(set) var lastSeen: [ListID: Double] = [:]
+  public private(set) var lastSeen: [ProjectID: Double] = [:]
   public private(set) var onlineUsers: Set<UserID> = []
   /// The last failed write, for the UI to show as a toast/alert. Set it to nil once shown.
   public var lastError: String?
   /// A peer just changed this task (highlight it briefly in the UI).
   public private(set) var recentlyChangedByOthers: [TaskID: Date] = [:]
-  /// "Ana completed “Milk”" on a shared, unmuted list: the UI shows it as a toast.
+  /// "Ana completed “Milk”" on a shared, unmuted project: the UI shows it as a toast.
   public private(set) var peerActivity: PeerActivity?
   /// Fired when a personal task reminder arrives over SSE.
   public private(set) var reminderAlert: ReminderEventPayload?
@@ -45,24 +45,24 @@ public final class AppStore {
 
   // MARK: derived
 
-  /// Sidebar order: this user's own list positions.
-  public var orderedLists: [TaskList] {
-    lists.values.filter { !(prefs[$0.id]?.archived ?? false) }
+  /// Sidebar order: this user's own project positions.
+  public var orderedProjects: [TaskProject] {
+    projects.values.filter { !(prefs[$0.id]?.archived ?? false) }
       .sorted { ($0.position, $0.id) < ($1.position, $1.id) }
   }
 
-  public var archivedLists: [TaskList] {
-    lists.values.filter { prefs[$0.id]?.archived ?? false }.sorted { ($0.position, $0.id) < ($1.position, $1.id) }
+  public var archivedProjects: [TaskProject] {
+    projects.values.filter { prefs[$0.id]?.archived ?? false }.sorted { ($0.position, $0.id) < ($1.position, $1.id) }
   }
 
-  public var hasSharedList: Bool { lists.values.contains { $0.members.count > 1 } }
+  public var hasSharedProject: Bool { projects.values.contains { $0.members.count > 1 } }
 
-  public func isOwner(_ listId: ListID) -> Bool { lists[listId]?.ownerId == me?.id }
+  public func isOwner(_ projectId: ProjectID) -> Bool { projects[projectId]?.ownerId == me?.id }
 
-  /// Whether this user may invite people to the list (the owner, or anyone when invitePolicy is "members").
-  public func canInvite(_ listId: ListID) -> Bool {
-    guard let list = lists[listId] else { return false }
-    return list.ownerId == me?.id || list.invitePolicy == .members
+  /// Whether this user may invite people to the project (the owner, or anyone when invitePolicy is "members").
+  public func canInvite(_ projectId: ProjectID) -> Bool {
+    guard let project = projects[projectId] else { return false }
+    return project.ownerId == me?.id || project.invitePolicy == .members
   }
 
   /// Open tasks due in the next 7 days (after today): the "Próximos" tile count.
@@ -72,27 +72,27 @@ public final class AppStore {
   }
 
   /// Newest first, like the web app.
-  public func openTasks(in listId: ListID) -> [TaskItem] {
-    tasks.values.filter { $0.listId == listId && !$0.done }
+  public func openTasks(in projectId: ProjectID) -> [TaskItem] {
+    tasks.values.filter { $0.projectId == projectId && !$0.done }
       .sorted { ($0.position, $0.createdAt) > ($1.position, $1.createdAt) }
   }
 
   /// Most recently completed first.
-  public func completedTasks(in listId: ListID) -> [TaskItem] {
-    tasks.values.filter { $0.listId == listId && $0.done }.sorted { $0.updatedAt > $1.updatedAt }
+  public func completedTasks(in projectId: ProjectID) -> [TaskItem] {
+    tasks.values.filter { $0.projectId == projectId && $0.done }.sorted { $0.updatedAt > $1.updatedAt }
   }
 
-  public func completedMode(for listId: ListID) -> CompletedMode {
-    prefs[listId]?.completed ?? me?.defaultCompleted ?? .inline
+  public func completedMode(for projectId: ProjectID) -> CompletedMode {
+    prefs[projectId]?.completed ?? me?.defaultCompleted ?? .inline
   }
 
-  /// Open tasks due today or earlier, across all visible lists (excluding tasks assigned to someone else).
+  /// Open tasks due today or earlier, across all visible projects (excluding tasks assigned to someone else).
   public var todayTasks: [TaskItem] {
-    let visible = Set(orderedLists.map(\.id))
+    let visible = Set(orderedProjects.map(\.id))
     let myId = me?.id
     return tasks.values.filter {
       !$0.done
-        && visible.contains($0.listId)
+        && visible.contains($0.projectId)
         && ($0.assignedTo == nil || $0.assignedTo == myId)
         && DueDates.isDueByToday($0.dueDate)
     }
@@ -103,9 +103,9 @@ public final class AppStore {
   }
 
   public var upcomingTasks: [TaskItem] {
-    let visible = Set(orderedLists.map(\.id))
+    let visible = Set(orderedProjects.map(\.id))
     let today = DueDates.today()
-    return tasks.values.filter { !$0.done && visible.contains($0.listId) && ($0.dueDate.map { $0 > today } ?? false) }
+    return tasks.values.filter { !$0.done && visible.contains($0.projectId) && ($0.dueDate.map { $0 > today } ?? false) }
       .sorted {
         ($0.dueDate ?? "", $0.dueTime ?? "99:99", -$0.priority.rawValue, -$0.position)
           < ($1.dueDate ?? "", $1.dueTime ?? "99:99", -$1.priority.rawValue, -$1.position)
@@ -121,13 +121,13 @@ public final class AppStore {
       }
   }
 
-  /// All open tasks across every list (unfiltered), newest first.
+  /// All open tasks across every project (unfiltered), newest first.
   public var allOpenTasks: [TaskItem] {
     tasks.values.filter { !$0.done }
       .sorted { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }
   }
 
-  /// All completed tasks across every list (unfiltered), most recently updated first.
+  /// All completed tasks across every project (unfiltered), most recently updated first.
   public var allCompletedTasks: [TaskItem] {
     tasks.values.filter { $0.done }
       .sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }
@@ -135,17 +135,17 @@ public final class AppStore {
 
   public func profile(_ id: UserID?) -> Profile? { id.flatMap { users[$0] } }
 
-  /// The default "My tasks" list (the user's oldest non-archived owned list), used for quick capture.
-  public var inboxListId: ListID? {
-    guard let me else { return orderedLists.first?.id }
-    return orderedLists.filter { $0.ownerId == me.id }.min { $0.id < $1.id }?.id
-      ?? lists.values.filter { $0.ownerId == me.id }.min { $0.id < $1.id }?.id
-      ?? orderedLists.first?.id
+  /// The default "My tasks" project (the user's oldest non-archived owned project), used for quick capture.
+  public var inboxProjectId: ProjectID? {
+    guard let me else { return orderedProjects.first?.id }
+    return orderedProjects.filter { $0.ownerId == me.id }.min { $0.id < $1.id }?.id
+      ?? projects.values.filter { $0.ownerId == me.id }.min { $0.id < $1.id }?.id
+      ?? orderedProjects.first?.id
   }
 
   /// Applies a task created outside the store (e.g. from an App Intent) if this store is active.
   public func ingestExternalTask(_ task: TaskItem) {
-    guard phase == .ready, lists[task.listId] != nil else { return }
+    guard phase == .ready, projects[task.projectId] != nil else { return }
     tasks[task.id] = task
   }
 
@@ -238,7 +238,7 @@ public final class AppStore {
     liveTask = nil
     phase = .signedOut
     me = nil
-    lists = [:]; tasks = [:]; prefs = [:]; users = [:]; lastSeen = [:]; onlineUsers = []
+    projects = [:]; tasks = [:]; prefs = [:]; users = [:]; lastSeen = [:]; onlineUsers = []
     pendingCreates = [:]
   }
 
@@ -247,7 +247,7 @@ public final class AppStore {
   @discardableResult
   public func addTask(
     title: String,
-    to listId: ListID,
+    to projectId: ProjectID,
     dueDate: String? = nil,
     dueTime: String? = nil,
     dueTz: String? = nil,
@@ -264,14 +264,14 @@ public final class AppStore {
     nextTempId -= 1
     let opId = UUID().uuidString
     let now = Date.now.timeIntervalSince1970 * 1000
-    let maxPos = tasks.values.filter { $0.listId == listId }.map(\.position).max() ?? 0
+    let maxPos = tasks.values.filter { $0.projectId == projectId }.map(\.position).max() ?? 0
     let effectiveTime = dueDate != nil ? dueTime : nil
     let effectiveTz = (dueDate != nil && (effectiveTime != nil || !(reminders ?? []).isEmpty)) ? (dueTz ?? TimeZone.current.identifier) : dueTz
     let optimisticSubs = (subtasks ?? []).enumerated().map { idx, st in
       Subtask(id: -(idx + 1), taskId: tempId, title: st, done: false, position: Double((idx + 1) * 1024))
     }
     tasks[tempId] = TaskItem(
-      id: tempId, listId: listId, title: title, done: false, position: max(maxPos + 1024, now),
+      id: tempId, projectId: projectId, title: title, done: false, position: max(maxPos + 1024, now),
       dueDate: dueDate, dueTime: effectiveTime, dueTz: effectiveTz, priority: priority, recurrence: recurrence,
       subtasks: optimisticSubs, reminders: [], assignedTo: assignedTo, notes: notes,
       createdBy: me.id, completedBy: nil, createdVia: nil, createdAt: now, updatedAt: now
@@ -280,7 +280,7 @@ public final class AppStore {
     Task {
       do {
         let task = try await api.createTask(
-          listId: listId, title: title, dueDate: dueDate, dueTime: effectiveTime, dueTz: effectiveTz,
+          projectId: projectId, title: title, dueDate: dueDate, dueTime: effectiveTime, dueTz: effectiveTz,
           priority: priority, recurrence: recurrence, subtasks: subtasks, reminders: reminders,
           notes: notes, assignedTo: assignedTo, clientOpId: opId
         )
@@ -463,8 +463,8 @@ public final class AppStore {
     update(id, TaskPatch(notes: .some(value))) { $0.notes = value }
   }
 
-  public func move(_ id: TaskID, to listId: ListID) {
-    update(id, TaskPatch(listId: listId)) { $0.listId = listId }
+  public func move(_ id: TaskID, to projectId: ProjectID) {
+    update(id, TaskPatch(projectId: projectId)) { $0.projectId = projectId }
   }
 
   /// Deletes now; returns a closure that undoes it (the server keeps deleted tasks restorable).
@@ -490,37 +490,37 @@ public final class AppStore {
     }
   }
 
-  public func createList(name: String, icon: String? = nil, color: ListColor? = nil) async -> TaskList? {
+  public func createProject(name: String, icon: String? = nil, color: ProjectColor? = nil) async -> TaskProject? {
     do {
-      var list = try await api.createList(name: name)
+      var project = try await api.createProject(name: name)
       let cleanIcon = icon?.trimmingCharacters(in: .whitespacesAndNewlines)
       let finalIcon = (cleanIcon?.isEmpty ?? true) ? nil : cleanIcon
       if finalIcon != nil || color != nil {
-        let patch = ListUpdate(
+        let patch = ProjectUpdate(
           icon: finalIcon.map { .some($0) },
           color: color.map { .some($0) }
         )
-        if let styled = try? await api.updateList(id: list.id, patch) {
-          list = styled
+        if let styled = try? await api.updateProject(id: project.id, patch) {
+          project = styled
         }
       }
-      lists[list.id] = list
-      return list
+      projects[project.id] = project
+      return project
     } catch {
       fail(error)
       return nil
     }
   }
 
-  public func markSeen(_ listId: ListID) {
-    lastSeen[listId] = Date.now.timeIntervalSince1970 * 1000
-    Task { try? await api.markSeen(listId: listId) }
+  public func markSeen(_ projectId: ProjectID) {
+    lastSeen[projectId] = Date.now.timeIntervalSince1970 * 1000
+    Task { try? await api.markSeen(projectId: projectId) }
   }
 
-  /// Unread dot: someone else changed a task in this list since this user last opened it.
-  public func hasUnread(_ listId: ListID) -> Bool {
-    guard let me, let seen = lastSeen[listId], (lists[listId]?.members.count ?? 0) > 1 else { return false }
-    return tasks.values.contains { $0.listId == listId && $0.updatedAt > seen && ($0.done ? $0.completedBy : $0.createdBy) != me.id }
+  /// Unread dot: someone else changed a task in this project since this user last opened it.
+  public func hasUnread(_ projectId: ProjectID) -> Bool {
+    guard let me, let seen = lastSeen[projectId], (projects[projectId]?.members.count ?? 0) > 1 else { return false }
+    return tasks.values.contains { $0.projectId == projectId && $0.updatedAt > seen && ($0.done ? $0.completedBy : $0.createdBy) != me.id }
   }
 
   public func setAssignee(_ id: TaskID, _ userId: UserID?) {
@@ -536,33 +536,33 @@ public final class AppStore {
     return overdue.count
   }
 
-  public func uncheckAll(in listId: ListID) {
+  public func uncheckAll(in projectId: ProjectID) {
     let before = tasks
-    for (id, t) in tasks where t.listId == listId && t.done { tasks[id]?.done = false; tasks[id]?.completedBy = nil }
+    for (id, t) in tasks where t.projectId == projectId && t.done { tasks[id]?.done = false; tasks[id]?.completedBy = nil }
     Task {
-      do { try await api.uncheckAll(listId: listId) } catch { tasks = before; fail(error) }
+      do { try await api.uncheckAll(projectId: projectId) } catch { tasks = before; fail(error) }
     }
   }
 
-  public func clearCompleted(in listId: ListID) {
-    let removed = tasks.filter { $0.value.listId == listId && $0.value.done && $0.key > 0 }
+  public func clearCompleted(in projectId: ProjectID) {
+    let removed = tasks.filter { $0.value.projectId == projectId && $0.value.done && $0.key > 0 }
     for id in removed.keys { tasks[id] = nil }
     Task {
-      do { try await api.clearCompleted(listId: listId) } catch {
+      do { try await api.clearCompleted(projectId: projectId) } catch {
         tasks.merge(removed) { a, _ in a }
         fail(error)
       }
     }
   }
 
-  // MARK: lists
+  // MARK: projects
 
   @discardableResult
-  public func updateList(_ id: ListID, _ update: ListUpdate) async -> Bool {
+  public func updateProject(_ id: ProjectID, _ update: ProjectUpdate) async -> Bool {
     do {
-      var list = try await api.updateList(id: id, update)
-      list.position = lists[id]?.position ?? list.position
-      lists[id] = list
+      var project = try await api.updateProject(id: id, update)
+      project.position = projects[id]?.position ?? project.position
+      projects[id] = project
       return true
     } catch {
       fail(error)
@@ -570,33 +570,33 @@ public final class AppStore {
     }
   }
 
-  public func deleteList(_ id: ListID) async {
+  public func deleteProject(_ id: ProjectID) async {
     do {
-      try await api.deleteList(id: id)
-      removeListLocally(id)
+      try await api.deleteProject(id: id)
+      removeProjectLocally(id)
     } catch { fail(error) }
   }
 
-  /// Leave a list you don't own; as the owner of a shared list, pass who takes it over.
-  public func leaveList(_ id: ListID, transferTo: UserID? = nil) async {
+  /// Leave a project you don't own; as the owner of a shared project, pass who takes it over.
+  public func leaveProject(_ id: ProjectID, transferTo: UserID? = nil) async {
     guard let me else { return }
     do {
-      try await api.removeMember(listId: id, userId: me.id, transferTo: transferTo)
-      removeListLocally(id)
+      try await api.removeMember(projectId: id, userId: me.id, transferTo: transferTo)
+      removeProjectLocally(id)
     } catch { fail(error) }
   }
 
-  public func removeMember(_ userId: UserID, from listId: ListID) async {
-    do { try await api.removeMember(listId: listId, userId: userId) } catch { fail(error) }
+  public func removeMember(_ userId: UserID, from projectId: ProjectID) async {
+    do { try await api.removeMember(projectId: projectId, userId: userId) } catch { fail(error) }
   }
 
   @discardableResult
-  public func addMember(_ userId: UserID, to listId: ListID) async -> Bool {
+  public func addMember(_ userId: UserID, to projectId: ProjectID) async -> Bool {
     do {
-      var list = try await api.addMember(listId: listId, userId: userId)
-      list.position = lists[listId]?.position ?? list.position
-      lists[listId] = list
-      for m in list.members { users[m.id] = m }
+      var project = try await api.addMember(projectId: projectId, userId: userId)
+      project.position = projects[projectId]?.position ?? project.position
+      projects[projectId] = project
+      for m in project.members { users[m.id] = m }
       return true
     } catch {
       fail(error)
@@ -604,33 +604,33 @@ public final class AppStore {
     }
   }
 
-  /// This user's own display prefs for a list (completed mode, mute, archive). Optimistic.
-  public func setPrefs(_ listId: ListID, _ patch: ListPrefsPatch) {
-    let before = prefs[listId]
-    var next = before ?? ListPrefs()
+  /// This user's own display prefs for a project (completed mode, mute, archive). Optimistic.
+  public func setPrefs(_ projectId: ProjectID, _ patch: ProjectPrefsPatch) {
+    let before = prefs[projectId]
+    var next = before ?? ProjectPrefs()
     if let completed = patch.completed { next.completed = completed }
     if let muted = patch.muted { next.muted = muted ? true : nil }
     if let archived = patch.archived { next.archived = archived ? true : nil }
-    prefs[listId] = next
+    prefs[projectId] = next
     Task {
-      do { prefs[listId] = try await api.setListPrefs(id: listId, patch) } catch {
-        prefs[listId] = before
+      do { prefs[projectId] = try await api.setProjectPrefs(id: projectId, patch) } catch {
+        prefs[projectId] = before
         fail(error)
       }
     }
   }
 
-  private func removeListLocally(_ id: ListID) {
-    lists[id] = nil
-    tasks = tasks.filter { $0.value.listId != id }
+  private func removeProjectLocally(_ id: ProjectID) {
+    projects[id] = nil
+    tasks = tasks.filter { $0.value.projectId != id }
   }
 
-  /// The list as Markdown checkboxes, like the web's "Copy as Markdown".
-  public func markdown(for listId: ListID) -> String {
-    guard let list = lists[listId] else { return "" }
-    let mine = tasks.values.filter { $0.listId == listId && $0.id > 0 }
+  /// The project as Markdown checkboxes, like the web's "Copy as Markdown".
+  public func markdown(for projectId: ProjectID) -> String {
+    guard let project = projects[projectId] else { return "" }
+    let mine = tasks.values.filter { $0.projectId == projectId && $0.id > 0 }
       .sorted { ($0.done ? 1 : 0, -$0.position) < ($1.done ? 1 : 0, -$1.position) }
-    var lines = ["# \(list.name)", ""]
+    var lines = ["# \(project.name)", ""]
     for t in mine {
       var meta: [String] = []
       if let a = profile(t.assignedTo) { meta.append("@\(a.username)") }
@@ -694,9 +694,9 @@ public final class AppStore {
     name: String,
     scopes: [String],
     expiresInDays: Int?,
-    allowedListIds: [ListID]? = nil
+    allowedProjectIds: [ProjectID]? = nil
   ) async throws -> CreatedApiToken {
-    try await api.createApiToken(name: name, scopes: scopes, expiresInDays: expiresInDays, allowedListIds: allowedListIds)
+    try await api.createApiToken(name: name, scopes: scopes, expiresInDays: expiresInDays, allowedProjectIds: allowedProjectIds)
   }
 
   public func revokeApiToken(id: Int) async throws {
@@ -744,7 +744,7 @@ public final class AppStore {
     me = s.user
     users = s.users
     users[s.user.id] = s.user.profile
-    lists = Dictionary(uniqueKeysWithValues: s.lists.map { ($0.id, $0) })
+    projects = Dictionary(uniqueKeysWithValues: s.projects.map { ($0.id, $0) })
     var next = Dictionary(uniqueKeysWithValues: s.tasks.map { ($0.id, $0) })
     // Keep optimistic creates that haven't been confirmed yet.
     for tempId in pendingCreates.keys { next[tempId] = tasks[tempId] }
@@ -769,28 +769,28 @@ public final class AppStore {
       tasks[taskId] = nil
     case let .tasksRemoved(_, ids):
       ids.forEach { tasks[$0] = nil }
-    case let .list(list, newTasks):
-      // Keep this user's own sidebar position for lists we already have.
-      var list = list
-      if let existing = lists[list.id] { list.position = existing.position }
-      lists[list.id] = list
-      for m in list.members { users[m.id] = m }
+    case let .project(project, newTasks):
+      // Keep this user's own sidebar position for projects we already have.
+      var project = project
+      if let existing = projects[project.id] { project.position = existing.position }
+      projects[project.id] = project
+      for m in project.members { users[m.id] = m }
       newTasks?.forEach(upsert)
-    case let .listRemoved(listId):
-      lists[listId] = nil
-      tasks = tasks.filter { $0.value.listId != listId }
-    case let .listsOrder(ids):
-      for (i, id) in ids.enumerated() { lists[id]?.position = Double(i) * 1024 }
-    case let .prefs(listId, p):
-      prefs[listId] = p
-    case let .listSeen(listId, at):
-      lastSeen[listId] = at
+    case let .projectRemoved(projectId):
+      projects[projectId] = nil
+      tasks = tasks.filter { $0.value.projectId != projectId }
+    case let .projectsOrder(ids):
+      for (i, id) in ids.enumerated() { projects[id]?.position = Double(i) * 1024 }
+    case let .prefs(projectId, p):
+      prefs[projectId] = p
+    case let .projectSeen(projectId, at):
+      lastSeen[projectId] = at
     case let .presence(userId, online):
       if online { onlineUsers.insert(userId) } else { onlineUsers.remove(userId) }
     case let .user(profile):
       users[profile.id] = profile
-      for (id, list) in lists {
-        if let i = list.members.firstIndex(where: { $0.id == profile.id }) { lists[id]?.members[i] = profile }
+      for (id, project) in projects {
+        if let i = project.members.firstIndex(where: { $0.id == profile.id }) { projects[id]?.members[i] = profile }
       }
     case let .me(me):
       self.me = me
@@ -803,14 +803,14 @@ public final class AppStore {
   private func upsert(_ task: TaskItem) {
     // Our own create echoed back before its POST answered: drop the optimistic copy.
     if task.createdBy == me?.id,
-       let tempId = pendingCreates.keys.first(where: { tasks[$0]?.listId == task.listId && tasks[$0]?.title == task.title }) {
+       let tempId = pendingCreates.keys.first(where: { tasks[$0]?.projectId == task.projectId && tasks[$0]?.title == task.title }) {
       tasks[tempId] = nil
     }
     let completedByPeer = task.done && task.completedBy != me?.id && tasks[task.id]?.done == false
     tasks[task.id] = task
     if completedByPeer {
       recentlyChangedByOthers[task.id] = .now
-      if !(prefs[task.listId]?.muted ?? false), let who = profile(task.completedBy) {
+      if !(prefs[task.projectId]?.muted ?? false), let who = profile(task.completedBy) {
         peerActivity = PeerActivity(message: "\(who.name) completó “\(task.title)”")
       }
     }

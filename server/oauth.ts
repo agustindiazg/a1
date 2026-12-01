@@ -38,8 +38,8 @@ export type OAuthDeps = {
   checkRateLimit: (key: string, max: number, windowMs: number) => void;
   clientIp: (req: IncomingMessage) => string;
   parseStoredScopes: (raw: string) => TokenScope[];
-  parseAllowedListIds: (raw: unknown, userId: number) => number[] | null;
-  parseStoredAllowedListIds: (raw: string | null) => number[] | null;
+  parseAllowedProjectIds: (raw: unknown, userId: number) => number[] | null;
+  parseStoredAllowedProjectIds: (raw: string | null) => number[] | null;
   endTokenStreamsByIds: (userId: number, tokenIds: number[]) => void;
 };
 
@@ -591,7 +591,7 @@ export async function dispatchPublicOAuth(
           const upd = db.prepare("UPDATE oauth_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL").run(now, codeHash);
           if (upd.changes === 0) return false;
           db.prepare(`
-            INSERT INTO api_tokens (user_id, name, prefix, token_hash, scopes, allowed_list_ids, oauth_client_id, oauth_family_id, resource, created_at, expires_at)
+            INSERT INTO api_tokens (user_id, name, prefix, token_hash, scopes, allowed_project_ids, oauth_client_id, oauth_family_id, resource, created_at, expires_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).run(
             row.user_id,
@@ -599,7 +599,7 @@ export async function dispatchPublicOAuth(
             accessSecret.slice(0, 12),
             sha256Hex(accessSecret),
             row.scopes,
-            row.allowed_list_ids,
+            row.allowed_project_ids,
             client.client_id,
             familyId,
             effectiveResource,
@@ -607,7 +607,7 @@ export async function dispatchPublicOAuth(
             accessExpiresAt,
           );
           db.prepare(`
-            INSERT INTO oauth_refresh_tokens (family_id, token_hash, client_id, client_name, user_id, scopes, allowed_list_ids, resource, created_at, expires_at)
+            INSERT INTO oauth_refresh_tokens (family_id, token_hash, client_id, client_name, user_id, scopes, allowed_project_ids, resource, created_at, expires_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).run(
             familyId,
@@ -616,7 +616,7 @@ export async function dispatchPublicOAuth(
             client.client_name.slice(0, 64),
             row.user_id,
             row.scopes,
-            row.allowed_list_ids,
+            row.allowed_project_ids,
             effectiveResource,
             now,
             refreshExpiresAt,
@@ -675,7 +675,7 @@ export async function dispatchPublicOAuth(
 
         const rotated = tx(() => {
           const { lastInsertRowid } = db.prepare(`
-            INSERT INTO oauth_refresh_tokens (family_id, token_hash, client_id, client_name, user_id, scopes, allowed_list_ids, resource, created_at, last_used_at, expires_at)
+            INSERT INTO oauth_refresh_tokens (family_id, token_hash, client_id, client_name, user_id, scopes, allowed_project_ids, resource, created_at, last_used_at, expires_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).run(
             row.family_id,
@@ -684,7 +684,7 @@ export async function dispatchPublicOAuth(
             row.client_name,
             row.user_id,
             row.scopes,
-            row.allowed_list_ids,
+            row.allowed_project_ids,
             row.resource,
             row.created_at,
             now,
@@ -699,7 +699,7 @@ export async function dispatchPublicOAuth(
           }
           db.prepare("DELETE FROM api_tokens WHERE user_id = ? AND oauth_family_id = ?").run(row.user_id, row.family_id);
           db.prepare(`
-            INSERT INTO api_tokens (user_id, name, prefix, token_hash, scopes, allowed_list_ids, oauth_client_id, oauth_family_id, resource, created_at, expires_at)
+            INSERT INTO api_tokens (user_id, name, prefix, token_hash, scopes, allowed_project_ids, oauth_client_id, oauth_family_id, resource, created_at, expires_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).run(
             row.user_id,
@@ -707,7 +707,7 @@ export async function dispatchPublicOAuth(
             nextAccess.slice(0, 12),
             sha256Hex(nextAccess),
             row.scopes,
-            row.allowed_list_ids,
+            row.allowed_project_ids,
             row.client_id,
             row.family_id,
             row.resource,
@@ -855,13 +855,13 @@ export async function approveOAuthAuthorization(
     throw new OAuthError(400, "invalid_scope", "scopes must be an array");
   }
   const scopes = parseScopeParam(input.scopes.join(" "));
-  const allowedListIds = deps.parseAllowedListIds(input.allowedListIds, userId);
+  const allowedProjectIds = deps.parseAllowedProjectIds(input.allowedProjectIds, userId);
   const resource = normalizeResource(input.resource ?? null, origin);
 
   const code = `a1code_${randomBytes(24).toString("base64url")}`;
   const now = Date.now();
   db.prepare(`
-    INSERT INTO oauth_codes (code_hash, client_id, user_id, redirect_uri, scopes, allowed_list_ids, resource, code_challenge, expires_at)
+    INSERT INTO oauth_codes (code_hash, client_id, user_id, redirect_uri, scopes, allowed_project_ids, resource, code_challenge, expires_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     sha256Hex(code),
@@ -869,7 +869,7 @@ export async function approveOAuthAuthorization(
     userId,
     redirectUri,
     scopes.join(" "),
-    allowedListIds ? JSON.stringify(allowedListIds) : null,
+    allowedProjectIds ? JSON.stringify(allowedProjectIds) : null,
     resource,
     codeChallenge,
     now + AUTH_CODE_TTL_MS,
@@ -903,7 +903,7 @@ export function listOAuthApps(userId: number, deps: OAuthDeps): OAuthAppGrant[] 
     clientName: r.client_name,
     clientUri: r.client_uri,
     scopes: deps.parseStoredScopes(r.scopes),
-    allowedListIds: deps.parseStoredAllowedListIds(r.allowed_list_ids),
+    allowedProjectIds: deps.parseStoredAllowedProjectIds(r.allowed_project_ids),
     createdAt: r.created_at,
     lastUsedAt:
       r.access_last_used !== null && r.last_used_at !== null

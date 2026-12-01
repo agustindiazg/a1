@@ -2,11 +2,11 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk
 import { ArrowUpDownIcon, CheckIcon } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { t, useLocale } from "@/lib/i18n";
-import type { ListSortMode } from "../../../shared/types.ts";
+import type { ProjectSortMode } from "../../../shared/types.ts";
 
 const MODES = ["manual", "priority", "due"] as const;
 
-function sortLabel(mode: ListSortMode, locale: ReturnType<typeof useLocale>): string {
+function sortLabel(mode: ProjectSortMode, locale: ReturnType<typeof useLocale>): string {
   return mode === "manual" ? t("sort.manual", locale) : mode === "priority" ? t("sort.priority", locale) : t("sort.due", locale);
 }
 
@@ -23,9 +23,9 @@ export function SortMenu({
   options = [],
   onToggleOption,
 }: {
-  value: ListSortMode;
-  onChange: (next: ListSortMode) => void;
-  defaultMode?: ListSortMode;
+  value: ProjectSortMode;
+  onChange: (next: ProjectSortMode) => void;
+  defaultMode?: ProjectSortMode;
   options?: ViewOption[];
   onToggleOption?: (value: string) => void;
 }) {
@@ -36,7 +36,7 @@ export function SortMenu({
       presentation="auto"
       onAction={(v) => {
         if (options.some((o) => o.value === v)) onToggleOption?.(v);
-        else onChange(v as ListSortMode);
+        else onChange(v as ProjectSortMode);
       }}
     >
       <MenuTrigger

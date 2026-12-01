@@ -81,7 +81,7 @@ export async function enqueueOutbox(op: OutboxOp): Promise<void> {
   }
 }
 
-export async function listOutbox(): Promise<OutboxOp[]> {
+export async function projectOutbox(): Promise<OutboxOp[]> {
   const db = await openDb();
   if (!db) return [];
   try {

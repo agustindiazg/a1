@@ -6,15 +6,15 @@ import { Toaster } from "@/components/ui/toaster";
 import { AuthScreen } from "@/components/AuthScreen";
 import { CommandPalette } from "@/components/CommandPalette";
 import { JoinScreen } from "@/components/JoinScreen";
-import { ListsHomeView } from "@/components/ListsHomeView";
+import { ProjectsHomeView } from "@/components/ProjectsHomeView";
 import { MobileCapture } from "@/components/MobileCapture";
-import { ListView } from "@/components/ListView";
+import { ProjectView } from "@/components/ProjectView";
 import { NameDialog } from "@/components/NameDialog";
 import { ProfileView } from "@/components/ProfileView";
 // Loaded on first visit (and warmed up when idle so mobile push transitions never flash a fallback).
 const loadSettingsView = () => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView }));
 const SettingsView = lazy(loadSettingsView);
-const ListSettingsDialog = lazy(() => import("@/components/ListSettingsDialog").then((m) => ({ default: m.ListSettingsDialog })));
+const ProjectSettingsDialog = lazy(() => import("@/components/ProjectSettingsDialog").then((m) => ({ default: m.ProjectSettingsDialog })));
 const OAuthConsentScreen = lazy(() => import("@/components/OAuthConsentScreen").then((m) => ({ default: m.OAuthConsentScreen })));
 import { ShareDialog } from "@/components/ShareDialog";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
@@ -29,8 +29,8 @@ import { useIsMobile } from "@/lib/media";
 import { SIDEBAR_SHORTCUT, toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { cn } from "@/lib/utils";
 import { TransferOwnerDialog } from "@/components/TransferOwnerDialog";
-import { actions, getState, prefsOf, useStore, type ListDialog } from "@/lib/store";
-import type { List } from "../../shared/types.ts";
+import { actions, getState, prefsOf, useStore, type ProjectDialog } from "@/lib/store";
+import type { Project } from "../../shared/types.ts";
 
 function isEditableElement(el: Element | null): boolean {
   if (!el || !(el instanceof HTMLElement)) return false;
@@ -39,7 +39,7 @@ function isEditableElement(el: Element | null): boolean {
 }
 
 export function App() {
-  const { phase, lists, view, currentListId, joinToken, user, onboardingOpen } = useStore();
+  const { phase, projects, view, currentProjectId, joinToken, user, onboardingOpen } = useStore();
   const locale = useLocale();
   const isMobile = useIsMobile();
   const sidebarCollapsed = useSidebarCollapsed();
@@ -60,7 +60,7 @@ export function App() {
 
   useEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0;
-  }, [view, currentListId]);
+  }, [view, currentProjectId]);
 
   useShortcut(
     "mod+k",
@@ -90,21 +90,21 @@ export function App() {
         return;
       }
       if (event.key === "[" || event.key === "]") {
-        const activeLists = [...s.lists.values()].filter((l) => !prefsOf(l.id).archived);
-        if (activeLists.length < 2) return;
+        const activeProjects = [...s.projects.values()].filter((l) => !prefsOf(l.id).archived);
+        if (activeProjects.length < 2) return;
         event.preventDefault();
-        const idx = activeLists.findIndex((l) => l.id === s.currentListId);
+        const idx = activeProjects.findIndex((l) => l.id === s.currentProjectId);
         const step = event.key === "[" ? -1 : 1;
-        const next = activeLists[(idx + step + activeLists.length) % activeLists.length]!;
-        actions.selectList(next.id);
+        const next = activeProjects[(idx + step + activeProjects.length) % activeProjects.length]!;
+        actions.selectProject(next.id);
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const list = currentListId === null ? undefined : lists.get(currentListId);
-  const inListsStack = view === "lists" || view === "list" || view === "upcoming" || view === "all" || view === "assigned";
+  const project = currentProjectId === null ? undefined : projects.get(currentProjectId);
+  const inProjectsStack = view === "projects" || view === "project" || view === "upcoming" || view === "all" || view === "assigned";
   const inProfileStack = view === "profile" || view === "settings";
 
   return (
@@ -144,16 +144,16 @@ export function App() {
                   </Suspense>
                 ) : view === "profile" ? (
                   <ProfileView />
-                ) : view === "lists" ? (
-                  <ListsHomeView />
+                ) : view === "projects" ? (
+                  <ProjectsHomeView />
                 ) : view === "search" ? (
                   <SearchView />
                 ) : view === "today" || view === "upcoming" || view === "all" || view === "assigned" ? (
-                  <SmartView key={view} mode={view} onOpenLists={() => actions.selectView("lists")} />
-                ) : list ? (
-                  <ListView key={list.id} list={list} onOpenLists={() => actions.selectView("lists")} />
+                  <SmartView key={view} mode={view} onOpenProjects={() => actions.selectView("projects")} />
+                ) : project ? (
+                  <ProjectView key={project.id} project={project} onOpenProjects={() => actions.selectView("projects")} />
                 ) : (
-                  <ListsHomeView />
+                  <ProjectsHomeView />
                 )}
               </main>
             </div>
@@ -161,18 +161,18 @@ export function App() {
             <TaskDetailPane />
           </div>
 
-          {/* Mobile: subtle edge veil + unified 4-tab Floating Liquid Glass Dock (Lists · Today · Search · Profile) */}
+          {/* Mobile: subtle edge veil + unified 4-tab Floating Liquid Glass Dock (Projects · Today · Search · Profile) */}
           <div aria-hidden="true" className="mobile-glass-dock-backdrop md:hidden" />
           <div className="mobile-glass-dock md:hidden">
             <nav className="mobile-glass-tabs liquid-glass" aria-label={t("nav.mobile", locale)}>
               <button
                 type="button"
                 className="mobile-glass-tab"
-                aria-current={inListsStack ? "page" : undefined}
-                onClick={() => actions.selectView("lists")}
+                aria-current={inProjectsStack ? "page" : undefined}
+                onClick={() => actions.selectView("projects")}
               >
                 <ListIcon aria-hidden="true" />
-                <span>{t("nav.lists", locale)}</span>
+                <span>{t("nav.projects", locale)}</span>
               </button>
               <button
                 type="button"
@@ -214,7 +214,7 @@ export function App() {
         </div>
       )}
       {isMobile && user && !onboardingOpen && <MobileCapture key={user.id} userId={user.id} />}
-      <ListDialogs />
+      <ProjectDialogs />
       {!isMobile && <CommandPalette />}
       <ShortcutsDialog />
       <UpdateBanner />
@@ -224,43 +224,43 @@ export function App() {
   );
 }
 
-/** The share, rename, settings and transfer dialogs, opened for any list by `actions.openDialog()`. */
-function ListDialogs() {
-  const { dialog, lists } = useStore();
-  // Keep showing the last dialog's list while it animates closed.
-  const [shown, setShown] = useState<ListDialog | null>(dialog);
+/** The share, rename, settings and transfer dialogs, opened for any project by `actions.openDialog()`. */
+function ProjectDialogs() {
+  const { dialog, projects } = useStore();
+  // Keep showing the last dialog's project while it animates closed.
+  const [shown, setShown] = useState<ProjectDialog | null>(dialog);
   if (dialog && dialog !== shown) setShown(dialog);
-  // If the list is deleted or left while its dialog is open, keep the last copy so the dialog
-  // can animate closed instead of vanishing, then put focus on the current list's heading.
-  const [lastList, setLastList] = useState<List | undefined>(undefined);
-  const liveList = shown ? lists.get(shown.listId) : undefined;
-  if (liveList && liveList !== lastList) setLastList(liveList);
-  const list = liveList ?? (shown && lastList?.id === shown.listId ? lastList : undefined);
-  if (!shown || !list) return null;
+  // If the project is deleted or left while its dialog is open, keep the last copy so the dialog
+  // can animate closed instead of vanishing, then put focus on the current project's heading.
+  const [lastProject, setLastProject] = useState<Project | undefined>(undefined);
+  const liveProject = shown ? projects.get(shown.projectId) : undefined;
+  if (liveProject && liveProject !== lastProject) setLastProject(liveProject);
+  const project = liveProject ?? (shown && lastProject?.id === shown.projectId ? lastProject : undefined);
+  if (!shown || !project) return null;
 
-  const open = dialog !== null && liveList !== undefined;
+  const open = dialog !== null && liveProject !== undefined;
   const onOpenChange = (next: boolean) => !next && actions.closeDialog();
   const onClosed = () => {
-    if (!liveList) document.querySelector<HTMLElement>("main h1")?.focus();
+    if (!liveProject) document.querySelector<HTMLElement>("main h1")?.focus();
   };
   return shown.kind === "share" ? (
-    <ShareDialog key={list.id} list={list} open={open} onOpenChange={onOpenChange} onClosed={onClosed} />
+    <ShareDialog key={project.id} project={project} open={open} onOpenChange={onOpenChange} onClosed={onClosed} />
   ) : shown.kind === "settings" ? (
     <Suspense fallback={null}>
-      <ListSettingsDialog key={list.id} list={list} open={open} onOpenChange={onOpenChange} onClosed={onClosed} />
+      <ProjectSettingsDialog key={project.id} project={project} open={open} onOpenChange={onOpenChange} onClosed={onClosed} />
     </Suspense>
   ) : shown.kind === "transfer-leave" ? (
-    <TransferOwnerDialog key={list.id} list={list} open={open} onOpenChange={onOpenChange} onClosed={onClosed} />
+    <TransferOwnerDialog key={project.id} project={project} open={open} onOpenChange={onOpenChange} onClosed={onClosed} />
   ) : (
     <NameDialog
-      key={list.id}
+      key={project.id}
       open={open}
       onOpenChange={onOpenChange}
       onClosed={onClosed}
-      title="Rename list"
+      title="Rename project"
       submitLabel="Save"
-      initialValue={list.name}
-      onSubmit={(name) => actions.renameList(list.id, name)}
+      initialValue={project.name}
+      onSubmit={(name) => actions.renameProject(project.id, name)}
     />
   );
 }

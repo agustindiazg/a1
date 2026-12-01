@@ -34,7 +34,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { DueDateDialog } from "@/components/DueDateDialog";
-import { ListGlyph } from "@/components/ListGlyph";
+import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { MobileTopActions } from "@/components/MobileTopActions";
 import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
@@ -42,7 +42,7 @@ import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, formatDayHeading, formatTodaySubtitle, localTimezone, todayIso } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
-import { listColorVar } from "@/lib/list-style";
+import { projectColorVar } from "@/lib/project-style";
 import { useCanSplitDetail } from "@/lib/media";
 import { ensurePushSubscription } from "@/lib/push";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
@@ -51,57 +51,57 @@ import { actions, useStore } from "@/lib/store";
 import { compareBySort } from "@/lib/task-sort";
 import { cn } from "@/lib/utils";
 import { parseQuickInput } from "../../../shared/quick-parse.ts";
-import type { ListSortMode, Task, TaskPriority } from "../../../shared/types.ts";
+import type { ProjectSortMode, Task, TaskPriority } from "../../../shared/types.ts";
 
-export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | "all" | "assigned"; onOpenLists: () => void }) {
-  const { lists, tasks, user, flashing, settling, density, smartCapture, status, pendingOps, selectedTaskId, quickActions } = useStore();
+export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming" | "all" | "assigned"; onOpenProjects: () => void }) {
+  const { projects, tasks, user, flashing, settling, density, smartCapture, status, pendingOps, selectedTaskId, quickActions } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
   const canSplit = useCanSplitDetail(sidebarCollapsed);
   const splitOpen = canSplit && selectedTaskId !== null && tasks.has(selectedTaskId);
   const compact = density === "compact";
   const [draft, setDraft] = useState("");
-  const [targetListId, setTargetListId] = useState<number | null>(null);
+  const [targetProjectId, setTargetProjectId] = useState<number | null>(null);
   const [completedOpen, setCompletedOpen] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
   const [editingNotesId, setEditingNotesId] = useState<number | null>(null);
   const [dueDateTaskId, setDueDateTaskId] = useState<number | null>(null);
   const [taskMenu] = useState(() => createMenuController<Task>());
 
-  // All and Assigned span every list, so they get their own Manual / Priority / Due date order (default: due date).
+  // All and Assigned span every project, so they get their own Manual / Priority / Due date order (default: due date).
   const sortable = mode === "all" || mode === "assigned";
   const sortKey = `smartSort:${mode}`;
-  const [sortMode, setSortMode] = useState<ListSortMode>(() => {
+  const [sortMode, setSortMode] = useState<ProjectSortMode>(() => {
     const saved = storageGet(sortKey);
     return saved === "manual" || saved === "priority" ? saved : "due";
   });
-  function changeSortMode(next: ListSortMode) {
+  function changeSortMode(next: ProjectSortMode) {
     setSortMode(next);
     storageSet(sortKey, next === "due" ? "" : next);
   }
 
-  // All: grouped by list with no per-task list label by default; both can be switched in the sort menu.
-  const [groupByList, setGroupByList] = useState(() => storageGet("smartAll:group") !== "0");
-  const [showListBadge, setShowListBadge] = useState(() => storageGet("smartAll:showList") === "1");
+  // All: grouped by project with no per-task project label by default; both can be switched in the sort menu.
+  const [groupByProject, setGroupByProject] = useState(() => storageGet("smartAll:group") !== "0");
+  const [showProjectBadge, setShowProjectBadge] = useState(() => storageGet("smartAll:showProject") === "1");
   function toggleViewOption(value: string) {
     if (value === "group") {
-      setGroupByList((v) => {
+      setGroupByProject((v) => {
         storageSet("smartAll:group", v ? "0" : "");
         return !v;
       });
-    } else if (value === "showList") {
-      setShowListBadge((v) => {
-        storageSet("smartAll:showList", v ? "" : "1");
+    } else if (value === "showProject") {
+      setShowProjectBadge((v) => {
+        storageSet("smartAll:showProject", v ? "" : "1");
         return !v;
       });
     }
   }
 
-  const allLists = useMemo(() => [...lists.values()], [lists]);
-  const defaultList = useMemo(() => {
-    if (targetListId !== null && lists.has(targetListId)) return lists.get(targetListId)!;
-    return allLists.find((l) => l.name.toLowerCase() === "my tasks") ?? allLists[0] ?? null;
-  }, [allLists, lists, targetListId]);
+  const allProjects = useMemo(() => [...projects.values()], [projects]);
+  const defaultProject = useMemo(() => {
+    if (targetProjectId !== null && projects.has(targetProjectId)) return projects.get(targetProjectId)!;
+    return allProjects.find((l) => l.name.toLowerCase() === "my tasks") ?? allProjects[0] ?? null;
+  }, [allProjects, projects, targetProjectId]);
 
   const today = todayIso();
   const weekEnd = addDaysIso(7);
@@ -109,13 +109,13 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
 
   const { overdue, todayTasks, groupedDays, laterTasks, assignedTasks, allOpenTasks, allDoneTasks } = useMemo(() => {
     const open = [...tasks.values()].filter((task) => !task.done || settling.has(task.id));
-    // "Manual" across lists: lists in sidebar order, then each list's own manual order.
-    const listOrder = new Map([...lists.keys()].map((id, i) => [id, i]));
-    const byListThenPos = (a: Task, b: Task) =>
-      (listOrder.get(a.listId) ?? Infinity) - (listOrder.get(b.listId) ?? Infinity) ||
+    // "Manual" across projects: projects in sidebar order, then each project's own manual order.
+    const projectOrder = new Map([...projects.keys()].map((id, i) => [id, i]));
+    const byProjectThenPos = (a: Task, b: Task) =>
+      (projectOrder.get(a.projectId) ?? Infinity) - (projectOrder.get(b.projectId) ?? Infinity) ||
       b.position - a.position ||
       b.createdAt - a.createdAt;
-    const bySelectedSort = compareBySort(sortMode, byListThenPos);
+    const bySelectedSort = compareBySort(sortMode, byProjectThenPos);
     const allOpen = open.toSorted(bySelectedSort);
     const allDone = [...tasks.values()]
       .filter((task) => task.done && !settling.has(task.id))
@@ -134,16 +134,16 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
         return b.position - a.position;
       });
 
-    const overdueList: Task[] = [];
-    const todayList: Task[] = [];
+    const overdueProject: Task[] = [];
+    const todayProject: Task[] = [];
     const byDay = new Map<string, Task[]>();
     const later: Task[] = [];
 
     for (const task of dated) {
       const d = task.dueDate!;
-      if (d < today) overdueList.push(task);
+      if (d < today) overdueProject.push(task);
       else if (d === today) {
-        todayList.push(task);
+        todayProject.push(task);
         byDay.set(d, [...(byDay.get(d) ?? []), task]);
       } else if (d <= weekEnd) {
         byDay.set(d, [...(byDay.get(d) ?? []), task]);
@@ -159,22 +159,22 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
       : [];
 
     return {
-      overdue: overdueList,
-      todayTasks: todayList,
+      overdue: overdueProject,
+      todayTasks: todayProject,
       groupedDays: [...byDay.entries()].sort(([a], [b]) => (a < b ? -1 : 1)),
       laterTasks: later,
       assignedTasks: assigned,
       allOpenTasks: allOpen,
       allDoneTasks: allDone,
     };
-  }, [tasks, settling, today, weekEnd, user, lists, sortMode]);
+  }, [tasks, settling, today, weekEnd, user, projects, sortMode]);
 
   async function addSmartTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft.trim() || !defaultList) return;
+    if (!draft.trim() || !defaultProject) return;
     const raw = draft;
     const parsed = parseQuickInput(raw, {
-      members: defaultList.members,
+      members: defaultProject.members,
       todayIso: today,
       locale,
       enableSmartTokens: smartCapture,
@@ -187,7 +187,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
     const reminders = dueDate && reminderOffset !== null ? [{ offsetMinutes: reminderOffset }] : undefined;
     if (reminders) void ensurePushSubscription().catch(() => {});
     setDraft("");
-    const ok = await actions.addTask(defaultList.id, parsed.title, {
+    const ok = await actions.addTask(defaultProject.id, parsed.title, {
       dueDate,
       dueTime,
       dueTz,
@@ -230,17 +230,17 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
     }
     if (value.startsWith("move:")) {
       const targetId = Number(value.slice(5));
-      const target = lists.get(targetId);
-      if (!target || targetId === task.listId) return;
-      void actions.updateTask(task.id, { listId: targetId }).then((ok) => {
+      const target = projects.get(targetId);
+      if (!target || targetId === task.projectId) return;
+      void actions.updateTask(task.id, { projectId: targetId }).then((ok) => {
         if (ok) toast.info(`Moved to "${target.name}"`, { description: task.title });
       });
     }
   }
 
-  /** All view: one task card per list (sidebar order) when grouping, else one flat card. */
+  /** All view: one task card per project (sidebar order) when grouping, else one flat card. */
   const allTaskGroups = (items: Task[], label: string) => {
-    if (!groupByList) {
+    if (!groupByProject) {
       return (
         <div className="task-list-group">
           <ul className="task-list-ul" aria-label={label}>
@@ -249,9 +249,9 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
         </div>
       );
     }
-    const byList = new Map<number, Task[]>();
-    for (const task of items) byList.set(task.listId, [...(byList.get(task.listId) ?? []), task]);
-    const groups = [...lists.values()].filter((l) => byList.has(l.id));
+    const byProject = new Map<number, Task[]>();
+    for (const task of items) byProject.set(task.projectId, [...(byProject.get(task.projectId) ?? []), task]);
+    const groups = [...projects.values()].filter((l) => byProject.has(l.id));
     return (
       <div className="flex flex-col gap-5">
         {groups.map((l) => (
@@ -259,16 +259,16 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
             <h2 className="px-1 md:px-0">
               <button
                 type="button"
-                onClick={() => actions.selectList(l.id)}
+                onClick={() => actions.selectProject(l.id)}
                 className="inline-flex max-w-full items-center gap-1.5 text-[13px] font-semibold text-muted-foreground transition-colors hover:text-foreground"
               >
-                <ListGlyph list={l} size="sm" />
+                <ProjectGlyph project={l} size="sm" />
                 <span className="truncate">{l.name}</span>
-                <span className="font-normal text-muted-foreground/70">{byList.get(l.id)!.length}</span>
+                <span className="font-normal text-muted-foreground/70">{byProject.get(l.id)!.length}</span>
               </button>
             </h2>
             <div className="task-list-group">
-              <ul className="task-list-ul">{byList.get(l.id)!.map(row)}</ul>
+              <ul className="task-list-ul">{byProject.get(l.id)!.map(row)}</ul>
             </div>
           </section>
         ))}
@@ -277,7 +277,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
   };
 
   const row = (task: Task) => {
-    const parent = lists.get(task.listId);
+    const parent = projects.get(task.projectId);
     return (
       <TaskItem
         key={task.id}
@@ -285,7 +285,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
         shared={(parent?.members.length ?? 0) > 1}
         compact={compact}
         selected={selectedTaskId === task.id}
-        accentColor={parent?.color ? listColorVar(parent.color) : undefined}
+        accentColor={parent?.color ? projectColorVar(parent.color) : undefined}
         onSelect={(opts) => actions.selectTask(task.id, opts)}
         flashing={flashing.has(task.id)}
         leaving={settling.get(task.id) === "leave"}
@@ -298,7 +298,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
         onStopEditNotes={() => setEditingNotesId((cur) => (cur === task.id ? null : cur))}
         onOpenDueDate={() => setDueDateTaskId(task.id)}
         onAction={quickActions ? (value) => runTaskAction(task, value) : undefined}
-        listBadge={mode === "all" && !showListBadge ? undefined : parent}
+        projectBadge={mode === "all" && !showProjectBadge ? undefined : parent}
       />
     );
   };
@@ -323,17 +323,17 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
         splitOpen ? "max-w-none md:px-7 md:py-7" : "max-w-[960px] md:px-10 md:py-8",
       )}
     >
-      {/* Mobile iOS 26 sticky top bar: same top actions as Lists Home (+ / Settings / Avatar) */}
+      {/* Mobile iOS 26 sticky top bar: same top actions as Projects Home (+ / Settings / Avatar) */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
         <div className="flex min-w-0 items-center gap-2">
           {mode !== "today" ? (
             <button
               type="button"
-              onClick={onOpenLists}
+              onClick={onOpenProjects}
               className="ios-glass-pill liquid-glass"
             >
               <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
-              <span>{t("nav.lists", locale)}</span>
+              <span>{t("nav.projects", locale)}</span>
             </button>
           ) : (
             (status !== "live" || pendingOps > 0) && (
@@ -387,8 +387,8 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
                 options={
                   mode === "all"
                     ? [
-                        { value: "group", label: t("view.groupByList", locale), checked: groupByList },
-                        { value: "showList", label: t("view.showList", locale), checked: showListBadge },
+                        { value: "group", label: t("view.groupByProject", locale), checked: groupByProject },
+                        { value: "showProject", label: t("view.showProject", locale), checked: showProjectBadge },
                       ]
                     : undefined
                 }
@@ -400,7 +400,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
       </header>
 
       {/* Desktop-only inline composer (mobile uses the floating circular + button so capture is never duplicated) */}
-      {(mode === "today" || mode === "all") && defaultList && (
+      {(mode === "today" || mode === "all") && defaultProject && (
         <form onSubmit={addSmartTask} className="hidden flex-col gap-2 md:flex">
           <div className="relative">
             <PlusIcon
@@ -411,7 +411,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
               name="title"
               value={draft}
               onChange={(e) => setDraft(e.currentTarget.value)}
-              placeholder={tf(mode === "today" ? "smart.addTodayPlaceholder" : "smart.addAllPlaceholder", { list: defaultList.name }, locale)}
+              placeholder={tf(mode === "today" ? "smart.addTodayPlaceholder" : "smart.addAllPlaceholder", { project: defaultProject.name }, locale)}
               aria-label={t("task.new", locale)}
               maxLength={500}
               autoComplete="off"
@@ -426,23 +426,23 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
               </Button>
             )}
           </div>
-          {allLists.length > 1 && (
+          {allProjects.length > 1 && (
             <Field className="flex flex-row items-center gap-2 text-xs text-muted-foreground">
               <FieldLabel className="text-xs font-normal text-muted-foreground">{t("smart.addTo", locale)}</FieldLabel>
               <Select
-                items={allLists.map((l) => ({ value: String(l.id), label: l.name }))}
-                value={String(defaultList.id)}
-                onValueChange={(value) => value && setTargetListId(Number(value))}
+                items={allProjects.map((l) => ({ value: String(l.id), label: l.name }))}
+                value={String(defaultProject.id)}
+                onValueChange={(value) => value && setTargetProjectId(Number(value))}
               >
                 <SelectTrigger className="inline-flex h-7 max-w-56 items-center justify-start gap-1.5 rounded-md border bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring">
-                  <ListGlyph list={defaultList} size="sm" />
+                  <ProjectGlyph project={defaultProject} size="sm" />
                   <SelectValue className="min-w-0 flex-1 truncate text-left" />
                   <ChevronDownIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
                 </SelectTrigger>
                 <SelectContent collisionPadding={8}>
-                  {allLists.map((l) => (
+                  {allProjects.map((l) => (
                     <SelectItem key={l.id} value={String(l.id)} className="gap-2">
-                      <ListGlyph list={l} size="sm" />
+                      <ProjectGlyph project={l} size="sm" />
                       <span className="truncate">{l.name}</span>
                       <SelectItemIndicator className="ml-auto">
                         <CheckIcon aria-hidden="true" className="size-3.5" />
@@ -598,9 +598,9 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
           {(s) => {
             const live = s.payload && tasks.get(s.payload.id);
             if (!live) return null;
-            const parent = lists.get(live.listId);
+            const parent = projects.get(live.projectId);
             const isShared = (parent?.members.length ?? 0) > 1;
-            const otherLists = allLists.filter((l) => l.id !== live.listId);
+            const otherProjects = allProjects.filter((l) => l.id !== live.projectId);
             return (
               <>
                 <MenuItem value="details">
@@ -660,15 +660,15 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
                     </MenuItemIcon>
                   </MenuSubTrigger>
                   <MenuSubContent collisionPadding={8}>
-                    <MenuItem value="prio:3" className="text-[var(--list-red)]">
+                    <MenuItem value="prio:3" className="text-[var(--project-red)]">
                       !!! {t("prio.high", locale)}
                       {live.priority === 3 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
                     </MenuItem>
-                    <MenuItem value="prio:2" className="text-[var(--list-orange)]">
+                    <MenuItem value="prio:2" className="text-[var(--project-orange)]">
                       !! {t("prio.medium", locale)}
                       {live.priority === 2 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
                     </MenuItem>
-                    <MenuItem value="prio:1" className="text-[var(--list-blue)]">
+                    <MenuItem value="prio:1" className="text-[var(--project-blue)]">
                       ! {t("prio.low", locale)}
                       {live.priority === 1 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
                     </MenuItem>
@@ -714,7 +714,7 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
                     </MenuSubContent>
                   </MenuSub>
                 )}
-                {otherLists.length > 0 && (
+                {otherProjects.length > 0 && (
                   <MenuSub>
                     <MenuSubTrigger className="after:hidden">
                       <MenuItemIcon>
@@ -726,10 +726,10 @@ export function SmartView({ mode, onOpenLists }: { mode: "today" | "upcoming" | 
                       </MenuItemIcon>
                     </MenuSubTrigger>
                     <MenuSubContent collisionPadding={8}>
-                      {otherLists.map((target) => (
+                      {otherProjects.map((target) => (
                         <MenuItem key={target.id} value={`move:${target.id}`}>
                           <MenuItemIcon>
-                            <ListGlyph list={target} />
+                            <ProjectGlyph project={target} />
                           </MenuItemIcon>
                           {target.name}
                         </MenuItem>

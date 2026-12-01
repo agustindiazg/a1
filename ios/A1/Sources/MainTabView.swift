@@ -3,7 +3,7 @@ import SwiftUI
 import UserNotifications
 
 /// The signed-in app. iPhone (and narrow iPad windows): the tab bar (MainTabView). iPad at regular
-/// width and macOS: a sidebar with the views and every list, and the selected one beside it
+/// width and macOS: a sidebar with the views and every project, and the selected one beside it
 /// (SplitRootView). Both share one Nav, so switching layouts (rotation, Stage Manager) keeps the same screen.
 struct AppShell: View {
   @Environment(Nav.self) private var nav
@@ -29,7 +29,7 @@ struct AppShell: View {
 }
 
 #if os(iOS)
-/// iPhone layout: the system tab bar for navigation only (Listas · Hoy · Buscar · Perfil). Buscar is a
+/// iPhone layout: the system tab bar for navigation only (Proyectos · Hoy · Buscar · Perfil). Buscar is a
 /// plain tab rather than `role: .search`, which iOS pins apart at the trailing end, so Perfil can be last. Creating
 /// a task is an action, so it lives in the top bar of each screen (NewTaskToolbarItem), never as a tab.
 struct MainTabView: View {
@@ -44,9 +44,9 @@ struct MainTabView: View {
     )
 
     TabView(selection: $nav.tab) {
-      Tab("Listas", systemImage: "list.bullet", value: Nav.AppTab.lists) {
-        NavigationStack(path: $nav.listsPath) {
-          ListsHomeView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
+      Tab("Proyectos", systemImage: "list.bullet", value: Nav.AppTab.projects) {
+        NavigationStack(path: $nav.projectsPath) {
+          ProjectsHomeView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
         }
       }
       Tab("Hoy", systemImage: "calendar", value: Nav.AppTab.today) {
@@ -78,7 +78,7 @@ struct RouteView: View {
 
   var body: some View {
     switch route {
-    case let .list(id): ListDetailView(listId: id)
+    case let .project(id): ProjectDetailView(projectId: id)
     case .today: SmartListView(kind: .today)
     case .upcoming: SmartListView(kind: .upcoming)
     case .all: SmartListView(kind: .all)
@@ -102,9 +102,9 @@ struct AppPresentations: ViewModifier {
         Group {
           switch sheet {
           case .capture: CaptureSheet()
-          case let .share(id): ShareSheet(listId: id)
-          case let .listSettings(id): ListSettingsSheet(listId: id)
-          case let .transferLeave(id): TransferLeaveSheet(listId: id)
+          case let .share(id): ShareSheet(projectId: id)
+          case let .projectSettings(id): ProjectSettingsSheet(projectId: id)
+          case let .transferLeave(id): TransferLeaveSheet(projectId: id)
           case let .editTask(id): EditTaskSheet(taskId: id)
           case let .dueDate(id): DueDateSheet(taskId: id)
           }
@@ -119,20 +119,20 @@ struct AppPresentations: ViewModifier {
       } message: { confirm in
         Text(confirmMessage(confirm))
       }
-      .sheet(isPresented: $nav.creatingList) {
-        CreateListSheet()
+      .sheet(isPresented: $nav.creatingProject) {
+        CreateProjectSheet()
           .presentationSizing(.form)
       }
-      .alert("Renombrar lista", isPresented: Binding(get: { nav.renamingList != nil }, set: { if !$0 { nav.renamingList = nil } })) {
+      .alert("Renombrar proyecto", isPresented: Binding(get: { nav.renamingProject != nil }, set: { if !$0 { nav.renamingProject = nil } })) {
         TextField("Nombre", text: $renameText)
         Button("Cancelar", role: .cancel) {}
         Button("Guardar") {
-          guard let id = nav.renamingList else { return }
+          guard let id = nav.renamingProject else { return }
           let name = renameText.trimmingCharacters(in: .whitespaces)
-          if !name.isEmpty, name != store.lists[id]?.name { Task { await store.updateList(id, ListUpdate(name: name)) } }
+          if !name.isEmpty, name != store.projects[id]?.name { Task { await store.updateProject(id, ProjectUpdate(name: name)) } }
         }
       }
-      .onChange(of: nav.renamingList) { _, id in renameText = id.flatMap { store.lists[$0]?.name } ?? "" }
+      .onChange(of: nav.renamingProject) { _, id in renameText = id.flatMap { store.projects[$0]?.name } ?? "" }
       .onChange(of: store.peerActivity) { _, activity in
         if let activity { nav.show(activity.message) }
       }
@@ -164,8 +164,8 @@ struct AppPresentations: ViewModifier {
 
   private var confirmTitle: String {
     switch nav.confirm {
-    case let .deleteList(id): "¿Eliminar “\(store.lists[id]?.name ?? "")”?"
-    case let .leaveList(id): "¿Salir de “\(store.lists[id]?.name ?? "")”?"
+    case let .deleteProject(id): "¿Eliminar “\(store.projects[id]?.name ?? "")”?"
+    case let .leaveProject(id): "¿Salir de “\(store.projects[id]?.name ?? "")”?"
     case let .clearCompleted(id):
       store.completedTasks(in: id).count == 1 ? "¿Limpiar 1 tarea completada?" : "¿Limpiar \(store.completedTasks(in: id).count) tareas completadas?"
     case .guestSignOut: "¿Cerrar sesión y borrar esta cuenta de invitado?"
@@ -175,31 +175,31 @@ struct AppPresentations: ViewModifier {
 
   private func confirmMessage(_ confirm: Nav.Confirm) -> String {
     switch confirm {
-    case let .deleteList(id):
-      (store.lists[id]?.members.count ?? 0) > 1
-        ? "La lista y sus tareas se van a eliminar para todas las personas con las que está compartida."
-        : "La lista y todas sus tareas se van a eliminar."
-    case .leaveList: "Vas a perder el acceso hasta que alguien te la vuelva a compartir."
+    case let .deleteProject(id):
+      (store.projects[id]?.members.count ?? 0) > 1
+        ? "El proyecto y sus tareas se van a eliminar para todas las personas con las que está compartido."
+        : "El proyecto y todas sus tareas se van a eliminar."
+    case .leaveProject: "Vas a perder el acceso hasta que alguien te la vuelva a compartir."
     case let .clearCompleted(id):
-      (store.lists[id]?.members.count ?? 0) > 1
-        ? "Las tareas completadas se van a quitar de esta lista para todos."
-        : "Las tareas completadas se van a quitar de esta lista."
+      (store.projects[id]?.members.count ?? 0) > 1
+        ? "Las tareas completadas se van a quitar de este proyecto para todos."
+        : "Las tareas completadas se van a quitar de este proyecto."
     case .guestSignOut:
-      "@\(store.me?.username ?? "") no tiene contraseña, así que al cerrar sesión se borra junto con sus listas y tareas. Las listas que compartiste quedan para los demás. Guardá la cuenta para conservar todo."
+      "@\(store.me?.username ?? "") no tiene contraseña, así que al cerrar sesión se borra junto con sus proyectos y tareas. Los proyectos que compartiste quedan para los demás. Guardá la cuenta para conservar todo."
     }
   }
 
   @ViewBuilder private func confirmActions(_ confirm: Nav.Confirm) -> some View {
     switch confirm {
-    case let .deleteList(id):
-      Button("Eliminar lista", role: .destructive) {
+    case let .deleteProject(id):
+      Button("Eliminar proyecto", role: .destructive) {
         nav.close(id)
-        Task { await store.deleteList(id) }
+        Task { await store.deleteProject(id) }
       }
-    case let .leaveList(id):
-      Button("Salir de la lista", role: .destructive) {
+    case let .leaveProject(id):
+      Button("Salir del proyecto", role: .destructive) {
         nav.close(id)
-        Task { await store.leaveList(id) }
+        Task { await store.leaveProject(id) }
       }
     case let .clearCompleted(id):
       Button("Limpiar completadas", role: .destructive) { store.clearCompleted(in: id) }
@@ -246,14 +246,14 @@ struct NewTaskToolbarItem: ToolbarContent {
     ToolbarItem(placement: .a1Trailing) {
       #if os(macOS)
       Button { nav.sheet = .capture } label: { Image(systemName: "plus") }
-        .disabled(store.orderedLists.isEmpty)
+        .disabled(store.orderedProjects.isEmpty)
         .help("Nueva tarea (⌘N)")
         .accessibilityLabel("Nueva tarea")
         .accessibilityIdentifier("action.newTask")
       #else
       Button { nav.sheet = .capture } label: { Image(systemName: "plus") }
         .buttonStyle(.glassProminent)
-        .disabled(store.orderedLists.isEmpty)
+        .disabled(store.orderedProjects.isEmpty)
         .accessibilityLabel("Nueva tarea")
         .accessibilityIdentifier("action.newTask")
       #endif
