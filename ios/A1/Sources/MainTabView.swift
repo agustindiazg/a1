@@ -29,7 +29,8 @@ struct AppShell: View {
 }
 
 #if os(iOS)
-/// iPhone layout: the system tab bar for navigation only (Listas · Hoy · Perfil · Buscar). Creating
+/// iPhone layout: the system tab bar for navigation only (Listas · Hoy · Buscar · Perfil). Buscar is a
+/// plain tab rather than `role: .search`, which iOS pins apart at the trailing end, so Perfil can be last. Creating
 /// a task is an action, so it lives in the top bar of each screen (NewTaskToolbarItem), never as a tab.
 struct MainTabView: View {
   @Environment(AppStore.self) private var store
@@ -53,13 +54,13 @@ struct MainTabView: View {
           SmartListView(kind: .today).navigationDestination(for: Nav.Route.self, destination: RouteView.init)
         }
       }
-      Tab("Perfil", systemImage: "person.crop.circle", value: Nav.AppTab.profile) {
-        NavigationStack(path: $nav.profilePath) { ProfileView() }
-      }
-      Tab("Buscar", systemImage: "magnifyingglass", value: Nav.AppTab.search, role: .search) {
+      Tab("Buscar", systemImage: "magnifyingglass", value: Nav.AppTab.search) {
         NavigationStack(path: $nav.searchPath) {
           SearchView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
         }
+      }
+      Tab("Perfil", systemImage: "person.crop.circle", value: Nav.AppTab.profile) {
+        NavigationStack(path: $nav.profilePath) { ProfileView() }
       }
     }
     .sheet(item: selectedTaskSheet) { task in

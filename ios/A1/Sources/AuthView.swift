@@ -15,59 +15,150 @@ struct AuthView: View {
   enum Field { case username, password }
 
   var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          TextField("Usuario", text: $username)
-            .textContentType(.username)
-            .noAutocapitalization()
-            .autocorrectionDisabled()
-            .focused($focus, equals: .username)
-            .submitLabel(.next)
-            .onSubmit { focus = .password }
-          SecureField("Contraseña", text: $password)
-            .textContentType(mode == .signIn ? .password : .newPassword)
-            .focused($focus, equals: .password)
-            .submitLabel(.go)
-            .onSubmit(submit)
-        } footer: {
-          if let error {
-            Text(error).foregroundStyle(.red)
-          } else if mode == .signUp {
-            Text("Mínimo 8 caracteres.")
-          }
-        }
-
-        Section {
-          Button(action: submit) {
-            HStack {
-              Text(mode == .signIn ? "Iniciar sesión" : "Crear cuenta")
-              Spacer()
-              if busy { ProgressView() }
+    GeometryReader { geo in
+      ScrollView {
+        VStack(spacing: 28) {
+          header
+          VStack(spacing: 12) {
+            fields
+            if let error {
+              Text(error)
+                .font(.footnote)
+                .foregroundStyle(.red)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .transition(.opacity)
             }
+            primaryButton
           }
-          .disabled(busy || username.isEmpty || password.isEmpty)
-
-          Button(mode == .signIn ? "¿No tenés cuenta? Crear una" : "Ya tengo cuenta") {
-            mode = mode == .signIn ? .signUp : .signIn
-            error = nil
-          }
+          orDivider
+          guestButton
+          modeToggle
         }
-
-        Section {
-          Button("Probar como invitado", action: guest)
-            .disabled(busy)
-        } footer: {
-          Text("Crea una cuenta temporal con algunas tareas de ejemplo. Podés guardarla después.")
-        }
+        .frame(maxWidth: 360)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 32)
+        // Centered vertically when it fits, scrolls when the keyboard or a small window squeezes it.
+        .frame(maxWidth: .infinity, minHeight: geo.size.height)
       }
-      .a1FormStyle()
-      #if os(macOS)
-      .frame(maxWidth: 420)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .scrollBounceBehavior(.basedOnSize)
+      #if os(iOS)
+      .scrollDismissesKeyboard(.interactively)
       #endif
-      .navigationTitle("A1")
     }
+    .background(Color.a1GroupedBackground.ignoresSafeArea())
+    .animation(.smooth(duration: 0.2), value: mode)
+    .animation(.smooth(duration: 0.2), value: error)
+    .disabled(busy)
+  }
+
+  private var header: some View {
+    VStack(spacing: 14) {
+      Image("AppMark")
+        .resizable()
+        .frame(width: 64, height: 64)
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+        .accessibilityHidden(true)
+      VStack(spacing: 6) {
+        Text(mode == .signIn ? "Te damos la bienvenida" : "Creá tu cuenta")
+          .font(.title.bold())
+          .accessibilityAddTraits(.isHeader)
+          .contentTransition(.opacity)
+        Text("Listas compartidas que se actualizan en vivo en cada dispositivo.")
+          .font(.callout)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .multilineTextAlignment(.center)
+    }
+  }
+
+  /// Username and password stacked in one rounded group, like the system's own sign-in sheets.
+  private var fields: some View {
+    VStack(spacing: 0) {
+      TextField("Usuario", text: $username)
+        .textContentType(.username)
+        .noAutocapitalization()
+        .autocorrectionDisabled()
+        .focused($focus, equals: .username)
+        .submitLabel(.next)
+        .onSubmit { focus = .password }
+        .authFieldPadding()
+      Divider().padding(.leading, 16)
+      SecureField("Contraseña", text: $password)
+        .textContentType(mode == .signIn ? .password : .newPassword)
+        .focused($focus, equals: .password)
+        .submitLabel(.go)
+        .onSubmit(submit)
+        .authFieldPadding()
+    }
+    .textFieldStyle(.plain)
+    .background(Color.a1CardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.separator.opacity(0.6)))
+    .overlay(alignment: .bottomLeading) {
+      if mode == .signUp, error == nil {
+        Text("Mínimo 8 caracteres.")
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+          .padding(.leading, 4)
+          .offset(y: 22)
+          .transition(.opacity)
+      }
+    }
+    .padding(.bottom, mode == .signUp && error == nil ? 22 : 0)
+  }
+
+  private var primaryButton: some View {
+    Button(action: submit) {
+      Text(mode == .signIn ? "Iniciar sesión" : "Crear cuenta")
+        .fontWeight(.semibold)
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .trailing) {
+          if busy { ProgressView().controlSize(.small).accessibilityHidden(true) }
+        }
+    }
+    .buttonStyle(.glassProminent)
+    .controlSize(.large)
+    .keyboardShortcut(.defaultAction)
+    .disabled(username.isEmpty || password.isEmpty)
+  }
+
+  private var orDivider: some View {
+    HStack(spacing: 12) {
+      Rectangle().fill(.separator).frame(height: 1)
+      Text("o").font(.footnote).foregroundStyle(.secondary)
+      Rectangle().fill(.separator).frame(height: 1)
+    }
+    .accessibilityHidden(true)
+  }
+
+  private var guestButton: some View {
+    VStack(spacing: 8) {
+      Button(action: guest) {
+        Label("Probar como invitado", systemImage: "person.crop.circle.badge.plus")
+          .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(.glass)
+      .controlSize(.large)
+      Text("Sin registro. Te damos una cuenta temporal con tareas de ejemplo, y la podés guardar después.")
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  private var modeToggle: some View {
+    Button {
+      mode = mode == .signIn ? .signUp : .signIn
+      error = nil
+    } label: {
+      (Text(mode == .signIn ? "¿Primera vez acá? " : "¿Ya tenés una cuenta? ").foregroundStyle(.secondary)
+        + Text(mode == .signIn ? "Crear cuenta" : "Iniciar sesión").fontWeight(.semibold).foregroundStyle(.tint))
+        .font(.subheadline)
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("auth.toggleMode")
   }
 
   private func submit() {
@@ -103,5 +194,11 @@ struct AuthView: View {
       }
       busy = false
     }
+  }
+}
+
+private extension View {
+  func authFieldPadding() -> some View {
+    padding(.horizontal, 16).frame(minHeight: 50)
   }
 }

@@ -6,7 +6,7 @@ import Observation
 /// search actions) can open the same sheets and confirmations the web app opens with `openDialog`.
 @MainActor @Observable
 final class Nav {
-  enum AppTab: Hashable, CaseIterable { case lists, today, profile, search }
+  enum AppTab: Hashable, CaseIterable { case lists, today, search, profile }
 
   enum DetailFocusField: Hashable { case title, notes }
 
