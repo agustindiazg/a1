@@ -270,6 +270,8 @@ export type Task = {
   reminders: TaskReminder[];
   assignedTo: number | null;
   notes: string | null;
+  /** The note this task is a checkbox line of, or null for a loose task. */
+  noteId: number | null;
   createdBy: number | null;
   completedBy: number | null;
   /** Name of the API token that created this task (e.g. "Claude"), or null if created in the app. */
@@ -456,6 +458,13 @@ export type ApiError = { error: string };
  * or in no project (`projectId: null`): then it is private to `ownerId`.
  *
  * The body is the single source of truth: what an agent writes over MCP is exactly what people see.
+ *
+ * Checkbox lines are real tasks: `- [ ] Book hotel 📅 2026-12-05 ^t123`. The hidden `^t123` ties the
+ * line to task 123. Saving a note creates a task for each new line (in the note's project, or in the
+ * owner's first project for a private note), updates tasks whose line changed (title, done, date) and
+ * moves tasks whose line is gone to the trash. Changing such a task anywhere else rewrites its line.
+ * `@username` at the end of a new line assigns the task (and is dropped from the line).
+ * Deleting a note deletes its tasks; restoring it brings them back.
  * `revision` grows on every write and guards whole-body replaces (optimistic concurrency).
  *
  * REST (writes need the `notes:write` scope on API tokens):

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { readFile } from "node:fs/promises";
@@ -9,7 +10,9 @@ import {
   db, tx, one, all,
   type ApiTokenRow, type NoteRevisionRow, type NoteRow, type ProjectPrefsRow, type ProjectRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow,
 } from "./db.ts";
-import { NoteOpError, appendMarkdown, applyEdits, cleanSnippet, excerptOf, ftsQuery } from "./notes.ts";
+import {
+  NoteOpError, appendMarkdown, applyEdits, cleanSnippet, excerptOf, ftsQuery, parseTaskLines, renderTaskLine, rewriteLines, type TaskLine,
+} from "./notes.ts";
 import {
   dispatchMcpRequest,
   type McpProjectSummary,
@@ -622,6 +625,7 @@ function toTask(
     reminders,
     assignedTo: t.assigned_to,
     notes: t.notes,
+    noteId: t.note_id,
     createdBy: t.created_by,
     completedBy: t.completed_by,
     createdVia: t.created_via_name ?? null,
@@ -855,6 +859,15 @@ function sendTo<K extends ServerEventName>(userIds: number[], type: K, data: Ser
 
 function broadcast<K extends ServerEventName>(projectId: number, type: K, data: ServerEvents[K]): void {
   sendTo(memberIds(projectId), type, data);
+  syncNotesAfterTaskEvent(type, data);
+}
+
+/** Every task change ends in one of these events, so it's where checkbox lines in notes catch up. */
+function syncNotesAfterTaskEvent<K extends ServerEventName>(type: K, data: ServerEvents[K]): void {
+  if (type === "task") syncNotesForTasks([(data as ServerEvents["task"]).task.id]);
+  else if (type === "tasks-batch") syncNotesForTasks((data as ServerEvents["tasks-batch"]).tasks.map((t) => t.id));
+  else if (type === "task-removed") syncNotesForTasks([(data as ServerEvents["task-removed"]).taskId]);
+  else if (type === "tasks-removed") syncNotesForTasks((data as ServerEvents["tasks-removed"]).taskIds);
 }
 
 /** Sends a task event to every project member, attaching only each member's own personal reminders. */
@@ -863,6 +876,7 @@ function broadcastTaskRow(projectId: number, row: TaskRow, recipients = memberId
   for (const uid of recipients) {
     sendTo([uid], "task", { task: toTask(row, uid, { subtasks }) });
   }
+  syncNotesForTasks([row.id]);
 }
 
 /** Sends a tasks-batch event to every project member, attaching only each member's own personal reminders. */
@@ -873,6 +887,7 @@ function broadcastTaskRows(projectId: number, rows: TaskRow[], recipients = memb
     const reminders = groupReminders(all<TaskReminderRow>(q.remindersForProjectUser, projectId, uid));
     sendTo([uid], "tasks-batch", { projectId, tasks: rows.map((r) => toTask(r, uid, { subtasks, reminders })) });
   }
+  syncNotesForTasks(rows.map((r) => r.id));
 }
 
 function peersOf(userId: number): number[] {
@@ -1287,9 +1302,9 @@ function spawnNextRecurrence(
   const { lastInsertRowid } = db
     .prepare(
       `INSERT INTO tasks
-        (project_id, title, done, position, due_date, due_time, due_tz, priority, recurrence, assigned_to, notes,
+        (project_id, title, done, position, due_date, due_time, due_tz, priority, recurrence, assigned_to, notes, note_id,
          created_by, completed_by, created_via_token_id, created_via_name, created_at, updated_at)
-       VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+       VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
     )
     .run(
       completedRow.project_id,
@@ -1302,6 +1317,7 @@ function spawnNextRecurrence(
       JSON.stringify(next.nextRule),
       completedRow.assigned_to,
       completedRow.notes,
+      completedRow.note_id,
       completedRow.created_by,
       completedRow.created_via_token_id,
       completedRow.created_via_name,
@@ -1309,6 +1325,8 @@ function spawnNextRecurrence(
       now,
     );
   const nextId = Number(lastInsertRowid);
+  // In a note, the next occurrence's line goes right under the one just completed.
+  if (completedRow.note_id !== null) rememberLinePlace(nextId, { noteId: completedRow.note_id, afterTaskId: completedRow.id });
 
   // Clone checklist subtasks reset to undone.
   const subs = all<SubtaskRow>(q.subtasksForTask, completedRow.id);
@@ -2454,11 +2472,11 @@ route("DELETE", "/api/projects/:id/tasks", (_req, res, { user, params, query }) 
   const now = Date.now();
   const taskIds = tx(() => {
     const rows = all<{ id: number }>(
-      db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL"),
+      db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL"),
       projectId,
     );
     if (rows.length > 0) {
-      db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL")
+      db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL")
         .run(now, now, projectId);
     }
     return rows.map((r) => r.id);
@@ -2836,6 +2854,22 @@ const qNotes = {
     SELECT revision, title, author_id, via_name, updated_at, length(CAST(body AS BLOB)) AS size
     FROM note_revisions WHERE note_id = ? ORDER BY revision DESC`),
   revision: db.prepare("SELECT * FROM note_revisions WHERE note_id = ? AND revision = ?"),
+  setBody: db.prepare("UPDATE notes SET body = ? WHERE id = ?"),
+  ownedProject: db.prepare("SELECT id FROM projects WHERE owner_id = ? ORDER BY id LIMIT 1"),
+  memberProject: db.prepare("SELECT project_id AS id FROM project_members WHERE user_id = ? ORDER BY position, project_id LIMIT 1"),
+  liveTasks: db.prepare("SELECT * FROM tasks WHERE note_id = ? AND deleted_at IS NULL ORDER BY id"),
+  allTasks: db.prepare("SELECT * FROM tasks WHERE note_id = ? ORDER BY id"),
+  anyLiveTask: db.prepare("SELECT 1 FROM tasks WHERE note_id = ? AND deleted_at IS NULL LIMIT 1"),
+  tasksTrashedWith: db.prepare("SELECT * FROM tasks WHERE note_id = ? AND deleted_at = ? ORDER BY id"),
+  taskNote: db.prepare("SELECT note_id FROM tasks WHERE id = ?"),
+  linkTask: db.prepare("UPDATE tasks SET note_id = ? WHERE id = ?"),
+  unlinkTask: db.prepare("UPDATE tasks SET note_id = NULL WHERE id = ?"),
+  trashTask: db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?"),
+  untrashTask: db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?"),
+  insertTask: db.prepare(`
+    INSERT INTO tasks (project_id, title, done, position, due_date, assigned_to, note_id,
+      created_by, completed_by, created_via_token_id, created_via_name, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   search: db.prepare(`
     SELECT n.*, snippet(notes_fts, 1, '', '', '…', 16) AS snippet
     FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid
@@ -2845,7 +2879,14 @@ const qNotes = {
 };
 
 /** Who is reading or writing: a session user, an API token or an MCP principal. */
-type NoteActor = { id: number; allowedProjectIds?: ReadonlySet<number> | null; tokenId: number | null; tokenName: string | null };
+type NoteActor = {
+  id: number;
+  allowedProjectIds?: ReadonlySet<number> | null;
+  /** Token scopes; null for a signed-in session (which may do everything its permissions allow). */
+  scopes: ReadonlySet<TokenScope> | null;
+  tokenId: number | null;
+  tokenName: string | null;
+};
 
 function toNoteMeta(r: NoteRow): NoteMeta {
   return {
@@ -2969,20 +3010,284 @@ function checkNoteParent(actor: NoteActor, parentId: number | null, container: {
 }
 
 /** Saves the note's current state in its history. Consecutive writes by the same author share an entry. */
-function recordNoteRevision(row: NoteRow, actor: NoteActor, now: number, separate = false): void {
+function recordNoteRevision(row: NoteRow, actor: NoteActor | null, now: number, separate = false): void {
   const last = one<NoteRevisionRow>(qNotes.latestRevision, row.id);
+  const authorId = actor?.id ?? null;
+  const tokenId = actor?.tokenId ?? null;
   const sameSession =
     !separate &&
     last !== undefined &&
-    last.author_id === actor.id &&
-    last.via_token_id === actor.tokenId &&
+    last.author_id === authorId &&
+    last.via_token_id === tokenId &&
     now - last.updated_at < NOTE_REVISION_MERGE_MS;
   if (sameSession) {
     qNotes.mergeRevision.run(row.revision, row.title, row.icon, row.body, now, last.id);
   } else {
-    qNotes.insertRevision.run(row.id, row.revision, row.title, row.icon, row.body, actor.id, actor.tokenId, actor.tokenName, now, now);
+    qNotes.insertRevision.run(row.id, row.revision, row.title, row.icon, row.body, authorId, tokenId, actor?.tokenName ?? null, now, now);
     qNotes.pruneRevisions.run(row.id, NOTE_REVISIONS_KEPT);
   }
+}
+
+// ---------- tasks inside notes: checkbox lines are real tasks (see shared/types.ts) ----------
+
+/** Who made the current request, so note history credits task changes made anywhere in the app. */
+const requestActor = new AsyncLocalStorage<{ actor: NoteActor | null }>();
+
+function setRequestActor(actor: NoteActor | null): void {
+  const store = requestActor.getStore();
+  if (store) store.actor = actor;
+}
+
+/**
+ * Where a note's tasks live: its project, or for a private note the owner's first own project
+ * (the one Siri adds to). With `create`, a private note's owner who has no project gets "My tasks".
+ */
+function noteTaskProject(note: Pick<NoteRow, "project_id" | "owner_id">, create: boolean): number | null {
+  if (note.project_id !== null) return note.project_id;
+  const ownerId = note.owner_id!;
+  const found = one<{ id: number }>(qNotes.ownedProject, ownerId) ?? one<{ id: number }>(qNotes.memberProject, ownerId);
+  if (found) return found.id;
+  return create ? createProject(ownerId, "My tasks") : null;
+}
+
+/** Changing a note's checkbox lines changes tasks: members may; tokens also need tasks:write. */
+function requireNoteTaskWrite(actor: NoteActor, projectId: number): void {
+  requireCan(actor, projectId, "edit-tasks");
+  if (actor.scopes && !actor.scopes.has("tasks:write")) {
+    throw new HttpError(403, "Checkbox lines in notes are tasks, so this also needs the tasks:write scope", {
+      "WWW-Authenticate": 'Bearer error="insufficient_scope", scope="tasks:write"',
+    });
+  }
+}
+
+type NoteTaskUpdate = ReturnType<typeof applySingleTaskUpdate>;
+/** Task changes made while saving a note, to announce once the transaction committed. */
+type NoteTaskChanges = { projectId: number; created: TaskRow[]; updated: NoteTaskUpdate[]; deletedIds: number[] };
+
+function sameTaskTitle(a: string, b: string): boolean {
+  return a.trim().replace(/\s+/g, " ").toLowerCase() === b.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/** The title a line stands for. A trailing @word on an existing task's line is part of its title. */
+function lineTitle(line: TaskLine): string {
+  return line.assignee ? `${line.title} @${line.assignee}` : line.title;
+}
+
+/**
+ * Note → tasks, inside the note's write transaction: creates a task for each new checkbox line,
+ * updates tasks whose line changed, and trashes tasks whose line is gone. Returns the body with the
+ * ids of new lines added (`^t123`), plus what changed.
+ */
+function reconcileNoteTasks(actor: NoteActor, noteId: number, taskProjectId: number | null, body: string, now: number): { body: string; changes: NoteTaskChanges | null } {
+  const lines = parseTaskLines(body);
+  const linked = all<TaskRow>(qNotes.liveTasks, noteId);
+  if (lines.length === 0 && linked.length === 0) return { body, changes: null };
+  if (taskProjectId === null) throw new HttpError(409, "There's no project to put this note's tasks in");
+
+  const byId = new Map(linked.map((t) => [t.id, t]));
+  const claimed = new Map<number, TaskLine>();
+  const fresh: TaskLine[] = [];
+  for (const line of lines) {
+    let task = line.id !== null && !claimed.has(line.id) ? byId.get(line.id) : undefined;
+    if (!task && line.id !== null && !claimed.has(line.id)) {
+      // A loose task of the same project written back into the note (say, restored on its own) is linked again.
+      const loose = one<TaskRow>(q.task, line.id);
+      if (loose && loose.note_id === null && loose.project_id === taskProjectId) task = loose;
+    }
+    if (task) claimed.set(task.id, line);
+    else fresh.push(line);
+  }
+  const removed = linked.filter((t) => !claimed.has(t.id));
+  // A line retyped without its id (an agent rewriting the list) keeps its task when the title matches.
+  for (const line of [...fresh]) {
+    const i = removed.findIndex((t) => sameTaskTitle(t.title, lineTitle(line)));
+    if (i < 0) continue;
+    claimed.set(removed[i]!.id, line);
+    removed.splice(i, 1);
+    fresh.splice(fresh.indexOf(line), 1);
+  }
+
+  const changes: NoteTaskChanges = { projectId: taskProjectId, created: [], updated: [], deletedIds: [] };
+  let allowed = false;
+  const allow = () => {
+    if (!allowed) requireNoteTaskWrite(actor, taskProjectId);
+    allowed = true;
+  };
+  const lineEdits = new Map<number, string>();
+
+  for (const [taskId, line] of claimed) {
+    const task = byId.get(taskId) ?? one<TaskRow>(q.task, taskId)!;
+    const title = lineTitle(line);
+    const input: McpTaskUpdateInput = { taskId };
+    if (title !== task.title) input.title = title;
+    if (line.done !== (task.done === 1)) input.done = line.done;
+    if (line.dueDate !== task.due_date) input.dueDate = line.dueDate;
+    const relink = task.note_id !== noteId;
+    if (relink || Object.keys(input).length > 1) {
+      allow();
+      if (title.length > 500) throw new HttpError(400, `Task title is too long: "${title.slice(0, 40)}…"`);
+      if (relink) qNotes.linkTask.run(noteId, taskId);
+      changes.updated.push(applySingleTaskUpdate(actor, input, now));
+    }
+    if (line.id !== taskId) lineEdits.set(line.index, renderTaskLine({ ...line, title, id: taskId }));
+  }
+
+  // New lines become tasks. Created bottom-up, so the first line ends up first in the project.
+  for (const line of [...fresh].reverse()) {
+    allow();
+    let assignee: number | null = null;
+    if (line.assignee) {
+      const found = one<UserRow>(q.userByName, line.assignee);
+      if (found && q.isMember.get(taskProjectId, found.id)) assignee = found.id;
+    }
+    const title = line.assignee && assignee === null ? lineTitle(line) : line.title;
+    if (title.length > 500) throw new HttpError(400, `Task title is too long: "${title.slice(0, 40)}…"`);
+    const { lastInsertRowid } = qNotes.insertTask.run(
+      taskProjectId, title, line.done ? 1 : 0, nextTaskPosition(taskProjectId), line.dueDate, assignee, noteId,
+      actor.id, line.done ? actor.id : null, actor.tokenId, actor.tokenName, now, now,
+    );
+    const row = getTask(Number(lastInsertRowid));
+    changes.created.push(row);
+    lineEdits.set(line.index, renderTaskLine({ ...line, title, id: row.id }));
+  }
+
+  for (const t of removed) {
+    allow();
+    qNotes.trashTask.run(now, now, t.id);
+    changes.deletedIds.push(t.id);
+  }
+
+  return { body: lineEdits.size > 0 ? rewriteLines(body, lineEdits) : body, changes };
+}
+
+/** Announces the task side of a note write (after commit). */
+function announceNoteTaskChanges(changes: NoteTaskChanges | null, actorId: number): void {
+  if (!changes) return;
+  const { projectId } = changes;
+  const rows = [...changes.created, ...changes.updated.flatMap((u) => (u.nextRow ? [u.updatedRow, u.nextRow] : [u.updatedRow]))];
+  if (rows.length > 0) broadcastTaskRows(projectId, rows);
+  if (changes.deletedIds.length > 0) broadcast(projectId, "tasks-removed", { projectId, taskIds: changes.deletedIds });
+  const project = one<ProjectRow>(q.project, projectId);
+  if (!project) return;
+  if (changes.created.length === 1) {
+    notifyProjectPush(projectId, actorId, { action: "added to", projectName: project.name, body: changes.created[0]!.title });
+  }
+  for (const u of changes.updated) {
+    if (!u.existing.done && u.task.done) notifyProjectPush(projectId, actorId, { action: "completed in", projectName: project.name, body: u.task.title });
+  }
+}
+
+/** Moves a note's tasks with it (inside the move's transaction); returns them for announcing. */
+function moveNoteTasks(actor: NoteActor, noteId: number, toProjectId: number, now: number): NoteTaskUpdate[] {
+  const tasks = all<TaskRow>(qNotes.liveTasks, noteId).filter((t) => t.project_id !== toProjectId);
+  if (tasks.length === 0) return [];
+  requireNoteTaskWrite(actor, tasks[0]!.project_id);
+  requireNoteTaskWrite(actor, toProjectId);
+  return tasks.map((t) => applySingleTaskUpdate(actor, { taskId: t.id, projectId: toProjectId }, now));
+}
+
+function announceMovedTasks(moved: NoteTaskUpdate[]): void {
+  if (moved.length === 0) return;
+  const from = moved[0]!.movedFrom!;
+  const to = moved[0]!.task.projectId;
+  const newMembers = memberIds(to);
+  const stays = new Set(newMembers);
+  const removedFor = memberIds(from).filter((uid) => !stays.has(uid));
+  if (removedFor.length > 0) sendTo(removedFor, "tasks-removed", { projectId: from, taskIds: moved.map((m) => m.task.id) });
+  broadcastTaskRows(to, moved.map((m) => m.updatedRow), newMembers);
+}
+
+/**
+ * Where a line goes back when its task reappears: under the task it recurs from, or after the line
+ * that preceded it when it was removed (a deleted task restored with Undo). Kept in memory only.
+ */
+type LinePlace = { noteId: number; afterTaskId?: number; afterLine?: string | null };
+const linePlaces = new Map<number, LinePlace>();
+
+function rememberLinePlace(taskId: number, place: LinePlace): void {
+  linePlaces.delete(taskId);
+  linePlaces.set(taskId, place);
+  if (linePlaces.size > 2000) linePlaces.delete(linePlaces.keys().next().value!);
+}
+
+/**
+ * Tasks → note: after tasks change anywhere (Today, another device, MCP), rewrites their checkbox
+ * lines so the note shows the truth. Tasks that left the note's project are unlinked; trashed ones
+ * lose their line. Idempotent: a note already in step isn't written.
+ */
+function syncNotesForTasks(taskIds: Iterable<number>): void {
+  const ids = [...new Set(taskIds)];
+  if (ids.length === 0) return;
+  const noteIds = new Set<number>();
+  for (const id of ids) {
+    const row = one<{ note_id: number | null }>(qNotes.taskNote, id);
+    if (row?.note_id != null) noteIds.add(row.note_id);
+  }
+  for (const noteId of noteIds) syncNoteLines(noteId);
+}
+
+function syncNoteLines(noteId: number): void {
+  const note = one<NoteRow>(qNotes.live, noteId);
+  if (!note) return; // a trashed note keeps its lines for when it's restored
+  const projectId = noteTaskProject(note, false);
+  const bodyLines = note.body.split("\n");
+  const lines = parseTaskLines(note.body);
+  const lineOf = new Map<number, TaskLine>();
+  for (const l of lines) if (l.id !== null && !lineOf.has(l.id)) lineOf.set(l.id, l);
+
+  const changes = new Map<number, string | null>();
+  const insertAfter = new Map<number, string[]>();
+  const append: string[] = [];
+  const unlink: number[] = [];
+  for (const t of all<TaskRow>(qNotes.allTasks, noteId)) {
+    const line = lineOf.get(t.id);
+    if (t.deleted_at !== null || t.project_id !== projectId) {
+      if (line) {
+        changes.set(line.index, null);
+        rememberLinePlace(t.id, { noteId, afterLine: line.index > 0 ? bodyLines[line.index - 1]! : null });
+      }
+      if (t.deleted_at === null) unlink.push(t.id);
+      continue;
+    }
+    const want = { done: t.done === 1, title: t.title, dueDate: t.due_date };
+    if (line) {
+      if (line.done !== want.done || lineTitle(line) !== want.title || line.dueDate !== want.dueDate) {
+        changes.set(line.index, renderTaskLine({ ...line, ...want, id: t.id }));
+      }
+      continue;
+    }
+    const place = linePlaces.get(t.id);
+    let at: number | undefined;
+    let indent = "";
+    let bullet = "-";
+    if (place?.noteId === noteId && place.afterTaskId !== undefined) {
+      const anchor = lineOf.get(place.afterTaskId);
+      if (anchor) ({ index: at, indent, bullet } = anchor);
+    } else if (place?.noteId === noteId && place.afterLine !== undefined) {
+      at = place.afterLine === null ? -1 : bodyLines.indexOf(place.afterLine);
+      if (at === -1 && place.afterLine !== null) at = undefined;
+    }
+    linePlaces.delete(t.id);
+    const rendered = renderTaskLine({ indent, bullet, ...want, id: t.id });
+    if (at === undefined) append.push(rendered);
+    else insertAfter.set(at, [...(insertAfter.get(at) ?? []), rendered]);
+  }
+  for (const id of unlink) qNotes.unlinkTask.run(id);
+  if (changes.size === 0 && insertAfter.size === 0 && append.length === 0) return;
+
+  const actor = requestActor.getStore()?.actor ?? null;
+  const body = rewriteLines(note.body, changes, insertAfter, append);
+  const row = tx(() => {
+    const now = Date.now();
+    qNotes.update.run(
+      note.project_id, note.owner_id, note.parent_id, note.title, note.icon, body, note.revision + 1,
+      actor?.id ?? null, actor?.tokenId ?? null, actor?.tokenName ?? null, now, note.id,
+    );
+    const saved = one<NoteRow>(qNotes.any, note.id)!;
+    recordNoteRevision(saved, actor, now);
+    return saved;
+  });
+  announceNote(row);
 }
 
 type NoteCreateInput = { projectId: number | null; title: string; icon: string | null; body: string; parentId: number | null };
@@ -2991,17 +3296,25 @@ function createNote(actor: NoteActor, input: NoteCreateInput): NoteRow {
   requireNoteContainer(actor, input.projectId);
   const ownerId = input.projectId === null ? actor.id : null;
   checkNoteParent(actor, input.parentId, { project_id: input.projectId, owner_id: ownerId });
+  let taskChanges: NoteTaskChanges | null = null;
   const row = tx(() => {
     const now = Date.now();
     const { lastInsertRowid } = qNotes.insert.run(
       input.projectId, ownerId, input.parentId, input.title, input.icon, input.body, now,
       actor.id, actor.id, actor.tokenId, actor.tokenName, now, now,
     );
-    const created = one<NoteRow>(qNotes.any, Number(lastInsertRowid))!;
+    const id = Number(lastInsertRowid);
+    const hasTasks = parseTaskLines(input.body).length > 0;
+    const taskProject = hasTasks ? noteTaskProject({ project_id: input.projectId, owner_id: ownerId }, true) : null;
+    const reconciled = reconcileNoteTasks(actor, id, taskProject, input.body, now);
+    taskChanges = reconciled.changes;
+    if (reconciled.body !== input.body) qNotes.setBody.run(checkNoteSize(reconciled.body), id);
+    const created = one<NoteRow>(qNotes.any, id)!;
     recordNoteRevision(created, actor, now, true);
     return created;
   });
   announceNote(row);
+  announceNoteTaskChanges(taskChanges, actor.id);
   return row;
 }
 
@@ -3020,7 +3333,8 @@ type NoteChange = {
 /**
  * Applies a change to a note the actor can edit: one body operation at most (replace, edits or
  * append), title, icon, place. A whole-body replace (or any change sent with `baseRevision`) fails
- * with 409 and the current note when someone wrote in between. Returns the note as saved.
+ * with 409 and the current note when someone wrote in between. Checkbox lines are reconciled with
+ * their tasks, and a moved note takes its tasks along. Returns the note as saved.
  */
 function updateNote(actor: NoteActor, existing: NoteRow, change: NoteChange, opts: { separateRevision?: boolean } = {}): NoteRow {
   const bodyOps = [change.body !== undefined, change.edits !== undefined, change.append !== undefined].filter(Boolean).length;
@@ -3061,23 +3375,47 @@ function updateNote(actor: NoteActor, existing: NoteRow, change: NoteChange, opt
     projectId === existing.project_id && ownerId === existing.owner_id && parentId === existing.parent_id;
   if (unchanged) return existing;
 
+  let taskChanges: NoteTaskChanges | null = null;
+  let moved: NoteTaskUpdate[] = [];
   const row = tx(() => {
     const now = Date.now();
-    if (moving) qNotes.detachChildren.run(existing.id);
+    const container = { project_id: projectId, owner_id: ownerId };
+    const hasTasks = parseTaskLines(body).length > 0 || one(qNotes.anyLiveTask, existing.id) !== undefined;
+    const taskProject = hasTasks ? noteTaskProject(container, true) : null;
+    if (moving) {
+      qNotes.detachChildren.run(existing.id);
+      if (taskProject !== null) moved = moveNoteTasks(actor, existing.id, taskProject, now);
+    }
+    if (body !== existing.body || moving) {
+      const reconciled = reconcileNoteTasks(actor, existing.id, taskProject, body, now);
+      taskChanges = reconciled.changes;
+      body = checkNoteSize(reconciled.body);
+    }
     qNotes.update.run(projectId, ownerId, parentId, title, icon, body, existing.revision + 1, actor.id, actor.tokenId, actor.tokenName, now, existing.id);
     const saved = one<NoteRow>(qNotes.any, existing.id)!;
     recordNoteRevision(saved, actor, now, opts.separateRevision);
     return saved;
   });
   announceNote(row, existing);
+  announceMovedTasks(moved);
+  announceNoteTaskChanges(taskChanges, actor.id);
   return row;
 }
 
+/** Trashes a note and the tasks in it, all with the same timestamp so restoring brings back exactly those. */
 function deleteNote(actor: NoteActor, id: number): NoteRow {
   const row = requireNote(actor, id, "edit");
   const now = Date.now();
-  qNotes.softDelete.run(now, now, row.id);
+  const tasks = all<TaskRow>(qNotes.liveTasks, row.id);
+  tx(() => {
+    if (tasks.length > 0) requireNoteTaskWrite(actor, tasks[0]!.project_id);
+    qNotes.softDelete.run(now, now, row.id);
+    for (const t of tasks) qNotes.trashTask.run(now, now, t.id);
+  });
   sendTo(noteAudience(row), "note-removed", { noteId: row.id, projectId: row.project_id });
+  for (const [projectId, ids] of groupBy(tasks, (t) => t.project_id)) {
+    broadcast(projectId, "tasks-removed", { projectId, taskIds: ids.map((t) => t.id) });
+  }
   return row;
 }
 
@@ -3086,10 +3424,25 @@ function restoreNote(actor: NoteActor, id: number): NoteRow {
   if (!existing || noteAccess(actor, existing) === null) throw new HttpError(404, "Note not found");
   if (noteAccess(actor, existing) !== "edit") throw new HttpError(403, "You can't edit this note");
   if (existing.deleted_at === null) throw new HttpError(409, "Note is not deleted");
-  qNotes.restore.run(Date.now(), existing.id);
+  const tasks = all<TaskRow>(qNotes.tasksTrashedWith, existing.id, existing.deleted_at);
+  tx(() => {
+    if (tasks.length > 0) requireNoteTaskWrite(actor, tasks[0]!.project_id);
+    const now = Date.now();
+    qNotes.restore.run(now, existing.id);
+    for (const t of tasks) qNotes.untrashTask.run(now, t.id);
+  });
   const row = one<NoteRow>(qNotes.any, existing.id)!;
   announceNote(row);
+  for (const [projectId, rows] of groupBy(tasks, (t) => t.project_id)) {
+    broadcastTaskRows(projectId, rows.map((t) => getTask(t.id)));
+  }
   return row;
+}
+
+function groupBy<T, K>(items: readonly T[], key: (item: T) => K): Map<K, T[]> {
+  const map = new Map<K, T[]>();
+  for (const item of items) map.set(key(item), [...(map.get(key(item)) ?? []), item]);
+  return map;
 }
 
 /** Every live note this person can see, as metadata (for the snapshot). */
@@ -3329,7 +3682,7 @@ function resolveAssignedToFilter(
   return { kind: "user", userId: found.id };
 }
 
-function applySingleTaskUpdate(user: McpPrincipal, input: McpTaskUpdateInput, now: number) {
+function applySingleTaskUpdate(user: { id: number; allowedProjectIds?: ReadonlySet<number> | null }, input: McpTaskUpdateInput, now: number) {
   const existing = getTask(input.taskId);
   requireCan(user, existing.project_id, "edit-tasks");
   const title = input.title === undefined ? existing.title : text(input.title, "Title");
@@ -3794,11 +4147,11 @@ const mcpService: McpService = {
     const now = Date.now();
     const taskIds = tx(() => {
       const rows = all<{ id: number }>(
-        db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL"),
+        db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL"),
         projectId,
       );
       if (rows.length > 0) {
-        db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL")
+        db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL")
           .run(now, now, projectId);
       }
       return rows.map((r) => r.id);
@@ -3953,7 +4306,9 @@ async function serveStatic(res: ServerResponse, pathname: string): Promise<void>
 
 // ---------- server ----------
 
-const server = createServer(async (req, res) => {
+const server = createServer((req, res) => requestActor.run({ actor: null }, () => handleRequest(req, res)));
+
+async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<unknown> {
   const { pathname, searchParams } = new URL(req.url ?? "/", "http://x");
   try {
     if (await dispatchPublicOAuth(req, res, pathname, oauthDeps)) return;
@@ -3971,6 +4326,7 @@ const server = createServer(async (req, res) => {
         pathname === "/mcp/readonly"
           ? `${origin}/.well-known/oauth-protected-resource/mcp/readonly`
           : `${origin}/.well-known/oauth-protected-resource/mcp`;
+      setRequestActor(principal);
       return await dispatchMcpRequest(req, res, principal, mcpService, { origin, resourceMetadataUrl });
     }
     if (!pathname.startsWith("/api/")) return await serveStatic(res, pathname);
@@ -3981,6 +4337,7 @@ const server = createServer(async (req, res) => {
         prereadBodies.set(req, await parseJsonBody(req, r.maxBody));
       }
       const user = currentUser(req);
+      setRequestActor(user);
       // Sliding sessions: keep the cookie alive as long as the session is being used.
       if (user?.via === "session" && user.renewed) res.setHeader("Set-Cookie", sessionCookie(req, user.token, SESSION_DAYS * 86400));
       if (r.auth && !user) {
@@ -4012,7 +4369,7 @@ const server = createServer(async (req, res) => {
       json(res, status, { error: msg, ...(err instanceof HttpError ? err.extra : undefined) }, err instanceof HttpError ? err.headers : undefined);
     }
   }
-});
+}
 
 const isMain = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 if (isMain) {

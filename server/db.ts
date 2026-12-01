@@ -7,6 +7,8 @@ const file = process.env.DATABASE_PATH ?? "data/todo.db";
 if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
 
 export const db = new DatabaseSync(file);
+/** Open transactions (see tx() at the bottom; declared here because migrations below use it). */
+let txDepth = 0;
 
 db.exec(`
   PRAGMA journal_mode = WAL;
@@ -537,6 +539,12 @@ db.exec(`
   END;
 `);
 
+// tasks.note_id: the note whose checkbox line this task is ("- [ ] Title ^t123"), or NULL.
+if (!hasColumn("tasks", "note_id")) {
+  db.exec("ALTER TABLE tasks ADD COLUMN note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL");
+}
+db.exec("CREATE INDEX IF NOT EXISTS tasks_note ON tasks(note_id) WHERE note_id IS NOT NULL");
+
 // ---------- row types (snake_case, as stored) ----------
 
 export type UserRow = {
@@ -691,6 +699,7 @@ export type TaskRow = {
   recurrence: string | null;
   assigned_to: number | null;
   notes: string | null;
+  note_id: number | null;
   created_by: number | null;
   completed_by: number | null;
   created_via_token_id: number | null;
@@ -709,8 +718,11 @@ export function all<T>(stmt: StatementSync, ...params: SQLInputValue[]): T[] {
   return stmt.all(...params) as T[];
 }
 
+/** Runs `fn` in a transaction. A nested call joins the outer transaction (all or nothing together). */
 export function tx<T>(fn: () => T): T {
+  if (txDepth > 0) return fn();
   db.exec("BEGIN");
+  txDepth++;
   try {
     const result = fn();
     db.exec("COMMIT");
@@ -718,6 +730,8 @@ export function tx<T>(fn: () => T): T {
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;
+  } finally {
+    txDepth--;
   }
 }
 

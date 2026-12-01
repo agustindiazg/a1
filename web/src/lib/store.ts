@@ -1214,6 +1214,7 @@ export const actions = {
       reminders: [],
       assignedTo,
       notes,
+      noteId: null,
       createdBy: state.user?.id ?? null,
       completedBy: null,
       createdVia: null,
