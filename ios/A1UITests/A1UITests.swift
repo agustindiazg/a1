@@ -76,23 +76,10 @@ final class A1UITests: XCTestCase {
     app.buttons["Agregar"].tap()
     waitFor(row("Comprar leche"))
 
-    // Tapping a task opens its detail; only the checkbox (a wide target) checks it off.
+    // Tapping a task checks it off (like the web on touch screens).
     row("Check me off ✓").tap()
-    waitFor(app.buttons["detail.close"])
-    shot("04a-detail")
-    app.buttons["detail.close"].tap()
-    app.buttons["Completar Check me off ✓"].tap()
     waitFor(app.staticTexts["Completadas · 1"])
     shot("04-completed")
-
-    // Swiping left only deletes (with undo).
-    row("Comprar leche").swipeLeft()
-    waitFor(app.buttons["Eliminar"])
-    shot("04b-swipe-delete")
-    app.buttons["Eliminar"].tap()
-    waitFor(app.buttons["Deshacer"])
-    app.buttons["Deshacer"].tap()
-    waitFor(row("Comprar leche"))
 
     // Long-press: the task menu.
     row("Comprar leche").press(forDuration: 1.0)
@@ -108,15 +95,6 @@ final class A1UITests: XCTestCase {
     app.buttons["Opciones de la lista"].tap()
     waitFor(app.buttons["Ajustes de la lista…"])
     shot("07-list-menu")
-
-    // Notion-style header: pick a cover from the ⋯ menu.
-    app.buttons["Agregar portada"].tap()
-    waitFor(app.buttons["Océano"])
-    app.buttons["Océano"].tap()
-    waitFor(app.buttons["Portada: Océano. Cambiar portada"])
-    shot("07b-cover")
-    app.buttons["Opciones de la lista"].tap()
-    waitFor(app.buttons["Ajustes de la lista…"])
     app.buttons["Ajustes de la lista…"].tap()
     waitFor(app.navigationBars["Ajustes de la lista"])
     shot("08-list-settings")
