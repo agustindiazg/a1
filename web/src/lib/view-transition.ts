@@ -3,7 +3,7 @@ import type { ActiveView } from "./store";
 
 export type NavTransitionKind = "push" | "pop" | "tab" | "none";
 
-const ROOT_TABS = new Set<ActiveView>(["projects", "today", "search", "profile"]);
+const ROOT_TABS = new Set<ActiveView>(["projects", "today", "notes", "search", "profile"]);
 
 function isMobileViewport(): boolean {
   return typeof matchMedia === "function" && matchMedia("(max-width: 767px)").matches;
@@ -37,6 +37,8 @@ export function classifyNavTransition(
 
   // Returning to Projects home from a detail page (project / upcoming / assigned / join) pops.
   if (!fromRoot && toView === "projects") return "pop";
+  // Leaving a note for the notes list pops back to it.
+  if (fromView === "note" && toView === "notes") return "pop";
 
   // Drilling from a root tab (Projects, Today, Search) into a detail page pushes.
   if (fromRoot && !toRoot) return "push";

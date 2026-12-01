@@ -30,6 +30,7 @@ import {
   PlusIcon,
   RepeatIcon,
   Trash2Icon,
+  NotebookTextIcon,
   UserRoundIcon,
   XIcon,
 } from "lucide-react";
@@ -239,7 +240,7 @@ export function TaskDetailPane() {
 }
 
 function TaskDetailContent({ task, project, onClose }: { task: Task; project: Project; onClose: () => void }) {
-  const { projects, user, detailFocus } = useStore();
+  const { projects, user, detailFocus, notes } = useStore();
   const locale = useLocale();
   const shared = project.members.length > 1;
 
@@ -644,6 +645,23 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
               ))}
             </MenuContent>
           </Menu>
+
+          {/* The note this task is a checkbox line of */}
+          {task.noteId !== null && notes.get(task.noteId) && (
+            <button
+              type="button"
+              onClick={() => actions.openNote(task.noteId!)}
+              aria-label={`${t("notes.open", locale)}: ${notes.get(task.noteId)!.title}`}
+              className="task-detail-chip"
+            >
+              {notes.get(task.noteId)!.icon ? (
+                <span aria-hidden="true">{notes.get(task.noteId)!.icon}</span>
+              ) : (
+                <NotebookTextIcon aria-hidden="true" className="size-3.5" />
+              )}
+              <span className="max-w-[160px] truncate">{notes.get(task.noteId)!.title}</span>
+            </button>
+          )}
 
           {/* Unified Temporal chip (Date + Time + Reminder + Repeat) */}
           <Menu presentation="auto" onAction={handleDueAction}>

@@ -5,9 +5,12 @@ export class UnauthorizedError extends Error {}
 /** A response the server rejected (4xx/5xx). `status` lets forms show e.g. a 409 inline. */
 export class ApiRequestError extends Error {
   readonly status: number;
-  constructor(message: string, status: number) {
+  /** The whole error body, for responses that carry more than a message (e.g. the current note on a 409). */
+  readonly data: unknown;
+  constructor(message: string, status: number, data: unknown = null) {
     super(message);
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -45,6 +48,6 @@ export async function api<T = void>(
     throw new UnauthorizedError("Not signed in");
   }
   const data: unknown = res.status === 204 ? null : await res.json().catch(() => null);
-  if (!res.ok) throw new ApiRequestError((data as ApiError | null)?.error ?? `Request failed (${res.status})`, res.status);
+  if (!res.ok) throw new ApiRequestError((data as ApiError | null)?.error ?? `Request failed (${res.status})`, res.status, data);
   return data as T;
 }

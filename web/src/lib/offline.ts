@@ -117,7 +117,8 @@ export async function clearOfflineData(): Promise<void> {
 }
 
 export function isNetworkError(err: unknown): boolean {
-  return err instanceof TypeError || !navigator.onLine;
+  // `onLine` is false only when the browser knows it's offline (it's missing outside browsers).
+  return err instanceof TypeError || (navigator as { onLine?: boolean }).onLine === false;
 }
 
 export function newOpId(): string {

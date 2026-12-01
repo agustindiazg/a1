@@ -46,6 +46,8 @@ import {
   type ProjectUpdate,
   type Me,
   type MeUpdate,
+  type Note,
+  type NoteMeta,
   type OAuthAppGrant,
   type OAuthApproveRequest,
   type OAuthAuthorizePreview,
@@ -80,6 +82,8 @@ export type ActiveView =
   | "all"
   | "assigned"
   | "search"
+  | "notes"
+  | "note"
   | "profile"
   | "settings"
   | "join"
@@ -97,6 +101,10 @@ export type State = {
   user: Me | null;
   projects: ReadonlyMap<number, Project>;
   tasks: ReadonlyMap<number, Task>;
+  /** Notes you can see (metadata only; an open note loads its body). */
+  notes: ReadonlyMap<number, NoteMeta>;
+  /** The note open in the note view. */
+  currentNoteId: number | null;
   /** This user's per-project display prefs. Projects without an entry use DEFAULT_PROJECT_PREFS. */
   prefs: ReadonlyMap<number, ProjectPrefs>;
   /** Known profiles by user id (includes former members). Never key anything on usernames. */
@@ -148,6 +156,8 @@ let state: State = {
   user: null,
   projects: new Map(),
   tasks: new Map(),
+  notes: new Map(),
+  currentNoteId: initialRoute.kind === "note" ? initialRoute.noteId : null,
   prefs: new Map(),
   users: new Map(),
   lastSeen: new Map(),
@@ -159,6 +169,8 @@ let state: State = {
     initialRoute.kind === "all" ||
     initialRoute.kind === "assigned" ||
     initialRoute.kind === "search" ||
+    initialRoute.kind === "notes" ||
+    initialRoute.kind === "note" ||
     initialRoute.kind === "profile" ||
     initialRoute.kind === "settings" ||
     initialRoute.kind === "join" ||
@@ -186,6 +198,7 @@ let state: State = {
 };
 
 const listeners = new Set<() => void>();
+
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
 function schedulePersistSnapshot(): void {
@@ -198,7 +211,7 @@ function schedulePersistSnapshot(): void {
       user: state.user,
       projects: [...state.projects.values()],
       tasks: [...state.tasks.values()],
-      notes: [], // the web app doesn't show notes yet
+      notes: [...state.notes.values()],
       prefs: Object.fromEntries([...state.prefs.entries()]),
       users: Object.fromEntries([...state.users.entries()]),
       lastSeen: Object.fromEntries([...state.lastSeen.entries()]),
@@ -280,6 +293,8 @@ function currentRouteTarget(s: State): RouteTarget {
   if (s.view === "all") return { kind: "all" };
   if (s.view === "assigned") return { kind: "assigned" };
   if (s.view === "search") return { kind: "search" };
+  if (s.view === "notes") return { kind: "notes" };
+  if (s.view === "note" && s.currentNoteId !== null) return { kind: "note", noteId: s.currentNoteId };
   if (s.view === "profile") return { kind: "profile" };
   if (s.view === "settings") return { kind: "settings", section: s.settingsSection };
   if (s.view === "join" && s.joinToken) return { kind: "join", token: s.joinToken };
@@ -504,12 +519,16 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
               ? "join"
               : route.kind === "settings"
                 ? "settings"
-                : s.view === "projects" ||
+                : route.kind === "note"
+                  ? "note"
+                  : s.view === "projects" ||
                     s.view === "today" ||
                     s.view === "upcoming" ||
                     s.view === "all" ||
                     s.view === "assigned" ||
                     s.view === "search" ||
+                    s.view === "notes" ||
+                    s.view === "note" ||
                     s.view === "settings"
                   ? s.view
                   : defaultView;
@@ -527,6 +546,9 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
       user,
       projects,
       tasks,
+      // Older caches have no notes.
+      notes: new Map((snap.notes ?? []).map((n) => [n.id, n])),
+      currentNoteId: route.kind === "note" ? route.noteId : s.currentNoteId,
       // JSON object keys arrive as strings.
       prefs: new Map(Object.entries(snap.prefs).map(([id, p]) => [Number(id), p])),
       users,
@@ -571,10 +593,12 @@ function removeProject(projectId: number): void {
   set((s) => {
     const projects = without(s.projects, projectId);
     const tasks = new Map([...s.tasks].filter(([, t]) => t.projectId !== projectId));
+    const notes = new Map([...s.notes].filter(([, n]) => n.projectId !== projectId));
     const nextCurrent = s.currentProjectId === projectId ? firstProjectId(projects) : s.currentProjectId;
     return {
       projects,
       tasks,
+      notes,
       prefs: without(s.prefs, projectId), // the server forgets them too, so a re-invite starts from defaults
       currentProjectId: nextCurrent,
     };
@@ -698,6 +722,8 @@ function connect(): void {
   );
   on(source, "user", ({ user }) => set((s) => applyProfile(s, user)));
   on(source, "me", ({ me }) => applyMe(me));
+  on(source, "note", ({ note }) => set((s) => ({ notes: withEntry(s.notes, note.id, note) })));
+  on(source, "note-removed", ({ noteId }) => set((s) => ({ notes: without(s.notes, noteId) })));
   on(source, "reminder", (ev) => {
     const label = ev.dueTime ? `${ev.title} (${ev.dueTime})` : ev.title;
     toast.info(`${t("reminder.fired")}: ${label}`, {
@@ -726,6 +752,8 @@ function signedOut(): void {
     user: null,
     projects: new Map(),
     tasks: new Map(),
+    notes: new Map(),
+    currentNoteId: null,
     prefs: new Map(),
     users: new Map(),
     lastSeen: new Map(),
@@ -764,9 +792,12 @@ addEventListener("popstate", (event) => {
     target.kind === "all" ||
     target.kind === "assigned" ||
     target.kind === "search" ||
+    target.kind === "notes" ||
     target.kind === "profile"
   ) {
     commit(target.kind, state.currentProjectId, () => set({ view: target.kind, joinToken: null }));
+  } else if (target.kind === "note") {
+    commit("note", state.currentProjectId, () => set({ view: "note", currentNoteId: target.noteId, joinToken: null }));
   } else if (target.kind === "settings") {
     commit("settings", state.currentProjectId, () => set({ view: "settings", settingsSection: target.section, joinToken: null }));
   } else if (target.kind === "join") {
@@ -926,7 +957,7 @@ export const actions = {
     void actions.markProjectSeen(id);
   },
 
-  selectView(view: "projects" | "today" | "upcoming" | "all" | "assigned" | "search" | "profile"): void {
+  selectView(view: "projects" | "today" | "upcoming" | "all" | "assigned" | "search" | "notes" | "profile"): void {
     startViewPending = false;
     const kind = classifyNavTransition(state.view, state.currentProjectId, view, state.currentProjectId);
     runNavTransition(kind, () => {
@@ -1545,6 +1576,71 @@ export const actions = {
 
   reorderTask(id: number, position: number): void {
     void actions.updateTask(id, { position });
+  },
+
+  // ---------- notes ----------
+
+  openNote(id: number): void {
+    startViewPending = false;
+    const kind = classifyNavTransition(state.view, state.currentProjectId, "note", state.currentProjectId);
+    runNavTransition(kind, () => {
+      set({ view: "note", currentNoteId: id, joinToken: null, selectedTaskId: null, detailFocus: null, commandOpen: false });
+    });
+    syncRouteUrl({ kind: "note", noteId: id });
+  },
+
+  /** Creates a note (private when `projectId` is null) and opens it. */
+  async createNote(projectId: number | null, title = t("notes.untitled")): Promise<Note | null> {
+    try {
+      const note = await api<Note>("POST", "/api/notes", { projectId, title });
+      set((s) => ({ notes: withEntry(s.notes, note.id, note) }));
+      actions.openNote(note.id);
+      return note;
+    } catch (err) {
+      fail(err);
+      return null;
+    }
+  },
+
+  /** Title, icon or place of a note. Returns the saved note (the open editor adopts its revision). */
+  async updateNoteMeta(id: number, patch: { title?: string; icon?: string | null; projectId?: number | null }): Promise<Note | null> {
+    const prev = state.notes.get(id);
+    if (prev) set((s) => ({ notes: withEntry(s.notes, id, { ...prev, ...patch, ...(patch.projectId === null ? { ownerId: state.user?.id ?? null } : {}) }) }));
+    try {
+      const note = await api<Note>("PATCH", `/api/notes/${id}`, patch);
+      set((s) => ({ notes: withEntry(s.notes, id, note) }));
+      return note;
+    } catch (err) {
+      if (prev) set((s) => ({ notes: withEntry(s.notes, id, prev) }));
+      fail(err);
+      return null;
+    }
+  },
+
+  async deleteNote(id: number): Promise<void> {
+    const prev = state.notes.get(id);
+    if (!prev) return;
+    set((s) => ({ notes: without(s.notes, id) }));
+    if (state.view === "note" && state.currentNoteId === id) actions.selectView("notes");
+    try {
+      await api("DELETE", `/api/notes/${id}`);
+      toast(t("notes.deleted"), {
+        description: prev.title,
+        action: { label: t("common.undo"), onAction: () => void actions.restoreNote(id) },
+      });
+    } catch (err) {
+      set((s) => ({ notes: withEntry(s.notes, id, prev) }));
+      fail(err);
+    }
+  },
+
+  async restoreNote(id: number): Promise<void> {
+    try {
+      const note = await api<Note>("POST", `/api/notes/${id}/restore`);
+      set((s) => ({ notes: withEntry(s.notes, id, note) }));
+    } catch (err) {
+      fail(err);
+    }
   },
 
   async deleteTask(id: number): Promise<void> {

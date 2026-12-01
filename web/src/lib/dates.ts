@@ -113,3 +113,15 @@ export function formatTodaySubtitle(locale: Locale = getLocale()): string {
   });
   return capitalize(formatted);
 }
+
+/** "2 minutes ago", "yesterday"… in the given locale. */
+export function formatRelativeTime(ts: number, locale: Locale = getLocale()): string {
+  const seconds = Math.round((ts - Date.now()) / 1000);
+  const fmt = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const abs = Math.abs(seconds);
+  if (abs < 60) return fmt.format(0, "second");
+  if (abs < 3600) return fmt.format(Math.round(seconds / 60), "minute");
+  if (abs < 86400) return fmt.format(Math.round(seconds / 3600), "hour");
+  if (abs < 86400 * 30) return fmt.format(Math.round(seconds / 86400), "day");
+  return fmt.format(Math.round(seconds / (86400 * 30)), "month");
+}

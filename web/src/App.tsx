@@ -1,4 +1,4 @@
-import { CalendarIcon, ListIcon, SearchIcon, UserRoundIcon } from "lucide-react";
+import { CalendarIcon, ListIcon, NotebookTextIcon, SearchIcon, UserRoundIcon } from "lucide-react";
 import { t, useLocale } from "@/lib/i18n";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm";
@@ -11,6 +11,9 @@ import { MobileCapture } from "@/components/MobileCapture";
 import { ProjectView } from "@/components/ProjectView";
 import { NameDialog } from "@/components/NameDialog";
 import { ProfileView } from "@/components/ProfileView";
+import { NotesHomeView } from "@/components/NotesHomeView";
+// The note editor (CodeMirror) loads on first use.
+const NoteView = lazy(() => import("@/components/NoteView").then((m) => ({ default: m.NoteView })));
 // Loaded on first visit (and warmed up when idle so mobile push transitions never flash a fallback).
 const loadSettingsView = () => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView }));
 const SettingsView = lazy(loadSettingsView);
@@ -39,7 +42,7 @@ function isEditableElement(el: Element | null): boolean {
 }
 
 export function App() {
-  const { phase, projects, view, currentProjectId, joinToken, user, onboardingOpen } = useStore();
+  const { phase, projects, view, currentProjectId, currentNoteId, joinToken, user, onboardingOpen } = useStore();
   const locale = useLocale();
   const isMobile = useIsMobile();
   const sidebarCollapsed = useSidebarCollapsed();
@@ -60,7 +63,7 @@ export function App() {
 
   useEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0;
-  }, [view, currentProjectId]);
+  }, [view, currentProjectId, currentNoteId]);
 
   useShortcut(
     "mod+k",
@@ -148,6 +151,12 @@ export function App() {
                   <ProjectsHomeView />
                 ) : view === "search" ? (
                   <SearchView />
+                ) : view === "notes" ? (
+                  <NotesHomeView />
+                ) : view === "note" && currentNoteId !== null ? (
+                  <Suspense fallback={<LoadingView />}>
+                    <NoteView key={currentNoteId} noteId={currentNoteId} />
+                  </Suspense>
                 ) : view === "today" || view === "upcoming" || view === "all" || view === "assigned" ? (
                   <SmartView key={view} mode={view} onOpenProjects={() => actions.selectView("projects")} />
                 ) : project ? (
@@ -182,6 +191,15 @@ export function App() {
               >
                 <CalendarIcon aria-hidden="true" />
                 <span>{t("nav.today", locale)}</span>
+              </button>
+              <button
+                type="button"
+                className="mobile-glass-tab"
+                aria-current={view === "notes" || view === "note" ? "page" : undefined}
+                onClick={() => actions.selectView("notes")}
+              >
+                <NotebookTextIcon aria-hidden="true" />
+                <span>{t("nav.notes", locale)}</span>
               </button>
               <button
                 type="button"

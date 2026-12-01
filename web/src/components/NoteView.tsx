@@ -1,0 +1,346 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuItemIcon,
+  MenuItemIndicator,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuSub,
+  MenuSubContent,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "@ui-sdk/react/menu";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ClipboardCopyIcon,
+  DownloadIcon,
+  EllipsisIcon,
+  FolderInputIcon,
+  LockIcon,
+  MoreHorizontalIcon,
+  PanelLeftOpenIcon,
+  Trash2Icon,
+} from "lucide-react";
+import type { EditorView } from "@codemirror/view";
+import { buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toaster";
+import { MobileTopActions } from "@/components/MobileTopActions";
+import { NoteIcon } from "@/components/NoteList";
+import { ProjectGlyph } from "@/components/ProjectGlyph";
+import { api, ApiRequestError } from "@/lib/api";
+import { formatRelativeTime } from "@/lib/dates";
+import { t, tf, useLocale } from "@/lib/i18n";
+import { createNoteEditor, loadNoteBody, serializeNote, type NoteLinkTarget } from "@/lib/note-editor";
+import { NoteSync, type NoteSyncStatus } from "@/lib/note-sync";
+import { actions, displayNameOf, getState, prefsOf, useStore } from "@/lib/store";
+import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
+import { cn } from "@/lib/utils";
+import type { Note, NoteMeta } from "../../../shared/types.ts";
+
+const STATUS_KEYS = {
+  saved: "notes.saved",
+  pending: "notes.pending",
+  saving: "notes.saving",
+  offline: "notes.offline",
+  error: "notes.saveError",
+} as const;
+
+function openLink(target: NoteLinkTarget): void {
+  if (target.kind === "note") return actions.openNote(target.id);
+  if (target.kind === "url") {
+    window.open(target.url, "_blank", "noopener,noreferrer");
+    return;
+  }
+  const task = getState().tasks.get(target.id);
+  if (!task) return;
+  actions.selectProject(task.projectId);
+  actions.selectTask(task.id);
+}
+
+function downloadMarkdown(note: Pick<Note, "title" | "body">): void {
+  const blob = new Blob([`# ${note.title}\n\n${note.body}`], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${note.title.replace(/[\\/:*?"<>|]+/g, "-").trim() || "note"}.md`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** One note: its title, where it lives, and the Markdown editor, saved as you type. */
+export function NoteView({ noteId }: { noteId: number }) {
+  const { notes, projects, user } = useStore();
+  const locale = useLocale();
+  const sidebarCollapsed = useSidebarCollapsed();
+  const meta = notes.get(noteId);
+  const [loaded, setLoaded] = useState<Note | null>(null);
+  const [missing, setMissing] = useState(false);
+  const [status, setStatus] = useState<NoteSyncStatus>("saved");
+  const [title, setTitle] = useState(meta?.title ?? "");
+  const editorHost = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const syncRef = useRef<NoteSync | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<Note>("GET", `/api/notes/${noteId}`)
+      .then((note) => !cancelled && setLoaded(note))
+      .catch((err) => {
+        if (!cancelled && err instanceof ApiRequestError && err.status === 404) setMissing(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [noteId]);
+
+  // Keep the title field in step with changes made elsewhere, unless it's being edited.
+  useEffect(() => {
+    if (meta && document.activeElement?.id !== `note-title-${noteId}`) setTitle(meta.title);
+  }, [meta?.title, noteId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!loaded || !editorHost.current) return;
+    const view = createNoteEditor({
+      parent: editorHost.current,
+      body: loaded.body,
+      placeholder: t("notes.placeholder", locale),
+      editable: true,
+      onChange: () => syncRef.current?.edited(),
+      onOpenLink: openLink,
+    });
+    const sync = new NoteSync(loaded, {
+      read: () => serializeNote(view.state),
+      load: (body) => loadNoteBody(view, body),
+      saved: () => {},
+      status: setStatus,
+      conflict: () => toast.info(t("notes.conflict", locale)),
+    });
+    viewRef.current = view;
+    syncRef.current = sync;
+    const flush = () => void sync.flush();
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("online", flush);
+    const onVisibility = () => document.visibilityState === "hidden" && flush();
+    document.addEventListener("visibilitychange", onVisibility);
+    if (!loaded.body) view.focus();
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("online", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+      void sync.flush().finally(() => sync.close());
+      view.destroy();
+      viewRef.current = null;
+      syncRef.current = null;
+    };
+  }, [loaded, noteId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A newer revision (a live event, or the snapshot after reconnecting): bring it into the editor.
+  const knownRevision = meta?.revision ?? 0;
+  useEffect(() => {
+    const sync = syncRef.current;
+    if (sync && knownRevision > sync.currentRevision) void sync.remoteChanged(knownRevision);
+  }, [knownRevision]);
+
+  async function saveMeta(patch: { title?: string; projectId?: number | null }) {
+    const saved = await actions.updateNoteMeta(noteId, patch);
+    if (saved) syncRef.current?.adopt(saved);
+  }
+
+  function commitTitle() {
+    const next = title.trim();
+    if (!meta || !next) return setTitle(meta?.title ?? "");
+    if (next !== meta.title) void saveMeta({ title: next });
+  }
+
+  if (missing) {
+    return (
+      <div className="mx-auto flex w-full max-w-[760px] flex-col items-center gap-4 px-4 py-20 text-center">
+        <p className="text-muted-foreground">{t("notes.notFound", locale)}</p>
+        <Button variant="outline" onClick={() => actions.selectView("notes")}>
+          {t("nav.notes", locale)}
+        </Button>
+      </div>
+    );
+  }
+
+  const shown: NoteMeta | Note | null = meta ?? loaded;
+  const project = shown?.projectId != null ? projects.get(shown.projectId) : undefined;
+  const editor = shown?.updatedBy ?? null;
+  const editedLine = shown
+    ? shown.updatedVia
+      ? tf("notes.editedVia", { name: displayNameOf(editor), via: shown.updatedVia, when: formatRelativeTime(shown.updatedAt, locale) }, locale)
+      : tf("notes.editedBy", { name: editor === user?.id ? t("notes.you", locale) : displayNameOf(editor), when: formatRelativeTime(shown.updatedAt, locale) }, locale)
+    : "";
+  const moveTargets = [...projects.values()].filter((p) => !prefsOf(p.id).archived);
+
+  const menuItems = (
+    <>
+      <MenuSub>
+        <MenuSubTrigger>
+          <MenuItemIcon>
+            <FolderInputIcon />
+          </MenuItemIcon>
+          {t("notes.moveTo", locale)}
+        </MenuSubTrigger>
+        <MenuSubContent>
+          <MenuRadioGroup
+            name="note-place"
+            value={shown?.projectId == null ? "private" : String(shown.projectId)}
+            onValueChange={(value) => void saveMeta({ projectId: value === "private" ? null : Number(value) })}
+          >
+            <MenuRadioItem value="private" closeOnSelect>
+              <MenuItemIndicator />
+              {t("notes.private", locale)}
+            </MenuRadioItem>
+            <MenuSeparator />
+            {moveTargets.map((p) => (
+              <MenuRadioItem key={p.id} value={String(p.id)} closeOnSelect>
+                <MenuItemIndicator />
+                {p.name}
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuSubContent>
+      </MenuSub>
+      <MenuItem value="copy">
+        <MenuItemIcon>
+          <ClipboardCopyIcon />
+        </MenuItemIcon>
+        {t("notes.copyMarkdown", locale)}
+      </MenuItem>
+      <MenuItem value="download">
+        <MenuItemIcon>
+          <DownloadIcon />
+        </MenuItemIcon>
+        {t("notes.download", locale)}
+      </MenuItem>
+      <MenuSeparator />
+      <MenuItem value="delete" className="text-destructive">
+        <MenuItemIcon>
+          <Trash2Icon />
+        </MenuItemIcon>
+        {t("notes.delete", locale)}
+      </MenuItem>
+    </>
+  );
+
+  function runAction(value: string) {
+    const view = viewRef.current;
+    const body = view ? serializeNote(view.state) : loaded?.body ?? "";
+    const plain = body.replace(/ \^t\d+(?=\s*$)/gm, "");
+    if (value === "copy") {
+      void navigator.clipboard.writeText(`# ${shown?.title ?? ""}\n\n${plain}`).then(() => toast.success(t("notes.copied", locale)));
+    } else if (value === "download") {
+      downloadMarkdown({ title: shown?.title ?? "note", body: plain });
+    } else if (value === "delete") {
+      void syncRef.current?.flush().finally(() => void actions.deleteNote(noteId));
+    }
+  }
+
+  return (
+    <div className="task-view mx-auto flex w-full max-w-[820px] flex-col gap-3 px-4 pt-0 pb-6 md:px-10 md:py-8">
+      <div className="ios-mobile-topbar flex items-center justify-between gap-3 md:hidden">
+        <button type="button" onClick={() => actions.selectView("notes")} className="ios-glass-pill liquid-glass">
+          <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
+          <span>{t("nav.notes", locale)}</span>
+        </button>
+        <div className="flex items-center gap-2">
+          <div className="ios-glass-cluster liquid-glass">
+            <Menu presentation="auto" onAction={(value) => runAction(String(value))}>
+              <MenuTrigger aria-label={t("notes.options", locale)} className="ios-glass-icon-btn">
+                <EllipsisIcon aria-hidden="true" />
+              </MenuTrigger>
+              <MenuContent align="end" collisionPadding={8}>
+                {menuItems}
+              </MenuContent>
+            </Menu>
+          </div>
+          <MobileTopActions />
+        </div>
+      </div>
+
+      <header className="flex flex-col gap-1.5">
+        <div className="flex items-center gap-2">
+          {sidebarCollapsed && (
+            <Button
+              variant="ghost"
+              size="icon"
+              data-sidebar-toggle="expand"
+              aria-label={t("sidebar.show", locale)}
+              onClick={toggleSidebarKeepingFocus}
+              className="-ml-2 hidden md:inline-flex"
+            >
+              <PanelLeftOpenIcon />
+            </Button>
+          )}
+          <button
+            type="button"
+            onClick={() => (project ? actions.selectProject(project.id) : actions.selectView("notes"))}
+            className="inline-flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground hover:text-foreground"
+          >
+            {project ? (
+              <>
+                {(project.icon || project.color) && <ProjectGlyph project={project} size="sm" fallback={null} />}
+                <span className="truncate">{project.name}</span>
+              </>
+            ) : (
+              <>
+                <LockIcon aria-hidden="true" className="size-3.5" />
+                <span>{t("notes.private", locale)}</span>
+              </>
+            )}
+            <ChevronRightIcon aria-hidden="true" className="size-3.5 opacity-60" />
+          </button>
+          <span className="ml-auto hidden text-[12px] text-muted-foreground md:inline" aria-live="polite">
+            {t(STATUS_KEYS[status], locale)}
+          </span>
+          <Menu presentation="auto" onAction={(value) => runAction(String(value))}>
+            <MenuTrigger aria-label={t("notes.options", locale)} className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "hidden md:inline-flex")}>
+              <MoreHorizontalIcon />
+            </MenuTrigger>
+            <MenuContent align="end" collisionPadding={8}>
+              {menuItems}
+            </MenuContent>
+          </Menu>
+        </div>
+
+        <div className="flex items-start gap-2.5">
+          {shown?.icon && <NoteIcon note={shown} className="pt-1 text-[30px] md:text-[26px]" />}
+          <input
+            id={`note-title-${noteId}`}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            onBlur={commitTitle}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commitTitle();
+                viewRef.current?.focus();
+              } else if (e.key === "Escape") {
+                setTitle(meta?.title ?? "");
+                e.currentTarget.blur();
+              }
+            }}
+            maxLength={200}
+            placeholder={t("notes.untitled", locale)}
+            aria-label={t("notes.untitled", locale)}
+            className="min-w-0 flex-1 bg-transparent text-[32px] leading-[1.15] font-bold tracking-[-0.03em] outline-none placeholder:text-muted-foreground/50 md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+          />
+        </div>
+        {shown && (
+          <p className="text-[12.5px] text-muted-foreground">
+            {editedLine}
+            <span className="md:hidden"> · {t(STATUS_KEYS[status], locale)}</span>
+          </p>
+        )}
+      </header>
+
+      <div ref={editorHost} className={cn("note-editor min-h-[40vh]", !loaded && "animate-pulse rounded-lg bg-muted/40")} />
+    </div>
+  );
+}

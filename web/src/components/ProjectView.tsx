@@ -60,6 +60,7 @@ import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
 import { SortMenu } from "@/components/SortMenu";
 import { MobileTopActions } from "@/components/MobileTopActions";
 import { ConnectionBadge } from "@/components/Sidebar";
+import { ProjectNotes } from "@/components/NoteList";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, formatDueDate, localTimezone, todayIso } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
@@ -628,6 +629,8 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
           </button>
         </div>
       )}
+
+      <ProjectNotes projectId={project.id} />
 
       {/* Desktop-only inline composer (mobile uses the floating circular + button so capture is never duplicated) */}
       <div className="hidden flex-col gap-2 md:flex">

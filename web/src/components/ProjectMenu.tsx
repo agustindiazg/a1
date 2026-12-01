@@ -19,6 +19,7 @@ import {
   ChevronRightIcon,
   ClipboardCopyIcon,
   EraserIcon,
+  FilePlusIcon,
   ListChecksIcon,
   LogOutIcon,
   PencilIcon,
@@ -65,6 +66,12 @@ export function ProjectMenuItems({ project }: { project: Project }) {
           <UserPlusIcon />
         </MenuItemIcon>
         {t("project.share", locale)}…
+      </MenuItem>
+      <MenuItem value="new-note">
+        <MenuItemIcon>
+          <FilePlusIcon />
+        </MenuItemIcon>
+        {t("notes.new", locale)}
       </MenuItem>
       <MenuItem value="rename">
         <MenuItemIcon>
@@ -197,6 +204,10 @@ export async function runProjectAction(project: Project | undefined, value: stri
   if (!project) return;
   if (value === "share" || value === "rename" || value === "settings" || value === "transfer-leave") {
     actions.openDialog(value, project.id);
+    return;
+  }
+  if (value === "new-note") {
+    await actions.createNote(project.id);
     return;
   }
   if (value === "copy-markdown") {

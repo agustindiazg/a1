@@ -12,6 +12,7 @@ import {
   FileTextIcon,
   GripVerticalIcon,
   MoreHorizontalIcon,
+  NotebookTextIcon,
   RepeatIcon,
   RotateCcwIcon,
   Trash2Icon,
@@ -372,7 +373,9 @@ export function TaskItem({
   const showSwipeLayer = isSwiping || swipeAction !== null;
   const hasDragSlot = draggable || reserveDragSpace;
   const hasAssignee = Boolean(assignee || assigneeGone);
-  const hasMetaLine = Boolean(meta || due || task.recurrence || hasPendingReminder || subtaskTotal > 0 || projectBadge || task.notes);
+  // The note this task is a checkbox line of (read at render: rows re-render with their task).
+  const fromNote = task.noteId !== null ? getState().notes.get(task.noteId) : undefined;
+  const hasMetaLine = Boolean(meta || due || task.recurrence || hasPendingReminder || subtaskTotal > 0 || projectBadge || task.notes || fromNote);
   const showQuickActions = Boolean(onAction && !editing && !task.done && dragState !== "dragging");
   // Desktop hover controls in the right-hand column (delete, ⋯ and, in shared projects, the assign circle).
   const deskControls = Boolean(onAction && showQuickActions);
@@ -646,6 +649,18 @@ export function TaskItem({
                   >
                     {(projectBadge.icon || projectBadge.color) && <ProjectGlyph project={projectBadge} size="sm" fallback={null} />}
                     <span className="truncate">{projectBadge.name}</span>
+                  </button>
+                )}
+                {fromNote && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={() => actions.openNote(fromNote.id)}
+                    title={t("notes.open", locale)}
+                    className={cn("inline-flex min-w-0 items-center gap-1 text-muted-foreground hover:text-foreground", showQuickActions && "qa-hide-on-hover")}
+                  >
+                    {fromNote.icon ? <span aria-hidden="true">{fromNote.icon}</span> : <NotebookTextIcon aria-hidden="true" className="size-3.5 md:size-3" />}
+                    <span className="max-w-[16ch] truncate">{fromNote.title}</span>
                   </button>
                 )}
                 {task.notes && (

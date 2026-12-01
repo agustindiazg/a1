@@ -100,6 +100,7 @@ Every project, including a user's default "My tasks", is shared through `project
 - **Search:** SQLite FTS5 (`notes_fts`) over titles and bodies, accents ignored.
 - **Live:** `note` events carry metadata only; clients refetch the body when `revision` moves. Deleted notes can be restored for 24 hours.
 - API tokens need the `notes:write` scope to write. Tokens limited to some projects never see private notes.
+- **Web editor:** CodeMirror 6 over the Markdown itself, with a live preview (markup hidden off the line you're on, clickable checkboxes). Task ids stay out of the text as markers on their lines and are written back on save. It saves as you type; when the note changed elsewhere it merges line by line (`shared/text-merge.ts`) instead of overwriting. Loaded on first use, so it doesn't weigh on the rest of the app.
 
 ## Deploy
 

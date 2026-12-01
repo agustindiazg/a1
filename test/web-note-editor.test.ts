@@ -1,0 +1,30 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createNoteState, serializeNote } from "../web/src/lib/note-editor.ts";
+
+const body = "# Trip\n- [ ] Book hotel 📅 2026-12-05 ^t12\n- [x] Pack ^t3\nNotes";
+
+test("the editor shows checkbox lines without their ids and saves them back", () => {
+  const state = createNoteState(body);
+  assert.equal(state.doc.toString(), "# Trip\n- [ ] Book hotel 📅 2026-12-05\n- [x] Pack\nNotes");
+  assert.equal(serializeNote(state), body);
+});
+
+test("ids follow their lines through typing, new lines, joins and deletions", () => {
+  let state = createNoteState(body);
+  const at = (text: string) => state.doc.toString().indexOf(text);
+  // Renaming a task and checking it keeps its id.
+  state = state.update({ changes: { from: at("Book hotel"), to: at("Book hotel") + 10, insert: "Book the Shinjuku hotel" } }).state;
+  state = state.update({ changes: { from: at("[ ] Book") + 1, to: at("[ ] Book") + 2, insert: "x" } }).state;
+  // A new line typed above a task, at the very start of its line, doesn't steal the id.
+  state = state.update({ changes: { from: at("- [x] Pack"), insert: "- [ ] Buy adapter\n" } }).state;
+  assert.equal(serializeNote(state), "# Trip\n- [x] Book the Shinjuku hotel 📅 2026-12-05 ^t12\n- [ ] Buy adapter\n- [x] Pack ^t3\nNotes");
+  // Deleting a whole line takes its id along.
+  const pack = state.doc.lineAt(at("- [x] Pack"));
+  state = state.update({ changes: { from: pack.from, to: pack.to + 1 } }).state;
+  assert.equal(serializeNote(state), "# Trip\n- [x] Book the Shinjuku hotel 📅 2026-12-05 ^t12\n- [ ] Buy adapter\nNotes");
+  // A line that stops being a checkbox loses its id.
+  const hotel = state.doc.lineAt(at("Shinjuku"));
+  state = state.update({ changes: { from: hotel.from, to: hotel.from + 6 } }).state;
+  assert.equal(serializeNote(state), "# Trip\nBook the Shinjuku hotel 📅 2026-12-05\n- [ ] Buy adapter\nNotes");
+});

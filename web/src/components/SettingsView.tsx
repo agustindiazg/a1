@@ -57,6 +57,7 @@ import { toast } from "@/components/ui/toaster";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { api } from "@/lib/api";
 import { isStatus, messageOf, usernameProblem } from "@/lib/account-errors";
+import { formatRelativeTime } from "@/lib/dates";
 import type { Density, Theme } from "@/lib/appearance";
 import { setLocale, t, tf, useLocale, type I18nKey, type Locale } from "@/lib/i18n";
 import { disablePushSubscription, ensurePushSubscription, getPushStatus, type PushStatus } from "@/lib/push";
@@ -1000,16 +1001,6 @@ function deviceLabel(ua: string | null): string {
   return browser ?? os ?? t("devices.unknown");
 }
 
-function relativeTime(ts: number, locale: Locale): string {
-  const seconds = Math.round((ts - Date.now()) / 1000);
-  const fmt = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
-  const abs = Math.abs(seconds);
-  if (abs < 60) return fmt.format(0, "second");
-  if (abs < 3600) return fmt.format(Math.round(seconds / 60), "minute");
-  if (abs < 86400) return fmt.format(Math.round(seconds / 3600), "hour");
-  if (abs < 86400 * 30) return fmt.format(Math.round(seconds / 86400), "day");
-  return fmt.format(Math.round(seconds / (86400 * 30)), "month");
-}
 
 const deviceIcons = { phone: SmartphoneIcon, tablet: TabletIcon, desktop: MonitorIcon } as const;
 
@@ -1101,7 +1092,7 @@ function DevicesSection({ version }: { version: number }) {
                   {s.current && <Badge variant="secondary">{t("devices.thisDevice", locale)}</Badge>}
                 </span>
                 <span className="truncate text-xs text-muted-foreground">
-                  {s.current ? null : `${tf("devices.lastActive", { when: relativeTime(s.lastUsedAt, locale) }, locale)} · `}
+                  {s.current ? null : `${tf("devices.lastActive", { when: formatRelativeTime(s.lastUsedAt, locale) }, locale)} · `}
                   {tf("devices.signedIn", { date: signedIn }, locale)}
                 </span>
               </div>

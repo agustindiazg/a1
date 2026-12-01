@@ -8,6 +8,8 @@ import {
   CheckCircle2Icon,
   CircleIcon,
   InboxIcon,
+  FilePlusIcon,
+  FileTextIcon,
   KeyboardIcon,
   LanguagesIcon,
   ListTodoIcon,
@@ -28,7 +30,7 @@ import { cn } from "@/lib/utils";
 
 type PaletteItem = {
   id: string;
-  group: "Views" | "Projects" | "Tasks" | "Actions";
+  group: "Views" | "Projects" | "Notes" | "Tasks" | "Actions";
   label: string;
   meta?: string;
   icon: LucideIcon;
@@ -41,7 +43,7 @@ type PaletteItem = {
 };
 
 export function CommandPalette() {
-  const { commandOpen, projects, tasks, theme, density } = useStore();
+  const { commandOpen, projects, tasks, notes, theme, density } = useStore();
   const locale = useLocale();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -100,6 +102,10 @@ export function CommandPalette() {
       });
     }
 
+    if (matches("notes notas pages páginas docs")) {
+      out.push({ id: "view:notes", group: "Views", label: t("nav.notes", locale), icon: FileTextIcon, run: () => actions.selectView("notes") });
+    }
+
     // Projects
     for (const l of projects.values()) {
       const archived = Boolean(prefsOf(l.id).archived);
@@ -113,6 +119,23 @@ export function CommandPalette() {
           glyph: archived ? undefined : <ProjectGlyph project={l} />,
           dim: archived,
           run: () => actions.selectProject(l.id),
+        });
+      }
+    }
+
+    // Notes, by title (the Notes view searches their text too)
+    if (q) {
+      const noteMatches = [...notes.values()].filter((n) => matches(n.title)).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8);
+      for (const n of noteMatches) {
+        const parent = n.projectId !== null ? projects.get(n.projectId) : undefined;
+        out.push({
+          id: `note:${n.id}`,
+          group: "Notes",
+          label: n.title,
+          meta: parent?.name ?? t("notes.private", locale),
+          icon: FileTextIcon,
+          glyph: n.icon ? <span aria-hidden="true">{n.icon}</span> : undefined,
+          run: () => actions.openNote(n.id),
         });
       }
     }
@@ -144,6 +167,13 @@ export function CommandPalette() {
 
     // Quick actions
     const quickActions: PaletteItem[] = [
+      {
+        id: "act:new-note",
+        group: "Actions",
+        label: t("notes.new", locale),
+        icon: FilePlusIcon,
+        run: () => void actions.createNote(null),
+      },
       {
         id: "act:theme-light",
         group: "Actions",
@@ -210,7 +240,7 @@ export function CommandPalette() {
     }
 
     return out;
-  }, [query, projects, tasks, hasSharedProject, theme, density, locale]);
+  }, [query, projects, tasks, notes, hasSharedProject, theme, density, locale]);
 
   const clampedIndex = Math.min(activeIndex, Math.max(0, results.length - 1));
 
@@ -275,6 +305,8 @@ export function CommandPalette() {
                   ? t("search.groupViews", locale)
                   : item.group === "Projects"
                     ? t("search.groupProjects", locale)
+                    : item.group === "Notes"
+                      ? t("nav.notes", locale)
                     : item.group === "Tasks"
                       ? t("search.groupTasks", locale)
                       : t("search.groupActions", locale);
