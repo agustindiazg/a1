@@ -377,10 +377,10 @@ test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_
       projectId: alice.projectId,
       idempotencyKey: "batch-op-1",
       tasks: [
-        { title: "Pay rent", dueDate: "2026-01-10", notes: "Bank transfer", assignedTo: "@mcp_e2e_bob" },
+        { title: "Pay rent", dueDate: "2026-01-10", assignedTo: "@mcp_e2e_bob" },
         { title: "Buy milk", dueDate: "2026-05-15", assignedTo: alice.id },
         { title: "Dentist", dueDate: "2026-05-20" },
-        { title: "Call mom", notes: "Ask about Sunday dinner" },
+        { title: "Call mom" },
       ],
     },
   );
@@ -394,6 +394,10 @@ test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_
     { id: number; title: string; createdVia: string | null },
   ];
   assert.equal(tRent.createdVia, "Claude Desktop");
+  // Tasks have no notes: an agent that still sends them is told to use a note instead.
+  const withNotes = await callTool(aliceToken.secret, "add_tasks", { projectId: alice.projectId, tasks: [{ title: "Old habit", notes: "context" }] });
+  assert.equal(withNotes.isError, true);
+  assert.match(withNotes.errorText, /note/);
   await bobStream.next("tasks-batch", (d) => d.projectId === alice.projectId && d.tasks.length === 4);
 
   // Retry with the same idempotencyKey returns identical tasks without creating duplicates.

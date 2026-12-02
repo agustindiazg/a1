@@ -2,14 +2,13 @@ import A1Kit
 import SwiftUI
 import UserNotifications
 
-/// "Editar" / "Agregar nota": title, notes, date, project, assignee. Title and notes save on close.
+/// "Editar": title, date, project, assignee. The title saves on close.
 struct EditTaskSheet: View {
   @Environment(AppStore.self) private var store
   @Environment(\.dismiss) private var dismiss
   let taskId: TaskID
 
   @State private var title = ""
-  @State private var notes = ""
   @State private var loaded = false
 
   var body: some View {
@@ -18,7 +17,6 @@ struct EditTaskSheet: View {
         Form {
           Section {
             TextField("Título", text: $title, axis: .vertical).font(.body.weight(.medium))
-            TextField("Agregá notas, detalles o enlaces…", text: $notes, axis: .vertical).lineLimit(3...10)
           }
           Section {
             Toggle(isOn: Binding(get: { task.done }, set: { _ in store.toggle(task.id) })) {
@@ -79,7 +77,6 @@ struct EditTaskSheet: View {
         .onAppear {
           guard !loaded else { return }
           title = task.title
-          notes = task.notes ?? ""
           loaded = true
         }
         .onDisappear(perform: save)
@@ -93,7 +90,6 @@ struct EditTaskSheet: View {
   private func save() {
     guard loaded, store.tasks[taskId] != nil else { return }
     store.rename(taskId, to: title)
-    store.setNotes(taskId, notes)
   }
 }
 

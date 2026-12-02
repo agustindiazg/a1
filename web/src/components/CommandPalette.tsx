@@ -146,7 +146,7 @@ export function CommandPalette() {
         .filter((t) => {
           const prioStr = t.priority === 3 ? "p1 alta high !!!" : t.priority === 2 ? "p2 media medium !!" : t.priority === 1 ? "p3 baja low !" : "";
           const subStr = t.subtasks.map((s) => s.title).join(" ");
-          return matches(`${t.title} ${t.notes ?? ""} ${prioStr} ${subStr}`);
+          return matches(`${t.title} ${prioStr} ${subStr}`);
         })
         .sort((a, b) => Number(a.done) - Number(b.done) || b.priority - a.priority || b.updatedAt - a.updatedAt)
         .slice(0, 12);

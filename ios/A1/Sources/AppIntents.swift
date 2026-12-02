@@ -7,9 +7,8 @@ import Observation
 struct QuickCaptureDraft: Equatable, Sendable {
   var title: String?
   var dueDate: String?
-  var notes: String?
 
-  var hasContent: Bool { title != nil || dueDate != nil || notes != nil }
+  var hasContent: Bool { title != nil || dueDate != nil }
 }
 
 enum A1QuickAction {
@@ -19,7 +18,7 @@ enum A1QuickAction {
 /// Supported `a1://` URLs for Shortcuts, widgets, and launchers.
 /// Examples:
 ///   - `a1://new`
-///   - `a1://new?title=Comprar%20leche&due=today&notes=Descremada`
+///   - `a1://new?title=Comprar%20leche&due=today`
 ///   - `a1://today`, `a1://upcoming`, `a1://all`, `a1://assigned`, `a1://search`
 enum AppDeepLink: Equatable {
   case capture(QuickCaptureDraft)
@@ -39,7 +38,6 @@ enum AppDeepLink: Equatable {
     case "", "new", "add", "capture":
       let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
       let rawTitle = items.first { $0.name == "title" || $0.name == "q" }?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
-      let rawNotes = items.first { $0.name == "notes" }?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
       let rawDue = items.first { $0.name == "due" || $0.name == "dueDate" }?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
 
       let dueDate: String? = switch rawDue?.lowercased() {
@@ -51,8 +49,7 @@ enum AppDeepLink: Equatable {
 
       let draft = QuickCaptureDraft(
         title: (rawTitle?.isEmpty ?? true) ? nil : rawTitle,
-        dueDate: dueDate,
-        notes: (rawNotes?.isEmpty ?? true) ? nil : rawNotes
+        dueDate: dueDate
       )
       self = .capture(draft)
     case "today", "hoy":
@@ -129,13 +126,9 @@ struct AddTaskIntent: AppIntent {
   @Parameter(title: "Fecha límite", default: nil)
   var dueDate: Date?
 
-  @Parameter(title: "Notas", default: nil)
-  var notes: String?
-
   static var parameterSummary: some ParameterSummary {
     Summary("Agregar \(\.$title)") {
       \.$dueDate
-      \.$notes
     }
   }
 
@@ -149,7 +142,7 @@ struct AddTaskIntent: AppIntent {
     let client = APIClient(baseURL: A1App.serverURL)
 
     do {
-      let result = try await client.quickAddTask(title: cleanTitle, dueDate: dueISO, notes: notes)
+      let result = try await client.quickAddTask(title: cleanTitle, dueDate: dueISO)
       await QuickCaptureCoordinator.shared.ingest(result.task)
       return .result(dialog: IntentDialog("Listo, agregué «\(result.task.title)» a \(result.project.name)."))
     } catch APIError.unauthorized {

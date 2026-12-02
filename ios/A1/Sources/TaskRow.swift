@@ -55,19 +55,6 @@ struct TaskRow: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
 
-      if task.notes != nil {
-        Button { nav.selectTask(task.id, focus: .notes) } label: {
-          Image(systemName: "text.alignleft")
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(.secondary)
-            .frame(width: 22, height: 22)
-            .background(Color.a1TertiaryFill, in: Circle())
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help("Ver nota")
-        .accessibilityLabel("Ver nota")
-      }
 
       if let assignee = store.profile(task.assignedTo) {
         Avatar(profile: assignee, size: 22)
@@ -164,30 +151,12 @@ struct TaskRow: View {
                 .foregroundStyle(task.priority.color)
             }
           }
-          if !nav.split, let notes = task.notes {
-            Text(notes)
-              .font(.footnote)
-              .foregroundStyle(.secondary)
-              .lineLimit(2)
-          }
           meta
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 1)
         .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
 
-        if nav.split, task.notes != nil {
-          Button { nav.selectTask(task.id, focus: .notes) } label: {
-            Image(systemName: "text.alignleft")
-              .font(.system(size: 12, weight: .medium))
-              .foregroundStyle(.secondary)
-              .frame(width: 24, height: 24)
-              .background(Color.a1TertiaryFill, in: Circle())
-              .contentShape(Circle())
-          }
-          .buttonStyle(.borderless)
-          .accessibilityLabel("Ver nota")
-        }
 
         if let assignee = store.profile(task.assignedTo) {
           Avatar(profile: assignee, size: 22)
@@ -331,8 +300,8 @@ struct TaskMenuItems: View {
         Label(task.done ? "Reabrir" : "Completar", systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle")
       }
       Button { nav.selectTask(task.id, focus: .title) } label: { Label("Editar", systemImage: "pencil") }
-      Button { nav.selectTask(task.id, focus: .notes) } label: {
-        Label(task.notes == nil ? "Agregar nota" : "Editar nota", systemImage: "doc.text")
+      Button { nav.openTaskNote(task.id, store: store) } label: {
+        Label(task.noteId == nil ? "Crear nota" : "Abrir nota", systemImage: "note.text")
       }
     }
     Section {

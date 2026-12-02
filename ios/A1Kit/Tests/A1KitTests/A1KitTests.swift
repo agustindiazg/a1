@@ -191,13 +191,11 @@ import Testing
 
     let result = try await api.quickAddTask(
       title: "  Comprar café  ",
-      dueDate: DueDates.today(),
-      notes: "En grano"
+      dueDate: DueDates.today()
     )
     #expect(result.task.title == "Comprar café")
     #expect(result.task.projectId == result.project.id)
     #expect(result.task.dueDate == DueDates.today())
-    #expect(result.task.notes == "En grano")
 
     try await api.logout()
   }

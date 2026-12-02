@@ -566,7 +566,7 @@ test("offline idempotency (clientOpId) and SSE Last-Event-ID replay", async () =
   replayed.close();
 });
 
-test("assignment, notes, historical usernames, mute, archive, and project-seen", async () => {
+test("assignment, no task descriptions, historical usernames, mute, archive, and project-seen", async () => {
   const alice = await signup("f3_alice");
   const bob = await signup("f3_bob");
   const outsider = await signup("f3_out");
@@ -575,19 +575,18 @@ test("assignment, notes, historical usernames, mute, archive, and project-seen",
 
   await alice.c("POST", `/api/projects/${alice.projectId}/members`, { username: "f3_bob" });
 
-  // Assign to member + attach notes.
-  const created = await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, {
-    title: "Book hotel",
-    assignedTo: bob.id,
-    notes: "Check https://example.com before Friday",
-  });
+  // Assign to member. Tasks have no description anymore: sending one is an error that points to notes.
+  const created = await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Book hotel", assignedTo: bob.id });
   assert.equal(created.status, 201);
   assert.equal(created.body.assignedTo, bob.id);
-  assert.equal(created.body.notes, "Check https://example.com before Friday");
+  assert.equal("notes" in created.body, false);
+  const withNotes = await alice.c<{ error: string }>("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Old client", notes: "x" });
+  assert.equal(withNotes.status, 400);
+  assert.match(withNotes.body.error, /note/);
 
-  // Reject non-member assignee and oversized notes.
+  // Reject non-member assignee and a description on update.
   assert.equal((await alice.c("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Bad", assignedTo: outsider.id })).status, 400);
-  assert.equal((await alice.c("PATCH", `/api/tasks/${created.body.id}`, { notes: "a".repeat(4001) })).status, 400);
+  assert.equal((await alice.c("PATCH", `/api/tasks/${created.body.id}`, { notes: "a" })).status, 400);
 
   // Moving task to a private project clears assignee who is not a member of the destination.
   const { body: privateProject } = await alice.c<Project>("POST", "/api/projects", { name: "Private" });

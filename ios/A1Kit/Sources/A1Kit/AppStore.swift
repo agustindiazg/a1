@@ -257,7 +257,6 @@ public final class AppStore {
     recurrence: RecurrenceRule? = nil,
     subtasks: [String]? = nil,
     reminders: [ReminderInput]? = nil,
-    notes: String? = nil,
     assignedTo: UserID? = nil
   ) -> TaskID? {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -275,7 +274,7 @@ public final class AppStore {
     tasks[tempId] = TaskItem(
       id: tempId, projectId: projectId, title: title, done: false, position: max(maxPos + 1024, now),
       dueDate: dueDate, dueTime: effectiveTime, dueTz: effectiveTz, priority: priority, recurrence: recurrence,
-      subtasks: optimisticSubs, reminders: [], assignedTo: assignedTo, notes: notes,
+      subtasks: optimisticSubs, reminders: [], assignedTo: assignedTo,
       createdBy: me.id, completedBy: nil, createdVia: nil, createdAt: now, updatedAt: now
     )
     pendingCreates[tempId] = opId
@@ -284,7 +283,7 @@ public final class AppStore {
         let task = try await api.createTask(
           projectId: projectId, title: title, dueDate: dueDate, dueTime: effectiveTime, dueTz: effectiveTz,
           priority: priority, recurrence: recurrence, subtasks: subtasks, reminders: reminders,
-          notes: notes, assignedTo: assignedTo, clientOpId: opId
+          assignedTo: assignedTo, clientOpId: opId
         )
         pendingCreates[tempId] = nil
         tasks[tempId] = nil
@@ -456,13 +455,6 @@ public final class AppStore {
         fail(error)
       }
     }
-  }
-
-  public func setNotes(_ id: TaskID, _ notes: String?) {
-    let notes = notes?.trimmingCharacters(in: .whitespacesAndNewlines)
-    let value = (notes?.isEmpty ?? true) ? nil : notes
-    guard tasks[id]?.notes != value else { return }
-    update(id, TaskPatch(notes: .some(value))) { $0.notes = value }
   }
 
   public func move(_ id: TaskID, to projectId: ProjectID) {
@@ -639,9 +631,6 @@ public final class AppStore {
       if let a = profile(t.assignedTo) { meta.append("@\(a.username)") }
       if let d = t.dueDate { meta.append("due \(d)") }
       lines.append("- [\(t.done ? "x" : " ")] \(t.title)\(meta.isEmpty ? "" : " (\(meta.joined(separator: ", ")))")")
-      for n in (t.notes ?? "").split(separator: "\n", omittingEmptySubsequences: false) where t.notes != nil {
-        lines.append("  \(n)")
-      }
     }
     return lines.joined(separator: "\n")
   }
@@ -753,6 +742,23 @@ public final class AppStore {
       let note = try await api.createNote(projectId: projectId, title: title)
       notes[note.id] = note.meta
       return note
+    } catch {
+      fail(error)
+      return nil
+    }
+  }
+
+  /// A task's context: the note it's a checkbox line of, or a new one in the task's project (titled
+  /// like the task, with the task as its first line). Returns the note to open.
+  public func noteForTask(_ id: TaskID) async -> NoteID? {
+    guard let task = tasks[id], task.id > 0 else { return nil }
+    if let noteId = task.noteId, notes[noteId] != nil { return noteId }
+    let line = "- [\(task.done ? "x" : " ")] \(task.title)\(task.dueDate.map { " 📅 \($0)" } ?? "") ^t\(task.id)"
+    do {
+      let note = try await api.createNote(projectId: task.projectId, title: String(task.title.prefix(200)), body: line + "\n")
+      notes[note.id] = note.meta
+      tasks[id]?.noteId = note.id
+      return note.id
     } catch {
       fail(error)
       return nil

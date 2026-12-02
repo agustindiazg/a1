@@ -3,13 +3,11 @@ import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Input } from "@ui-sdk/react/input";
 import { type createMenuController, MenuTrigger } from "@ui-sdk/react/menu";
 import {
-  AlignLeftIcon,
   BellIcon,
   CalendarIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  FileTextIcon,
   GripVerticalIcon,
   MoreHorizontalIcon,
   NotebookTextIcon,
@@ -19,7 +17,6 @@ import {
 } from "lucide-react";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { TaskAssignButton, TaskQuickActions } from "@/components/TaskQuickActions";
-import { Button } from "@/components/ui/button";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { formatDueDateTime } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
@@ -28,27 +25,7 @@ import { cn } from "@/lib/utils";
 import { formatRecurrenceSummary } from "../../../shared/recurrence.ts";
 import type { Project, Task, TaskPriority } from "../../../shared/types.ts";
 
-const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
 const SWIPE_WIDTH = 92;
-
-/** Render plain text with clickable https:// links (no innerHTML / XSS). */
-function renderLinkedText(text: string): ReactNode[] {
-  return text.split(URL_RE).map((part, i) =>
-    /^https?:\/\//.test(part) ? (
-      <a
-        key={i}
-        href={part}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="text-foreground underline underline-offset-2 hover:text-primary"
-      >
-        {part}
-      </a>
-    ) : (
-      part
-    ),
-  );
-}
 
 type Props = {
   task: Task;
@@ -60,16 +37,13 @@ type Props = {
   /** Optional accent CSS color for the selected-row edge bar (defaults to --app-tint). */
   accentColor?: string;
   /** Opens this task in the Task Detail Inspector. */
-  onSelect?: (opts?: { focus?: "title" | "notes" | "subtasks" }) => void;
+  onSelect?: (opts?: { focus?: "title" | "subtasks" }) => void;
   /** Fading out and collapsing, on its way to the Completed section or out of view. */
   leaving?: boolean;
   menu: ReturnType<typeof createMenuController<Task>>;
   editing: boolean;
   onStartEdit: () => void;
   onStopEdit: () => void;
-  editingNotes?: boolean;
-  onStartEditNotes?: () => void;
-  onStopEditNotes?: () => void;
   onOpenDueDate?: () => void;
   onAssigneeClick?: (userId: number) => void;
   projectBadge?: Project;
@@ -96,9 +70,6 @@ export function TaskItem({
   editing,
   onStartEdit,
   onStopEdit,
-  editingNotes = false,
-  onStartEditNotes,
-  onStopEditNotes,
   onOpenDueDate,
   onAssigneeClick,
   projectBadge,
@@ -131,16 +102,7 @@ export function TaskItem({
     return () => window.removeEventListener("a1:task-swipe", close);
   }, [task.id]);
 
-  const [notesOpen, setNotesOpen] = useState(false);
-  const [noteDraft, setNoteDraft] = useState(task.notes ?? "");
   const [subtasksExpanded, setSubtasksExpanded] = useState(false);
-
-  useEffect(() => {
-    if (editingNotes) {
-      setNotesOpen(true);
-      setNoteDraft(task.notes ?? "");
-    }
-  }, [editingNotes, task.notes]);
 
   useEffect(() => {
     const el = ref.current;
@@ -178,22 +140,6 @@ export function TaskItem({
     focusRow();
   }
 
-  function saveNotes() {
-    const cleaned = noteDraft.trim() || null;
-    onStopEditNotes?.();
-    if (cleaned !== (task.notes ?? null)) {
-      void actions.updateTask(task.id, { notes: cleaned });
-    }
-    if (!cleaned) setNotesOpen(false);
-    focusRow();
-  }
-
-  function cancelNotes() {
-    onStopEditNotes?.();
-    if (!task.notes) setNotesOpen(false);
-    focusRow();
-  }
-
   function onTitleClick() {
     if (swipeAction) {
       closeSwipe();
@@ -211,7 +157,7 @@ export function TaskItem({
   }
 
   function onRowSurfaceClick(event: MouseEvent<HTMLDivElement>) {
-    if (editing || editingNotes || !onSelect) return;
+    if (editing || !onSelect) return;
     if (matchMedia("(pointer: coarse)").matches) return;
     const target = event.target as HTMLElement;
     // React bubbles clicks out of portals (e.g. a quick-action menu's items), so only real row clicks count.
@@ -230,7 +176,7 @@ export function TaskItem({
   function onRowKeyDown(event: KeyboardEvent<HTMLLIElement>) {
     const target = event.target as HTMLElement;
     const inField = target.tagName === "INPUT" || target.tagName === "TEXTAREA";
-    if (inField || editing || editingNotes) return;
+    if (inField || editing) return;
 
     if (event.altKey && onMoveByKey) {
       if (event.key === "ArrowUp") {
@@ -287,9 +233,8 @@ export function TaskItem({
       else onStartEdit();
     } else if (event.key === "o") {
       event.preventDefault();
-      if (onSelect) onSelect({ focus: "notes" });
-      else if (task.notes) setNotesOpen((v) => !v);
-      else onStartEditNotes?.();
+      // "o": the task's note (made on the spot if it has none).
+      void actions.openTaskNote(task.id);
     } else if ((event.key === "d" || event.key === "r") && onOpenDueDate) {
       event.preventDefault();
       onOpenDueDate();
@@ -375,7 +320,7 @@ export function TaskItem({
   const hasAssignee = Boolean(assignee || assigneeGone);
   // The note this task is a checkbox line of (read at render: rows re-render with their task).
   const fromNote = task.noteId !== null ? getState().notes.get(task.noteId) : undefined;
-  const hasMetaLine = Boolean(meta || due || task.recurrence || hasPendingReminder || subtaskTotal > 0 || projectBadge || task.notes || fromNote);
+  const hasMetaLine = Boolean(meta || due || task.recurrence || hasPendingReminder || subtaskTotal > 0 || projectBadge || fromNote);
   const showQuickActions = Boolean(onAction && !editing && !task.done && dragState !== "dragging");
   // Desktop hover controls in the right-hand column (delete, ⋯ and, in shared projects, the assign circle).
   const deskControls = Boolean(onAction && showQuickActions);
@@ -391,7 +336,7 @@ export function TaskItem({
       onTouchStart={(e) => {
         suppressTap.current = false;
         swipe.current = null;
-        if (editing || editingNotes || e.touches.length !== 1) return;
+        if (editing || e.touches.length !== 1) return;
         const target = e.target as HTMLElement;
         if (target.closest('input, textarea, select, a, [data-slot="checkbox"], .touch-none, .task-row-swipe-btn')) return;
         const touch = e.touches[0]!;
@@ -663,26 +608,10 @@ export function TaskItem({
                     <span className="max-w-[16ch] truncate">{fromNote.title}</span>
                   </button>
                 )}
-                {task.notes && (
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    aria-expanded={onSelect ? selected : notesOpen}
-                    onClick={() => (onSelect ? onSelect({ focus: "notes" }) : setNotesOpen((v) => !v))}
-                    className="inline-flex items-center gap-1 rounded-sm hover:text-foreground hover:underline md:hidden"
-                  >
-                    <FileTextIcon aria-hidden="true" className="size-3.5 md:size-3" />
-                    {notesOpen ? t("task.hideNote", locale) : t("task.note", locale)}
-                  </button>
-                )}
                 {meta && <span className={cn(showQuickActions && "qa-hide-on-hover")}>{meta}</span>}
                 {onAction && showQuickActions && (
                   <div className="task-quick-actions" data-slot="task-quick-actions">
-                    <TaskQuickActions
-                      task={task}
-                      // Notes open inline under the row instead of the side pane.
-                      onAction={(value) => (value === "notes" && onStartEditNotes ? onStartEditNotes() : onAction(value))}
-                    />
+                    <TaskQuickActions task={task} onAction={onAction} />
                   </div>
                 )}
               </div>
@@ -698,22 +627,6 @@ export function TaskItem({
               deskControls && (deskAssign ? "md:pointer-fine:min-w-[96px]" : "md:pointer-fine:min-w-[62px]"),
             )}
           >
-            {task.notes && (shared || hasAssignee) && (
-              <button
-                type="button"
-                tabIndex={-1}
-                title={t("task.note", locale)}
-                aria-label={t("task.note", locale)}
-                onClick={() => (onSelect ? onSelect({ focus: "notes" }) : setNotesOpen((v) => !v))}
-                className={cn(
-                  "hidden size-6 items-center justify-center rounded-md text-muted-foreground/65 transition-colors hover:bg-muted hover:text-foreground md:inline-flex",
-                  deskControls && "qa-hide-on-hover",
-                )}
-              >
-                <AlignLeftIcon aria-hidden="true" className="size-3.5" />
-              </button>
-            )}
-
             {/* Desktop hover controls: [assignee] [delete] [⋯]. The assignee circle stays put as the "Assign to"
                 menu; delete and ⋯ slide in (qa-slot) and push it left, in step with the second-line chips. */}
             {deskAssign && (
@@ -739,7 +652,7 @@ export function TaskItem({
               className={cn(
                 "relative flex items-center gap-1.5 pointer-fine:size-7 pointer-fine:justify-center",
                 // Only ⋯ lives here once the assignee moved out, so the slot collapses at rest.
-                deskControls && !(task.notes && !shared && !hasAssignee) && "qa-slot",
+                deskControls && "qa-slot",
               )}
             >
               {assignee && (
@@ -764,19 +677,6 @@ export function TaskItem({
                   <UserAvatar user={undefined} size="xs" className="opacity-60 ring-1 ring-border" />
                 </span>
               )}
-              {task.notes && !shared && !hasAssignee && (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  title={t("task.note", locale)}
-                  aria-label={t("task.note", locale)}
-                  onClick={() => (onSelect ? onSelect({ focus: "notes" }) : setNotesOpen((v) => !v))}
-                  className="qa-sync hidden size-6 items-center justify-center rounded-md text-muted-foreground/65 transition-opacity hover:bg-muted hover:text-foreground md:inline-flex pointer-fine:group-focus-within:pointer-events-none pointer-fine:group-focus-within:opacity-0 pointer-fine:group-hover:pointer-events-none pointer-fine:group-hover:opacity-0 pointer-fine:group-has-[[data-open]]:pointer-events-none pointer-fine:group-has-[[data-open]]:opacity-0"
-                >
-                  <AlignLeftIcon aria-hidden="true" className="size-3.5" />
-                </button>
-              )}
-
               <MenuTrigger
                 controller={menu}
                 payload={task}
@@ -815,54 +715,6 @@ export function TaskItem({
           </ul>
         )}
 
-        {(notesOpen || editingNotes) && (
-          <div className={cn("mt-2.5 pl-8.5", hasDragSlot && "pointer-fine:md:pl-14")}>
-            {editingNotes ? (
-              <div className="flex flex-col gap-2">
-                <textarea
-                  autoFocus
-                  rows={3}
-                  maxLength={4000}
-                  value={noteDraft}
-                  onChange={(e) => setNoteDraft(e.currentTarget.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      e.preventDefault();
-                      cancelNotes();
-                    } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                      e.preventDefault();
-                      saveNotes();
-                    }
-                  }}
-                  placeholder={t("task.notePlaceholder", locale)}
-                  aria-label={t("task.note", locale)}
-                  className="w-full resize-y rounded-lg border bg-background px-3 py-2 text-[14px] leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-xs"
-                />
-                <div className="flex items-center justify-end gap-1.5">
-                  <Button type="button" size="sm" variant="ghost" className="h-8 px-2.5 text-xs" onClick={cancelNotes}>
-                    {t("common.cancel", locale)}
-                  </Button>
-                  <Button type="button" size="sm" className="h-8 px-3 text-xs" onClick={saveNotes}>
-                    {t("task.saveNote", locale)}
-                  </Button>
-                </div>
-              </div>
-            ) : task.notes ? (
-              <div className="rounded-lg bg-muted/55 px-3 py-2 text-[13px] leading-relaxed text-muted-foreground md:text-xs">
-                <p className="whitespace-pre-wrap break-words">{renderLinkedText(task.notes)}</p>
-                <div className="mt-1.5 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => onStartEditNotes?.()}
-                    className="text-[12px] font-medium text-[var(--app-tint)] hover:underline"
-                  >
-                    {t("task.editNote", locale)}
-                  </button>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        )}
       </div>
     </li>
   );

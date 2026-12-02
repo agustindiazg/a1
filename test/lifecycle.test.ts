@@ -254,7 +254,7 @@ test("GET /api/me/export: an attachment with account, projects, tasks, prefs and
   const alice = await signup(BASE, "ex_alice");
   await alice.c("PATCH", "/api/me", { displayName: "Alice", email: "ex_alice@example.com" });
   await alice.c("POST", `/api/projects/${alice.projectId}/members`, { userId: bob.id });
-  const { body: kept } = await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Keep", notes: "n" });
+  const { body: kept } = await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Keep" });
   const { body: trashed } = await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Trashed" });
   await alice.c("DELETE", `/api/tasks/${trashed.id}`);
   await bob.c("POST", `/api/projects/${bob.projectId}/members`, { userId: alice.id });
@@ -284,7 +284,6 @@ test("GET /api/me/export: an attachment with account, projects, tasks, prefs and
   assert.equal(mine.ownerId, alice.id);
   assert.deepEqual(mine.members.map((m) => m.id).sort(), [alice.id, bob.id].sort());
   assert.deepEqual(mine.tasks.map((t) => t.id), [kept.id]);
-  assert.equal(mine.tasks[0]!.notes, "n");
   assert.deepEqual(mine.myPrefs, {});
   assert.deepEqual(ex.projects.find((l) => l.id === bob.projectId)!.myPrefs, { muted: true, completed: "hide" });
   assert.deepEqual(ex.apiTokens.map((t) => ({ name: t.name, lastUsedAt: t.lastUsedAt })), [{ name: "My script", lastUsedAt: null }]);

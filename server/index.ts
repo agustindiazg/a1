@@ -627,7 +627,6 @@ function toTask(
     subtasks,
     reminders,
     assignedTo: t.assigned_to,
-    notes: t.notes,
     noteId: t.note_id,
     createdBy: t.created_by,
     completedBy: t.completed_by,
@@ -1119,12 +1118,11 @@ function parseDueDate(value: unknown): string | null {
   return value;
 }
 
-function parseNotes(value: unknown): string | null {
-  if (value === null || value === "") return null;
-  if (typeof value !== "string") throw new HttpError(400, "notes must be a string or null");
-  if (value.length > 4000) throw new HttpError(400, "Notes are too long (max 4000 characters)");
-  const trimmed = value.trim();
-  return trimmed ? trimmed : null;
+/** Tasks lost their descriptions: context lives in a note, with the task as one of its checkbox lines. */
+function rejectTaskNotes(value: unknown): void {
+  if (value !== undefined) {
+    throw new HttpError(400, "Tasks don't have notes anymore: write the context in a note, with the task as a checkbox line in it");
+  }
 }
 
 function parseAssignee(value: unknown, projectId: number): number | null {
@@ -1305,9 +1303,9 @@ function spawnNextRecurrence(
   const { lastInsertRowid } = db
     .prepare(
       `INSERT INTO tasks
-        (project_id, title, done, position, due_date, due_time, due_tz, priority, recurrence, assigned_to, notes, note_id,
+        (project_id, title, done, position, due_date, due_time, due_tz, priority, recurrence, assigned_to, note_id,
          created_by, completed_by, created_via_token_id, created_via_name, created_at, updated_at)
-       VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+       VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
     )
     .run(
       completedRow.project_id,
@@ -1319,7 +1317,6 @@ function spawnNextRecurrence(
       completedRow.priority,
       JSON.stringify(next.nextRule),
       completedRow.assigned_to,
-      completedRow.notes,
       completedRow.note_id,
       completedRow.created_by,
       completedRow.created_via_token_id,
@@ -2396,7 +2393,7 @@ route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
   const subtasks = body.subtasks === undefined ? [] : parseSubtaskInputs(body.subtasks);
   const reminders = body.reminders === undefined ? [] : parseReminderInputs(body.reminders);
   const assignedTo = body.assignedTo === undefined ? null : parseAssignee(body.assignedTo, projectId);
-  const notes = body.notes === undefined ? null : parseNotes(body.notes);
+  rejectTaskNotes(body.notes);
   const viaTokenId = user.via === "token" ? user.tokenId : null;
   const viaTokenName = user.via === "token" ? user.tokenName : null;
   const now = Date.now();
@@ -2405,9 +2402,9 @@ route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
     const { lastInsertRowid } = db
       .prepare(
         `INSERT INTO tasks
-          (project_id, title, position, due_date, due_time, due_tz, priority, recurrence, assigned_to, notes,
+          (project_id, title, position, due_date, due_time, due_tz, priority, recurrence, assigned_to,
            created_by, created_via_token_id, created_via_name, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         projectId,
@@ -2419,7 +2416,6 @@ route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
         priority,
         recurrence ? JSON.stringify(recurrence) : null,
         assignedTo,
-        notes,
         user.id,
         viaTokenId,
         viaTokenName,
@@ -2523,7 +2519,7 @@ route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
     body.recurrence === undefined ? parseStoredRecurrence(existing.recurrence ?? null) : parseRecurrence(body.recurrence);
   const subtasksInput = body.subtasks === undefined ? undefined : parseSubtaskInputs(body.subtasks);
   const remindersInput = body.reminders === undefined ? undefined : parseReminderInputs(body.reminders);
-  const notes = body.notes === undefined ? existing.notes : parseNotes(body.notes);
+  rejectTaskNotes(body.notes);
   let nextProjectId = existing.project_id;
   if (body.projectId !== undefined) {
     const parsed = Number(body.projectId);
@@ -2554,7 +2550,7 @@ route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
   const { updatedRow, nextRow } = tx(() => {
     db.prepare(
       `UPDATE tasks SET project_id = ?, title = ?, done = ?, position = ?, due_date = ?, due_time = ?, due_tz = ?,
-         priority = ?, recurrence = ?, assigned_to = ?, notes = ?, completed_by = ?, updated_at = ?
+         priority = ?, recurrence = ?, assigned_to = ?, completed_by = ?, updated_at = ?
        WHERE id = ?`,
     ).run(
       nextProjectId,
@@ -2567,7 +2563,6 @@ route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
       priority,
       recurrence ? JSON.stringify(recurrence) : null,
       assignedTo,
-      notes,
       completedBy,
       now,
       existing.id,
@@ -3618,7 +3613,6 @@ function toMcpTasks(rows: TaskRow[], projectNames: Map<number, string>, forUserI
       recurrence: parseStoredRecurrence(r.recurrence ?? null),
       subtasks,
       reminders,
-      notes: r.notes,
       createdBy: r.created_by !== null ? (people.get(r.created_by) ?? null) : null,
       completedBy: r.completed_by !== null ? (people.get(r.completed_by) ?? null) : null,
       assignedTo: r.assigned_to !== null ? (people.get(r.assigned_to) ?? null) : null,
@@ -3760,7 +3754,7 @@ function applySingleTaskUpdate(user: { id: number; allowedProjectIds?: ReadonlyS
     input.recurrence === undefined ? parseStoredRecurrence(existing.recurrence ?? null) : parseRecurrence(input.recurrence);
   const subtasksInput = input.subtasks === undefined ? undefined : parseSubtaskInputs(input.subtasks);
   const remindersInput = input.reminders === undefined ? undefined : parseReminderInputs(input.reminders);
-  const notes = input.notes === undefined ? existing.notes : parseNotes(input.notes);
+  rejectTaskNotes(input.notes);
   let nextProjectId = existing.project_id;
   if (input.projectId !== undefined) {
     const parsed = Number(input.projectId);
@@ -3781,7 +3775,7 @@ function applySingleTaskUpdate(user: { id: number; allowedProjectIds?: ReadonlyS
 
   db.prepare(
     `UPDATE tasks SET project_id = ?, title = ?, done = ?, position = ?, due_date = ?, due_time = ?, due_tz = ?,
-       priority = ?, recurrence = ?, assigned_to = ?, notes = ?, completed_by = ?, updated_at = ?
+       priority = ?, recurrence = ?, assigned_to = ?, completed_by = ?, updated_at = ?
      WHERE id = ?`,
   ).run(
     nextProjectId,
@@ -3794,7 +3788,6 @@ function applySingleTaskUpdate(user: { id: number; allowedProjectIds?: ReadonlyS
     priority,
     recurrence ? JSON.stringify(recurrence) : null,
     assignedTo,
-    notes,
     completedBy,
     now,
     existing.id,
@@ -3977,7 +3970,7 @@ const mcpService: McpService = {
     const filtered = rows.filter((r) => {
       if (opts.status === "open" && r.done === 1) return false;
       if (opts.status === "done" && r.done === 0) return false;
-      return r.title.toLowerCase().includes(needle) || (r.notes !== null && r.notes.toLowerCase().includes(needle));
+      return r.title.toLowerCase().includes(needle);
     });
     const slice = filtered.slice(opts.offset, opts.offset + opts.limit);
     const nextOffset = opts.offset + slice.length < filtered.length ? opts.offset + slice.length : null;
@@ -4009,6 +4002,7 @@ const mcpService: McpService = {
       const dueTime = item.dueTime === undefined ? null : parseDueTime(item.dueTime);
       if (dueTime && !dueDate) throw new HttpError(400, "dueDate is required when dueTime is set");
       const dueTz = item.dueTz === undefined ? (dueTime ? userTimezone(user.id) : null) : parseDueTz(item.dueTz);
+      rejectTaskNotes(item.notes);
       return {
         title: text(item.title, "Title"),
         dueDate,
@@ -4018,16 +4012,15 @@ const mcpService: McpService = {
         recurrence: item.recurrence === undefined ? null : parseRecurrence(item.recurrence),
         subtasks: item.subtasks === undefined ? [] : parseSubtaskInputs(item.subtasks),
         reminders: item.reminders === undefined ? [] : parseReminderInputs(item.reminders),
-        notes: item.notes === undefined ? null : parseNotes(item.notes),
         assignedTo: item.assignedTo === undefined ? null : parseMcpAssignee(item.assignedTo, projectId),
       };
     });
     const base = Date.now();
     const insert = db.prepare(
       `INSERT INTO tasks
-        (project_id, title, position, due_date, due_time, due_tz, priority, recurrence, assigned_to, notes,
+        (project_id, title, position, due_date, due_time, due_tz, priority, recurrence, assigned_to,
          created_by, created_via_token_id, created_via_name, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const projectRow = one<ProjectRow>(q.project, projectId);
     const createdRows = tx(() => {
@@ -4045,7 +4038,6 @@ const mcpService: McpService = {
           item.priority,
           item.recurrence ? JSON.stringify(item.recurrence) : null,
           item.assignedTo,
-          item.notes,
           user.id,
           user.tokenId,
           user.tokenName,

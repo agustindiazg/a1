@@ -29,13 +29,12 @@ public struct TaskPatch: Encodable, Sendable {
   public var recurrence: RecurrenceRule??
   public var reminders: [ReminderInput]?
   public var assignedTo: UserID??
-  public var notes: String??
 
   public init(
     title: String? = nil, done: Bool? = nil, position: Double? = nil, projectId: ProjectID? = nil,
     dueDate: String?? = nil, dueTime: String?? = nil, dueTz: String?? = nil,
     priority: TaskPriority? = nil, recurrence: RecurrenceRule?? = nil, reminders: [ReminderInput]? = nil,
-    assignedTo: UserID?? = nil, notes: String?? = nil
+    assignedTo: UserID?? = nil
   ) {
     self.title = title
     self.done = done
@@ -48,11 +47,10 @@ public struct TaskPatch: Encodable, Sendable {
     self.recurrence = recurrence
     self.reminders = reminders
     self.assignedTo = assignedTo
-    self.notes = notes
   }
 
   enum CodingKeys: String, CodingKey {
-    case title, done, position, projectId, dueDate, dueTime, dueTz, priority, recurrence, reminders, assignedTo, notes
+    case title, done, position, projectId, dueDate, dueTime, dueTz, priority, recurrence, reminders, assignedTo
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -69,7 +67,6 @@ public struct TaskPatch: Encodable, Sendable {
     if let recurrence { try c.encode(recurrence, forKey: .recurrence) }
     try c.encodeIfPresent(reminders, forKey: .reminders)
     if let assignedTo { try c.encode(assignedTo, forKey: .assignedTo) }
-    if let notes { try c.encode(notes, forKey: .notes) }
   }
 }
 

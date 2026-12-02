@@ -24,7 +24,6 @@ import {
   BellIcon,
   CalendarIcon,
   CheckIcon,
-  ExternalLinkIcon,
   FlagIcon,
   MoreHorizontalIcon,
   PlusIcon,
@@ -50,27 +49,9 @@ import { cn } from "@/lib/utils";
 import { formatRecurrenceSummary } from "../../../shared/recurrence.ts";
 import type { Project, Task, TaskPriority } from "../../../shared/types.ts";
 
-const URL_EXTRACT_RE = /https?:\/\/[^\s<>"')]+/g;
 const DETAIL_WIDTH_KEY = "detailPaneWidth";
 const MIN_DETAIL_WIDTH = 320;
 const MAX_DETAIL_WIDTH = 560;
-
-function extractLinks(text: string): string[] {
-  const found = text.match(URL_EXTRACT_RE);
-  if (!found) return [];
-  return [...new Set(found)].slice(0, 6);
-}
-
-function formatLinkLabel(raw: string): string {
-  try {
-    const u = new URL(raw);
-    const path = u.pathname === "/" ? "" : u.pathname;
-    const combined = `${u.hostname.replace(/^www\./, "")}${path}`;
-    return combined.length > 42 ? `${combined.slice(0, 41)}…` : combined;
-  } catch {
-    return raw.length > 42 ? `${raw.slice(0, 41)}…` : raw;
-  }
-}
 
 function readSavedDetailWidth(): number | null {
   const raw = Number(storageGet(DETAIL_WIDTH_KEY));
@@ -245,26 +226,19 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
   const shared = project.members.length > 1;
 
   const [titleDraft, setTitleDraft] = useState(task.title);
-  const [notesDraft, setNotesDraft] = useState(task.notes ?? "");
   const [subtaskDraft, setSubtaskDraft] = useState("");
   const [dueDateOpen, setDueDateOpen] = useState(false);
 
   const titleRef = useRef<HTMLTextAreaElement>(null);
-  const notesRef = useRef<HTMLTextAreaElement>(null);
   const subtaskInputRef = useRef<HTMLInputElement>(null);
   const titleFocusedRef = useRef(false);
-  const notesFocusedRef = useRef(false);
   const titleDirtyRef = useRef(false);
-  const notesDirtyRef = useRef(false);
   const titleDraftRef = useRef(titleDraft);
-  const notesDraftRef = useRef(notesDraft);
   const taskRef = useRef(task);
   titleDraftRef.current = titleDraft;
-  notesDraftRef.current = notesDraft;
   taskRef.current = task;
 
   const titleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const notesTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Sync live remote/external edits into drafts when the corresponding field is not being edited.
   useEffect(() => {
@@ -273,22 +247,11 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
     }
   }, [task.title, titleDraft]);
 
-  useEffect(() => {
-    const incoming = task.notes ?? "";
-    if (!notesFocusedRef.current && !notesDirtyRef.current && incoming !== notesDraft) {
-      setNotesDraft(incoming);
-    }
-  }, [task.notes, notesDraft]);
-
   useLayoutEffect(() => {
     autoResizeTextarea(titleRef.current);
   }, [titleDraft]);
 
-  useLayoutEffect(() => {
-    autoResizeTextarea(notesRef.current);
-  }, [notesDraft]);
-
-  // Honor one-shot focus requests (e.g. pressing `o` focuses notes, `s` focuses subtasks).
+  // Honor one-shot focus requests (e.g. `s` focuses subtasks).
   useEffect(() => {
     if (!detailFocus || detailFocus.taskId !== task.id) return;
     if (detailFocus.field === "subtasks") {
@@ -296,7 +259,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
       actions.clearDetailFocus();
       return;
     }
-    const target = detailFocus.field === "notes" ? notesRef.current : titleRef.current;
+    const target = titleRef.current;
     if (target) {
       requestAnimationFrame(() => {
         target.focus();
@@ -324,24 +287,10 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
     }
   }
 
-  function flushNotes() {
-    if (notesTimerRef.current) {
-      clearTimeout(notesTimerRef.current);
-      notesTimerRef.current = null;
-    }
-    if (!notesDirtyRef.current) return;
-    notesDirtyRef.current = false;
-    const cleaned = notesDraftRef.current.trim() || null;
-    if (cleaned !== (taskRef.current.notes ?? null)) {
-      void actions.updateTask(taskRef.current.id, { notes: cleaned });
-    }
-  }
-
   // Flush any pending unsaved edits cleanly before unmounting or switching tasks.
   useEffect(() => {
     return () => {
       flushTitle();
-      flushNotes();
     };
   }, []);
 
@@ -357,7 +306,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       flushTitle();
-      notesRef.current?.focus();
+      titleRef.current?.blur();
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -365,21 +314,6 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
       titleDirtyRef.current = false;
       setTitleDraft(task.title);
       titleRef.current?.blur();
-    }
-  }
-
-  function onNotesChange(next: string) {
-    setNotesDraft(next);
-    notesDirtyRef.current = true;
-    if (notesTimerRef.current) clearTimeout(notesTimerRef.current);
-    notesTimerRef.current = setTimeout(flushNotes, 550);
-  }
-
-  function onNotesKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      flushNotes();
-      notesRef.current?.blur();
     }
   }
 
@@ -432,8 +366,6 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
   const assigneeKnown = task.assignedTo !== null ? profileOf(task.assignedTo) : undefined;
   const assigneeGone = task.assignedTo !== null && !assigneeKnown;
   const assignee = shared ? assigneeKnown : undefined;
-
-  const links = useMemo(() => extractLinks(notesDraft), [notesDraft]);
 
   const accessSummary = useMemo(() => {
     if (!shared) return t("task.onlyYouAccess", locale);
@@ -646,23 +578,6 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
             </MenuContent>
           </Menu>
 
-          {/* The note this task is a checkbox line of */}
-          {task.noteId !== null && notes.get(task.noteId) && (
-            <button
-              type="button"
-              onClick={() => actions.openNote(task.noteId!)}
-              aria-label={`${t("notes.open", locale)}: ${notes.get(task.noteId)!.title}`}
-              className="task-detail-chip"
-            >
-              {notes.get(task.noteId)!.icon ? (
-                <span aria-hidden="true">{notes.get(task.noteId)!.icon}</span>
-              ) : (
-                <NotebookTextIcon aria-hidden="true" className="size-3.5" />
-              )}
-              <span className="max-w-[160px] truncate">{notes.get(task.noteId)!.title}</span>
-            </button>
-          )}
-
           {/* Unified Temporal chip (Date + Time + Reminder + Repeat) */}
           <Menu presentation="auto" onAction={handleDueAction}>
             <MenuTrigger
@@ -795,13 +710,8 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
         </div>
       </div>
 
-      {/* Spacious subtasks + notes body */}
-      <div
-        className="flex min-h-0 flex-1 cursor-text flex-col overflow-y-auto overscroll-y-contain bg-[var(--app-surface)] px-5 py-5 md:px-6"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) notesRef.current?.focus();
-        }}
-      >
+      {/* Subtasks, and the note that holds this task's context */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain bg-[var(--app-surface)] px-5 py-5 md:px-6">
         {/* Lightweight 1-level checklist subtasks */}
         <section
           aria-label={t("subtask.heading", locale)}
@@ -899,47 +809,27 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
           </form>
         </section>
 
-        <textarea
-          ref={notesRef}
-          rows={5}
-          maxLength={4000}
-          value={notesDraft}
-          placeholder={t("task.notePlaceholder", locale)}
-          aria-label={t("task.note", locale)}
-          onFocus={() => {
-            notesFocusedRef.current = true;
-          }}
-          onBlur={() => {
-            notesFocusedRef.current = false;
-            flushNotes();
-          }}
-          onChange={(e) => onNotesChange(e.currentTarget.value)}
-          onKeyDown={onNotesKeyDown}
-          className="min-h-[160px] w-full flex-none resize-none overflow-hidden bg-transparent text-[14.5px] leading-[1.65] text-foreground outline-none placeholder:text-muted-foreground/60"
-        />
-
-        {links.length > 0 && (
-          <div className="mt-4 flex flex-col gap-1.5 border-t border-border/60 pt-3">
-            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase">
-              {t("task.links", locale)}
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {links.map((href) => (
-                <a
-                  key={href}
-                  href={href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/75 bg-muted/45 px-2.5 py-1 text-[12.5px] text-foreground/90 transition-colors hover:bg-muted hover:text-foreground"
-                >
-                  <ExternalLinkIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{formatLinkLabel(href)}</span>
-                </a>
-              ))}
-            </div>
-          </div>
-        )}
+        {/* Tasks have no description: their context is a note, with the task as one of its lines. */}
+        {(() => {
+          const note = task.noteId !== null ? notes.get(task.noteId) : undefined;
+          return (
+            <button
+              type="button"
+              onClick={() => void actions.openTaskNote(task.id)}
+              className="flex w-full items-start gap-3 rounded-xl border border-border/70 bg-background/60 px-3.5 py-3 text-left transition-colors hover:bg-muted/50"
+            >
+              <span className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                {note?.icon ? <span aria-hidden="true">{note.icon}</span> : <NotebookTextIcon aria-hidden="true" className="size-4" />}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-[14px] font-medium">{note ? note.title : t("notes.createForTask", locale)}</span>
+                <span className="line-clamp-2 text-[12.5px] text-muted-foreground">
+                  {note ? note.excerpt || t("notes.open", locale) : t("notes.createForTaskHint", locale)}
+                </span>
+              </span>
+            </button>
+          );
+        })()}
       </div>
 
       {/* Quiet footer: access info + created/activity metadata + quick delete */}

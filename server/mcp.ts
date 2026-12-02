@@ -81,7 +81,6 @@ export type McpTask = {
   recurrence: RecurrenceRule | null;
   subtasks: McpSubtask[];
   reminders: McpReminder[];
-  notes: string | null;
   createdBy: McpPerson | null;
   completedBy: McpPerson | null;
   assignedTo: McpPerson | null;
@@ -496,7 +495,6 @@ const TASK_SCHEMA = {
     recurrence: { oneOf: [RECURRENCE_SCHEMA, { type: "null" }] },
     subtasks: { type: "array", items: SUBTASK_SCHEMA },
     reminders: { type: "array", items: REMINDER_SCHEMA },
-    notes: { type: ["string", "null"] },
     createdBy: NULLABLE_PERSON_SCHEMA,
     completedBy: NULLABLE_PERSON_SCHEMA,
     assignedTo: NULLABLE_PERSON_SCHEMA,
@@ -508,7 +506,7 @@ const TASK_SCHEMA = {
   },
   required: [
     "id", "projectId", "projectName", "title", "done", "dueDate", "dueTime", "dueTz",
-    "priority", "recurrence", "subtasks", "reminders", "notes",
+    "priority", "recurrence", "subtasks", "reminders",
     "createdBy", "completedBy", "assignedTo", "createdVia", "noteId", "noteTitle", "createdAt", "updatedAt",
   ],
 };
@@ -583,7 +581,6 @@ const TASK_UPDATE_ITEM_SCHEMA = {
       },
     },
     reminders: { type: "array", maxItems: 5, items: REMINDER_INPUT_SCHEMA, description: "Replace personal reminders for this task." },
-    notes: { type: ["string", "null"], maxLength: 4000 },
     assignedTo: { type: ["integer", "string", "null"], description: "Member user id, username, or null to unassign." },
     projectId: { type: "integer", minimum: 1, description: "Move the task to this project id." },
   },
@@ -690,7 +687,7 @@ const TOOLS: readonly ToolDef[] = [
     title: "Get a single task",
     scope: "read",
     description:
-      `Fetch one task by its taskId, including notes, dueDate, assignee, and authorship metadata. ${UNTRUSTED_DATA_NOTE}`,
+      `Fetch one task by its taskId, including dueDate, assignee, the note it comes from (noteId), and authorship metadata. ${UNTRUSTED_DATA_NOTE}`,
     annotations: READ_ANNOTATIONS,
     inputSchema: {
       type: "object",
@@ -813,7 +810,7 @@ const TOOLS: readonly ToolDef[] = [
     title: "Search tasks",
     scope: "read",
     description:
-      `Search tasks across accessible projects by case-insensitive substring match in title or notes, with offset pagination. Returns structured task data with authorship metadata. ${UNTRUSTED_DATA_NOTE}`,
+      `Search tasks across accessible projects by case-insensitive substring match in the title (use search_notes for longer text), with offset pagination. Returns structured task data with authorship metadata. ${UNTRUSTED_DATA_NOTE}`,
     annotations: READ_ANNOTATIONS,
     inputSchema: {
       type: "object",
@@ -864,7 +861,7 @@ const TOOLS: readonly ToolDef[] = [
     title: "Add tasks",
     scope: "tasks:write",
     description:
-      "Add one or more tasks (up to 50) to a project, with optional dueDate (YYYY-MM-DD), notes, assignedTo (member user id or username), and optional idempotencyKey to prevent duplicates on retry.",
+      "Add one or more tasks (up to 50) to a project, with optional dueDate (YYYY-MM-DD), assignedTo (member user id or username), and optional idempotencyKey to prevent duplicates on retry.",
     annotations: CREATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
@@ -920,7 +917,6 @@ const TOOLS: readonly ToolDef[] = [
                 items: REMINDER_INPUT_SCHEMA,
                 description: "Optional personal reminders for this task.",
               },
-              notes: { type: ["string", "null"], maxLength: 4000, description: "Optional multi-line notes or links." },
               assignedTo: {
                 type: ["integer", "string", "null"],
                 description: "Optional assignee: member user id, username (with or without @), or null.",
@@ -978,7 +974,7 @@ const TOOLS: readonly ToolDef[] = [
     title: "Update a task",
     scope: "tasks:write",
     description:
-      "Update a task's title, done state, dueDate, notes, assignedTo (member user id, username, or null), or move it to another project via projectId. Omitted fields stay unchanged.",
+      "Update a task's title, done state, dueDate, assignedTo (member user id, username, or null), or move it to another project via projectId. Omitted fields stay unchanged.",
     annotations: UPDATE_ANNOTATIONS,
     inputSchema: TASK_UPDATE_ITEM_SCHEMA,
     outputSchema: {

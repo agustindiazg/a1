@@ -266,8 +266,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
   public var subtasks: [Subtask]
   public var reminders: [TaskReminder]
   public var assignedTo: UserID?
-  public var notes: String?
-  /// The note this task is a checkbox line of, or nil.
+  /// The note this task is a checkbox line of, or nil. Tasks have no description: context lives in notes.
   public var noteId: NoteID?
   public var createdBy: UserID?
   public var completedBy: UserID?
@@ -290,7 +289,6 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
     subtasks: [Subtask] = [],
     reminders: [TaskReminder] = [],
     assignedTo: UserID? = nil,
-    notes: String? = nil,
     noteId: NoteID? = nil,
     createdBy: UserID? = nil,
     completedBy: UserID? = nil,
@@ -311,7 +309,6 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
     self.subtasks = subtasks
     self.reminders = reminders
     self.assignedTo = assignedTo
-    self.notes = notes
     self.noteId = noteId
     self.createdBy = createdBy
     self.completedBy = completedBy
@@ -322,7 +319,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
 
   enum CodingKeys: String, CodingKey {
     case id, projectId, title, done, position, dueDate, dueTime, dueTz, priority, recurrence, subtasks, reminders
-    case assignedTo, notes, noteId, createdBy, completedBy, createdVia, createdAt, updatedAt
+    case assignedTo, noteId, createdBy, completedBy, createdVia, createdAt, updatedAt
   }
 
   public init(from decoder: Decoder) throws {
@@ -340,7 +337,6 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
     subtasks = try c.decodeIfPresent([Subtask].self, forKey: .subtasks) ?? []
     reminders = try c.decodeIfPresent([TaskReminder].self, forKey: .reminders) ?? []
     assignedTo = try c.decodeIfPresent(UserID.self, forKey: .assignedTo)
-    notes = try c.decodeIfPresent(String.self, forKey: .notes)
     noteId = try c.decodeIfPresent(NoteID.self, forKey: .noteId)
     createdBy = try c.decodeIfPresent(UserID.self, forKey: .createdBy)
     completedBy = try c.decodeIfPresent(UserID.self, forKey: .completedBy)

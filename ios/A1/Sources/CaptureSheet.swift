@@ -2,7 +2,7 @@ import A1Kit
 import SwiftUI
 import UserNotifications
 
-/// "Nueva tarea" (web: MobileCapture): × | Nueva tarea | ✓, title + notes, then List, Date chips and
+/// "Nueva tarea" (web: MobileCapture): × | Nueva tarea | ✓, title, then List, Date chips and
 /// "Asignar a" for shared projects. Starts on the project on screen, and with today's date from "Hoy".
 struct CaptureSheet: View {
   @Environment(AppStore.self) private var store
@@ -10,7 +10,6 @@ struct CaptureSheet: View {
   @Environment(\.dismiss) private var dismiss
 
   @State private var title = ""
-  @State private var notes = ""
   @State private var projectId: ProjectID?
   @State private var date: String?
   @State private var customDate = false
@@ -41,9 +40,6 @@ struct CaptureSheet: View {
             .focused($titleFocused)
             .submitLabel(.done)
             .onSubmit(submit)
-          TextField("Agregá notas, detalles o enlaces…", text: $notes, axis: .vertical)
-            .lineLimit(3...8)
-            .font(.subheadline)
         }
 
         Section {
@@ -192,7 +188,6 @@ struct CaptureSheet: View {
           projectId = store.inboxProjectId ?? nav.currentProjectId
           if prefill.hasContent {
             title = prefill.title ?? ""
-            notes = prefill.notes ?? ""
             date = prefill.dueDate
           } else {
             date = nil
@@ -210,7 +205,6 @@ struct CaptureSheet: View {
         nav.capturePrefill = nil
         projectId = store.inboxProjectId ?? projectId
         if let t = prefill.title { title = t }
-        if let n = prefill.notes { notes = n }
         if let d = prefill.dueDate { date = d }
         titleFocused = true
       }
@@ -223,7 +217,6 @@ struct CaptureSheet: View {
     let selected = projectId.flatMap { store.projects[$0] } ?? store.orderedProjects.first
     guard let selected, !title.trimmingCharacters(in: .whitespaces).isEmpty else { return }
     let shared = selected.members.count > 1
-    let cleanNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
     let timeStr: String? = (date != nil && hasTime) ? {
       let c = Calendar.current.dateComponents([.hour, .minute], from: pickedTime)
       return String(format: "%02d:%02d", c.hour ?? 9, c.minute ?? 0)
@@ -249,7 +242,6 @@ struct CaptureSheet: View {
       priority: priority,
       recurrence: rule,
       reminders: reminders,
-      notes: cleanNotes.isEmpty ? nil : cleanNotes,
       assignedTo: shared ? assignee : nil
     )
     UserDefaults.standard.removeObject(forKey: draftKey)

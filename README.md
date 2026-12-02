@@ -93,7 +93,7 @@ Every project, including a user's default "My tasks", is shared through `project
 
 ### Notes
 
-`notes` are Markdown pages that live in a project (every member reads and edits them) or in no project (private to their owner). The Markdown body is the only source of truth, so what an agent writes over the API is exactly what people see.
+Tasks have no description: a task is something you complete, and its context lives in a note, with the task as one of the note's checkbox lines ("Create note" on any task makes one). `notes` are Markdown pages that live in a project (every member reads and edits them) or in no project (private to their owner). The Markdown body is the only source of truth, so what an agent writes over the API is exactly what people see.
 
 - **Writes:** replace the whole body (needs `baseRevision`; a stale one gets `409` with the current note), apply `edits` (`oldText` → `newText`, each matching exactly once), or `append` (optionally under a heading). Every write bumps `revision`.
 - **History:** `note_revisions` keeps one entry per editing session and author (an agent's changes are always their own entry), so any change can be reverted.

@@ -269,8 +269,7 @@ export type Task = {
   /** Personal reminders for the currently signed-in user. */
   reminders: TaskReminder[];
   assignedTo: number | null;
-  notes: string | null;
-  /** The note this task is a checkbox line of, or null for a loose task. */
+  /** The note this task is a checkbox line of, or null for a loose task. Tasks have no description: context lives in notes. */
   noteId: number | null;
   createdBy: number | null;
   completedBy: number | null;

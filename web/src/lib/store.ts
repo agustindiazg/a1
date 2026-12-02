@@ -92,7 +92,7 @@ export type ActiveView =
 /** A task the local user just checked: shown in place ("hold"), then animating out ("leave"). */
 export type Settling = "hold" | "leave";
 
-export type DetailFocusRequest = { taskId: number; field: "title" | "notes" | "subtasks"; seq: number };
+export type DetailFocusRequest = { taskId: number; field: "title" | "subtasks"; seq: number };
 
 const TASK_VIEWS: ReadonlySet<ActiveView> = new Set(["project", "today", "upcoming", "all", "assigned"]);
 
@@ -117,7 +117,7 @@ export type State = {
   currentProjectId: number | null;
   /** Task currently open in the Task Detail Inspector (split pane on desktop, sheet on narrow viewports). */
   selectedTaskId: number | null;
-  /** Optional one-shot focus request when opening details (e.g. `o` focuses the notes field). */
+  /** Optional one-shot focus request when opening details (e.g. `s` focuses the subtask field). */
   detailFocus: DetailFocusRequest | null;
   joinToken: string | null;
   /** The Settings section to scroll to (from /settings/:section), if any. */
@@ -966,7 +966,7 @@ export const actions = {
     syncRouteUrl({ kind: view });
   },
 
-  selectTask(id: number | null, opts?: { focus?: "title" | "notes" | "subtasks" }): void {
+  selectTask(id: number | null, opts?: { focus?: "title" | "subtasks" }): void {
     if (id !== null && !state.tasks.has(id)) return;
     set((s) => ({
       selectedTaskId: id,
@@ -1209,7 +1209,6 @@ export const actions = {
       subtasks?: string[];
       reminders?: ReminderInput[];
       assignedTo?: number | null;
-      notes?: string | null;
     } = {},
   ): Promise<boolean> {
     const tempId = nextTempId--;
@@ -1222,7 +1221,6 @@ export const actions = {
     const priority: TaskPriority = opts.priority ?? 0;
     const recurrence = opts.recurrence ?? null;
     const assignedTo = opts.assignedTo ?? null;
-    const notes = opts.notes ?? null;
     const optimisticSubtasks: Subtask[] = (opts.subtasks ?? []).map((st, i) => ({
       id: nextTempId--,
       taskId: tempId,
@@ -1244,7 +1242,6 @@ export const actions = {
       subtasks: optimisticSubtasks,
       reminders: [],
       assignedTo,
-      notes,
       noteId: null,
       createdBy: state.user?.id ?? null,
       completedBy: null,
@@ -1263,7 +1260,6 @@ export const actions = {
       ...(opts.subtasks && opts.subtasks.length > 0 ? { subtasks: opts.subtasks } : {}),
       ...(opts.reminders && opts.reminders.length > 0 ? { reminders: opts.reminders } : {}),
       ...(assignedTo !== null ? { assignedTo } : {}),
-      ...(notes ? { notes } : {}),
       clientOpId: opId,
     };
     if (!navigator.onLine) {
@@ -1374,7 +1370,6 @@ export const actions = {
       recurrence?: RecurrenceRule | null;
       reminders?: ReminderInput[];
       assignedTo?: number | null;
-      notes?: string | null;
     },
   ): Promise<boolean> {
     const res = await actions.updateTaskWithResult(id, patch);
@@ -1395,7 +1390,6 @@ export const actions = {
       recurrence?: RecurrenceRule | null;
       reminders?: ReminderInput[];
       assignedTo?: number | null;
-      notes?: string | null;
     },
   ): Promise<{ task: Task; nextTask?: Task } | null> {
     const prev = state.tasks.get(id);
@@ -1599,6 +1593,27 @@ export const actions = {
     } catch (err) {
       fail(err);
       return null;
+    }
+  },
+
+  /**
+   * A task's context: opens the note it's a checkbox line of, or makes one for it in the task's
+   * project (titled like the task, with the task as its first line) and opens that.
+   */
+  async openTaskNote(taskId: number): Promise<void> {
+    const task = state.tasks.get(taskId);
+    if (!task || task.id < 0) return;
+    if (task.noteId !== null && state.notes.has(task.noteId)) return actions.openNote(task.noteId);
+    try {
+      const line = `- [${task.done ? "x" : " "}] ${task.title}${task.dueDate ? ` 📅 ${task.dueDate}` : ""} ^t${task.id}`;
+      const note = await api<Note>("POST", "/api/notes", { projectId: task.projectId, title: task.title.slice(0, 200), body: `${line}\n` });
+      set((s) => ({
+        notes: withEntry(s.notes, note.id, note),
+        tasks: s.tasks.has(task.id) ? withEntry(s.tasks, task.id, { ...s.tasks.get(task.id)!, noteId: note.id }) : s.tasks,
+      }));
+      actions.openNote(note.id);
+    } catch (err) {
+      fail(err);
     }
   },
 

@@ -152,7 +152,7 @@ export function TaskQuickActions({ task, onAction }: { task: Task; onAction: (va
 
       <button type="button" tabIndex={-1} className={chip} onClick={() => onAction("notes")}>
         <FileTextIcon />
-        <span className={chipLabel}>{task.notes ? t("task.editNote", locale) : t("task.addNote", locale)}</span>
+        <span className={chipLabel}>{task.noteId !== null ? t("notes.open", locale) : t("notes.createForTask", locale)}</span>
       </button>
     </div>
   );

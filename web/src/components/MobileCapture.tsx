@@ -39,7 +39,6 @@ export function MobileCapture({ userId }: { userId: number }) {
   const es = locale === "es";
   const key = `capture:${userId}`;
   const [title, setTitle] = useState(() => storageGet(key) ?? "");
-  const [notes, setNotes] = useState("");
   const [projectId, setProjectId] = useState<number | null>(null);
   const [date, setDate] = useState("");
   const [showCustomDate, setShowCustomDate] = useState(false);
@@ -94,7 +93,6 @@ export function MobileCapture({ userId }: { userId: number }) {
     setRepeatKey("none");
     setPriority(0);
     setDismissedTokens(new Set());
-    setNotes("");
     setAssigneeId(null);
     setStep("form");
     setError("");
@@ -137,12 +135,10 @@ export function MobileCapture({ userId }: { userId: number }) {
         priority: effectivePriority,
         recurrence: effectiveRecurrence,
         reminders,
-        notes: notes.trim() || null,
         assignedTo: effectiveAssignee ?? parsedTitle.assignee?.id ?? null,
       });
       if (ok) {
         setTitle("");
-        setNotes("");
         setAssigneeId(null);
         setDismissedTokens(new Set());
         storageSet(key, "");
@@ -192,7 +188,7 @@ export function MobileCapture({ userId }: { userId: number }) {
               onSubmit={submit}
               className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-5"
             >
-              {/* Grouped Title + Notes card */}
+              {/* Title card */}
               <div className="ios-grouped-card flex flex-col">
                 <input
                   autoFocus
@@ -230,17 +226,6 @@ export function MobileCapture({ userId }: { userId: number }) {
                     ))}
                   </div>
                 )}
-                <div className="ml-4 h-[0.5px] bg-[var(--app-separator)]" />
-                <textarea
-                  rows={2}
-                  maxLength={4000}
-                  value={notes}
-                  disabled={pending}
-                  aria-label={t("task.note", locale)}
-                  placeholder={t("task.notePlaceholder", locale)}
-                  className="w-full resize-none border-0 bg-transparent px-4 py-2.5 text-[15px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
-                  onChange={(e) => setNotes(e.target.value)}
-                />
               </div>
 
               {/* Grouped Details card: Project drill-down, Date chips + inline picker, Assignee drill-down */}

@@ -8,7 +8,7 @@ import Observation
 final class Nav {
   enum AppTab: Hashable, CaseIterable { case projects, today, notes, search, profile }
 
-  enum DetailFocusField: Hashable { case title, notes }
+  enum DetailFocusField: Hashable { case title }
 
   enum ProfileRoute: Hashable { case saveAccount, editProfile, password, settings, devices, aiAssistants, apiTokens, shortcuts }
 
@@ -93,7 +93,7 @@ final class Nav {
   var detailPath: [Route] = []
   /// Task currently expanded in the Task Detail Inspector (trailing split column on macOS/iPad, sheet on iPhone).
   var selectedTaskId: TaskID?
-  /// Optional one-shot focus request when opening task details (e.g. "Agregar nota" focuses the notes field).
+  /// Optional one-shot focus request when opening task details (e.g. "Editar" focuses the title).
   var detailFocusField: DetailFocusField?
   var detailFocusToken = 0
 
@@ -159,6 +159,15 @@ final class Nav {
     case .notes: notesPath.append(.note(id))
     case .search: searchPath.append(.note(id))
     case .profile: tab = .notes; notesPath = [.note(id)]
+    }
+  }
+
+  /// A task's context: opens its note, making one (with the task inside) if it has none.
+  func openTaskNote(_ id: TaskID, store: AppStore) {
+    Task {
+      guard let noteId = await store.noteForTask(id) else { return }
+      selectTask(nil)
+      openNote(noteId)
     }
   }
 

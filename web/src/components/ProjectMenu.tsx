@@ -222,9 +222,6 @@ export async function runProjectAction(project: Project | undefined, value: stri
       if (tk.dueDate) meta.push(`due ${tk.dueDate}`);
       const suffix = meta.length ? ` (${meta.join(", ")})` : "";
       lines.push(`- [${tk.done ? "x" : " "}] ${tk.title}${suffix}`);
-      if (tk.notes) {
-        for (const nLine of tk.notes.split(/\r?\n/)) lines.push(`  ${nLine}`);
-      }
     }
     try {
       await navigator.clipboard.writeText(lines.join("\n"));

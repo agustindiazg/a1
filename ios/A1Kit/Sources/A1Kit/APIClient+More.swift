@@ -194,7 +194,6 @@ extension APIClient {
     recurrence: RecurrenceRule? = nil,
     subtasks: [String]? = nil,
     reminders: [ReminderInput]? = nil,
-    notes: String?,
     assignedTo: UserID?,
     clientOpId: String
   ) async throws -> TaskItem {
@@ -207,7 +206,6 @@ extension APIClient {
       var recurrence: RecurrenceRule?
       var subtasks: [String]?
       var reminders: [ReminderInput]?
-      var notes: String?
       var assignedTo: UserID?
       var clientOpId: String
     }
@@ -217,7 +215,7 @@ extension APIClient {
       body: Body(
         title: title, dueDate: dueDate, dueTime: dueTime, dueTz: dueTz,
         priority: priority, recurrence: recurrence, subtasks: subtasks, reminders: reminders,
-        notes: notes, assignedTo: assignedTo, clientOpId: clientOpId
+        assignedTo: assignedTo, clientOpId: clientOpId
       )
     )
   }
@@ -265,13 +263,10 @@ extension APIClient {
   /// Intended for background entry points (Siri, Shortcuts) that share the app's session cookie.
   public func quickAddTask(
     title: String,
-    dueDate: String? = nil,
-    notes: String? = nil
+    dueDate: String? = nil
   ) async throws -> QuickAddResult {
     let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !cleanTitle.isEmpty else { throw QuickAddError.emptyTitle }
-    let cleanNotes = notes?.trimmingCharacters(in: .whitespacesAndNewlines)
-    let finalNotes = (cleanNotes?.isEmpty ?? true) ? nil : cleanNotes
 
     let snapshot = try await state()
     guard let inbox = snapshot.inboxProject else { throw QuickAddError.noProjectAvailable }
@@ -279,7 +274,6 @@ extension APIClient {
       projectId: inbox.id,
       title: cleanTitle,
       dueDate: dueDate,
-      notes: finalNotes,
       assignedTo: nil,
       clientOpId: UUID().uuidString
     )

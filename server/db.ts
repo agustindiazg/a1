@@ -1,6 +1,7 @@
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { renderTaskLine } from "../shared/note-lines.ts";
 import { TOKEN_SCOPES, type CompletedMode, type InvitePolicy, type ProjectColor, type ProjectCover, type StartView } from "../shared/types.ts";
 
 const file = process.env.DATABASE_PATH ?? "data/todo.db";
@@ -157,10 +158,6 @@ if (!hasColumn("tasks", "assigned_to")) {
   db.exec("ALTER TABLE tasks ADD COLUMN assigned_to INTEGER REFERENCES users(id) ON DELETE SET NULL");
 }
 
-// tasks.notes: optional multi-line notes/links attached to a task.
-if (!hasColumn("tasks", "notes")) {
-  db.exec("ALTER TABLE tasks ADD COLUMN notes TEXT");
-}
 
 // project_prefs.muted & project_prefs.archived: per-user per-project notification mute and archive flags.
 if (!hasColumn("project_prefs", "muted")) {
@@ -545,6 +542,41 @@ if (!hasColumn("tasks", "note_id")) {
 }
 db.exec("CREATE INDEX IF NOT EXISTS tasks_note ON tasks(note_id) WHERE note_id IS NOT NULL");
 
+// tasks.notes → notes (December 2026): tasks lost their descriptions. Each description becomes a note
+// in the task's project (same author and dates; in the trash too if the task is), with the task as
+// its checkbox line. Then the column goes.
+if (hasColumn("tasks", "notes")) {
+  tx(() => {
+    type Row = {
+      id: number; project_id: number; title: string; done: 0 | 1; due_date: string | null; notes: string;
+      created_by: number | null; created_via_token_id: number | null; created_via_name: string | null;
+      created_at: number; updated_at: number; deleted_at: number | null;
+    };
+    const rows = db.prepare("SELECT * FROM tasks WHERE notes IS NOT NULL AND trim(notes) <> '' ORDER BY id").all() as Row[];
+    const insertNote = db.prepare(`
+      INSERT INTO notes (project_id, title, body, revision, position, created_by, updated_by, updated_via_token_id, updated_via_name,
+        created_at, updated_at, deleted_at)
+      VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    const insertRevision = db.prepare(`
+      INSERT INTO note_revisions (note_id, revision, title, body, author_id, via_token_id, via_name, created_at, updated_at)
+      VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?)`);
+    const link = db.prepare("UPDATE tasks SET note_id = ? WHERE id = ?");
+    for (const t of rows) {
+      const line = renderTaskLine({ indent: "", bullet: "-", done: t.done === 1, title: t.title, dueDate: t.due_date, id: t.id });
+      const body = `${t.notes.trim()}\n\n${line}\n`;
+      const title = t.title.length > 200 ? `${t.title.slice(0, 199)}…` : t.title;
+      const { lastInsertRowid } = insertNote.run(
+        t.project_id, title, body, t.created_at, t.created_by, t.created_by, t.created_via_token_id, t.created_via_name,
+        t.created_at, t.updated_at, t.deleted_at,
+      );
+      const noteId = Number(lastInsertRowid);
+      insertRevision.run(noteId, title, body, t.created_by, t.created_via_token_id, t.created_via_name, t.created_at, t.updated_at);
+      link.run(noteId, t.id);
+    }
+    db.exec("ALTER TABLE tasks DROP COLUMN notes");
+  });
+}
+
 // ---------- row types (snake_case, as stored) ----------
 
 export type UserRow = {
@@ -698,7 +730,6 @@ export type TaskRow = {
   priority: number;
   recurrence: string | null;
   assigned_to: number | null;
-  notes: string | null;
   note_id: number | null;
   created_by: number | null;
   completed_by: number | null;

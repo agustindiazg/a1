@@ -10,11 +10,9 @@ struct TaskDetailView: View {
   let taskId: TaskID
 
   @State private var titleDraft = ""
-  @State private var notesDraft = ""
   @State private var subtaskDraft = ""
   @State private var loaded = false
   @State private var dirtyTitle = false
-  @State private var dirtyNotes = false
   @State private var debounceTask: Task<Void, Never>?
   @FocusState private var focusedField: Nav.DetailFocusField?
 
@@ -36,15 +34,8 @@ struct TaskDetailView: View {
             titleDraft = incoming
           }
         }
-        .onChange(of: task.notes) { _, incoming in
-          let text = incoming ?? ""
-          if focusedField != .notes && !dirtyNotes && text != notesDraft {
-            notesDraft = text
-          }
-        }
         .onChange(of: focusedField) { old, _ in
           if old == .title { flushTitle() }
-          if old == .notes { flushNotes() }
         }
     } else {
       ContentUnavailableView("Esta tarea ya no existe", systemImage: "trash")
@@ -55,8 +46,6 @@ struct TaskDetailView: View {
 
   private func detailContent(task: TaskItem, project: TaskProject) -> some View {
     let shared = project.members.count > 1
-    let links = extractLinks(notesDraft)
-
     return VStack(spacing: 0) {
       // MARK: Header zone (tinted surface, close button, avatars/menu, large editable title, metadata pills)
       VStack(alignment: .leading, spacing: 14) {
@@ -156,7 +145,7 @@ struct TaskDetailView: View {
               if newValue.contains("\n") {
                 titleDraft = newValue.replacingOccurrences(of: "\n", with: " ")
                 flushTitle()
-                focusedField = .notes
+                focusedField = nil
                 return
               }
               dirtyTitle = true
@@ -164,28 +153,13 @@ struct TaskDetailView: View {
             }
             .onSubmit {
               flushTitle()
-              focusedField = .notes
+              focusedField = nil
             }
         }
 
         // Interactive Superlist-style metadata pills
         DetailFlowLayout(spacing: 8) {
           projectChip(task: task, currentProject: project)
-          if let noteId = task.noteId, let note = store.notes[noteId] {
-            // The note this task is a checkbox line of.
-            Button {
-              nav.selectTask(nil)
-              nav.openNote(noteId)
-            } label: {
-              HStack(spacing: 5) {
-                if let icon = note.icon { Text(icon).font(.caption) } else { Image(systemName: "note.text").font(.system(size: 11)) }
-                Text(note.title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-              }
-              .modifier(DetailChipStyle(filled: false, tint: .primary))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Abrir nota: \(note.title)")
-          }
           dueDateChip(task: task)
           priorityChip(task: task)
           if shared {
@@ -200,60 +174,42 @@ struct TaskDetailView: View {
 
       Divider()
 
-      // MARK: Subtasks + spacious notes body
+      // MARK: Subtasks + the task's note
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
           subtasksSection(task: task)
 
           Divider()
 
-          TextField("Agregá notas, detalles o enlaces…", text: $notesDraft, axis: .vertical)
-            .textFieldStyle(.plain)
-            .font(.system(size: 14.5))
-            .lineSpacing(4)
-            .lineLimit(6...)
-            .frame(maxWidth: .infinity, minHeight: 160, alignment: .topLeading)
-            .focused($focusedField, equals: .notes)
-            .onChange(of: notesDraft) { _, _ in
-              guard loaded else { return }
-              dirtyNotes = true
-              scheduleSave()
-            }
-
-          if !links.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-              Divider()
-              Text("ENLACES")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-              DetailFlowLayout(spacing: 6) {
-                ForEach(links, id: \.absoluteString) { url in
-                  Link(destination: url) {
-                    HStack(spacing: 5) {
-                      Image(systemName: "arrow.up.right.square")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                      Text(formatLinkLabel(url))
-                        .font(.system(size: 12.5, weight: .medium))
-                        .lineLimit(1)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.a1TertiaryFill, in: RoundedRectangle(cornerRadius: 8))
-                  }
-                  .buttonStyle(.plain)
-                }
+          // Tasks have no description: their context is a note, with the task as one of its lines.
+          Button { nav.openTaskNote(task.id, store: store) } label: {
+            let note = task.noteId.flatMap { store.notes[$0] }
+            HStack(alignment: .top, spacing: 12) {
+              Group {
+                if let icon = note?.icon { Text(icon) } else { Image(systemName: "note.text").foregroundStyle(.secondary) }
               }
+              .frame(width: 30, height: 30)
+              .background(Color.a1TertiaryFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+              VStack(alignment: .leading, spacing: 2) {
+                Text(note?.title ?? "Crear nota").font(.system(size: 14.5, weight: .medium)).foregroundStyle(.primary)
+                Text(note.map { $0.excerpt.isEmpty ? "Abrir nota" : $0.excerpt } ?? "Escribí el contexto en una nota, con esta tarea adentro.")
+                  .font(.system(size: 12.5))
+                  .foregroundStyle(.secondary)
+                  .lineLimit(2)
+                  .multilineTextAlignment(.leading)
+              }
+              Spacer(minLength: 0)
             }
+            .padding(12)
+            .background(Color.a1TertiaryFill.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Rectangle())
           }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("task.note")
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 18)
         .frame(maxWidth: .infinity, minHeight: 240, alignment: .topLeading)
-        .contentShape(Rectangle())
-        .onTapGesture {
-          if focusedField != .notes { focusedField = .notes }
-        }
       }
       .background(Color.a1SurfaceBackground)
 
@@ -544,7 +500,6 @@ struct TaskDetailView: View {
   private func loadInitial(_ task: TaskItem) {
     guard !loaded else { return }
     titleDraft = task.title
-    notesDraft = task.notes ?? ""
     loaded = true
   }
 
@@ -578,23 +533,15 @@ struct TaskDetailView: View {
     }
   }
 
-  private func flushNotes() {
-    guard loaded, dirtyNotes, store.tasks[taskId] != nil else { return }
-    dirtyNotes = false
-    store.setNotes(taskId, notesDraft)
-  }
-
   private func flushEdits() {
     debounceTask?.cancel()
     debounceTask = nil
     flushTitle()
-    flushNotes()
   }
 
   private func deleteTask(_ task: TaskItem) {
     debounceTask?.cancel()
     dirtyTitle = false
-    dirtyNotes = false
     nav.selectTask(nil)
     if let undo = store.delete(task.id) {
       nav.show("Tarea eliminada", actionTitle: "Deshacer", action: undo)
@@ -648,28 +595,6 @@ struct TaskDetailView: View {
     return DueDates.isOverdue(iso) ? "Vencida · \(formatted)" : formatted
   }
 
-  private func extractLinks(_ text: String) -> [URL] {
-    guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
-    let range = NSRange(text.startIndex..<text.endIndex, in: text)
-    var seen = Set<String>()
-    var results: [URL] = []
-    for match in detector.matches(in: text, options: [], range: range) {
-      guard let url = match.url,
-            let scheme = url.scheme?.lowercased(),
-            scheme == "http" || scheme == "https",
-            seen.insert(url.absoluteString).inserted else { continue }
-      results.append(url)
-      if results.count >= 6 { break }
-    }
-    return results
-  }
-
-  private func formatLinkLabel(_ url: URL) -> String {
-    let host = (url.host ?? url.absoluteString).replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
-    let path = url.path == "/" ? "" : url.path
-    let combined = "\(host)\(path)"
-    return combined.count > 38 ? "\(combined.prefix(37))…" : combined
-  }
 }
 
 /// Superlist-inspired rounded chip: solid subtle surface when set, clean dashed pill when empty.

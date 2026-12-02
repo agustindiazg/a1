@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, randomBytes, scryptSync } from "node:crypto";
-import { TOKEN_SCOPES, type ApiToken, type Me, type SessionInfo, type Snapshot } from "../shared/types.ts";
+import { TOKEN_SCOPES, type ApiToken, type Me, type Note, type SessionInfo, type Snapshot } from "../shared/types.ts";
 import { client, startServer } from "./helpers.ts";
 
 // The schema as it was before the account work (what existing deployments have on disk).
@@ -168,6 +168,99 @@ test("starts on a copy of the real data/todo.db", { skip: !existsSync("data/todo
     assert.ok(columns(db, "sessions").includes("last_used_at"));
     const nulls = db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE last_used_at IS NULL").get() as { n: number };
     assert.equal(nulls.n, 0, "every existing session got last_used_at backfilled");
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// What production had before lists became projects and tasks lost their descriptions (December 2026).
+const LISTS_SCHEMA = `
+  CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, password_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL, is_guest INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at INTEGER NOT NULL);
+  CREATE TABLE lists (id INTEGER PRIMARY KEY, name TEXT NOT NULL, owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL);
+  CREATE TABLE list_members (list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, joined_at INTEGER NOT NULL DEFAULT 0,
+    position REAL NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (list_id, user_id));
+  CREATE TABLE list_prefs (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE, completed TEXT,
+    muted INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0, push INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, list_id));
+  CREATE TABLE list_invites (list_id INTEGER PRIMARY KEY REFERENCES lists(id) ON DELETE CASCADE, token TEXT NOT NULL UNIQUE,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL, created_at INTEGER NOT NULL);
+  CREATE TABLE tasks (id INTEGER PRIMARY KEY, list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE, title TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0, created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    completed_by INTEGER REFERENCES users(id) ON DELETE SET NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+    deleted_at INTEGER, position REAL NOT NULL DEFAULT 0, due_date TEXT, assigned_to INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    notes TEXT);
+  CREATE TABLE api_tokens (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, prefix TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, scopes TEXT NOT NULL, created_at INTEGER NOT NULL,
+    last_used_at INTEGER, expires_at INTEGER, allowed_list_ids TEXT);
+`;
+
+test("migrates lists to projects and task descriptions to notes, keeping every row", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "a1-lists-"));
+  const file = join(dir, "lists.db");
+  const now = Date.now();
+  const old = new DatabaseSync(file);
+  old.exec(LISTS_SCHEMA);
+  old.prepare("INSERT INTO users (id, username, password_hash, created_at) VALUES (1, 'ana', ?, ?), (2, 'bruno', ?, ?)").run(hash("password123"), now, hash("password123"), now);
+  old.prepare("INSERT INTO sessions (token, user_id, created_at) VALUES ('tok-ana', 1, ?), ('tok-bruno', 2, ?)").run(now, now);
+  old.prepare("INSERT INTO lists (id, name, owner_id, created_at) VALUES (1, 'Groceries', 1, ?), (2, 'Mine', 1, ?)").run(now, now + 1);
+  old.prepare("INSERT INTO list_members (list_id, user_id, position) VALUES (1, 1, 1), (1, 2, 1), (2, 1, 2)").run();
+  old.prepare("INSERT INTO list_prefs (user_id, list_id, muted) VALUES (2, 1, 1)").run();
+  old.prepare("INSERT INTO list_invites (list_id, token, created_by, created_at) VALUES (1, 'invite-groceries', 1, ?)").run(now);
+  old.prepare(`INSERT INTO tasks (id, list_id, title, created_by, created_at, updated_at, due_date, notes, deleted_at) VALUES
+    (1, 1, 'Milk', 1, ?1, ?1, '2026-12-05', '2 liters, organic', NULL),
+    (2, 1, 'Eggs', 2, ?1, ?1, NULL, NULL, NULL),
+    (3, 2, 'Old', 1, ?1, ?1, NULL, 'in the trash', ?1)`).run(now);
+  const secret = "a1_legacy_lists_token_secret";
+  old.prepare("INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, allowed_list_ids) VALUES (1, 1, 'Claude', 'a1_legacy_l', ?, 'read tasks:write lists:write sharing', ?, '[1]')")
+    .run(createHash("sha256").update(secret).digest("hex"), now);
+  old.close();
+
+  try {
+    const srv = await startServer(file);
+    try {
+      const ana = client(srv.base);
+      ana.cookie = "sid=tok-ana";
+      const snap = (await ana<Snapshot>("GET", "/api/state")).body;
+      assert.deepEqual(snap.projects.map((p) => p.name), ["Groceries", "Mine"]);
+      assert.deepEqual(snap.projects[0]!.members.map((m) => m.username).sort(), ["ana", "bruno"]);
+      const milk = snap.tasks.find((t) => t.title === "Milk")!;
+      const eggs = snap.tasks.find((t) => t.title === "Eggs")!;
+      assert.equal(eggs.noteId, null);
+      assert.equal(snap.tasks.some((t) => t.title === "Old"), false, "the trashed task stays in the trash");
+      // The description became a note in the task's project, with the task as its checkbox line.
+      const meta = snap.notes.find((n) => n.id === milk.noteId)!;
+      assert.equal(meta.title, "Milk");
+      assert.equal(meta.projectId, 1);
+      assert.equal(meta.createdBy, 1);
+      const note = (await ana<Note>("GET", `/api/notes/${milk.noteId}`)).body;
+      assert.equal(note.body, "2 liters, organic\n\n- [ ] Milk 📅 2026-12-05 ^t1\n");
+      // The other member sees it too, and keeps their own prefs.
+      const bruno = client(srv.base);
+      bruno.cookie = "sid=tok-bruno";
+      const brunoSnap = (await bruno<Snapshot>("GET", "/api/state")).body;
+      assert.equal(brunoSnap.notes.some((n) => n.id === milk.noteId), true);
+      assert.deepEqual(brunoSnap.prefs[1], { muted: true });
+      // The invite link and the token (scope renamed, restriction kept) still work.
+      assert.equal((await client(srv.base)<{ projectName: string }>("GET", "/api/invites/invite-groceries")).body.projectName, "Groceries");
+      const { tokens } = (await ana<{ tokens: ApiToken[] }>("GET", "/api/tokens")).body;
+      assert.deepEqual(tokens[0]!.scopes, ["read", "tasks:write", "projects:write", "sharing"]);
+      assert.deepEqual(tokens[0]!.allowedProjectIds, [1]);
+      const viaToken = await fetch(`${srv.base}/api/state`, { headers: { Authorization: `Bearer ${secret}` } });
+      assert.deepEqual(((await viaToken.json()) as Snapshot).projects.map((p) => p.id), [1]);
+    } finally {
+      await srv.stop();
+    }
+    const db = new DatabaseSync(file);
+    assert.equal(columns(db, "tasks").includes("notes"), false);
+    assert.equal(columns(db, "tasks").includes("project_id"), true);
+    const trashed = db.prepare("SELECT n.deleted_at FROM notes n JOIN tasks t ON t.note_id = n.id WHERE t.id = 3").get() as { deleted_at: number };
+    assert.equal(trashed.deleted_at, now, "a trashed task's description is a trashed note");
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
     db.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

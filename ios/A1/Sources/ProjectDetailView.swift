@@ -300,7 +300,7 @@ struct ProjectDetailView: View {
   private func submitDraft() {
     let title = draft.trimmingCharacters(in: .whitespaces)
     guard !title.isEmpty else { return }
-    store.addTask(title: title, to: projectId, dueDate: draftDue, notes: nil, assignedTo: filter)
+    store.addTask(title: title, to: projectId, dueDate: draftDue, assignedTo: filter)
     draft = ""
     draftDue = nil
   }

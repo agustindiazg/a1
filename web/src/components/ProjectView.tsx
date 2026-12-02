@@ -124,7 +124,6 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   });
   const [assigneeFilter, setAssigneeFilter] = useState<number | null>(null);
   const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
-  const [editingNotesId, setEditingNotesId] = useState<number | null>(null);
   const [dueDateTaskId, setDueDateTaskId] = useState<number | null>(null);
   const [taskMenu] = useState(() => createMenuController<Task>());
   const sectionKey = `completedOpen:${project.id}`;
@@ -326,7 +325,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
     if (!task) return;
     if (value === "details") return actions.selectTask(task.id);
     if (value === "edit") return setEditingTaskId(task.id);
-    if (value === "notes") return actions.selectTask(task.id, { focus: "notes" });
+    if (value === "notes") return void actions.openTaskNote(task.id);
     if (value === "delete") return void actions.deleteTask(task.id);
     if (value === "due:today") return void actions.updateTask(task.id, { dueDate: todayIso() });
     if (value === "due:tomorrow") return void actions.updateTask(task.id, { dueDate: addDaysIso(1) });
@@ -434,9 +433,6 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         editing={editingTaskId === task.id}
         onStartEdit={() => setEditingTaskId(task.id)}
         onStopEdit={() => setEditingTaskId((cur) => (cur === task.id ? null : cur))}
-        editingNotes={editingNotesId === task.id}
-        onStartEditNotes={() => setEditingNotesId(task.id)}
-        onStopEditNotes={() => setEditingNotesId((cur) => (cur === task.id ? null : cur))}
         onOpenDueDate={() => setDueDateTaskId(task.id)}
         onAssigneeClick={(uid) => setAssigneeFilter((cur) => (cur === uid ? null : uid))}
         draggable={canDrag}
@@ -828,7 +824,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
                   <MenuItemIcon>
                     <FileTextIcon />
                   </MenuItemIcon>
-                  {live.notes ? t("task.editNote", locale) : t("task.addNote", locale)}
+                  {live.noteId !== null ? t("notes.open", locale) : t("notes.createForTask", locale)}
                 </MenuItem>
                 <MenuSub>
                   <MenuSubTrigger className="after:hidden">

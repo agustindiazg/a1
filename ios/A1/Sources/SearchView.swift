@@ -1,7 +1,7 @@
 import A1Kit
 import SwiftUI
 
-/// "Buscar" tab (web: SearchView): go to a project or view, find tasks (title and notes), run an action.
+/// "Buscar" tab (web: SearchView): go to a project or view, find tasks and notes, run an action.
 struct SearchView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -15,7 +15,7 @@ struct SearchView: View {
       matches($0.name + ((store.prefs[$0.id]?.archived ?? false) ? " archived archivado archivada" : ""))
     }
     let tasks = q.isEmpty ? [] : store.tasks.values
-      .filter { $0.id > 0 && matches("\($0.title) \($0.notes ?? "")") }
+      .filter { $0.id > 0 && matches($0.title) }
       .sorted { ($0.done ? 1 : 0, -$0.updatedAt) < ($1.done ? 1 : 0, -$1.updatedAt) }
       .prefix(20)
     let actions = actionResults.filter { matches($0.keywords) }

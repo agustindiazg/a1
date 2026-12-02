@@ -68,7 +68,7 @@ export function SearchView() {
                 : task.priority === 1
                   ? "p3 ! baja low"
                   : "";
-          return matches(`${task.title} ${task.notes ?? ""} ${subText} ${prioText}`);
+          return matches(`${task.title} ${subText} ${prioText}`);
         })
         .sort((a, b) => Number(a.done) - Number(b.done) || b.updatedAt - a.updatedAt)
         .slice(0, 20);
