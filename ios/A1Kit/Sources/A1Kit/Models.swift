@@ -267,6 +267,8 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
   public var reminders: [TaskReminder]
   public var assignedTo: UserID?
   public var notes: String?
+  /// The note this task is a checkbox line of, or nil.
+  public var noteId: NoteID?
   public var createdBy: UserID?
   public var completedBy: UserID?
   /// Name of the API token that created this task (e.g. "Claude"), or nil if created in an app.
@@ -289,6 +291,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
     reminders: [TaskReminder] = [],
     assignedTo: UserID? = nil,
     notes: String? = nil,
+    noteId: NoteID? = nil,
     createdBy: UserID? = nil,
     completedBy: UserID? = nil,
     createdVia: String? = nil,
@@ -309,6 +312,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
     self.reminders = reminders
     self.assignedTo = assignedTo
     self.notes = notes
+    self.noteId = noteId
     self.createdBy = createdBy
     self.completedBy = completedBy
     self.createdVia = createdVia
@@ -318,7 +322,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
 
   enum CodingKeys: String, CodingKey {
     case id, projectId, title, done, position, dueDate, dueTime, dueTz, priority, recurrence, subtasks, reminders
-    case assignedTo, notes, createdBy, completedBy, createdVia, createdAt, updatedAt
+    case assignedTo, notes, noteId, createdBy, completedBy, createdVia, createdAt, updatedAt
   }
 
   public init(from decoder: Decoder) throws {
@@ -337,6 +341,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
     reminders = try c.decodeIfPresent([TaskReminder].self, forKey: .reminders) ?? []
     assignedTo = try c.decodeIfPresent(UserID.self, forKey: .assignedTo)
     notes = try c.decodeIfPresent(String.self, forKey: .notes)
+    noteId = try c.decodeIfPresent(NoteID.self, forKey: .noteId)
     createdBy = try c.decodeIfPresent(UserID.self, forKey: .createdBy)
     completedBy = try c.decodeIfPresent(UserID.self, forKey: .completedBy)
     createdVia = try c.decodeIfPresent(String.self, forKey: .createdVia)
@@ -381,6 +386,8 @@ public struct Snapshot: Codable, Sendable {
   public var user: Me
   public var projects: [TaskProject]
   public var tasks: [TaskItem]
+  /// Note metadata (servers before notes don't send it).
+  public var notes: [NoteMeta]?
   public var prefs: [ProjectID: ProjectPrefs]
   public var users: [UserID: Profile]
   public var lastSeen: [ProjectID: Double]
@@ -418,6 +425,9 @@ public enum ServerEvent: Sendable {
   case user(Profile)
   case me(Me)
   case reminder(ReminderEventPayload)
+  /// A note was created or changed (metadata only: refetch the body when `revision` moved).
+  case note(NoteMeta)
+  case noteRemoved(noteId: NoteID)
 
   /// Decodes one SSE message. Unknown event names return nil so newer servers don't break old apps.
   public static func decode(name: String, data: Data) throws -> ServerEvent? {
@@ -468,6 +478,12 @@ public enum ServerEvent: Sendable {
       return .me(try d.decode(P.self, from: data).me)
     case "reminder":
       return .reminder(try d.decode(ReminderEventPayload.self, from: data))
+    case "note":
+      struct P: Decodable { var note: NoteMeta }
+      return .note(try d.decode(P.self, from: data).note)
+    case "note-removed":
+      struct P: Decodable { var noteId: NoteID }
+      return .noteRemoved(noteId: try d.decode(P.self, from: data).noteId)
     default:
       return nil
     }

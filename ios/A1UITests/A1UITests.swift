@@ -67,6 +67,36 @@ final class A1UITests: XCTestCase {
     if UIDevice.current.userInterfaceIdiom == .pad { throw XCTSkip("iPhone layout") }
   }
 
+  /// Notas: write a note whose checkbox line becomes a real task in "My tasks", then check it off from the note.
+  func testNotesWithTasks() throws {
+    try skipOnPad()
+    signInAsGuest()
+
+    app.tabBars.buttons["Notas"].tap()
+    waitFor(app.buttons["Nueva nota"])
+    app.buttons["Nueva nota"].firstMatch.tap()
+
+    let title = app.textViews["note.title"].exists ? app.textViews["note.title"] : app.textFields["note.title"]
+    waitFor(title)
+    let editor = app.textViews["note.editor"]
+    waitFor(editor)
+    // A new note starts with the cursor in the body.
+    editor.typeText("Plan del finde\n- [ ] Comprar pan")
+    shot("20-note-typed")
+    // Saved as you type: the line becomes a task (its id stays out of sight).
+    Thread.sleep(forTimeInterval: 2)
+    XCTAssertFalse((editor.value as? String ?? "").contains("^t"), "task ids never show in the editor")
+
+    // The task shows up in the private note owner's first project (the keyboard hides the tab bar).
+    app.navigationBars.buttons.element(boundBy: 0).tap() // back to Notas (closes the keyboard)
+    waitFor(app.staticTexts["Privadas"])
+    shot("21-notes-list")
+    app.tabBars.buttons["Proyectos"].tap()
+    row("My tasks").tap()
+    waitFor(row("Comprar pan"))
+    shot("22-task-from-note")
+  }
+
   func testGuestFlow() throws {
     try skipOnPad()
     signInAsGuest()

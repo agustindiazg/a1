@@ -17,6 +17,8 @@ public final class AppStore {
   public private(set) var me: Me?
   public private(set) var projects: [ProjectID: TaskProject] = [:]
   public private(set) var tasks: [TaskID: TaskItem] = [:]
+  /// Notes you can see (metadata; an open note loads its body).
+  public private(set) var notes: [NoteID: NoteMeta] = [:]
   public private(set) var prefs: [ProjectID: ProjectPrefs] = [:]
   public private(set) var users: [UserID: Profile] = [:]
   public private(set) var lastSeen: [ProjectID: Double] = [:]
@@ -238,7 +240,7 @@ public final class AppStore {
     liveTask = nil
     phase = .signedOut
     me = nil
-    projects = [:]; tasks = [:]; prefs = [:]; users = [:]; lastSeen = [:]; onlineUsers = []
+    projects = [:]; tasks = [:]; notes = [:]; prefs = [:]; users = [:]; lastSeen = [:]; onlineUsers = []
     pendingCreates = [:]
   }
 
@@ -623,6 +625,7 @@ public final class AppStore {
   private func removeProjectLocally(_ id: ProjectID) {
     projects[id] = nil
     tasks = tasks.filter { $0.value.projectId != id }
+    notes = notes.filter { $0.value.projectId != id }
   }
 
   /// The project as Markdown checkboxes, like the web's "Copy as Markdown".
@@ -733,6 +736,68 @@ public final class AppStore {
     }
   }
 
+  // MARK: notes
+
+  /// Newest first.
+  public var orderedNotes: [NoteMeta] {
+    notes.values.sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }
+  }
+
+  public func notes(in projectId: ProjectID?) -> [NoteMeta] {
+    orderedNotes.filter { $0.projectId == projectId }
+  }
+
+  /// Creates a note (private when `projectId` is nil). Returns it so the caller can open it.
+  public func createNote(in projectId: ProjectID?, title: String = "Sin título") async -> Note? {
+    do {
+      let note = try await api.createNote(projectId: projectId, title: title)
+      notes[note.id] = note.meta
+      return note
+    } catch {
+      fail(error)
+      return nil
+    }
+  }
+
+  /// Renames or moves a note (`projectId: .some(nil)` makes it private). Returns the saved note.
+  @discardableResult
+  public func updateNote(_ id: NoteID, title: String? = nil, projectId: ProjectID?? = nil) async -> Note? {
+    do {
+      let note = try await api.updateNoteMeta(id: id, title: title, projectId: projectId)
+      notes[id] = note.meta
+      return note
+    } catch {
+      fail(error)
+      return nil
+    }
+  }
+
+  /// Moves a note (and its tasks) to the trash for 24 hours.
+  public func deleteNote(_ id: NoteID) async -> Bool {
+    let previous = notes[id]
+    notes[id] = nil
+    do {
+      try await api.deleteNote(id: id)
+      return true
+    } catch {
+      notes[id] = previous
+      fail(error)
+      return false
+    }
+  }
+
+  public func restoreNote(_ id: NoteID) async {
+    do {
+      let note = try await api.restoreNote(id: id)
+      notes[id] = note.meta
+    } catch { fail(error) }
+  }
+
+  /// The latest metadata from a save (the open editor already has the body).
+  public func noteSaved(_ note: Note) {
+    if notes[note.id] != nil || note.meta.projectId == nil || projects[note.meta.projectId!] != nil { notes[note.id] = note.meta }
+  }
+
   private func fail(_ error: Error) {
     if case APIError.unauthorized = error { signedOutLocally(); return }
     lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -749,6 +814,7 @@ public final class AppStore {
     // Keep optimistic creates that haven't been confirmed yet.
     for tempId in pendingCreates.keys { next[tempId] = tasks[tempId] }
     tasks = next
+    notes = Dictionary(uniqueKeysWithValues: (s.notes ?? []).map { ($0.id, $0) })
     prefs = s.prefs
     lastSeen = s.lastSeen
     onlineUsers = Set(s.onlineUserIds)
@@ -779,6 +845,7 @@ public final class AppStore {
     case let .projectRemoved(projectId):
       projects[projectId] = nil
       tasks = tasks.filter { $0.value.projectId != projectId }
+      notes = notes.filter { $0.value.projectId != projectId }
     case let .projectsOrder(ids):
       for (i, id) in ids.enumerated() { projects[id]?.position = Double(i) * 1024 }
     case let .prefs(projectId, p):
@@ -797,6 +864,10 @@ public final class AppStore {
       users[me.id] = me.profile
     case let .reminder(payload):
       reminderAlert = payload
+    case let .note(meta):
+      notes[meta.id] = meta
+    case let .noteRemoved(noteId):
+      notes[noteId] = nil
     }
   }
 

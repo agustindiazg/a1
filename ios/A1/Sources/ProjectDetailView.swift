@@ -169,6 +169,8 @@ struct ProjectDetailView: View {
           .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.08), lineWidth: 1))
         }
 
+        ProjectNotesStack(projectId: projectId)
+
         // Inline quick-add bar (same as A1 web on desktop).
         quickAddBar
 
@@ -391,6 +393,7 @@ struct ProjectDetailView: View {
         .listRowSeparator(.hidden)
         .listRowBackground(Color.a1SurfaceBackground)
       } else {
+        ProjectNotesSection(projectId: projectId)
         Section {
           if rows.isEmpty {
             Text("Todo listo.")

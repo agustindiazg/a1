@@ -17,6 +17,9 @@ struct ProjectMenuItems: View {
 
       Section {
         Button { nav.sheet = .share(projectId) } label: { Label("Compartir…", systemImage: "person.crop.circle.badge.plus") }
+        Button {
+          Task { if let note = await store.createNote(in: projectId) { nav.openNote(note.id) } }
+        } label: { Label("Nueva nota", systemImage: "square.and.pencil") }
         Button { nav.renamingProject = projectId } label: { Label("Renombrar…", systemImage: "pencil") }
         Menu {
           CoverMenuItems(project: project)

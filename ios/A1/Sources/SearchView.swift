@@ -19,6 +19,8 @@ struct SearchView: View {
       .sorted { ($0.done ? 1 : 0, -$0.updatedAt) < ($1.done ? 1 : 0, -$1.updatedAt) }
       .prefix(20)
     let actions = actionResults.filter { matches($0.keywords) }
+    // Notes by title or excerpt (the Notas tab searches their full text on the server).
+    let notes = q.isEmpty ? [] : Array(store.orderedNotes.filter { matches("\($0.title) \($0.excerpt)") }.prefix(8))
 
     List {
       if !views.isEmpty {
@@ -60,6 +62,11 @@ struct SearchView: View {
             }
             .tint(.primary)
           }
+        }
+      }
+      if !notes.isEmpty {
+        Section("Notas") {
+          ForEach(notes) { NoteRowLink(note: $0) }
         }
       }
       if !tasks.isEmpty {
@@ -138,6 +145,7 @@ struct SearchView: View {
         nav.openFromSearch(.assigned)
       })
     }
+    r.append(Result(title: "Notas", symbol: "note.text", keywords: "notes notas pages páginas") { nav.go(.notes) })
     return r
   }
 
@@ -145,6 +153,9 @@ struct SearchView: View {
     [
       Result(title: "Nueva tarea", symbol: "plus.circle", keywords: "new task nueva tarea agregar") { nav.sheet = .capture },
       Result(title: "Nuevo proyecto", symbol: "plus.rectangle.on.rectangle", keywords: "new project nuevo proyecto crear lista") { nav.creatingProject = true },
+      Result(title: "Nueva nota", symbol: "square.and.pencil", keywords: "new note nueva nota página page") {
+        Task { if let note = await store.createNote(in: nil) { nav.openNote(note.id) } }
+      },
       Result(title: "Perfil", symbol: "person.crop.circle", keywords: "profile perfil nombre") { nav.showProfile() },
       Result(title: "Configuración", symbol: "gearshape", keywords: "settings configuración ajustes preferencias") {
         nav.showProfile(.settings)

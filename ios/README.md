@@ -41,7 +41,7 @@ PORT=3917 DATABASE_PATH=:memory: npm start &          # from the repo root
 A1_TEST_SERVER=http://localhost:3917 swift test       # adds live tests against a real server
 ```
 
-End-to-end UI tests (`A1UITests`) drive the real app in a simulator against the dev server on `:3000`. Run them on an iPhone and on an iPad simulator: each layout has its own tests and skips the other's. They cover the guest flow (projects home, "+" new task, tap to complete, the task and project menus, delete and undo, project settings, share and invite link, Today, Search), the Perfil tab and settings, the iPad sidebar (projects, new task, task menu, Hoy, search, profile, rotation), and a task written from "another device" over HTTP showing up live in the app:
+End-to-end UI tests (`A1UITests`) drive the real app in a simulator against the dev server on `:3000`. Run them on an iPhone and on an iPad simulator: each layout has its own tests and skips the other's. They cover notes (a checkbox line typed in a note becomes a task in "My tasks"), the guest flow (projects home, "+" new task, tap to complete, the task and project menus, delete and undo, project settings, share and invite link, Today, Search), the Perfil tab and settings, the iPad sidebar (projects, new task, task menu, Hoy, search, profile, rotation), and a task written from "another device" over HTTP showing up live in the app:
 
 ```sh
 cd ios

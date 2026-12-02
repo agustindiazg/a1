@@ -29,7 +29,7 @@ struct AppShell: View {
 }
 
 #if os(iOS)
-/// iPhone layout: the system tab bar for navigation only (Proyectos · Hoy · Buscar · Perfil). Buscar is a
+/// iPhone layout: the system tab bar for navigation only (Proyectos · Hoy · Notas · Buscar · Perfil). Buscar is a
 /// plain tab rather than `role: .search`, which iOS pins apart at the trailing end, so Perfil can be last. Creating
 /// a task is an action, so it lives in the top bar of each screen (NewTaskToolbarItem), never as a tab.
 struct MainTabView: View {
@@ -52,6 +52,11 @@ struct MainTabView: View {
       Tab("Hoy", systemImage: "calendar", value: Nav.AppTab.today) {
         NavigationStack(path: $nav.todayPath) {
           SmartListView(kind: .today).navigationDestination(for: Nav.Route.self, destination: RouteView.init)
+        }
+      }
+      Tab("Notas", systemImage: "note.text", value: Nav.AppTab.notes) {
+        NavigationStack(path: $nav.notesPath) {
+          NotesListView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
         }
       }
       Tab("Buscar", systemImage: "magnifyingglass", value: Nav.AppTab.search) {
@@ -83,6 +88,7 @@ struct RouteView: View {
     case .upcoming: SmartListView(kind: .upcoming)
     case .all: SmartListView(kind: .all)
     case .assigned: SmartListView(kind: .assigned)
+    case let .note(id): NoteDetailView(noteId: id)
     }
   }
 }

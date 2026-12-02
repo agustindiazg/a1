@@ -171,6 +171,21 @@ struct TaskDetailView: View {
         // Interactive Superlist-style metadata pills
         DetailFlowLayout(spacing: 8) {
           projectChip(task: task, currentProject: project)
+          if let noteId = task.noteId, let note = store.notes[noteId] {
+            // The note this task is a checkbox line of.
+            Button {
+              nav.selectTask(nil)
+              nav.openNote(noteId)
+            } label: {
+              HStack(spacing: 5) {
+                if let icon = note.icon { Text(icon).font(.caption) } else { Image(systemName: "note.text").font(.system(size: 11)) }
+                Text(note.title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+              }
+              .modifier(DetailChipStyle(filled: false, tint: .primary))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Abrir nota: \(note.title)")
+          }
           dueDateChip(task: task)
           priorityChip(task: task)
           if shared {

@@ -66,6 +66,7 @@ private struct PlaceView: View {
     case .all: SmartListView(kind: .all)
     case .assigned: SmartListView(kind: .assigned)
     case let .project(id): ProjectDetailView(projectId: id)
+    case .notes: NotesListView()
     case .search: SearchView()
     case .profile: ProfileView()
     }
@@ -100,6 +101,9 @@ private struct Sidebar: View {
             .badge(store.assignedToMe.count)
             .tag(Nav.Place.assigned)
         }
+        Label("Notas", systemImage: "note.text")
+          .tag(Nav.Place.notes)
+          .accessibilityIdentifier("sidebar.notes")
       }
 
       Section("Mis proyectos") {

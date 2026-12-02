@@ -259,7 +259,8 @@ struct TaskRow: View {
     let showDue = !task.done && (task.dueDate.map { !(hideTodayDue && DueDates.isToday($0) && task.dueTime == nil && !task.hasPendingReminder && task.recurrence == nil) } == true)
     let subTotal = task.subtasks.count
     let subDone = task.subtasks.filter(\.done).count
-    if showDue || subTotal > 0 || project != nil || doneBy != nil {
+    let note = task.noteId.flatMap { store.notes[$0] }
+    if showDue || subTotal > 0 || project != nil || doneBy != nil || note != nil {
       HStack(spacing: 6) {
         if showDue, let due = task.dueDate {
           DueLabel(iso: due, dueTime: task.dueTime, hasReminder: task.hasPendingReminder, hasRecurrence: task.recurrence != nil)
@@ -294,8 +295,19 @@ struct TaskRow: View {
               .lineLimit(1)
           }
         }
-        if let doneBy {
+        if let note {
           if showDue || subTotal > 0 || project != nil {
+            Text("·").font(.caption).foregroundStyle(.tertiary)
+          }
+          // The note this task comes from (open it from the task's details).
+          HStack(spacing: 3) {
+            if let icon = note.icon { Text(icon).font(.caption2) } else { Image(systemName: "note.text").font(.system(size: 10)) }
+            Text(note.title).font(.caption).lineLimit(1)
+          }
+          .foregroundStyle(.secondary)
+        }
+        if let doneBy {
+          if showDue || subTotal > 0 || project != nil || note != nil {
             Text("·").font(.caption).foregroundStyle(.tertiary)
           }
           Text("Completada por \(doneBy.name)").font(.caption).foregroundStyle(.secondary).lineLimit(1)

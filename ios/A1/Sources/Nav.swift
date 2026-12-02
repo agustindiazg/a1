@@ -6,7 +6,7 @@ import Observation
 /// search actions) can open the same sheets and confirmations the web app opens with `openDialog`.
 @MainActor @Observable
 final class Nav {
-  enum AppTab: Hashable, CaseIterable { case projects, today, search, profile }
+  enum AppTab: Hashable, CaseIterable { case projects, today, notes, search, profile }
 
   enum DetailFocusField: Hashable { case title, notes }
 
@@ -18,12 +18,13 @@ final class Nav {
     case upcoming
     case all
     case assigned
+    case note(NoteID)
   }
 
   /// A top-level place. On iPad (regular width) it's the sidebar selection; on iPhone it maps to a
   /// tab plus a path, so menus and search can say "go here" without knowing the layout.
   enum Place: Hashable {
-    case today, upcoming, all, assigned, search, profile
+    case today, upcoming, all, assigned, notes, search, profile
     case project(ProjectID)
 
     init(_ route: Route) {
@@ -33,6 +34,7 @@ final class Nav {
       case .upcoming: self = .upcoming
       case .all: self = .all
       case .assigned: self = .assigned
+      case .note: self = .notes
       }
     }
   }
@@ -98,6 +100,7 @@ final class Nav {
   var tab: AppTab = .projects
   var projectsPath: [Route] = []
   var todayPath: [Route] = []
+  var notesPath: [Route] = []
   var searchPath: [Route] = []
   var searchQuery = ""
   var profilePath: [ProfileRoute] = []
@@ -137,9 +140,35 @@ final class Nav {
     case .all: tab = .projects; projectsPath = [.all]
     case .assigned: tab = .projects; projectsPath = [.assigned]
     case let .project(id): tab = .projects; projectsPath = [.project(id)]
+    case .notes: tab = .notes; notesPath = []
     case .search: tab = .search
     case .profile: tab = .profile
     }
+  }
+
+  /// Opens a note on top of whatever is on screen (from a project, a task, search), or in Notas.
+  func openNote(_ id: NoteID) {
+    if split {
+      if selection == .profile || selection == nil { selection = .notes }
+      detailPath.append(.note(id))
+      return
+    }
+    switch tab {
+    case .projects: projectsPath.append(.note(id))
+    case .today: todayPath.append(.note(id))
+    case .notes: notesPath.append(.note(id))
+    case .search: searchPath.append(.note(id))
+    case .profile: tab = .notes; notesPath = [.note(id)]
+    }
+  }
+
+  /// The note is gone (deleted, lost access): don't leave it open.
+  func close(note id: NoteID) {
+    projectsPath.removeAll { $0 == .note(id) }
+    todayPath.removeAll { $0 == .note(id) }
+    notesPath.removeAll { $0 == .note(id) }
+    searchPath.removeAll { $0 == .note(id) }
+    detailPath.removeAll { $0 == .note(id) }
   }
 
   /// Selects a task to expand in the Task Detail Inspector, optionally focusing a field.
@@ -202,6 +231,7 @@ final class Nav {
       switch tab {
       case .projects: place = projectsPath.last.map(Place.init)
       case .today: place = .today
+      case .notes: place = .notes
       case .profile: place = .profile
       case .search: place = .search
       }
@@ -217,7 +247,7 @@ final class Nav {
   }
 
   func reset() {
-    projectsPath = []; todayPath = []; searchPath = []; profilePath = []; detailPath = []
+    projectsPath = []; todayPath = []; notesPath = []; searchPath = []; profilePath = []; detailPath = []
     tab = .projects; selection = .today
     selectedTaskId = nil; detailFocusField = nil
     sheet = nil
