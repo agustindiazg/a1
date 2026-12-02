@@ -68,16 +68,21 @@ struct ProjectDetailView: View {
     #if os(macOS)
     .navigationTitle("")
     #else
-    .navigationTitle(project.cover == nil || headerScrolledAway ? project.displayName : "")
-    .navigationBarTitleDisplayMode(project.cover == nil ? .automatic : .inline)
+    // The big title is the editable header; the bar shows the name once it scrolls away.
+    .navigationTitle(headerScrolledAway ? project.displayName : "")
+    .navigationBarTitleDisplayMode(.inline)
     #endif
     .toolbar {
       ToolbarItemGroup(placement: .a1Trailing) {
         Button { nav.sheet = .share(projectId) } label: { Image(systemName: "square.and.arrow.up") }
           .help("Compartir")
           .accessibilityLabel("Compartir")
+        Button { nav.sheet = .projectSettings(projectId) } label: { Image(systemName: "gearshape") }
+          .help("Ajustes del proyecto")
+          .accessibilityLabel("Ajustes del proyecto")
+          .accessibilityIdentifier("project.settings")
         Menu {
-          ProjectMenuItems(projectId: projectId)
+          ProjectMenuItems(projectId: projectId, inProject: true)
         } label: {
           Image(systemName: "ellipsis")
         }
@@ -128,9 +133,7 @@ struct ProjectDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
           HStack(alignment: .center, spacing: 12) {
             ProjectBadge(project: project, size: 32)
-            Text(project.name)
-              .font(.system(size: 26, weight: .bold))
-              .lineLimit(1)
+            ProjectTitleField(project: project, font: .system(size: 26, weight: .bold))
             Spacer()
             if !open.isEmpty {
               Text("\(open.count)")
@@ -323,13 +326,11 @@ struct ProjectDetailView: View {
     open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool
   ) -> some View {
     List {
-      if project.cover != nil {
-        ProjectCoverHeader(project: project)
-          .padding(.bottom, 14)
-          .listRowInsets(EdgeInsets())
-          .listRowSeparator(.hidden)
-          .listRowBackground(Color.a1SurfaceBackground)
-      }
+      ProjectCoverHeader(project: project)
+        .padding(.bottom, 14)
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.a1SurfaceBackground)
 
       if shared {
         HStack(spacing: 10) {
@@ -447,7 +448,8 @@ struct ProjectDetailView: View {
     .scrollContentBackground(.hidden)
     .background(Color.a1SurfaceBackground)
     .onScrollGeometryChange(for: Bool.self) { geo in
-      geo.contentOffset.y + geo.contentInsets.top > 140
+      // Past the big title (taller with a cover): the bar shows the name.
+      geo.contentOffset.y + geo.contentInsets.top > (project.cover == nil ? 56 : 140)
     } action: { _, away in
       headerScrolledAway = away
     }

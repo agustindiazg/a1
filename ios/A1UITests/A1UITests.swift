@@ -143,9 +143,10 @@ final class A1UITests: XCTestCase {
     app.buttons["Deshacer"].tap()
     waitFor(row("Comprar leche"))
 
-    // The project's ⋯ menu.
+    // The project's ⋯ menu (share, settings and rename are on screen, so not in it).
     app.buttons["Opciones del proyecto"].tap()
-    waitFor(app.buttons["Ajustes del proyecto…"])
+    waitFor(app.buttons["Agregar portada"])
+    XCTAssertFalse(app.buttons["Ajustes del proyecto…"].exists)
     shot("07-project-menu")
 
     // Notion-style header: pick a cover from the ⋯ menu.
@@ -154,9 +155,8 @@ final class A1UITests: XCTestCase {
     app.buttons["Océano"].tap()
     waitFor(app.buttons["Portada: Océano. Cambiar portada"])
     shot("07b-cover")
-    app.buttons["Opciones del proyecto"].tap()
-    waitFor(app.buttons["Ajustes del proyecto…"])
-    app.buttons["Ajustes del proyecto…"].tap()
+    // Settings: the gear in the top bar.
+    app.buttons["project.settings"].tap()
     waitFor(app.navigationBars["Ajustes del proyecto"])
     shot("08-project-settings")
     app.buttons["Cancelar"].tap()

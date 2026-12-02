@@ -111,8 +111,8 @@ struct CoverPicker: View {
 }
 
 #if os(iOS)
-/// Top of a project with a cover: full-bleed cover (tap to change it), the emoji overlapping its bottom
-/// edge, and the project name as a big title — like a Notion page.
+/// Top of a project: the cover if it has one (full-bleed, tap to change it), the emoji overlapping its
+/// bottom edge, and the project name as a big title you can edit in place — like a Notion page.
 struct ProjectCoverHeader: View {
   let project: TaskProject
   var coverHeight: CGFloat = 150
@@ -140,14 +140,50 @@ struct ProjectCoverHeader: View {
             .padding(.top, project.cover != nil ? -38 : 8)
             .accessibilityHidden(true)
         }
-        Text(project.name)
-          .font(.largeTitle.weight(.bold))
-          .fixedSize(horizontal: false, vertical: true)
-          .padding(.top, project.icon == nil ? 16 : 0)
-          .accessibilityAddTraits(.isHeader)
+        ProjectTitleField(project: project, font: .largeTitle.weight(.bold))
+          .padding(.top, project.icon == nil ? (project.cover == nil ? 4 : 16) : 0)
       }
       .padding(.horizontal, 20)
     }
   }
 }
 #endif
+
+/// A project's name, edited in place (like a note's title): saved on Return or when it loses focus;
+/// an empty name goes back to the current one. Follows renames made elsewhere while not editing.
+struct ProjectTitleField: View {
+  @Environment(AppStore.self) private var store
+  let project: TaskProject
+  let font: Font
+  @State private var draft = ""
+  @FocusState private var focused: Bool
+
+  var body: some View {
+    TextField("Nombre del proyecto", text: $draft, axis: .vertical)
+      .font(font)
+      .lineLimit(1...3)
+      .textFieldStyle(.plain)
+      .focused($focused)
+      .submitLabel(.done)
+      .onAppear { draft = project.name }
+      .onChange(of: project.name) { _, name in if !focused { draft = name } }
+      .onChange(of: focused) { _, isFocused in if !isFocused { commit() } }
+      .onSubmit { focused = false }
+      .onChange(of: draft) { _, text in
+        // A vertical field takes Return as a newline: treat it as "done".
+        if text.contains("\n") {
+          draft = text.replacingOccurrences(of: "\n", with: "")
+          focused = false
+        }
+      }
+      .accessibilityAddTraits(.isHeader)
+      .accessibilityIdentifier("project.title")
+  }
+
+  private func commit() {
+    let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty else { draft = project.name; return }
+    guard name != project.name else { return }
+    Task { _ = await store.updateProject(project.id, ProjectUpdate(name: name)) }
+  }
+}

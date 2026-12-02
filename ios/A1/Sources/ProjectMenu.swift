@@ -7,6 +7,9 @@ struct ProjectMenuItems: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   let projectId: ProjectID
+  /// Inside the project's own screen: share and settings are toolbar buttons and the title is edited in
+  /// place, so the menu leaves them out.
+  var inProject = false
 
   var body: some View {
     if let project = store.projects[projectId] {
@@ -16,17 +19,23 @@ struct ProjectMenuItems: View {
       let doneCount = store.completedTasks(in: projectId).filter { $0.id > 0 }.count
 
       Section {
-        Button { nav.sheet = .share(projectId) } label: { Label("Compartir…", systemImage: "person.crop.circle.badge.plus") }
+        if !inProject {
+          Button { nav.sheet = .share(projectId) } label: { Label("Compartir…", systemImage: "person.crop.circle.badge.plus") }
+        }
         Button {
           Task { if let note = await store.createNote(in: projectId) { nav.openNote(note.id) } }
         } label: { Label("Nueva nota", systemImage: "square.and.pencil") }
-        Button { nav.renamingProject = projectId } label: { Label("Renombrar…", systemImage: "pencil") }
+        if !inProject {
+          Button { nav.renamingProject = projectId } label: { Label("Renombrar…", systemImage: "pencil") }
+        }
         Menu {
           CoverMenuItems(project: project)
         } label: {
           Label(project.cover == nil ? "Agregar portada" : "Portada", systemImage: "photo")
         }
-        Button { nav.sheet = .projectSettings(projectId) } label: { Label("Ajustes del proyecto…", systemImage: "slider.horizontal.3") }
+        if !inProject {
+          Button { nav.sheet = .projectSettings(projectId) } label: { Label("Ajustes del proyecto…", systemImage: "slider.horizontal.3") }
+        }
         Button {
           Pasteboard.copy(store.markdown(for: projectId))
           nav.show("Copiada como Markdown")
