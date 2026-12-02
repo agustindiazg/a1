@@ -7,6 +7,8 @@ struct NotesListView: View {
   @Environment(Nav.self) private var nav
   @State private var query = ""
   @State private var results: [NoteSearchResult]?
+  /// View options (the gear): grouped by project, or one list newest first. Saved on this device.
+  @AppStorage("a1.notes.grouped") private var grouped = true
 
   var body: some View {
     let privateNotes = store.notes(in: nil)
@@ -32,6 +34,13 @@ struct NotesListView: View {
             .buttonStyle(.borderedProminent)
         }
         .listRowBackground(Color.clear)
+      } else if !grouped {
+        Section {
+          ForEach(store.orderedNotes) { NoteRowLink(note: $0, showPlace: true) }
+          Button { create(in: nil) } label: { Label("Nueva nota", systemImage: "plus") }
+            .a1PlainListButtons()
+            .foregroundStyle(Color.accentColor)
+        }
       } else {
         Section {
           ForEach(privateNotes) { NoteRowLink(note: $0) }
@@ -60,6 +69,18 @@ struct NotesListView: View {
     }
     .toolbar {
       ToolbarItem(placement: .a1Trailing) {
+        Menu {
+          Toggle(isOn: $grouped) { Label("Agrupar por proyecto", systemImage: "square.stack") }
+        } label: {
+          Image(systemName: "gearshape")
+        }
+        .menuIndicator(.hidden)
+        .help("Opciones de vista")
+        .accessibilityLabel("Opciones de vista")
+        .accessibilityIdentifier("notes.viewOptions")
+      }
+      ToolbarSpacer(.fixed, placement: .a1Trailing)
+      ToolbarItem(placement: .a1Trailing) {
         Button { create(in: nil) } label: { Image(systemName: "square.and.pencil") }
           .a1PrimaryAction()
           .help("Nueva nota")
@@ -77,9 +98,16 @@ struct NotesListView: View {
 
 /// One note in a list: icon, title, a line of its text, and when it changed.
 struct NoteRowLink: View {
+  @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   let note: NoteMeta
   var preview: String?
+  /// In a list that isn't grouped by project: say where the note lives.
+  var showPlace = false
+
+  private var place: String {
+    note.projectId.flatMap { store.projects[$0]?.displayName } ?? "Privada"
+  }
 
   var body: some View {
     Button { nav.openNote(note.id) } label: {
@@ -88,8 +116,9 @@ struct NoteRowLink: View {
         VStack(alignment: .leading, spacing: 2) {
           Text(note.title).lineLimit(1).foregroundStyle(.primary)
           let text = preview ?? note.excerpt
-          if !text.isEmpty {
-            Text(text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+          let line = showPlace ? (text.isEmpty ? place : "\(place) · \(text)") : text
+          if !line.isEmpty {
+            Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
           }
         }
         Spacer(minLength: 4)
