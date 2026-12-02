@@ -1,8 +1,11 @@
 import A1Kit
 import SwiftUI
 
-/// "Inicio": smart tiles, the latest notes, "Mis proyectos" with a ⋯ menu per project, and "Archivados" (web: ProjectsHomeView).
+/// "Inicio": smart tiles, the latest notes (if turned on in Preferencias), "Mis proyectos" with a ⋯ menu per project, and "Archivados" (web: ProjectsHomeView).
 struct HomeView: View {
+  /// Settings › Preferencias: the latest notes on Inicio (off for now; this device only).
+  static let showsNotesKey = "a1.homeShowsNotes"
+  @AppStorage(HomeView.showsNotesKey) private var showsNotes = false
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   @State private var archivedOpen = false
@@ -41,7 +44,7 @@ struct HomeView: View {
       }
 
       // The latest notes; all of them are in Notas.
-      let recent = Array(store.orderedNotes.prefix(5))
+      let recent = showsNotes ? Array(store.orderedNotes.prefix(5)) : []
       if !recent.isEmpty {
         Section {
           ForEach(recent) { NoteRowLink(note: $0) }

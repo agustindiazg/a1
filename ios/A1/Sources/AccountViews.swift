@@ -364,6 +364,7 @@ struct SettingsView: View {
   @Environment(Nav.self) private var nav
   @AppStorage("a1.theme") private var themeRaw = AppTheme.system.rawValue
   @AppStorage("a1.density") private var densityRaw = AppDensity.comfortable.rawValue
+  @AppStorage(HomeView.showsNotesKey) private var homeShowsNotes = false
 
   @State private var emailDraft = ""
   @State private var emailLoaded = false
@@ -432,10 +433,11 @@ struct SettingsView: View {
             Text("Próximos").tag(StartView.upcoming)
             Text("Asignadas a mí").tag(StartView.assigned)
           }
+          Toggle("Notas recientes en Inicio", isOn: $homeShowsNotes)
         } header: {
           Text("Preferencias")
         } footer: {
-          Text("Tareas completadas y Abrir al iniciar se sincronizan en todos tus dispositivos. Tema y Densidad son locales de este dispositivo.")
+          Text("Tareas completadas y Abrir al iniciar se sincronizan en todos tus dispositivos. Tema, Densidad y Notas recientes en Inicio son locales de este dispositivo.")
         }
 
         // MARK: Seguridad y acceso
