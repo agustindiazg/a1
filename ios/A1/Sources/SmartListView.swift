@@ -14,6 +14,39 @@ enum SmartKind: Hashable {
   }
 }
 
+/// How Hoy, Todas and Asignadas are ordered (web: the Manual / Prioridad / Fecha sort menu). Saved on
+/// this device, one choice per view.
+enum TaskSort: String, CaseIterable, Identifiable {
+  case manual, priority, time
+
+  var id: String { rawValue }
+
+  /// "Hora" on Hoy (one day); "Fecha" where tasks span days.
+  func label(for kind: SmartKind) -> String {
+    switch self {
+    case .manual: "Manual"
+    case .priority: "Prioridad"
+    case .time: kind == .today ? "Hora" : "Fecha"
+    }
+  }
+
+  /// Orders tasks already in manual order (date, then position); ties keep that order.
+  func apply(_ tasks: [TaskItem]) -> [TaskItem] {
+    guard self != .manual else { return tasks }
+    return tasks.enumerated().sorted { a, b in
+      let (x, y) = (a.element, b.element)
+      if self == .priority, x.priority != y.priority { return x.priority.rawValue > y.priority.rawValue }
+      if self == .time {
+        let kx = "\(x.dueDate ?? "9999-99-99") \(x.dueTime ?? "99:99")"
+        let ky = "\(y.dueDate ?? "9999-99-99") \(y.dueTime ?? "99:99")"
+        if kx != ky { return kx < ky }
+        if x.priority != y.priority { return x.priority.rawValue > y.priority.rawValue }
+      }
+      return a.offset < b.offset
+    }.map(\.element)
+  }
+}
+
 /// Hoy · Próximos · Todas · Asignadas a mí (web: SmartView). Overdue tasks get their own section with
 /// "Pasar todas a Hoy"; Próximos groups the next 7 days by day, then "Más adelante"; Todas shows every
 /// task in one unified project with a collapsible Completed section.
@@ -23,6 +56,21 @@ struct SmartListView: View {
   let kind: SmartKind
   @State private var completedTodayOpen = false
   @State private var completedAllOpen = false
+  @AppStorage("a1.sort.today") private var todaySortRaw = TaskSort.manual.rawValue
+  @AppStorage("a1.sort.all") private var allSortRaw = TaskSort.manual.rawValue
+  @AppStorage("a1.sort.assigned") private var assignedSortRaw = TaskSort.manual.rawValue
+
+  /// This view's sort choice, or nil where there's no sort menu (Próximos is grouped by day).
+  private var sortRaw: Binding<String>? {
+    switch kind {
+    case .today: $todaySortRaw
+    case .all: $allSortRaw
+    case .assigned: $assignedSortRaw
+    case .upcoming: nil
+    }
+  }
+
+  private var sort: TaskSort { sortRaw.flatMap { TaskSort(rawValue: $0.wrappedValue) } ?? .manual }
 
   private var todaySubtitle: String {
     Date.now
@@ -46,7 +94,25 @@ struct SmartListView: View {
     .navigationTitle(kind.title)
     .modifier(OptionalNavigationSubtitle(subtitle: kind == .today ? todaySubtitle : nil))
     #endif
-    .toolbar { NewTaskToolbarItem() }
+    .toolbar {
+      if let sortRaw {
+        ToolbarItem(placement: .a1Trailing) {
+          Menu {
+            Picker("Ordenar", selection: sortRaw) {
+              ForEach(TaskSort.allCases) { Text($0.label(for: kind)).tag($0.rawValue) }
+            }
+          } label: {
+            Image(systemName: "arrow.up.arrow.down")
+          }
+          .menuIndicator(.hidden)
+          .help("Ordenar")
+          .accessibilityLabel("Ordenar")
+          .accessibilityIdentifier("action.sort")
+        }
+        ToolbarSpacer(.fixed, placement: .a1Trailing)
+      }
+      NewTaskToolbarItem()
+    }
     .refreshable { store.resume() }
   }
 
@@ -417,7 +483,7 @@ struct SmartListView: View {
   private var groups: Groups {
     var g = Groups()
     if kind == .all {
-      g.allOpen = store.allOpenTasks
+      g.allOpen = sort.apply(store.allOpenTasks)
       g.allDone = store.allCompletedTasks
       return g
     }
@@ -446,7 +512,7 @@ struct SmartListView: View {
       }
     }
     g.days = byDay.keys.sorted().map { ($0, byDay[$0]!) }
-    g.assigned = store.assignedToMe
+    g.assigned = kind == .assigned ? sort.apply(store.assignedToMe) : store.assignedToMe
     if kind == .today {
       g.completedToday = allVisible
         .filter {
@@ -456,6 +522,8 @@ struct SmartListView: View {
             && cal.isDateInToday(Date(timeIntervalSince1970: $0.updatedAt / 1000))
         }
         .sorted { $0.updatedAt > $1.updatedAt }
+      g.overdue = sort.apply(g.overdue)
+      g.today = sort.apply(g.today)
     }
     return g
   }
