@@ -187,7 +187,7 @@ struct NoteDetailView: View {
             .onSubmit { commitTitle(); editor.focus() }
             .accessibilityIdentifier("note.title")
           if let meta {
-            Text(editedLine(meta))
+            Text("\(editedLine(meta)) · \(statusLabel)")
               .font(.footnote)
               .foregroundStyle(.secondary)
           }
@@ -207,14 +207,26 @@ struct NoteDetailView: View {
     #if os(iOS)
     .navigationBarTitleDisplayMode(.inline)
     #endif
+    // Every action in sight (three fit next to Back on an iPhone): move, share, delete.
     .toolbar {
       ToolbarItem(placement: .a1Trailing) {
-        Text(statusLabel).font(.caption).foregroundStyle(.secondary)
+        Menu { moveItems(meta) } label: { Image(systemName: "folder") }
+          .menuIndicator(.hidden)
+          .help("Mover a")
+          .accessibilityLabel("Mover a")
       }
       ToolbarItem(placement: .a1Trailing) {
-        Menu { menuItems(meta) } label: { Image(systemName: "ellipsis") }
-          .menuIndicator(.hidden)
-          .accessibilityLabel("Opciones de la nota")
+        ShareLink(item: markdownForSharing(), preview: SharePreview(title.isEmpty ? "Nota" : title)) {
+          Image(systemName: "square.and.arrow.up")
+        }
+        .help("Compartir como Markdown")
+        .accessibilityLabel("Compartir como Markdown")
+      }
+      ToolbarItem(placement: .a1Trailing) {
+        // No confirmation: deleting shows "Deshacer".
+        Button(role: .destructive) { delete() } label: { Image(systemName: "trash") }
+          .help("Eliminar nota")
+          .accessibilityLabel("Eliminar nota")
       }
     }
     .task { await load() }
@@ -267,25 +279,17 @@ struct NoteDetailView: View {
     }
   }
 
-  @ViewBuilder private func menuItems(_ meta: NoteMeta?) -> some View {
-    Menu {
-      Button { move(to: .some(nil)) } label: {
-        Label("Privada", systemImage: meta?.projectId == nil ? "checkmark" : "lock")
-      }
-      Divider()
-      ForEach(store.orderedProjects) { project in
-        Button { move(to: .some(project.id)) } label: {
-          if meta?.projectId == project.id { Label(project.displayName, systemImage: "checkmark") } else { Text(project.displayName) }
-        }
-      }
-    } label: {
-      Label("Mover a", systemImage: "folder")
-    }
-    ShareLink(item: markdownForSharing(), preview: SharePreview(title.isEmpty ? "Nota" : title)) {
-      Label("Compartir como Markdown", systemImage: "square.and.arrow.up")
+  /// "Mover a": private, or one of your projects (the current place is checked).
+  @ViewBuilder private func moveItems(_ meta: NoteMeta?) -> some View {
+    Button { move(to: .some(nil)) } label: {
+      Label("Privada", systemImage: meta?.projectId == nil ? "checkmark" : "lock")
     }
     Divider()
-    Button(role: .destructive) { delete() } label: { Label("Eliminar nota", systemImage: "trash") }
+    ForEach(store.orderedProjects) { project in
+      Button { move(to: .some(project.id)) } label: {
+        if meta?.projectId == project.id { Label(project.displayName, systemImage: "checkmark") } else { Text(project.displayName) }
+      }
+    }
   }
 
   private func markdownForSharing() -> String {
