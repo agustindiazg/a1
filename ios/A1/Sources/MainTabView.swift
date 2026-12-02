@@ -253,17 +253,29 @@ struct NewTaskToolbarItem: ToolbarContent {
         .accessibilityLabel("Nueva tarea")
         .accessibilityIdentifier("action.newTask")
       #else
-      // Accent glass, slightly see-through, with a white "+": the same on every screen.
-      Button { nav.sheet = .capture } label: {
-        Image(systemName: "plus").fontWeight(.semibold).foregroundStyle(.white)
-      }
-        .buttonStyle(.glassProminent)
-        .tint(Color.a1Tint.opacity(0.85))
+      Button { nav.sheet = .capture } label: { Image(systemName: "plus") }
+        .a1PrimaryAction()
         .disabled(store.orderedProjects.isEmpty)
         .accessibilityLabel("Nueva tarea")
         .accessibilityIdentifier("action.newTask")
       #endif
     }
+  }
+}
+
+extension View {
+  /// The top bar's main action ("+" for a task, "new note"): accent glass, slightly see-through, with a
+  /// white glyph. The same on every screen; on Mac it stays a plain toolbar button.
+  @ViewBuilder func a1PrimaryAction() -> some View {
+    #if os(iOS)
+    self
+      .fontWeight(.semibold)
+      .foregroundStyle(.white)
+      .buttonStyle(.glassProminent)
+      .tint(Color.a1Tint.opacity(0.85))
+    #else
+    self
+    #endif
   }
 }
 

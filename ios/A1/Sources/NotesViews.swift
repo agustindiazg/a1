@@ -61,6 +61,7 @@ struct NotesListView: View {
     .toolbar {
       ToolbarItem(placement: .a1Trailing) {
         Button { create(in: nil) } label: { Image(systemName: "square.and.pencil") }
+          .a1PrimaryAction()
           .help("Nueva nota")
           .accessibilityLabel("Nueva nota")
       }
