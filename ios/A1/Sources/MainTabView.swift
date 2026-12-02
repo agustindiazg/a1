@@ -243,8 +243,7 @@ struct ToastView: View {
 struct NewTaskToolbarItem: ToolbarContent {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
-  /// A filled circle of its own. Off on Inicio, where "+" shares one glass pill with search
-  /// (a prominent button always gets its own capsule).
+  /// A filled (prominent) glass circle. Off on Inicio, where "+" is a plain glass button next to search.
   var prominent = true
 
   var body: some ToolbarContent {
