@@ -109,6 +109,7 @@ struct AppPresentations: ViewModifier {
           case let .transferLeave(id): TransferLeaveSheet(projectId: id)
           case let .editTask(id): EditTaskSheet(taskId: id)
           case let .dueDate(id): DueDateSheet(taskId: id)
+          case .customizeHome: HomeCustomizeSheet()
           }
         }
         .presentationSizing(.form) // iPad: a centered form, not a full page

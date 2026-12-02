@@ -1,64 +1,129 @@
 import A1Kit
 import SwiftUI
 
-/// "Inicio": smart tiles, the latest notes (if turned on in Preferencias), "Mis proyectos" with a ⋯ menu per project, and "Archivados" (web: ProjectsHomeView).
+/// "Inicio": tiles (Hoy, Próximos, Todas, Asignadas), recent notes, "Mis proyectos" with a ⋯ menu per
+/// project, and "Archivados" (web: ProjectsHomeView). Which ones show, and in what order, is up to the
+/// person ("Personalizar Inicio", the leading button).
 struct HomeView: View {
-  /// Settings › Preferencias: the latest notes on Inicio (off for now; this device only).
-  static let showsNotesKey = "a1.homeShowsNotes"
-  @AppStorage(HomeView.showsNotesKey) private var showsNotes = false
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
+  @AppStorage(HomeLayout.key) private var layoutRaw = ""
   @State private var archivedOpen = false
+
+  /// Consecutive tiles share one grid; every other section stands alone.
+  private enum Block: Identifiable {
+    case tiles([HomeSection])
+    case section(HomeSection)
+
+    var id: String {
+      switch self {
+      case let .tiles(sections): "tiles-" + sections.map(\.rawValue).joined(separator: "-")
+      case let .section(section): section.rawValue
+      }
+    }
+  }
+
+  private var blocks: [Block] {
+    let shown = HomeLayout.decode(layoutRaw).filter(\.visible).map(\.section).filter { section in
+      switch section {
+      case .assigned: store.hasSharedProject
+      case .archived: !store.archivedProjects.isEmpty
+      case .notes: !store.notes.isEmpty
+      default: true
+      }
+    }
+    var blocks: [Block] = []
+    for section in shown {
+      if section.isTile, case let .tiles(previous)? = blocks.last {
+        blocks[blocks.count - 1] = .tiles(previous + [section])
+      } else {
+        blocks.append(section.isTile ? .tiles([section]) : .section(section))
+      }
+    }
+    return blocks
+  }
 
   var body: some View {
     List {
-      Section {
-        VStack(spacing: 12) {
-          HStack(spacing: 12) {
-            SmartTile(title: "Hoy", symbol: "calendar", tint: .accentColor, count: store.todayTasks.count) {
-              nav.homePath.append(.today)
-            }
-            SmartTile(title: "Próximos", symbol: "calendar.badge.clock", tint: .red, count: store.upcomingWeekCount) {
-              nav.homePath.append(.upcoming)
-            }
-          }
-          if store.hasSharedProject {
-            HStack(spacing: 12) {
-              SmartTile(title: "Todas", symbol: "tray.fill", tint: .gray, count: store.allOpenTasks.count) {
-                nav.homePath.append(.all)
-              }
-              SmartTile(title: "Asignadas a mí", symbol: "person.crop.circle.badge.checkmark", tint: .purple,
-                        count: store.assignedToMe.count) {
-                nav.homePath.append(.assigned)
-              }
-            }
+      ForEach(blocks) { block in
+        switch block {
+        case let .tiles(sections): tiles(sections)
+        case let .section(section): self.section(section)
+        }
+      }
+    }
+    .a1ListStyle()
+    #if os(iOS)
+    .listSectionSpacing(.compact)
+    #endif
+    .navigationTitle("Inicio")
+    .toolbar {
+      ToolbarItem(placement: .a1Leading) {
+        Button { nav.sheet = .customizeHome } label: { Image(systemName: "square.grid.2x2") }
+          .help("Personalizar Inicio")
+          .accessibilityLabel("Personalizar Inicio")
+          .accessibilityIdentifier("home.customize")
+      }
+      ToolbarItem(placement: .a1Leading) {
+        ConnectionBadge(status: store.connection)
+      }
+      // Search and "+": two separate glass buttons.
+      SearchToolbarItem()
+      ToolbarSpacer(.fixed, placement: .a1Trailing)
+      NewTaskToolbarItem()
+    }
+  }
+
+  // MARK: tiles
+
+  @ViewBuilder private func tiles(_ sections: [HomeSection]) -> some View {
+    Section {
+      VStack(spacing: 12) {
+        let rows = stride(from: 0, to: sections.count, by: 2).map { Array(sections[$0..<min($0 + 2, sections.count)]) }
+        ForEach(rows, id: \.self) { row in
+          if row.count == 2 {
+            HStack(spacing: 12) { tile(row[0]); tile(row[1]) }
           } else {
-            SmartTile(title: "Todas", symbol: "tray.fill", tint: .gray,
-                      count: store.allOpenTasks.count, wide: true) {
-              nav.homePath.append(.all)
-            }
+            tile(row[0], wide: true)
           }
         }
-        .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.clear)
       }
+      .listRowInsets(EdgeInsets())
+      .listRowBackground(Color.clear)
+    }
+  }
 
+  private func tile(_ section: HomeSection, wide: Bool = false) -> some View {
+    let (tint, count, route): (Color, Int, Nav.Route) = switch section {
+    case .today: (.accentColor, store.todayTasks.count, .today)
+    case .upcoming: (.red, store.upcomingWeekCount, .upcoming)
+    case .assigned: (.purple, store.assignedToMe.count, .assigned)
+    default: (.gray, store.allOpenTasks.count, .all)
+    }
+    return SmartTile(title: section.title, symbol: section.symbol, tint: tint, count: count, wide: wide) {
+      nav.homePath.append(route)
+    }
+  }
+
+  // MARK: sections
+
+  @ViewBuilder private func section(_ section: HomeSection) -> some View {
+    switch section {
+    case .notes:
       // The latest notes; all of them are in Notas.
-      let recent = showsNotes ? Array(store.orderedNotes.prefix(5)) : []
-      if !recent.isEmpty {
-        Section {
-          ForEach(recent) { NoteRowLink(note: $0) }
-          if store.notes.count > recent.count {
-            Button { nav.go(.notes) } label: {
-              Text("Ver todas las notas (\(store.notes.count))").font(.subheadline.weight(.medium))
-            }
-            .foregroundStyle(Color.accentColor)
+      let recent = Array(store.orderedNotes.prefix(5))
+      Section {
+        ForEach(recent) { NoteRowLink(note: $0) }
+        if store.notes.count > recent.count {
+          Button { nav.go(.notes) } label: {
+            Text("Ver todas las notas (\(store.notes.count))").font(.subheadline.weight(.medium))
           }
-        } header: {
-          Text("Notas recientes")
+          .foregroundStyle(Color.accentColor)
         }
+      } header: {
+        Text("Notas recientes")
       }
-
+    case .projects:
       Section("Mis proyectos") {
         ForEach(store.orderedProjects) { project in
           HomeProjectRow(project: project, unread: store.hasUnread(project.id))
@@ -78,30 +143,16 @@ struct HomeView: View {
           .foregroundStyle(Color.accentColor)
         }
       }
-
-      if !store.archivedProjects.isEmpty {
-        Section(isExpanded: $archivedOpen) {
-          ForEach(store.archivedProjects) { project in
-            HomeProjectRow(project: project, unread: false)
-          }
-        } header: {
-          Label("Archivados (\(store.archivedProjects.count))", systemImage: "archivebox")
+    case .archived:
+      Section(isExpanded: $archivedOpen) {
+        ForEach(store.archivedProjects) { project in
+          HomeProjectRow(project: project, unread: false)
         }
+      } header: {
+        Label("Archivados (\(store.archivedProjects.count))", systemImage: "archivebox")
       }
-    }
-    .a1ListStyle()
-    #if os(iOS)
-    .listSectionSpacing(.compact)
-    #endif
-    .navigationTitle("Inicio")
-    .toolbar {
-      ToolbarItem(placement: .a1Leading) {
-        ConnectionBadge(status: store.connection)
-      }
-      // Search and "+": two separate glass buttons.
-      SearchToolbarItem()
-      ToolbarSpacer(.fixed, placement: .a1Trailing)
-      NewTaskToolbarItem()
+    default:
+      EmptyView()
     }
   }
 }

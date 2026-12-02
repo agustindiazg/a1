@@ -49,6 +49,7 @@ final class Nav {
     case transferLeave(ProjectID)
     case editTask(TaskID)
     case dueDate(TaskID)
+    case customizeHome
 
     var id: String {
       switch self {
@@ -58,6 +59,7 @@ final class Nav {
       case let .transferLeave(id): "transfer-\(id)"
       case let .editTask(id): "edit-\(id)"
       case let .dueDate(id): "due-\(id)"
+      case .customizeHome: "customize-home"
       }
     }
   }
