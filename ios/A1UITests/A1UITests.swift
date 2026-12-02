@@ -89,7 +89,7 @@ final class A1UITests: XCTestCase {
 
     // The task shows up in the private note owner's first project (the keyboard hides the tab bar).
     app.navigationBars.buttons.element(boundBy: 0).tap() // back to Notas (closes the keyboard)
-    waitFor(app.staticTexts["Privadas"])
+    waitFor(app.navigationBars["Notas"])
     shot("21-notes-list")
     app.tabBars.buttons["Inicio"].tap()
     row("My tasks").tap()
