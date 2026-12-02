@@ -243,6 +243,9 @@ struct ToastView: View {
 struct NewTaskToolbarItem: ToolbarContent {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
+  /// A filled circle of its own. Off on Inicio, where "+" shares one glass pill with search
+  /// (a prominent button always gets its own capsule).
+  var prominent = true
 
   var body: some ToolbarContent {
     ToolbarItem(placement: .a1Trailing) {
@@ -253,11 +256,19 @@ struct NewTaskToolbarItem: ToolbarContent {
         .accessibilityLabel("Nueva tarea")
         .accessibilityIdentifier("action.newTask")
       #else
-      Button { nav.sheet = .capture } label: { Image(systemName: "plus") }
-        .buttonStyle(.glassProminent)
-        .disabled(store.orderedProjects.isEmpty)
-        .accessibilityLabel("Nueva tarea")
-        .accessibilityIdentifier("action.newTask")
+      if prominent {
+        Button { nav.sheet = .capture } label: { Image(systemName: "plus") }
+          .buttonStyle(.glassProminent)
+          .disabled(store.orderedProjects.isEmpty)
+          .accessibilityLabel("Nueva tarea")
+          .accessibilityIdentifier("action.newTask")
+      } else {
+        Button { nav.sheet = .capture } label: { Image(systemName: "plus").fontWeight(.semibold) }
+          .tint(.accentColor)
+          .disabled(store.orderedProjects.isEmpty)
+          .accessibilityLabel("Nueva tarea")
+          .accessibilityIdentifier("action.newTask")
+      }
       #endif
     }
   }
