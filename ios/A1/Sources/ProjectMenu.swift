@@ -34,21 +34,21 @@ struct ProjectMenuItems: View {
           Label(project.cover == nil ? "Agregar portada" : "Portada", systemImage: "photo")
         }
         if !inProject {
-          Button { nav.sheet = .projectSettings(projectId) } label: { Label("Ajustes del proyecto…", systemImage: "slider.horizontal.3") }
+          Button { nav.sheet = .projectSettings(projectId) } label: { Label("Ajustes…", systemImage: "slider.horizontal.3") }
         }
         Button {
           Pasteboard.copy(store.markdown(for: projectId))
-          nav.show("Copiada como Markdown")
-        } label: { Label("Copiar como Markdown", systemImage: "doc.on.clipboard") }
+          nav.show("Proyecto copiado como Markdown")
+        } label: { Label("Copiar", systemImage: "doc.on.clipboard") }
       }
 
       Section {
         CompletedModePicker(projectId: projectId)
         if doneCount > 0 {
           Button { store.uncheckAll(in: projectId) } label: {
-            Label("Desmarcar todas (\(doneCount))", systemImage: "arrow.counterclockwise")
+            Label("Desmarcar (\(doneCount))", systemImage: "arrow.counterclockwise")
           }
-          Button { nav.confirm = .clearCompleted(projectId) } label: { Label("Limpiar completadas…", systemImage: "eraser") }
+          Button { nav.confirm = .clearCompleted(projectId) } label: { Label("Limpiar…", systemImage: "eraser") }
         }
         if shared {
           let muted = prefs?.muted ?? false
@@ -56,7 +56,7 @@ struct ProjectMenuItems: View {
             store.setPrefs(projectId, ProjectPrefsPatch(muted: !muted))
             nav.show(muted ? "Se activaron las alertas de “\(project.name)”" : "Se silenciaron las alertas de “\(project.name)”")
           } label: {
-            Label(muted ? "Activar alertas en vivo" : "Silenciar alertas en vivo", systemImage: muted ? "bell" : "bell.slash")
+            Label(muted ? "Activar alertas" : "Silenciar", systemImage: muted ? "bell" : "bell.slash")
           }
         }
         let archived = prefs?.archived ?? false
@@ -64,7 +64,7 @@ struct ProjectMenuItems: View {
           store.setPrefs(projectId, ProjectPrefsPatch(archived: !archived))
           nav.show(archived ? "Se desarchivó “\(project.name)”" : "Se archivó “\(project.name)”")
         } label: {
-          Label(archived ? "Desarchivar proyecto" : "Archivar proyecto", systemImage: archived ? "archivebox.fill" : "archivebox")
+          Label(archived ? "Desarchivar" : "Archivar", systemImage: archived ? "archivebox.fill" : "archivebox")
         }
       }
 
@@ -72,15 +72,15 @@ struct ProjectMenuItems: View {
         if isOwner {
           if shared {
             Button { nav.sheet = .transferLeave(projectId) } label: {
-              Label("Salir del proyecto…", systemImage: "rectangle.portrait.and.arrow.right")
+              Label("Salir…", systemImage: "rectangle.portrait.and.arrow.right")
             }
           }
           Button(role: .destructive) { nav.confirm = .deleteProject(projectId) } label: {
-            Label("Eliminar proyecto…", systemImage: "trash")
+            Label("Eliminar…", systemImage: "trash")
           }
         } else {
           Button(role: .destructive) { nav.confirm = .leaveProject(projectId) } label: {
-            Label("Salir del proyecto…", systemImage: "rectangle.portrait.and.arrow.right")
+            Label("Salir…", systemImage: "rectangle.portrait.and.arrow.right")
           }
         }
       }
@@ -88,7 +88,8 @@ struct ProjectMenuItems: View {
   }
 }
 
-/// "Tareas completadas ▸": a per-project override of the account default. Only this user sees it.
+/// "Completadas ▸" (menu) / "Tareas completadas" (settings): a per-project override of the account
+/// default. Only this user sees it. In the menu it's one short line; the choice is checked inside.
 struct CompletedModePicker: View {
   @Environment(AppStore.self) private var store
   let projectId: ProjectID
@@ -100,17 +101,16 @@ struct CompletedModePicker: View {
       get: { store.prefs[projectId]?.completed ?? nil },
       set: { store.setPrefs(projectId, ProjectPrefsPatch(completed: .some($0))) }
     )) {
-      Text(inForm ? "Por defecto" : "Usar predeterminado (\(defaultMode.shortLabel))")
+      Text(inForm ? "Por defecto" : "Por defecto (\(defaultMode.shortLabel))")
         .tag(CompletedMode?.none)
       ForEach(CompletedMode.allCases, id: \.self) { mode in
-        Text(inForm ? mode.shortLabel : mode.label).tag(CompletedMode?.some(mode))
+        Text(mode.shortLabel).tag(CompletedMode?.some(mode))
       }
     } label: {
       if inForm {
         Text("Tareas completadas")
       } else {
-        Label("Tareas completadas", systemImage: "checklist")
-        Text(store.prefs[projectId]?.completed?.shortLabel ?? "Por defecto")
+        Label("Completadas", systemImage: "checklist")
       }
     }
     .pickerStyle(.menu)

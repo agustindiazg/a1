@@ -146,7 +146,7 @@ final class A1UITests: XCTestCase {
     // The project's ⋯ menu (share, settings and rename are on screen, so not in it).
     app.buttons["Opciones del proyecto"].tap()
     waitFor(app.buttons["Agregar portada"])
-    XCTAssertFalse(app.buttons["Ajustes del proyecto…"].exists)
+    XCTAssertFalse(app.buttons["Ajustes…"].exists)
     shot("07-project-menu")
 
     // Notion-style header: pick a cover from the ⋯ menu.
