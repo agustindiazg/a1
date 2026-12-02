@@ -98,10 +98,10 @@ struct HomeView: View {
       ToolbarItem(placement: .a1Leading) {
         ConnectionBadge(status: store.connection)
       }
-      // Search and "+": two separate glass buttons, neither filled.
+      // Search and "+": two separate glass buttons.
       SearchToolbarItem()
       ToolbarSpacer(.fixed, placement: .a1Trailing)
-      NewTaskToolbarItem(prominent: false)
+      NewTaskToolbarItem()
     }
   }
 }

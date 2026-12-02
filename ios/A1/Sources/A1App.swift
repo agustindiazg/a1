@@ -46,7 +46,7 @@ struct A1App: App {
         .environment(store)
         .environment(nav)
         .environment(\.locale, .app)
-        .tint(A1App.isDevEnvironment ? Color("AccentColorDev") : Color("AccentColor"))
+        .tint(Color.a1Tint)
         .preferredColorScheme((AppTheme(rawValue: themeRaw) ?? .system).colorScheme)
         .task {
           QuickCaptureCoordinator.shared.store = store

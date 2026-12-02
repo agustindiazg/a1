@@ -243,8 +243,6 @@ struct ToastView: View {
 struct NewTaskToolbarItem: ToolbarContent {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
-  /// A filled (prominent) glass circle. Off on Inicio, where "+" is a plain glass button next to search.
-  var prominent = true
 
   var body: some ToolbarContent {
     ToolbarItem(placement: .a1Trailing) {
@@ -255,19 +253,15 @@ struct NewTaskToolbarItem: ToolbarContent {
         .accessibilityLabel("Nueva tarea")
         .accessibilityIdentifier("action.newTask")
       #else
-      if prominent {
-        Button { nav.sheet = .capture } label: { Image(systemName: "plus") }
-          .buttonStyle(.glassProminent)
-          .disabled(store.orderedProjects.isEmpty)
-          .accessibilityLabel("Nueva tarea")
-          .accessibilityIdentifier("action.newTask")
-      } else {
-        Button { nav.sheet = .capture } label: { Image(systemName: "plus").fontWeight(.semibold) }
-          .tint(.accentColor)
-          .disabled(store.orderedProjects.isEmpty)
-          .accessibilityLabel("Nueva tarea")
-          .accessibilityIdentifier("action.newTask")
+      // Accent glass, slightly see-through, with a white "+": the same on every screen.
+      Button { nav.sheet = .capture } label: {
+        Image(systemName: "plus").fontWeight(.semibold).foregroundStyle(.white)
       }
+        .buttonStyle(.glassProminent)
+        .tint(Color.a1Tint.opacity(0.85))
+        .disabled(store.orderedProjects.isEmpty)
+        .accessibilityLabel("Nueva tarea")
+        .accessibilityIdentifier("action.newTask")
       #endif
     }
   }

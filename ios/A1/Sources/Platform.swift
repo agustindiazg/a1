@@ -133,6 +133,10 @@ enum Pasteboard {
 }
 
 extension Color {
+  /// The app's accent (orange; the dev build has its own shade). `Color.accentColor` with an opacity
+  /// can resolve to the system blue inside toolbars, so tinted glass uses this instead.
+  static var a1Tint: Color { A1App.isDevEnvironment ? Color("AccentColorDev") : Color("AccentColor") }
+
   static var a1TertiaryFill: Color {
     #if canImport(AppKit)
     Color.primary.opacity(0.08)
