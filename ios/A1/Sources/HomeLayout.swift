@@ -34,9 +34,13 @@ enum HomeSection: String, CaseIterable, Codable, Identifiable {
   /// Shown as a tile; consecutive tiles share the two-column grid.
   var isTile: Bool { [.today, .upcoming, .all, .assigned].contains(self) }
 
+  /// "Mis proyectos" is Inicio's minimum: it can move, never hide.
+  var alwaysVisible: Bool { self == .projects }
+
   /// Only some accounts have it to show (Asignadas needs a shared project; Archivados, an archived one).
   var note: String? {
     switch self {
+    case .projects: "Siempre visible"
     case .assigned: "Si tenés proyectos compartidos"
     case .archived: "Si tenés proyectos archivados"
     default: nil
@@ -69,7 +73,9 @@ enum HomeLayout {
           let saved = try? JSONDecoder().decode([HomeLayoutItem].self, from: data), !saved.isEmpty else {
       return initial()
     }
-    var items = saved.filter { item in HomeSection.allCases.contains(item.section) }
+    var items = saved
+      .filter { item in HomeSection.allCases.contains(item.section) }
+      .map { $0.section.alwaysVisible ? HomeLayoutItem(section: $0.section, visible: true) : $0 }
     var seen = Set(items.map(\.section))
     for (index, item) in defaults.enumerated() where !seen.contains(item.section) {
       items.insert(item, at: min(index, items.count))
@@ -100,7 +106,7 @@ struct HomeCustomizeSheet: View {
       List {
         Section {
           ForEach($items, id: \.section) { $item in
-            Toggle(isOn: $item.visible) {
+            Toggle(isOn: Binding(get: { item.visible || item.section.alwaysVisible }, set: { item.visible = $0 })) {
               VStack(alignment: .leading, spacing: 2) {
                 Label(item.section.title, systemImage: item.section.symbol)
                 if let note = item.section.note {
@@ -108,6 +114,7 @@ struct HomeCustomizeSheet: View {
                 }
               }
             }
+            .disabled(item.section.alwaysVisible)
             .accessibilityIdentifier("home.section.\(item.section.rawValue)")
           }
           .onMove { items.move(fromOffsets: $0, toOffset: $1) }
