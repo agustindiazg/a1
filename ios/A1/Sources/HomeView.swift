@@ -1,8 +1,8 @@
 import A1Kit
 import SwiftUI
 
-/// "Proyectos": smart tiles, "Mis proyectos" with a ⋯ menu per project, and "Archivados" (web: ProjectsHomeView).
-struct ProjectsHomeView: View {
+/// "Inicio": smart tiles, the latest notes, "Mis proyectos" with a ⋯ menu per project, and "Archivados" (web: ProjectsHomeView).
+struct HomeView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   @State private var archivedOpen = false
@@ -13,31 +13,47 @@ struct ProjectsHomeView: View {
         VStack(spacing: 12) {
           HStack(spacing: 12) {
             SmartTile(title: "Hoy", symbol: "calendar", tint: .accentColor, count: store.todayTasks.count) {
-              nav.projectsPath.append(.today)
+              nav.homePath.append(.today)
             }
             SmartTile(title: "Próximos", symbol: "calendar.badge.clock", tint: .red, count: store.upcomingWeekCount) {
-              nav.projectsPath.append(.upcoming)
+              nav.homePath.append(.upcoming)
             }
           }
           if store.hasSharedProject {
             HStack(spacing: 12) {
               SmartTile(title: "Todas", symbol: "tray.fill", tint: .gray, count: store.allOpenTasks.count) {
-                nav.projectsPath.append(.all)
+                nav.homePath.append(.all)
               }
               SmartTile(title: "Asignadas a mí", symbol: "person.crop.circle.badge.checkmark", tint: .purple,
                         count: store.assignedToMe.count) {
-                nav.projectsPath.append(.assigned)
+                nav.homePath.append(.assigned)
               }
             }
           } else {
             SmartTile(title: "Todas", symbol: "tray.fill", tint: .gray,
                       count: store.allOpenTasks.count, wide: true) {
-              nav.projectsPath.append(.all)
+              nav.homePath.append(.all)
             }
           }
         }
         .listRowInsets(EdgeInsets())
         .listRowBackground(Color.clear)
+      }
+
+      // The latest notes; all of them are in Notas.
+      let recent = Array(store.orderedNotes.prefix(5))
+      if !recent.isEmpty {
+        Section {
+          ForEach(recent) { NoteRowLink(note: $0) }
+          if store.notes.count > recent.count {
+            Button { nav.go(.notes) } label: {
+              Text("Ver todas las notas (\(store.notes.count))").font(.subheadline.weight(.medium))
+            }
+            .foregroundStyle(Color.accentColor)
+          }
+        } header: {
+          Text("Notas recientes")
+        }
       }
 
       Section("Mis proyectos") {
@@ -74,7 +90,7 @@ struct ProjectsHomeView: View {
     #if os(iOS)
     .listSectionSpacing(.compact)
     #endif
-    .navigationTitle("Proyectos")
+    .navigationTitle("Inicio")
     .toolbar {
       ToolbarItem(placement: .a1Leading) {
         ConnectionBadge(status: store.connection)
@@ -164,7 +180,7 @@ struct HomeProjectRow: View {
         if count > 0 { Text("\(count)").foregroundStyle(.secondary).monospacedDigit() }
       }
       .contentShape(Rectangle())
-      .onTapGesture { nav.projectsPath.append(.project(project.id)) }
+      .onTapGesture { nav.homePath.append(.project(project.id)) }
       .accessibilityElement(children: .combine)
       .accessibilityAddTraits(.isButton)
 

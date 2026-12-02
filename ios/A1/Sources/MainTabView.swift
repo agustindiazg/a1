@@ -29,8 +29,8 @@ struct AppShell: View {
 }
 
 #if os(iOS)
-/// iPhone layout: the system tab bar for navigation only (Proyectos · Hoy · Notas · Buscar · Perfil). Buscar is a
-/// plain tab rather than `role: .search`, which iOS pins apart at the trailing end, so Perfil can be last. Creating
+/// iPhone layout: the system tab bar for navigation only (Inicio · Hoy · Notas · Perfil). Search is the magnifying
+/// glass in the top bar, next to "+", pushed over the screen you're on (it used to be a tab). Creating
 /// a task is an action, so it lives in the top bar of each screen (NewTaskToolbarItem), never as a tab.
 struct MainTabView: View {
   @Environment(AppStore.self) private var store
@@ -44,9 +44,9 @@ struct MainTabView: View {
     )
 
     TabView(selection: $nav.tab) {
-      Tab("Proyectos", systemImage: "list.bullet", value: Nav.AppTab.projects) {
-        NavigationStack(path: $nav.projectsPath) {
-          ProjectsHomeView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
+      Tab("Inicio", systemImage: "house", value: Nav.AppTab.home) {
+        NavigationStack(path: $nav.homePath) {
+          HomeView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
         }
       }
       Tab("Hoy", systemImage: "calendar", value: Nav.AppTab.today) {
@@ -57,11 +57,6 @@ struct MainTabView: View {
       Tab("Notas", systemImage: "note.text", value: Nav.AppTab.notes) {
         NavigationStack(path: $nav.notesPath) {
           NotesListView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
-        }
-      }
-      Tab("Buscar", systemImage: "magnifyingglass", value: Nav.AppTab.search) {
-        NavigationStack(path: $nav.searchPath) {
-          SearchView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
         }
       }
       Tab("Perfil", systemImage: "person.crop.circle", value: Nav.AppTab.profile) {
@@ -89,6 +84,7 @@ struct RouteView: View {
     case .all: SmartListView(kind: .all)
     case .assigned: SmartListView(kind: .assigned)
     case let .note(id): NoteDetailView(noteId: id)
+    case .search: SearchView()
     }
   }
 }
@@ -249,6 +245,7 @@ struct NewTaskToolbarItem: ToolbarContent {
   @Environment(Nav.self) private var nav
 
   var body: some ToolbarContent {
+    SearchToolbarItem()
     ToolbarItem(placement: .a1Trailing) {
       #if os(macOS)
       Button { nav.sheet = .capture } label: { Image(systemName: "plus") }
@@ -263,6 +260,21 @@ struct NewTaskToolbarItem: ToolbarContent {
         .accessibilityLabel("Nueva tarea")
         .accessibilityIdentifier("action.newTask")
       #endif
+    }
+  }
+}
+
+/// Search, in the top bar next to "+" (iPhone). iPad and Mac have it in the sidebar.
+struct SearchToolbarItem: ToolbarContent {
+  @Environment(Nav.self) private var nav
+
+  var body: some ToolbarContent {
+    ToolbarItem(placement: .a1Trailing) {
+      if !nav.split {
+        Button { nav.openSearch() } label: { Image(systemName: "magnifyingglass") }
+          .accessibilityLabel("Buscar")
+          .accessibilityIdentifier("action.search")
+      }
     }
   }
 }

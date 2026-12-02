@@ -91,7 +91,7 @@ final class A1UITests: XCTestCase {
     app.navigationBars.buttons.element(boundBy: 0).tap() // back to Notas (closes the keyboard)
     waitFor(app.staticTexts["Privadas"])
     shot("21-notes-list")
-    app.tabBars.buttons["Proyectos"].tap()
+    app.tabBars.buttons["Inicio"].tap()
     row("My tasks").tap()
     waitFor(row("Comprar pan"))
     shot("22-task-from-note")
@@ -174,11 +174,10 @@ final class A1UITests: XCTestCase {
     waitFor(row("Comprar leche"))
     shot("10-today")
 
-    // "Buscar" tab.
-    app.tabBars.buttons["Buscar"].tap()
+    // Search: the magnifying glass next to "+", with the field ready to type.
+    app.buttons["action.search"].tap()
     let field = app.searchFields.firstMatch
     waitFor(field)
-    field.tap()
     field.typeText("leche")
     waitFor(row("Comprar leche"))
     shot("11-search")

@@ -6,7 +6,8 @@ import Observation
 /// search actions) can open the same sheets and confirmations the web app opens with `openDialog`.
 @MainActor @Observable
 final class Nav {
-  enum AppTab: Hashable, CaseIterable { case projects, today, notes, search, profile }
+  /// The iPhone tab bar: Inicio · Hoy · Notas · Perfil. Search is a screen pushed from the top bar's magnifying glass.
+  enum AppTab: Hashable, CaseIterable { case home, today, notes, profile }
 
   enum DetailFocusField: Hashable { case title }
 
@@ -19,6 +20,7 @@ final class Nav {
     case all
     case assigned
     case note(NoteID)
+    case search
   }
 
   /// A top-level place. On iPad (regular width) it's the sidebar selection; on iPhone it maps to a
@@ -35,6 +37,7 @@ final class Nav {
       case .all: self = .all
       case .assigned: self = .assigned
       case .note: self = .notes
+      case .search: self = .search
       }
     }
   }
@@ -97,11 +100,10 @@ final class Nav {
   var detailFocusField: DetailFocusField?
   var detailFocusToken = 0
 
-  var tab: AppTab = .projects
-  var projectsPath: [Route] = []
+  var tab: AppTab = .home
+  var homePath: [Route] = []
   var todayPath: [Route] = []
   var notesPath: [Route] = []
-  var searchPath: [Route] = []
   var searchQuery = ""
   var profilePath: [ProfileRoute] = []
   var sheet: Sheet?
@@ -136,14 +138,41 @@ final class Nav {
     }
     switch place {
     case .today: tab = .today; todayPath = []
-    case .upcoming: tab = .projects; projectsPath = [.upcoming]
-    case .all: tab = .projects; projectsPath = [.all]
-    case .assigned: tab = .projects; projectsPath = [.assigned]
-    case let .project(id): tab = .projects; projectsPath = [.project(id)]
+    case .upcoming: tab = .home; homePath = [.upcoming]
+    case .all: tab = .home; homePath = [.all]
+    case .assigned: tab = .home; homePath = [.assigned]
+    case let .project(id): tab = .home; homePath = [.project(id)]
     case .notes: tab = .notes; notesPath = []
-    case .search: tab = .search
+    case .search: openSearch()
     case .profile: tab = .profile
     }
+  }
+
+  /// The stack of the tab on screen (iPhone). Profile has its own routes, so it pushes onto Inicio.
+  private var currentPath: [Route] {
+    get {
+      switch tab {
+      case .home: homePath
+      case .today: todayPath
+      case .notes: notesPath
+      case .profile: []
+      }
+    }
+    set {
+      switch tab {
+      case .home: homePath = newValue
+      case .today: todayPath = newValue
+      case .notes: notesPath = newValue
+      case .profile: tab = .home; homePath = newValue
+      }
+    }
+  }
+
+  /// Search (the magnifying glass in the top bar): pushed over the screen you're on, so Back returns there.
+  /// On iPad and Mac it's in the sidebar.
+  func openSearch() {
+    if split { selection = .search; detailPath = []; return }
+    if currentPath.last != .search { currentPath.append(.search) }
   }
 
   /// Opens a note on top of whatever is on screen (from a project, a task, search), or in Notas.
@@ -153,13 +182,7 @@ final class Nav {
       detailPath.append(.note(id))
       return
     }
-    switch tab {
-    case .projects: projectsPath.append(.note(id))
-    case .today: todayPath.append(.note(id))
-    case .notes: notesPath.append(.note(id))
-    case .search: searchPath.append(.note(id))
-    case .profile: tab = .notes; notesPath = [.note(id)]
-    }
+    if tab == .profile { tab = .notes; notesPath = [.note(id)] } else { currentPath.append(.note(id)) }
   }
 
   /// A task's context: opens its note, making one (with the task inside) if it has none.
@@ -173,10 +196,9 @@ final class Nav {
 
   /// The note is gone (deleted, lost access): don't leave it open.
   func close(note id: NoteID) {
-    projectsPath.removeAll { $0 == .note(id) }
+    homePath.removeAll { $0 == .note(id) }
     todayPath.removeAll { $0 == .note(id) }
     notesPath.removeAll { $0 == .note(id) }
-    searchPath.removeAll { $0 == .note(id) }
     detailPath.removeAll { $0 == .note(id) }
   }
 
@@ -198,7 +220,7 @@ final class Nav {
       detailPath = []
       selectTask(task.id)
     } else {
-      searchPath.append(.project(task.projectId))
+      currentPath.append(.project(task.projectId))
       selectTask(task.id)
     }
   }
@@ -210,22 +232,20 @@ final class Nav {
 
   /// A search result: pushed over the results on iPhone, selected in the sidebar on iPad.
   func openFromSearch(_ route: Route) {
-    if split { go(Place(route)) } else { searchPath.append(route) }
+    if split { go(Place(route)) } else { currentPath.append(route) }
   }
 
   /// "Hoy" is on screen (new tasks then default to today).
   var onToday: Bool {
     if split { return selection == .today && detailPath.isEmpty }
-    return (tab == .today && todayPath.isEmpty)
-      || (tab == .projects && projectsPath.last == .today)
-      || (tab == .search && searchPath.last == .today)
+    return (tab == .today && todayPath.isEmpty) || currentPath.last == .today
   }
 
   /// The project is going away (deleted, left): don't leave its screen open.
   func close(_ project: ProjectID) {
-    projectsPath.removeAll { $0 == .project(project) }
+    homePath.removeAll { $0 == .project(project) }
     todayPath.removeAll { $0 == .project(project) }
-    searchPath.removeAll { $0 == .project(project) }
+    notesPath.removeAll { $0 == .project(project) }
     detailPath.removeAll { $0 == .project(project) }
     if selection == .project(project) { selection = .today }
   }
@@ -238,11 +258,10 @@ final class Nav {
       place = selection
     } else {
       switch tab {
-      case .projects: place = projectsPath.last.map(Place.init)
+      case .home: place = homePath.last.map(Place.init)
       case .today: place = .today
       case .notes: place = .notes
       case .profile: place = .profile
-      case .search: place = .search
       }
     }
     split = value
@@ -251,13 +270,13 @@ final class Nav {
     } else if let place {
       go(place)
     } else {
-      tab = .projects; projectsPath = []
+      tab = .home; homePath = []
     }
   }
 
   func reset() {
-    projectsPath = []; todayPath = []; notesPath = []; searchPath = []; profilePath = []; detailPath = []
-    tab = .projects; selection = .today
+    homePath = []; todayPath = []; notesPath = []; profilePath = []; detailPath = []
+    tab = .home; selection = .today
     selectedTaskId = nil; detailFocusField = nil
     sheet = nil
     capturePrefill = nil

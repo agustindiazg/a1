@@ -1,8 +1,9 @@
 import A1Kit
 import SwiftUI
 
-/// "Buscar" tab (web: SearchView): go to a project or view, find tasks and notes, run an action.
+/// "Buscar" (web: SearchView), pushed from the top bar: go to a project or view, find tasks and notes, run an action.
 struct SearchView: View {
+  @FocusState private var searchFocused: Bool
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
 
@@ -117,7 +118,10 @@ struct SearchView: View {
       }
     }
     .navigationTitle("Buscar")
-    .a1Searchable(text: Bindable(nav).searchQuery, prompt: "Proyectos, tareas o acciones")
+    .a1Searchable(text: Bindable(nav).searchQuery, prompt: "Proyectos, notas, tareas o acciones")
+    // Opened from the magnifying glass: ready to type.
+    .searchFocused($searchFocused)
+    .onAppear { if nav.searchQuery.isEmpty { searchFocused = true } }
   }
 
   private struct Result {
