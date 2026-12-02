@@ -149,14 +149,23 @@ struct ProjectCoverHeader: View {
 }
 #endif
 
-/// A project's name, edited in place (like a note's title): saved on Return or when it loses focus;
-/// an empty name goes back to the current one. Follows renames made elsewhere while not editing.
+/// A project's name, edited in place (like a note's title). Saved a moment after you stop typing, on
+/// Return, when it loses focus, and when you leave the screen; an empty name goes back to the current
+/// one. Follows renames made elsewhere while not editing.
 struct ProjectTitleField: View {
   @Environment(AppStore.self) private var store
   let project: TaskProject
   let font: Font
-  @State private var draft = ""
+  /// Starts from the name once; List rows can appear again (keyboard, scrolling) and must not reset it.
+  @State private var draft: String
+  @State private var saveTask: Task<Void, Never>?
   @FocusState private var focused: Bool
+
+  init(project: TaskProject, font: Font) {
+    self.project = project
+    self.font = font
+    _draft = State(initialValue: project.name)
+  }
 
   var body: some View {
     TextField("Nombre del proyecto", text: $draft, axis: .vertical)
@@ -165,25 +174,39 @@ struct ProjectTitleField: View {
       .textFieldStyle(.plain)
       .focused($focused)
       .submitLabel(.done)
-      .onAppear { draft = project.name }
-      .onChange(of: project.name) { _, name in if !focused { draft = name } }
+      .onChange(of: project.name) { _, name in if !focused && saveTask == nil { draft = name } }
       .onChange(of: focused) { _, isFocused in if !isFocused { commit() } }
-      .onSubmit { focused = false }
+      .onSubmit { focused = false; commit() }
       .onChange(of: draft) { _, text in
         // A vertical field takes Return as a newline: treat it as "done".
         if text.contains("\n") {
           draft = text.replacingOccurrences(of: "\n", with: "")
           focused = false
+          commit()
+          return
+        }
+        saveTask?.cancel()
+        saveTask = Task {
+          try? await Task.sleep(for: .milliseconds(700))
+          guard !Task.isCancelled else { return }
+          commit()
         }
       }
+      .onDisappear { commit() }
       .accessibilityAddTraits(.isHeader)
       .accessibilityIdentifier("project.title")
   }
 
   private func commit() {
+    saveTask?.cancel()
+    saveTask = nil
     let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !name.isEmpty else { draft = project.name; return }
-    guard name != project.name else { return }
-    Task { _ = await store.updateProject(project.id, ProjectUpdate(name: name)) }
+    guard !name.isEmpty else {
+      if !focused { draft = project.name }
+      return
+    }
+    guard name != store.projects[project.id]?.name else { return }
+    let id = project.id
+    Task { _ = await store.updateProject(id, ProjectUpdate(name: name)) }
   }
 }
