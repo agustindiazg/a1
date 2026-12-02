@@ -98,6 +98,7 @@ struct HomeView: View {
       ToolbarItem(placement: .a1Leading) {
         ConnectionBadge(status: store.connection)
       }
+      SearchToolbarItem()
       NewTaskToolbarItem()
     }
   }

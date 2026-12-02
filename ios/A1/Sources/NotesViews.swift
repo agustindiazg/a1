@@ -59,7 +59,6 @@ struct NotesListView: View {
       results = (try? await store.api.searchNotes(q)) ?? results
     }
     .toolbar {
-      SearchToolbarItem()
       ToolbarItem(placement: .a1Trailing) {
         Button { create(in: nil) } label: { Image(systemName: "square.and.pencil") }
           .help("Nueva nota")

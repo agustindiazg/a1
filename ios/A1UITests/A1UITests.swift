@@ -174,7 +174,8 @@ final class A1UITests: XCTestCase {
     waitFor(row("Comprar leche"))
     shot("10-today")
 
-    // Search: the magnifying glass next to "+", with the field ready to type.
+    // Search: the magnifying glass next to "+" on Inicio, with the field ready to type.
+    app.tabBars.buttons["Inicio"].tap()
     app.buttons["action.search"].tap()
     let field = app.searchFields.firstMatch
     waitFor(field)

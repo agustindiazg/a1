@@ -30,7 +30,7 @@ struct AppShell: View {
 
 #if os(iOS)
 /// iPhone layout: the system tab bar for navigation only (Inicio · Hoy · Notas · Perfil). Search is the magnifying
-/// glass in the top bar, next to "+", pushed over the screen you're on (it used to be a tab). Creating
+/// glass in Inicio's top bar, next to "+", pushed over Inicio (it used to be a tab). Creating
 /// a task is an action, so it lives in the top bar of each screen (NewTaskToolbarItem), never as a tab.
 struct MainTabView: View {
   @Environment(AppStore.self) private var store
@@ -245,7 +245,6 @@ struct NewTaskToolbarItem: ToolbarContent {
   @Environment(Nav.self) private var nav
 
   var body: some ToolbarContent {
-    SearchToolbarItem()
     ToolbarItem(placement: .a1Trailing) {
       #if os(macOS)
       Button { nav.sheet = .capture } label: { Image(systemName: "plus") }
@@ -264,7 +263,8 @@ struct NewTaskToolbarItem: ToolbarContent {
   }
 }
 
-/// Search, in the top bar next to "+" (iPhone). iPad and Mac have it in the sidebar.
+/// Search, in Inicio's top bar next to "+" (iPhone). Only there, so it isn't mistaken for searching the
+/// screen you're on. iPad and Mac have it in the sidebar.
 struct SearchToolbarItem: ToolbarContent {
   @Environment(Nav.self) private var nav
 
