@@ -7,8 +7,8 @@ struct NotesListView: View {
   @Environment(Nav.self) private var nav
   @State private var query = ""
   @State private var results: [NoteSearchResult]?
-  /// View options (the gear): grouped by project, or one list newest first. Saved on this device.
-  @AppStorage("a1.notes.grouped") private var grouped = true
+  /// View options (the gear): one list newest first (default), or grouped by project. Saved on this device.
+  @AppStorage("a1.notes.grouped") private var grouped = false
 
   var body: some View {
     let privateNotes = store.notes(in: nil)
