@@ -316,6 +316,7 @@ struct ProjectSettingsSheet: View {
   let projectId: ProjectID
 
   @State private var name = ""
+  @State private var descriptionText = ""
   @State private var icon = ""
   @State private var color: ProjectColor?
   @State private var cover: ProjectCover?
@@ -329,6 +330,11 @@ struct ProjectSettingsSheet: View {
         Form {
           Section {
             TextField("Nombre", text: $name)
+            TextField("Descripción (opcional)", text: $descriptionText, axis: .vertical)
+              .lineLimit(2...5)
+              .onChange(of: descriptionText) { _, v in
+                if v.count > 500 { descriptionText = String(v.prefix(500)) }
+              }
             VStack(alignment: .leading, spacing: 10) {
               Text("Ícono")
               ProjectEmojiPicker(icon: $icon)
@@ -360,6 +366,7 @@ struct ProjectSettingsSheet: View {
 
           Section {
             CompletedModePicker(projectId: projectId, inForm: true)
+            ProjectNotesStylePicker(projectId: projectId, inForm: true)
             if project.members.count > 1 {
               Toggle("Silenciar alertas en vivo", isOn: Binding(
                 get: { store.prefs[projectId]?.muted ?? false },
@@ -387,6 +394,7 @@ struct ProjectSettingsSheet: View {
         .onAppear {
           guard !loaded else { return }
           name = project.name
+          descriptionText = project.description ?? ""
           icon = project.icon ?? ""
           color = project.color
           cover = project.cover
@@ -399,9 +407,12 @@ struct ProjectSettingsSheet: View {
 
   private func save(_ project: TaskProject) {
     let trimmedName = name.trimmingCharacters(in: .whitespaces)
+    let trimmedDesc = descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
+    let newDescription: String? = trimmedDesc.isEmpty ? nil : trimmedDesc
     let newIcon: String? = icon.isEmpty ? nil : icon
     let update = ProjectUpdate(
       name: trimmedName != project.name ? trimmedName : nil,
+      description: newDescription != project.description ? .some(newDescription) : nil,
       icon: newIcon != project.icon ? .some(newIcon) : nil,
       color: color != project.color ? .some(color) : nil,
       cover: cover != project.cover ? .some(cover) : nil,

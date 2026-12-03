@@ -8,16 +8,40 @@ struct ProjectDetailView: View {
   @Environment(Nav.self) private var nav
   let projectId: ProjectID
 
+  @AppStorage(ProjectNotesStyle.defaultKey) private var defaultNotesStyleRaw = ProjectNotesStyle.list.rawValue
+  @AppStorage private var notesStyleOverrideRaw: String
+  @AppStorage private var notesCollapsed: Bool
+  @AppStorage private var tasksCollapsed: Bool
+
   @State private var filter: UserID?
   @State private var completedOpen = false
   @State private var temporaryOpen: CompletedMode?
   @State private var clock = Date.now
   /// With a cover, the big title lives in the header; the bar shows it only once that scrolls away.
   @State private var headerScrolledAway = false
+  #if os(iOS)
+  private struct ScrollMetrics: Equatable {
+    var offset: CGFloat = 0
+    var topInset: CGFloat = 0
+  }
+  @State private var scroll = ScrollMetrics()
+  private let visibleCoverHeight: CGFloat = 116
+  #endif
   #if os(macOS)
   @State private var draft = ""
   @State private var draftDue: String?
   #endif
+
+  init(projectId: ProjectID) {
+    self.projectId = projectId
+    _notesStyleOverrideRaw = AppStorage(wrappedValue: "", ProjectNotesStyle.overrideKey(for: projectId))
+    _notesCollapsed = AppStorage(wrappedValue: false, "a1.notesCollapsed.\(projectId)")
+    _tasksCollapsed = AppStorage(wrappedValue: false, "a1.tasksCollapsed.\(projectId)")
+  }
+
+  private var notesStyle: ProjectNotesStyle {
+    ProjectNotesStyle.effective(defaultRaw: defaultNotesStyleRaw, overrideRaw: notesStyleOverrideRaw)
+  }
 
   var body: some View {
     if let project = store.projects[projectId] {
@@ -143,6 +167,10 @@ struct ProjectDetailView: View {
             }
           }
 
+          if project.description != nil {
+            ProjectDescriptionField(project: project)
+          }
+
           if shared {
             HStack(spacing: 10) {
               MemberFilter(project: project, filter: $filter)
@@ -172,65 +200,75 @@ struct ProjectDetailView: View {
           .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.08), lineWidth: 1))
         }
 
-        ProjectNotesStack(projectId: projectId)
+        let hasNotes = !store.notes(in: projectId).isEmpty
+        ProjectNotesStack(projectId: projectId, style: notesStyle, collapsed: $notesCollapsed)
 
-        // Inline quick-add bar (same as A1 web on desktop).
-        quickAddBar
-
-        // Tasks
-        if open.isEmpty && done.isEmpty {
-          VStack(spacing: 6) {
-            if let filter {
-              Text("No hay tareas asignadas a \(store.profile(filter)?.name ?? "Usuario eliminado") en este proyecto.")
-                .foregroundStyle(.secondary)
-            } else {
-              Text("Todavía no hay tareas acá.").font(.headline)
-              Text("Escribí arriba y presioná Enter, o usá ⌘N para agregar con más detalles.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            }
-          }
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 48)
-        } else {
-          if rows.isEmpty {
-            Text("Todo listo.")
-              .foregroundStyle(.secondary)
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 24)
-          } else {
-            macTaskStack(rows)
-          }
-
-          if !done.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-              HStack {
-                Button {
-                  withAnimation(.easeInOut(duration: 0.15)) { toggleCompleted(mode) }
-                } label: {
-                  HStack(spacing: 6) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                      .font(.caption2.weight(.semibold))
-                      .frame(width: 12)
-                    Text("Completadas · \(done.count)")
-                      .font(.subheadline.weight(.semibold))
-                  }
-                  .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                Button("Limpiar") { nav.confirm = .clearCompleted(projectId) }
-                  .buttonStyle(.borderless)
-                  .font(.caption.weight(.medium))
-                  .foregroundStyle(.secondary)
-              }
+        VStack(alignment: .leading, spacing: 14) {
+          if hasNotes {
+            ProjectSectionHeader(open.isEmpty ? "Tareas" : "Tareas · \(open.count)", collapsed: $tasksCollapsed)
               .padding(.horizontal, 4)
+          }
 
-              if expanded {
-                macTaskStack(done)
+          if !hasNotes || !tasksCollapsed {
+            // Inline quick-add bar (same as A1 web on desktop).
+            quickAddBar
+
+            // Tasks
+            if open.isEmpty && done.isEmpty {
+              VStack(spacing: 6) {
+                if let filter {
+                  Text("No hay tareas asignadas a \(store.profile(filter)?.name ?? "Usuario eliminado") en este proyecto.")
+                    .foregroundStyle(.secondary)
+                } else {
+                  Text("Todavía no hay tareas acá.").font(.headline)
+                  Text("Escribí arriba y presioná Enter, o usá ⌘N para agregar con más detalles.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                }
+              }
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, hasNotes ? 28 : 48)
+            } else {
+              if rows.isEmpty {
+                Text("Todo listo.")
+                  .foregroundStyle(.secondary)
+                  .frame(maxWidth: .infinity)
+                  .padding(.vertical, 24)
+              } else {
+                macTaskStack(rows)
+              }
+
+              if !done.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                  HStack {
+                    Button {
+                      withAnimation(.easeInOut(duration: 0.15)) { toggleCompleted(mode) }
+                    } label: {
+                      HStack(spacing: 6) {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                          .font(.caption2.weight(.semibold))
+                          .frame(width: 12)
+                        Text("Completadas · \(done.count)")
+                          .font(.subheadline.weight(.semibold))
+                      }
+                      .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    Button("Limpiar") { nav.confirm = .clearCompleted(projectId) }
+                      .buttonStyle(.borderless)
+                      .font(.caption.weight(.medium))
+                      .foregroundStyle(.secondary)
+                  }
+                  .padding(.horizontal, 4)
+
+                  if expanded {
+                    macTaskStack(done)
+                  }
+                }
+                .padding(.top, 8)
               }
             }
-            .padding(.top, 8)
           }
         }
       }
@@ -326,11 +364,10 @@ struct ProjectDetailView: View {
     open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool
   ) -> some View {
     List {
-      ProjectCoverHeader(project: project)
-        .padding(.bottom, 14)
+      ProjectCoverHeader(project: project, coverHeight: visibleCoverHeight)
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
-        .listRowBackground(Color.a1SurfaceBackground)
+        .listRowBackground(Color.clear)
 
       if shared {
         HStack(spacing: 10) {
@@ -374,84 +411,116 @@ struct ProjectDetailView: View {
         .listRowBackground(Color.a1SurfaceBackground)
       }
 
-      if open.isEmpty && done.isEmpty {
-        VStack(spacing: 6) {
-          if let filter {
-            Text("No hay tareas asignadas a \(store.profile(filter)?.name ?? "Usuario eliminado") en este proyecto.")
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
-              .multilineTextAlignment(.center)
-          } else {
-            Text("Todavía no hay tareas acá.").font(.headline)
-            Text("Tocá + para agregar tu primera tarea.")
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
-          }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 56)
-        .listRowInsets(EdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 24))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.a1SurfaceBackground)
-      } else {
-        ProjectNotesSection(projectId: projectId)
-        Section {
-          if rows.isEmpty {
-            Text("Todo listo.")
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 24)
-              .listRowSeparator(.hidden)
-              .listRowBackground(Color.a1SurfaceBackground)
-          }
-          ForEach(rows) { TaskRow(task: $0, showProject: false) }
-        }
-        .listSectionSeparator(.hidden)
+      let hasNotes = !store.notes(in: projectId).isEmpty
+      ProjectNotesSection(projectId: projectId, style: notesStyle, collapsed: $notesCollapsed)
 
-        if !done.isEmpty {
-          Section {
-            HStack(spacing: 8) {
-              Button {
-                withAnimation(.easeInOut(duration: 0.2)) { toggleCompleted(mode) }
-              } label: {
-                HStack(spacing: 6) {
-                  Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .frame(width: 12)
-                  Text("Completadas · \(done.count)")
-                    .font(.subheadline.weight(.semibold))
-                }
-                .foregroundStyle(.secondary)
-                .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-              Spacer()
-              Button("Limpiar") { nav.confirm = .clearCompleted(projectId) }
-                .buttonStyle(.borderless)
-                .font(.footnote.weight(.medium))
-            }
-            .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 6, trailing: 20))
+      Section {
+        if hasNotes {
+          ProjectSectionHeader(open.isEmpty ? "Tareas" : "Tareas · \(open.count)", collapsed: $tasksCollapsed)
+            .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 4, trailing: 20))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.a1SurfaceBackground)
-
-            if expanded {
-              ForEach(done) { TaskRow(task: $0, showProject: false) }
-            }
-          }
-          .listSectionSeparator(.hidden)
         }
+
+        if !hasNotes || !tasksCollapsed {
+          if open.isEmpty && done.isEmpty {
+            VStack(spacing: 6) {
+              if let filter {
+                Text("No hay tareas asignadas a \(store.profile(filter)?.name ?? "Usuario eliminado") en este proyecto.")
+                  .font(.subheadline)
+                  .foregroundStyle(.secondary)
+                  .multilineTextAlignment(.center)
+              } else {
+                Text("Todavía no hay tareas acá.").font(.headline)
+                Text("Tocá + para agregar tu primera tarea.")
+                  .font(.subheadline)
+                  .foregroundStyle(.secondary)
+              }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, hasNotes ? 28 : 56)
+            .listRowInsets(EdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 24))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.a1SurfaceBackground)
+          } else {
+            if rows.isEmpty {
+              Text("Todo listo.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.a1SurfaceBackground)
+            }
+            ForEach(rows) { TaskRow(task: $0, showProject: false) }
+          }
+        }
+      }
+      .listSectionSeparator(.hidden)
+
+      if !done.isEmpty && (!hasNotes || !tasksCollapsed) {
+        Section {
+          HStack(spacing: 8) {
+            Button {
+              withAnimation(.easeInOut(duration: 0.2)) { toggleCompleted(mode) }
+            } label: {
+              HStack(spacing: 6) {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                  .font(.caption.weight(.semibold))
+                  .frame(width: 12)
+                Text("Completadas · \(done.count)")
+                  .font(.subheadline.weight(.semibold))
+              }
+              .foregroundStyle(.secondary)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Spacer()
+            Button("Limpiar") { nav.confirm = .clearCompleted(projectId) }
+              .buttonStyle(.borderless)
+              .font(.footnote.weight(.medium))
+          }
+          .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 6, trailing: 20))
+          .listRowSeparator(.hidden)
+          .listRowBackground(Color.a1SurfaceBackground)
+
+          if expanded {
+            ForEach(done) { TaskRow(task: $0, showProject: false) }
+          }
+        }
+        .listSectionSeparator(.hidden)
       }
     }
     .listStyle(.plain)
     .environment(\.defaultMinListRowHeight, 0)
     .scrollContentBackground(.hidden)
-    .background(Color.a1SurfaceBackground)
-    .onScrollGeometryChange(for: Bool.self) { geo in
+    .background {
+      GeometryReader { proxy in
+        let topInset = scroll.topInset > 0 ? scroll.topInset : proxy.safeAreaInsets.top
+        ZStack(alignment: .top) {
+          Color.a1SurfaceBackground
+          if let cover = project.cover {
+            let baseHeight = topInset + visibleCoverHeight
+            let height = baseHeight + max(0, -scroll.offset)
+            let yOffset = scroll.offset > 0 ? -scroll.offset : 0
+            CoverFill(cover: cover)
+              .frame(height: height + 16)
+              .offset(y: yOffset)
+          }
+        }
+        .ignoresSafeArea()
+      }
+    }
+    .onScrollGeometryChange(for: ScrollMetrics.self) { geo in
+      ScrollMetrics(
+        offset: geo.contentOffset.y + geo.contentInsets.top,
+        topInset: geo.contentInsets.top
+      )
+    } action: { _, metrics in
+      scroll = metrics
       // Past the big title (taller with a cover): the bar shows the name.
-      geo.contentOffset.y + geo.contentInsets.top > (project.cover == nil ? 56 : 140)
-    } action: { _, away in
-      headerScrolledAway = away
+      let threshold: CGFloat = project.cover == nil ? 56 : visibleCoverHeight + 48
+      headerScrolledAway = metrics.offset > threshold
     }
   }
   #endif

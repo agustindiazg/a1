@@ -61,6 +61,8 @@ public enum InvitePolicy: String, Codable, Sendable {
 public struct TaskProject: Codable, Hashable, Sendable, Identifiable {
   public var id: ProjectID
   public var name: String
+  /// Optional short description shown under the title, or nil.
+  public var description: String?
   /// One emoji, or nil. Shown before the name; never part of it.
   public var icon: String?
   public var color: ProjectColor?
@@ -72,11 +74,12 @@ public struct TaskProject: Codable, Hashable, Sendable, Identifiable {
   public var members: [Profile]
 
   public init(
-    id: ProjectID, name: String, icon: String?, color: ProjectColor?, cover: ProjectCover? = nil,
+    id: ProjectID, name: String, description: String? = nil, icon: String?, color: ProjectColor?, cover: ProjectCover? = nil,
     invitePolicy: InvitePolicy, ownerId: UserID, position: Double, members: [Profile]
   ) {
     self.id = id
     self.name = name
+    self.description = description
     self.icon = icon
     self.color = color
     self.cover = cover
@@ -86,12 +89,13 @@ public struct TaskProject: Codable, Hashable, Sendable, Identifiable {
     self.members = members
   }
 
-  enum CodingKeys: String, CodingKey { case id, name, icon, color, cover, invitePolicy, ownerId, position, members }
+  enum CodingKeys: String, CodingKey { case id, name, description, icon, color, cover, invitePolicy, ownerId, position, members }
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     id = try c.decode(ProjectID.self, forKey: .id)
     name = try c.decode(String.self, forKey: .name)
+    description = try c.decodeIfPresent(String.self, forKey: .description)
     icon = try c.decodeIfPresent(String.self, forKey: .icon)
     color = try c.decodeIfPresent(ProjectColor.self, forKey: .color)
     cover = (try? c.decodeIfPresent(String.self, forKey: .cover)).flatMap { $0.flatMap(ProjectCover.init(rawValue:)) }

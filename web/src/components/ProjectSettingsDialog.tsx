@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import {
   DEFAULT_COMPLETED_MODE,
   PROJECT_COLORS,
+  PROJECT_DESCRIPTION_MAX_LENGTH,
   type CompletedMode,
   type InvitePolicy,
   type Project,
@@ -36,6 +37,7 @@ export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }:
   const isOwner = project.ownerId === user?.id;
   const shared = project.members.length > 1;
   const [name, setName] = useState(project.name);
+  const [description, setDescription] = useState(project.description ?? "");
   const [nameError, setNameError] = useState("");
   const [error, setError] = useState("");
   const isOpen = useRef(open);
@@ -63,6 +65,12 @@ export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }:
     if (next !== project.name) void save({ name: next });
   }
 
+  function commitDescription() {
+    const trimmed = description.trim();
+    const next = trimmed.length > 0 ? trimmed : null;
+    if (next !== (project.description ?? null)) void save({ description: next });
+  }
+
   const owner = profileOf(project.ownerId);
   const ownerName = owner ? `@${owner.username}` : t("common.deletedUser", locale);
 
@@ -71,10 +79,18 @@ export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }:
       open={open}
       onClosed={onClosed}
       onOpenChange={(next) => {
-        if (!next && name.trim() && name.trim() !== project.name) void save({ name: name.trim() });
+        if (!next) {
+          const patch: ProjectUpdate = {};
+          if (name.trim() && name.trim() !== project.name) patch.name = name.trim();
+          const descNext = description.trim() || null;
+          if (descNext !== (project.description ?? null)) patch.description = descNext;
+          if (Object.keys(patch).length > 0) void save(patch);
+        }
         onOpenChange(next);
-        if (next) setName(project.name);
-        else {
+        if (next) {
+          setName(project.name);
+          setDescription(project.description ?? "");
+        } else {
           setError("");
           setNameError("");
         }
@@ -108,6 +124,19 @@ export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }:
                 {nameError}
               </FieldError>
             )}
+          </Field>
+
+          <Field name="description" className="flex flex-col gap-1.5">
+            <FieldLabel className="text-sm font-medium">{t("projectSettings.description", locale)}</FieldLabel>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.currentTarget.value)}
+              onBlur={commitDescription}
+              rows={2}
+              maxLength={PROJECT_DESCRIPTION_MAX_LENGTH}
+              placeholder={t("projectSettings.descriptionPlaceholder", locale)}
+              className="min-h-[60px] w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-base shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:text-sm"
+            />
           </Field>
 
           <IconPicker icon={project.icon} onChange={(icon) => void save({ icon })} />

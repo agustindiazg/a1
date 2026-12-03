@@ -364,6 +364,7 @@ struct SettingsView: View {
   @Environment(Nav.self) private var nav
   @AppStorage("a1.theme") private var themeRaw = AppTheme.system.rawValue
   @AppStorage("a1.density") private var densityRaw = AppDensity.comfortable.rawValue
+  @AppStorage(ProjectNotesStyle.defaultKey) private var defaultNotesStyleRaw = ProjectNotesStyle.list.rawValue
 
   @State private var emailDraft = ""
   @State private var emailLoaded = false
@@ -417,6 +418,11 @@ struct SettingsView: View {
               Text(density.label).tag(density.rawValue)
             }
           }
+          Picker("Notas en proyectos", selection: $defaultNotesStyleRaw) {
+            ForEach(ProjectNotesStyle.allCases) { style in
+              Text(style.label).tag(style.rawValue)
+            }
+          }
           Picker("Tareas completadas", selection: Binding(
             get: { me.defaultCompleted },
             set: { mode in run(nil, message: $message, error: $error) { try await store.updateMe(MeUpdate(defaultCompleted: mode)) } }
@@ -436,7 +442,7 @@ struct SettingsView: View {
         } header: {
           Text("Preferencias")
         } footer: {
-          Text("Tareas completadas y Abrir al iniciar se sincronizan en todos tus dispositivos. Tema, Densidad e Inicio son locales de este dispositivo.")
+          Text("Tareas completadas y Abrir al iniciar se sincronizan en todos tus dispositivos. Tema, Densidad, Notas en proyectos e Inicio son locales de este dispositivo.")
         }
 
         // MARK: Seguridad y acceso

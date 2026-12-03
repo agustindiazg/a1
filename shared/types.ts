@@ -174,9 +174,12 @@ export const INVITE_POLICIES = ["members", "owner"] as const;
 export type InvitePolicy = (typeof INVITE_POLICIES)[number];
 /** An icon is ONE emoji (one grapheme, at most 16 UTF-16 units), kept apart from the name. */
 export const PROJECT_ICON_MAX_UNITS = 16;
+/** Optional short project description shown under the title when present. */
+export const PROJECT_DESCRIPTION_MAX_LENGTH = 500;
 
 export type ProjectUpdate = {
   name?: string;
+  description?: string | null;
   icon?: string | null;
   color?: ProjectColor | null;
   cover?: ProjectCover | null;
@@ -186,6 +189,8 @@ export type ProjectUpdate = {
 export type Project = {
   id: number;
   name: string;
+  /** Optional short description shown under the title, or null. */
+  description: string | null;
   /** One emoji, or null. Shown before the name; never part of it. */
   icon: string | null;
   /** A named color from PROJECT_COLORS (the client maps it to a theme-aware swatch), or null. */

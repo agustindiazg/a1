@@ -585,6 +585,12 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
           </div>
         </div>
 
+        {project.description && (
+          <p className="max-w-2xl whitespace-pre-wrap text-[14px] leading-snug text-muted-foreground">
+            {project.description}
+          </p>
+        )}
+
         {/* Members & shared subtitle cleanly placed underneath the title */}
         {shared && (
           <div className="flex flex-wrap items-center gap-2.5">

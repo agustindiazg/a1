@@ -111,7 +111,7 @@ struct CaptureSheet: View {
           DisclosureGroup(isExpanded: $moreExpanded) {
             Picker("Prioridad", selection: $priority) {
               ForEach([TaskPriority.none, .low, .medium, .high], id: \.rawValue) { p in
-                Text(p == .none ? "Ninguna" : "\(p.bangs) \(p.label)").tag(p)
+                Text(p == .none ? "Ninguna" : p.label).tag(p)
               }
             }
             Toggle("Hora", isOn: Binding(

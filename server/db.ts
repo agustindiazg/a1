@@ -406,6 +406,9 @@ if (!hasColumn("projects", "color")) {
 if (!hasColumn("projects", "cover")) {
   db.exec("ALTER TABLE projects ADD COLUMN cover TEXT");
 }
+if (!hasColumn("projects", "description")) {
+  db.exec("ALTER TABLE projects ADD COLUMN description TEXT");
+}
 if (!hasColumn("projects", "invite_policy")) {
   db.exec("ALTER TABLE projects ADD COLUMN invite_policy TEXT NOT NULL DEFAULT 'members'");
 }
@@ -595,6 +598,7 @@ export type UserRow = {
 export type ProjectRow = {
   id: number;
   name: string;
+  description: string | null;
   icon: string | null;
   color: ProjectColor | null;
   cover: ProjectCover | null;

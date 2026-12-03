@@ -376,3 +376,24 @@ test("cover: a named cover is accepted, anything else is 400, null clears it, me
   }
   assert.equal((await patch(owner.c, null)).body.cover, null);
 });
+
+test("description: optional text is trimmed, shared across members, rejects oversized/non-strings, and empty/null clears it", async () => {
+  const { owner, members, projectId } = await sharedProject("ls_desc");
+  const patch = (c: Client, description: unknown) => c<Project>("PATCH", `/api/projects/${projectId}`, { description });
+
+  const fresh = (await owner.c<Snapshot>("GET", "/api/state")).body.projects.find((l) => l.id === projectId)!;
+  assert.equal(fresh.description, null);
+
+  const set = await patch(members[0]!.c, "  Viaje de invierno en familia  ");
+  assert.equal(set.status, 200);
+  assert.equal(set.body.description, "Viaje de invierno en familia");
+  const seen = (await owner.c<Snapshot>("GET", "/api/state")).body.projects.find((l) => l.id === projectId)!;
+  assert.equal(seen.description, "Viaje de invierno en familia");
+
+  for (const bad of [42, true, {}, "x".repeat(501)]) {
+    assert.equal((await patch(owner.c, bad)).status, 400, `${typeof bad} should be rejected`);
+  }
+  assert.equal((await patch(owner.c, "   ")).body.description, null);
+  assert.equal((await patch(owner.c, "Otro texto")).body.description, "Otro texto");
+  assert.equal((await patch(owner.c, null)).body.description, null);
+});

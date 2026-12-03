@@ -115,7 +115,10 @@ struct CoverPicker: View {
 /// bottom edge, and the project name as a big title you can edit in place — like a Notion page.
 struct ProjectCoverHeader: View {
   let project: TaskProject
-  var coverHeight: CGFloat = 150
+  /// Visible cover height below the top bar; the cover itself is drawn behind the list so it extends
+  /// behind the status bar and navigation buttons.
+  var coverHeight: CGFloat = 116
+  var bottomPadding: CGFloat = 14
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -123,7 +126,7 @@ struct ProjectCoverHeader: View {
         Menu {
           CoverMenuItems(project: project)
         } label: {
-          CoverFill(cover: cover)
+          Color.clear
             .frame(maxWidth: .infinity)
             .frame(height: coverHeight)
             .contentShape(Rectangle())
@@ -142,8 +145,15 @@ struct ProjectCoverHeader: View {
         }
         ProjectTitleField(project: project, font: .largeTitle.weight(.bold))
           .padding(.top, project.icon == nil ? (project.cover == nil ? 4 : 16) : 0)
+        if project.description != nil {
+          ProjectDescriptionField(project: project)
+            .padding(.top, 2)
+        }
       }
       .padding(.horizontal, 20)
+      .padding(.bottom, bottomPadding)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Color.a1SurfaceBackground)
     }
   }
 }
@@ -208,5 +218,59 @@ struct ProjectTitleField: View {
     guard name != store.projects[project.id]?.name else { return }
     let id = project.id
     Task { _ = await store.updateProject(id, ProjectUpdate(name: name)) }
+  }
+}
+
+/// Optional project description, shown below the title only when set and edited in place.
+/// Clearing it removes the description so the header stays compact.
+struct ProjectDescriptionField: View {
+  @Environment(AppStore.self) private var store
+  let project: TaskProject
+  @State private var draft: String
+  @State private var saveTask: Task<Void, Never>?
+  @FocusState private var focused: Bool
+
+  init(project: TaskProject) {
+    self.project = project
+    _draft = State(initialValue: project.description ?? "")
+  }
+
+  var body: some View {
+    TextField("Descripción", text: $draft, axis: .vertical)
+      .font(.subheadline)
+      .foregroundStyle(.secondary)
+      .lineLimit(1...6)
+      .textFieldStyle(.plain)
+      .focused($focused)
+      .onChange(of: project.description) { _, incoming in
+        if !focused && saveTask == nil { draft = incoming ?? "" }
+      }
+      .onChange(of: focused) { _, isFocused in
+        if !isFocused { commit() }
+      }
+      .onChange(of: draft) { _, text in
+        if text.count > 500 {
+          draft = String(text.prefix(500))
+          return
+        }
+        saveTask?.cancel()
+        saveTask = Task {
+          try? await Task.sleep(for: .milliseconds(700))
+          guard !Task.isCancelled else { return }
+          commit()
+        }
+      }
+      .onDisappear { commit() }
+      .accessibilityIdentifier("project.description")
+  }
+
+  private func commit() {
+    saveTask?.cancel()
+    saveTask = nil
+    let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    let next: String? = trimmed.isEmpty ? nil : trimmed
+    guard next != store.projects[project.id]?.description else { return }
+    let id = project.id
+    Task { _ = await store.updateProject(id, ProjectUpdate(description: .some(next))) }
   }
 }

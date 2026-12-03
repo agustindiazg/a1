@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash } from "node:crypto";
 import {
   PROJECT_COLORS,
+  PROJECT_DESCRIPTION_MAX_LENGTH,
   RECURRENCE_FREQS,
   RECURRENCE_MODES,
   type InvitePolicy,
@@ -44,6 +45,7 @@ export type McpPerson = {
 export type McpProjectSummary = {
   id: number;
   name: string;
+  description: string | null;
   icon: string | null;
   color: ProjectColor | null;
   role: "owner" | "member" | "unknown";
@@ -246,11 +248,22 @@ export type McpService = {
     user: McpPrincipal,
     projectId: number,
   ) => { projectId: number; count: number; taskIds: number[]; restoreHint: string };
-  createProject: (user: McpPrincipal, input: { name: unknown; icon?: unknown; color?: unknown }) => McpProjectSummary;
+  createProject: (
+    user: McpPrincipal,
+    input: { name: unknown; description?: unknown; icon?: unknown; color?: unknown },
+  ) => McpProjectSummary;
   renameProject: (user: McpPrincipal, input: { projectId: number; name: unknown }) => McpProjectSummary;
   updateProject: (
     user: McpPrincipal,
-    input: { projectId: number; name?: unknown; icon?: unknown; color?: unknown; archived?: boolean; muted?: boolean },
+    input: {
+      projectId: number;
+      name?: unknown;
+      description?: unknown;
+      icon?: unknown;
+      color?: unknown;
+      archived?: boolean;
+      muted?: boolean;
+    },
   ) => McpProjectSummary;
   listPeople: (user: McpPrincipal, opts: { excludeProjectId?: number }) => (McpPerson & { sharedProjects: number })[];
   shareProject: (user: McpPrincipal, input: { projectId: number; username?: unknown; userId?: number }) => McpProjectSummary;
@@ -422,6 +435,7 @@ const PROJECT_SUMMARY_SCHEMA = {
   properties: {
     id: { type: "integer" },
     name: { type: "string" },
+    description: { type: ["string", "null"] },
     icon: { type: ["string", "null"] },
     color: { type: ["string", "null"] },
     role: { type: "string", enum: ["owner", "member", "unknown"] },
@@ -432,7 +446,7 @@ const PROJECT_SUMMARY_SCHEMA = {
     completedCount: { type: "integer" },
     members: { type: "array", items: PERSON_SCHEMA },
   },
-  required: ["id", "name", "icon", "color", "role", "invitePolicy", "archived", "muted", "openCount", "completedCount", "members"],
+  required: ["id", "name", "description", "icon", "color", "role", "invitePolicy", "archived", "muted", "openCount", "completedCount", "members"],
 };
 
 const RECURRENCE_SCHEMA = {
@@ -1179,6 +1193,11 @@ const TOOLS: readonly ToolDef[] = [
       type: "object",
       properties: {
         name: { type: "string", minLength: 1, maxLength: 100, description: "Project name." },
+        description: {
+          type: ["string", "null"],
+          maxLength: PROJECT_DESCRIPTION_MAX_LENGTH,
+          description: "Optional short description shown under the project title.",
+        },
         icon: { type: ["string", "null"], description: "Optional single emoji icon." },
         color: { type: ["string", "null"], enum: [...PROJECT_COLORS, null], description: "Optional named project color." },
       },
@@ -1193,6 +1212,7 @@ const TOOLS: readonly ToolDef[] = [
     run: (user, args, svc) => ({
       project: svc.createProject(user, {
         name: args.name,
+        ...(args.description !== undefined ? { description: args.description } : {}),
         ...(args.icon !== undefined ? { icon: args.icon } : {}),
         ...(args.color !== undefined ? { color: args.color } : {}),
       }),
@@ -1227,13 +1247,18 @@ const TOOLS: readonly ToolDef[] = [
     title: "Update project settings",
     scope: "projects:write",
     description:
-      "Update a project's shared settings (name, icon, color) and/or the current user's personal preferences (archived, muted). Omitted fields stay unchanged.",
+      "Update a project's shared settings (name, description, icon, color) and/or the current user's personal preferences (archived, muted). Omitted fields stay unchanged.",
     annotations: UPDATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
         projectId: { type: "integer", minimum: 1, description: "Id of the project to update." },
         name: { type: "string", minLength: 1, maxLength: 100, description: "New project name." },
+        description: {
+          type: ["string", "null"],
+          maxLength: PROJECT_DESCRIPTION_MAX_LENGTH,
+          description: "Short project description, or null/empty to clear.",
+        },
         icon: { type: ["string", "null"], description: "Single emoji icon, or null to clear." },
         color: { type: ["string", "null"], enum: [...PROJECT_COLORS, null], description: "Named color, or null to clear." },
         archived: { type: "boolean", description: "Archive or unarchive this project for the current user." },
@@ -1251,6 +1276,7 @@ const TOOLS: readonly ToolDef[] = [
       project: svc.updateProject(user, {
         projectId: reqInt(args.projectId, "projectId"),
         ...(args.name !== undefined ? { name: args.name } : {}),
+        ...(args.description !== undefined ? { description: args.description } : {}),
         ...(args.icon !== undefined ? { icon: args.icon } : {}),
         ...(args.color !== undefined ? { color: args.color } : {}),
         ...(args.archived !== undefined ? { archived: optBool(args.archived, "archived", false) } : {}),

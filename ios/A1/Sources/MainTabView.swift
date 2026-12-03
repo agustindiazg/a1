@@ -35,6 +35,7 @@ struct AppShell: View {
 struct MainTabView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
+  @State private var taskSheetDetent: PresentationDetent = .medium
 
   var body: some View {
     @Bindable var nav = nav
@@ -64,10 +65,15 @@ struct MainTabView: View {
       }
     }
     .sheet(item: selectedTaskSheet) { task in
-      TaskDetailView(taskId: task.id)
+      TaskDetailView(taskId: task.id, sheetDetent: $taskSheetDetent)
         .id(task.id)
-        .presentationDetents([.large])
+        .presentationDetents([.medium, .large], selection: $taskSheetDetent)
         .presentationDragIndicator(.visible)
+    }
+    .onChange(of: nav.selectedTaskId) { _, id in
+      if let id, let task = store.tasks[id] {
+        taskSheetDetent = task.subtasks.isEmpty ? .medium : .large
+      }
     }
   }
 }

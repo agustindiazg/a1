@@ -1,5 +1,6 @@
 import A1Kit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// "Notas": private notes first, then each project's, newest first; searches note text on the server.
 struct NotesListView: View {
@@ -18,10 +19,11 @@ struct NotesListView: View {
     }
     List {
       if let results {
-        if results.isEmpty {
+        let visible = results.filter { store.notes[$0.note.id] != nil }
+        if visible.isEmpty {
           Text("Ninguna nota coincide").foregroundStyle(.secondary)
         }
-        ForEach(results, id: \.note.id) { result in
+        ForEach(visible, id: \.note.id) { result in
           NoteRowLink(note: store.notes[result.note.id] ?? result.note, preview: result.snippet)
         }
       } else if store.notes.isEmpty {
@@ -130,56 +132,376 @@ struct NoteRowLink: View {
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier("note.\(note.id)")
+    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+      Button(role: .destructive) {
+        deleteNoteWithUndo(note.id, store: store, nav: nav)
+      } label: {
+        Label("Eliminar", systemImage: "trash")
+      }
+      .tint(.red)
+    }
+    .contextMenu { NoteContextMenuItems(note: note) }
+  }
+}
+
+@MainActor
+private func deleteNoteWithUndo(_ noteId: NoteID, store: AppStore, nav: Nav) {
+  Task {
+    if await store.deleteNote(noteId) {
+      nav.close(note: noteId)
+      nav.show("Nota eliminada", actionTitle: "Deshacer") {
+        Task { await store.restoreNote(noteId) }
+      }
+    }
+  }
+}
+
+/// Long-press / right-click menu on any note row or card: move to another project or delete (with undo).
+struct NoteContextMenuItems: View {
+  @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
+  let note: NoteMeta
+
+  var body: some View {
+    Menu {
+      Button {
+        Task { _ = await store.updateNote(note.id, projectId: .some(nil)) }
+      } label: {
+        Label("Privada", systemImage: note.projectId == nil ? "checkmark" : "lock")
+      }
+      Divider()
+      ForEach(store.orderedProjects) { project in
+        Button {
+          Task { _ = await store.updateNote(note.id, projectId: .some(project.id)) }
+        } label: {
+          if note.projectId == project.id {
+            Label(project.displayName, systemImage: "checkmark")
+          } else {
+            Text(project.displayName)
+          }
+        }
+      }
+    } label: {
+      Label("Mover a", systemImage: "folder")
+    }
+
+    Button(role: .destructive) {
+      deleteNoteWithUndo(note.id, store: store, nav: nav)
+    } label: {
+      Label("Eliminar", systemImage: "trash")
+    }
   }
 }
 
 struct NoteGlyph: View {
   let note: NoteMeta
+  var size: CGFloat = 30
   var body: some View {
     Group {
       if let icon = note.icon {
-        Text(icon)
+        Text(icon).font(.system(size: size * 0.56))
       } else {
-        Image(systemName: "note.text").foregroundStyle(.secondary)
+        Image(systemName: "note.text")
+          .font(.system(size: size * 0.46))
+          .foregroundStyle(.secondary)
       }
     }
-    .frame(width: 30, height: 30)
-    .background(Color.a1TertiaryFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    .frame(width: size, height: size)
+    .background(Color.a1TertiaryFill, in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
   }
 }
 
-/// A project's notes, as a section above its tasks. Nothing until the project has one.
+/// How a project shows its notes above its tasks: vertical rows ("Lista", default) or a compact
+/// horizontal card strip ("Tarjetas", great when a project has just a few reference notes).
+/// Stored per device in UserDefaults (global default + optional per-project override).
+enum ProjectNotesStyle: String, CaseIterable, Identifiable {
+  case list
+  case cards
+
+  var id: String { rawValue }
+
+  var label: String {
+    switch self {
+    case .list: "Lista"
+    case .cards: "Tarjetas"
+    }
+  }
+
+  static let defaultKey = "a1.projectNotesStyle.default"
+  static func overrideKey(for projectId: ProjectID) -> String { "a1.projectNotesStyle.\(projectId)" }
+
+  static func defaultStyle(from raw: String) -> ProjectNotesStyle {
+    ProjectNotesStyle(rawValue: raw) ?? .list
+  }
+
+  static func effective(defaultRaw: String, overrideRaw: String) -> ProjectNotesStyle {
+    ProjectNotesStyle(rawValue: overrideRaw) ?? defaultStyle(from: defaultRaw)
+  }
+}
+
+/// Per-project notes style picker ("Por defecto" / "Lista" / "Tarjetas"), used in Ajustes del proyecto
+/// ("Solo para vos") and the project's ⋯ menu.
+struct ProjectNotesStylePicker: View {
+  let projectId: ProjectID
+  var inForm = false
+  @AppStorage(ProjectNotesStyle.defaultKey) private var defaultRaw = ProjectNotesStyle.list.rawValue
+  @AppStorage private var overrideRaw: String
+
+  init(projectId: ProjectID, inForm: Bool = false) {
+    self.projectId = projectId
+    self.inForm = inForm
+    _overrideRaw = AppStorage(wrappedValue: "", ProjectNotesStyle.overrideKey(for: projectId))
+  }
+
+  var body: some View {
+    let defaultStyle = ProjectNotesStyle.defaultStyle(from: defaultRaw)
+    Picker(selection: Binding<ProjectNotesStyle?>(
+      get: { ProjectNotesStyle(rawValue: overrideRaw) },
+      set: { overrideRaw = $0?.rawValue ?? "" }
+    )) {
+      Text(inForm ? "Por defecto" : "Por defecto (\(defaultStyle.label))")
+        .tag(ProjectNotesStyle?.none)
+      ForEach(ProjectNotesStyle.allCases) { style in
+        Text(style.label).tag(ProjectNotesStyle?.some(style))
+      }
+    } label: {
+      if inForm {
+        Text("Vista de notas")
+      } else {
+        Label("Vista de notas", systemImage: "rectangle.grid.1x2")
+      }
+    }
+    .pickerStyle(.menu)
+  }
+}
+
+/// Collapsible section header used inside a project for "Notas · N" and "Tareas · N" (matching
+/// "Completadas · N"). Tapping toggles the section; an optional trailing action (e.g. "+") sits on the right.
+struct ProjectSectionHeader<Trailing: View>: View {
+  let title: String
+  @Binding var collapsed: Bool
+  @ViewBuilder let trailing: () -> Trailing
+
+  init(_ title: String, collapsed: Binding<Bool>, @ViewBuilder trailing: @escaping () -> Trailing) {
+    self.title = title
+    self._collapsed = collapsed
+    self.trailing = trailing
+  }
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Button {
+        withAnimation(.easeInOut(duration: 0.18)) { collapsed.toggle() }
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+            .font(.caption.weight(.semibold))
+            .frame(width: 12)
+          Text(title)
+            .font(.subheadline.weight(.semibold))
+        }
+        .foregroundStyle(.secondary)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(title)
+      .accessibilityValue(collapsed ? "Contraída" : "Expandida")
+
+      Spacer(minLength: 4)
+      trailing()
+    }
+  }
+}
+
+extension ProjectSectionHeader where Trailing == EmptyView {
+  init(_ title: String, collapsed: Binding<Bool>) {
+    self.init(title, collapsed: collapsed) { EmptyView() }
+  }
+}
+
+/// Compact horizontal strip of note cards (option B) with a "+ Nueva" card at the end.
+struct ProjectNotesCardStrip: View {
+  @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
+  let projectId: ProjectID
+  let notes: [NoteMeta]
+  var horizontalPadding: CGFloat = 20
+
+  private var cardWidth: CGFloat {
+    #if os(macOS)
+    196
+    #else
+    172
+    #endif
+  }
+
+  private var cardFill: Color {
+    #if os(macOS)
+    Color.a1CardBackground
+    #else
+    Color.a1DetailHeaderBackground
+    #endif
+  }
+
+  var body: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 10) {
+        ForEach(notes) { note in
+          Button { nav.openNote(note.id) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+              HStack(spacing: 6) {
+                NoteGlyph(note: note, size: 24)
+                Spacer(minLength: 4)
+                Text(Date(timeIntervalSince1970: note.updatedAt / 1000), format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
+                  .font(.caption2)
+                  .foregroundStyle(.tertiary)
+                  .lineLimit(1)
+              }
+              Text(note.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+              Text(note.excerpt.isEmpty ? "Nota vacía" : note.excerpt)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+              Spacer(minLength: 0)
+            }
+            .padding(11)
+            .frame(width: cardWidth, height: 106, alignment: .topLeading)
+            .background(cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+              RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("note.\(note.id)")
+          .contextMenu { NoteContextMenuItems(note: note) }
+        }
+
+        Button {
+          Task { if let note = await store.createNote(in: projectId) { nav.openNote(note.id) } }
+        } label: {
+          VStack(spacing: 6) {
+            Image(systemName: "plus")
+              .font(.system(size: 16, weight: .semibold))
+            Text("Nueva")
+              .font(.caption.weight(.medium))
+          }
+          .foregroundStyle(Color.accentColor)
+          .frame(width: 76, height: 106)
+          .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+              .stroke(Color.primary.opacity(0.14), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+          )
+          .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Nueva nota")
+      }
+      .padding(.horizontal, horizontalPadding)
+      .padding(.vertical, 4)
+    }
+  }
+}
+
+/// A project's notes, as a collapsible section above its tasks (list rows or horizontal cards).
+/// Nothing renders until the project has at least one note.
 struct ProjectNotesSection: View {
   @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
   let projectId: ProjectID
+  let style: ProjectNotesStyle
+  @Binding var collapsed: Bool
 
   var body: some View {
     let notes = store.notes(in: projectId)
     if !notes.isEmpty {
-      Section("Notas") {
-        ForEach(notes) { NoteRowLink(note: $0) }
+      Section {
+        ProjectSectionHeader("Notas · \(notes.count)", collapsed: $collapsed) {
+          Button {
+            Task { if let note = await store.createNote(in: projectId) { nav.openNote(note.id) } }
+          } label: {
+            Image(systemName: "plus")
+              .font(.subheadline.weight(.semibold))
+              .frame(width: 28, height: 24, alignment: .trailing)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.borderless)
+          .accessibilityLabel("Nueva nota")
+        }
+        .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 4, trailing: 20))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.a1SurfaceBackground)
+
+        if !collapsed {
+          switch style {
+          case .list:
+            ForEach(notes) { note in
+              NoteRowLink(note: note)
+                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                .listRowBackground(Color.a1SurfaceBackground)
+            }
+          case .cards:
+            ProjectNotesCardStrip(projectId: projectId, notes: notes)
+              .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
+              .listRowSeparator(.hidden)
+              .listRowBackground(Color.a1SurfaceBackground)
+          }
+        }
       }
+      .listSectionSeparator(.hidden)
     }
   }
 }
 
-/// macOS project page (a plain stack, not a List): the project's notes above its tasks.
+/// macOS project page (a plain stack, not a List): the project's notes above its tasks, collapsible
+/// and switchable between vertical rows and horizontal cards.
 struct ProjectNotesStack: View {
   @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
   let projectId: ProjectID
+  let style: ProjectNotesStyle
+  @Binding var collapsed: Bool
 
   var body: some View {
     let notes = store.notes(in: projectId)
     if !notes.isEmpty {
       VStack(alignment: .leading, spacing: 6) {
-        Text("Notas").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-        VStack(spacing: 0) {
-          ForEach(notes) { note in
-            NoteRowLink(note: note).padding(.horizontal, 12).padding(.vertical, 8)
-            if note.id != notes.last?.id { Divider() }
+        ProjectSectionHeader("Notas · \(notes.count)", collapsed: $collapsed) {
+          Button {
+            Task { if let note = await store.createNote(in: projectId) { nav.openNote(note.id) } }
+          } label: {
+            Image(systemName: "plus")
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(.secondary)
+              .frame(width: 22, height: 20)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .help("Nueva nota")
+          .accessibilityLabel("Nueva nota")
+        }
+        .padding(.horizontal, 4)
+
+        if !collapsed {
+          switch style {
+          case .list:
+            VStack(spacing: 0) {
+              ForEach(notes) { note in
+                NoteRowLink(note: note).padding(.horizontal, 12).padding(.vertical, 8)
+                if note.id != notes.last?.id { Divider() }
+              }
+            }
+            .background(Color.a1CardBackground, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.07), lineWidth: 1))
+          case .cards:
+            ProjectNotesCardStrip(projectId: projectId, notes: notes, horizontalPadding: 0)
           }
         }
-        .background(Color.a1CardBackground, in: RoundedRectangle(cornerRadius: 10))
       }
     }
   }
@@ -198,6 +520,8 @@ struct NoteDetailView: View {
   @State private var status: NoteSync.Status = .saved
   @State private var sync: NoteSync?
   @State private var editor = NoteEditorModel()
+  @State private var exportDoc: MarkdownExportDocument?
+  @State private var showExporter = false
   @FocusState private var titleFocused: Bool
 
   var body: some View {
@@ -236,26 +560,38 @@ struct NoteDetailView: View {
     #if os(iOS)
     .navigationBarTitleDisplayMode(.inline)
     #endif
-    // Every action in sight (three fit next to Back on an iPhone): move, share, delete.
+    // Every action in sight (three fit next to Back on an iPhone): download, move, delete.
     .toolbar {
-      ToolbarItem(placement: .a1Trailing) {
+      ToolbarItemGroup(placement: .a1Trailing) {
+        Button {
+          exportDoc = MarkdownExportDocument(markdown: markdownForExport())
+          showExporter = true
+        } label: {
+          Image(systemName: "square.and.arrow.down")
+        }
+        .disabled(loaded == nil)
+        .help("Descargar como Markdown")
+        .accessibilityLabel("Descargar como Markdown")
+
         Menu { moveItems(meta) } label: { Image(systemName: "folder") }
           .menuIndicator(.hidden)
           .help("Mover a")
           .accessibilityLabel("Mover a")
-      }
-      ToolbarItem(placement: .a1Trailing) {
-        ShareLink(item: markdownForSharing(), preview: SharePreview(title.isEmpty ? "Nota" : title)) {
-          Image(systemName: "square.and.arrow.up")
-        }
-        .help("Compartir como Markdown")
-        .accessibilityLabel("Compartir como Markdown")
-      }
-      ToolbarItem(placement: .a1Trailing) {
+
         // No confirmation: deleting shows "Deshacer".
-        Button(role: .destructive) { delete() } label: { Image(systemName: "trash") }
+        Button { delete() } label: { Image(systemName: "trash") }
           .help("Eliminar nota")
           .accessibilityLabel("Eliminar nota")
+      }
+    }
+    .fileExporter(
+      isPresented: $showExporter,
+      document: exportDoc,
+      contentType: MarkdownExportDocument.markdownType,
+      defaultFilename: exportFilename
+    ) { result in
+      if case .success = result {
+        nav.show("Nota descargada")
       }
     }
     .task { await load() }
@@ -321,7 +657,14 @@ struct NoteDetailView: View {
     }
   }
 
-  private func markdownForSharing() -> String {
+  private var exportFilename: String {
+    let cleaned = title
+      .replacingOccurrences(of: #"[\\/:*?"<>|]+"#, with: "-", options: .regularExpression)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    return "\(cleaned.isEmpty ? "nota" : cleaned).md"
+  }
+
+  private func markdownForExport() -> String {
     let body = editor.body() ?? loaded?.body ?? ""
     let plain = body.replacingOccurrences(of: #" \^t\d+(?=\s*$)"#, with: "", options: .regularExpression)
     return "# \(title)\n\n\(plain)"
@@ -373,5 +716,23 @@ struct NoteDetailView: View {
         nav.show("Nota eliminada", actionTitle: "Deshacer") { Task { await store.restoreNote(noteId) } }
       }
     }
+  }
+}
+
+private struct MarkdownExportDocument: FileDocument {
+  static let markdownType = UTType(filenameExtension: "md") ?? .plainText
+  static var readableContentTypes: [UTType] { [markdownType, .plainText] }
+  var data: Data
+
+  init(markdown: String) {
+    self.data = Data(markdown.utf8)
+  }
+
+  init(configuration: ReadConfiguration) throws {
+    self.data = configuration.file.regularFileContents ?? Data()
+  }
+
+  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+    FileWrapper(regularFileWithContents: data)
   }
 }

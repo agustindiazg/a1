@@ -34,7 +34,7 @@ struct EditTaskSheet: View {
             }
             Picker(selection: Binding(get: { task.priority }, set: { store.setPriority(task.id, $0) })) {
               ForEach([TaskPriority.none, .low, .medium, .high], id: \.rawValue) { p in
-                Text(p == .none ? "Ninguna" : "\(p.bangs) \(p.label)").tag(p)
+                Text(p == .none ? "Ninguna" : p.label).tag(p)
               }
             } label: {
               Label("Prioridad", systemImage: "flag")

@@ -47,7 +47,7 @@ import {
 } from "../shared/recurrence.ts";
 import {
   AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_PROJECT_PREFS, DISPLAY_NAME_MAX, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX, INVITE_POLICIES,
-  DEFAULT_COMPLETED_MODE, NOTE_BODY_MAX_BYTES, NOTE_TITLE_MAX, PROJECT_COLORS, PROJECT_COVERS, PROJECT_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
+  DEFAULT_COMPLETED_MODE, NOTE_BODY_MAX_BYTES, NOTE_TITLE_MAX, PROJECT_COLORS, PROJECT_COVERS, PROJECT_DESCRIPTION_MAX_LENGTH, PROJECT_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
 } from "../shared/types.ts";
 import type {
   AccountExport, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Note, NoteEdit, NoteMeta, NoteRevision, NoteRevisionInfo,
@@ -639,7 +639,7 @@ function toTask(
 /** The one place a project row becomes a `Project` (snapshot, events, export, responses). */
 function toProject(l: ProjectRow, position: number, members: Profile[]): Project {
   return {
-    id: l.id, name: l.name, icon: l.icon, color: l.color, cover: l.cover ?? null, invitePolicy: l.invite_policy,
+    id: l.id, name: l.name, description: l.description ?? null, icon: l.icon, color: l.color, cover: l.cover ?? null, invitePolicy: l.invite_policy,
     ownerId: l.owner_id, position, members,
   };
 }
@@ -797,12 +797,18 @@ function removeMember(projectId: number, userId: number): Task[] {
   return ids.map((tid) => toTask(getTask(tid)));
 }
 
-function createProject(userId: number, name: string, icon: string | null = null, color: ProjectColor | null = null): number {
+function createProject(
+  userId: number,
+  name: string,
+  icon: string | null = null,
+  color: ProjectColor | null = null,
+  description: string | null = null,
+): number {
   return tx(() => {
     const now = Date.now();
     const { lastInsertRowid } = db
-      .prepare("INSERT INTO projects (name, icon, color, owner_id, created_at) VALUES (?, ?, ?, ?, ?)")
-      .run(name, icon, color, userId, now);
+      .prepare("INSERT INTO projects (name, description, icon, color, owner_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(name, description, icon, color, userId, now);
     const id = Number(lastInsertRowid);
     q.addMember.run(id, userId, now, nextProjectPosition(userId), now);
     return id;
@@ -1407,6 +1413,17 @@ function parseIcon(value: unknown): string | null {
   if (SINGLE_EMOJI.test(icon)) return icon;
   if (SINGLE_EMOJI.test(icon + "\uFE0F")) return icon + "\uFE0F";
   throw new HttpError(400, "Icon must be a single emoji");
+}
+
+function parseDescription(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string") throw new HttpError(400, "description must be a string or null");
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  if (trimmed.length > PROJECT_DESCRIPTION_MAX_LENGTH) {
+    throw new HttpError(400, `Description must be at most ${PROJECT_DESCRIPTION_MAX_LENGTH} characters`);
+  }
+  return trimmed;
 }
 
 function parseCover(value: unknown): ProjectCover | null {
@@ -2102,8 +2119,10 @@ route("POST", "/api/projects", async (req, res, { user }) => {
   if (user.allowedProjectIds !== null) {
     throw new HttpError(403, "This token is restricted to specific projects and cannot create new projects");
   }
-  const name = text((await readJson(req)).name, "Name", 100);
-  const project = getProject(createProject(user.id, name), user.id);
+  const body = await readJson(req);
+  const name = text(body.name, "Name", 100);
+  const description = body.description === undefined ? null : parseDescription(body.description);
+  const project = getProject(createProject(user.id, name, null, null, description), user.id);
   broadcast(project.id, "project", { project, tasks: [] });
   json(res, 201, project);
 }, { scope: "projects:write" });
@@ -2130,7 +2149,12 @@ route("PATCH", "/api/projects/order", async (req, res, { user }) => {
 route("PATCH", "/api/projects/:id", async (req, res, { user, params }) => {
   const id = Number(params.id);
   const body = await readJson(req);
-  const styled = body.name !== undefined || body.icon !== undefined || body.color !== undefined || body.cover !== undefined;
+  const styled =
+    body.name !== undefined ||
+    body.description !== undefined ||
+    body.icon !== undefined ||
+    body.color !== undefined ||
+    body.cover !== undefined;
   requireCan(user, id, styled ? "edit-settings" : "view");
   if (body.invitePolicy !== undefined) {
     requireScope(user, "sharing");
@@ -2141,6 +2165,10 @@ route("PATCH", "/api/projects/:id", async (req, res, { user, params }) => {
   if (body.name !== undefined) {
     sets.push("name = ?");
     values.push(text(body.name, "Name", 100));
+  }
+  if (body.description !== undefined) {
+    sets.push("description = ?");
+    values.push(parseDescription(body.description));
   }
   if (body.icon !== undefined) {
     sets.push("icon = ?");
@@ -3691,6 +3719,7 @@ function buildMcpProjectSummary(userId: number, projectId: number): McpProjectSu
   return {
     id: project.id,
     name: project.name,
+    description: project.description,
     icon: project.icon,
     color: project.color,
     role: access?.role ?? "unknown",
@@ -3868,6 +3897,7 @@ const mcpService: McpService = {
       out.push({
         id: l.id,
         name: l.name,
+        description: l.description ?? null,
         icon: l.icon,
         color: l.color,
         role: access?.role ?? "unknown",
@@ -4227,9 +4257,10 @@ const mcpService: McpService = {
       throw new HttpError(403, "This token is restricted to specific projects and cannot create new projects");
     }
     const name = text(input.name, "Name", 100);
+    const description = input.description === undefined ? null : parseDescription(input.description);
     const icon = input.icon === undefined ? null : parseIcon(input.icon);
     const color = input.color === undefined ? null : parseColor(input.color);
-    const id = createProject(user.id, name, icon, color);
+    const id = createProject(user.id, name, icon, color, description);
     const project = getProject(id, user.id);
     broadcast(project.id, "project", { project, tasks: [] });
     return buildMcpProjectSummary(user.id, project.id);
@@ -4244,13 +4275,21 @@ const mcpService: McpService = {
   },
 
   updateProject(user, input) {
-    const sharedEdit = input.name !== undefined || input.icon !== undefined || input.color !== undefined;
+    const sharedEdit =
+      input.name !== undefined ||
+      input.description !== undefined ||
+      input.icon !== undefined ||
+      input.color !== undefined;
     requireCan(user, input.projectId, sharedEdit ? "edit-settings" : "view");
     const sets: string[] = [];
     const values: (string | null)[] = [];
     if (input.name !== undefined) {
       sets.push("name = ?");
       values.push(text(input.name, "Name", 100));
+    }
+    if (input.description !== undefined) {
+      sets.push("description = ?");
+      values.push(parseDescription(input.description));
     }
     if (input.icon !== undefined) {
       sets.push("icon = ?");
