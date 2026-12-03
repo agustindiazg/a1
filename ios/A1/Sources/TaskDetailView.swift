@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Compact, native task editor:
 /// - iPhone / narrow iPad: opens at `.medium` for quick edits (title, due date, assignee, priority, project)
-///   and expands to `.large` automatically when the task has subtasks or when tapping "Agregar subtarea".
+///   and expands to `.large` automatically when the task has subtasks or when choosing "Agregar subtarea".
+/// - "Agregar subtarea" and "Eliminar tarea" live in the ⋯ menu next to ✓, so the form stays clean.
 /// - iPad (regular width) & macOS: docks in the trailing inspector column.
 struct TaskDetailView: View {
   @Environment(AppStore.self) private var store
@@ -73,6 +74,10 @@ struct TaskDetailView: View {
             .accessibilityLabel("Cerrar detalles")
             .accessibilityIdentifier("detail.close")
           }
+          ToolbarItem(placement: .topBarTrailing) {
+            actionsMenu(task: task)
+          }
+          ToolbarSpacer(.fixed, placement: .topBarTrailing)
           ToolbarItem(placement: .confirmationAction) {
             Button(role: .confirm) {
               close()
@@ -105,7 +110,8 @@ struct TaskDetailView: View {
           .font(.headline)
           .frame(maxWidth: .infinity)
 
-        Color.clear.frame(width: 26, height: 26)
+        actionsMenu(task: task)
+          .frame(width: 26, height: 26)
       }
       .padding(.horizontal, 16)
       .padding(.vertical, 12)
@@ -169,18 +175,11 @@ struct TaskDetailView: View {
         projectRow(task: task, currentProject: project)
       }
 
-      // MARK: Subtasks (compact single button until needed; expands sheet when tapped)
+      // MARK: Subtasks (hidden until there are some, or "Agregar subtarea" in ⋯)
       subtasksSection(task: task)
 
-      // MARK: Delete + quiet footer
+      // MARK: Quiet footer
       Section {
-        Button(role: .destructive) {
-          deleteTask(task)
-        } label: {
-          Label("Eliminar tarea", systemImage: "trash")
-            .foregroundStyle(.red)
-        }
-        .a1PlainListButtons()
       } footer: {
         Text("\(activityLine(task: task, shared: shared)) · \(accessSummary(project: project))")
       }
@@ -367,23 +366,7 @@ struct TaskDetailView: View {
     let total = task.subtasks.count
     let doneCount = task.subtasks.filter(\.done).count
 
-    if total == 0 && !addingSubtask {
-      Section {
-        Button {
-          addingSubtask = true
-          #if os(iOS)
-          withAnimation(.easeInOut(duration: 0.25)) {
-            sheetDetent?.wrappedValue = .large
-          }
-          #endif
-          Task { @MainActor in focusedField = .subtask }
-        } label: {
-          Label("Agregar subtarea", systemImage: "plus")
-            .foregroundStyle(Color.accentColor)
-        }
-        .a1PlainListButtons()
-      }
-    } else {
+    if total > 0 || addingSubtask {
       Section {
         if total > 0 {
           ProgressView(value: Double(doneCount), total: Double(total))
@@ -474,6 +457,51 @@ struct TaskDetailView: View {
         }
       }
     }
+  }
+
+  /// ⋯ next to ✓: the task's less frequent actions.
+  private func actionsMenu(task: TaskItem) -> some View {
+    Menu {
+      Button(action: startAddingSubtask) {
+        Label("Agregar subtarea", systemImage: "plus")
+      }
+      Divider()
+      Button(role: .destructive) {
+        deleteTask(task)
+      } label: {
+        Label("Eliminar tarea", systemImage: "trash")
+      }
+    } label: {
+      #if os(iOS)
+      Image(systemName: "ellipsis")
+      #else
+      Image(systemName: "ellipsis")
+        .font(.system(size: 12, weight: .bold))
+        .foregroundStyle(.secondary)
+        .frame(width: 26, height: 26)
+        .background(Color.primary.opacity(0.07), in: Circle())
+        .contentShape(Circle())
+      #endif
+    }
+    #if os(macOS)
+    .menuStyle(.borderlessButton)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .help("Más acciones")
+    #endif
+    .accessibilityLabel("Más acciones")
+    .accessibilityIdentifier("detail.more")
+  }
+
+  /// Shows the subtasks section (growing the sheet) with the cursor in "Nueva subtarea…".
+  private func startAddingSubtask() {
+    addingSubtask = true
+    #if os(iOS)
+    withAnimation(.easeInOut(duration: 0.25)) {
+      sheetDetent?.wrappedValue = .large
+    }
+    #endif
+    Task { @MainActor in focusedField = .subtask }
   }
 
   private func submitSubtask(for task: TaskItem) {

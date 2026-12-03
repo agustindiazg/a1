@@ -149,6 +149,13 @@ final class A1UITests: XCTestCase {
     row("Check me off ✓").tap()
     waitFor(app.buttons["detail.close"])
     shot("04a-detail")
+    // Less frequent actions live in ⋯ next to ✓.
+    app.buttons["detail.more"].tap()
+    waitFor(app.buttons["Eliminar tarea"])
+    shot("04a-detail-menu")
+    app.buttons["Agregar subtarea"].tap()
+    waitFor(app.textFields["Nueva subtarea…"])
+    shot("04a-detail-subtask")
     app.buttons["detail.close"].tap()
     app.buttons["Completar Check me off ✓"].tap()
     waitFor(app.staticTexts["Completadas · 1"])
