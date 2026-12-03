@@ -155,6 +155,13 @@ final class A1UITests: XCTestCase {
     shot("04a-detail-menu")
     app.buttons["Agregar subtarea"].tap()
     waitFor(app.textFields["Nueva subtarea…"])
+    // Add with the button, then keep going with return: the field stays focused for the next one.
+    app.typeText("Pan")
+    app.buttons["subtask.add"].tap()
+    waitFor(app.staticTexts["Pan"])
+    app.typeText("Queso\n")
+    waitFor(app.staticTexts["Queso"])
+    XCTAssertTrue(app.textFields["Nueva subtarea…"].value(forKey: "hasKeyboardFocus") as? Bool ?? false)
     shot("04a-detail-subtask")
     app.buttons["detail.close"].tap()
     app.buttons["Completar Check me off ✓"].tap()

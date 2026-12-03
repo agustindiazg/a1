@@ -442,8 +442,19 @@ struct TaskDetailView: View {
           TextField("Nueva subtarea…", text: $subtaskDraft)
             .textFieldStyle(.plain)
             .focused($focusedField, equals: .subtask)
-            .submitLabel(.done)
+            .submitLabel(.next)
             .onSubmit { submitSubtask(for: task) }
+          // A visible way to add (return also works), shown once there's something to add.
+          if !subtaskDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Button { submitSubtask(for: task) } label: {
+              Image(systemName: "plus.circle.fill")
+                .font(.title3)
+                .foregroundStyle(Color.accentColor)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Agregar")
+            .accessibilityIdentifier("subtask.add")
+          }
         }
       } header: {
         HStack {
@@ -504,11 +515,17 @@ struct TaskDetailView: View {
     Task { @MainActor in focusedField = .subtask }
   }
 
+  /// Adds the subtask and keeps the cursor in the field for the next one (like Reminders); an empty
+  /// return ends the list and closes the keyboard.
   private func submitSubtask(for task: TaskItem) {
     let clean = subtaskDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !clean.isEmpty else { return }
+    guard !clean.isEmpty else {
+      focusedField = nil
+      return
+    }
     subtaskDraft = ""
     store.addSubtask(clean, to: task.id)
+    Task { @MainActor in focusedField = .subtask }
   }
 
   // MARK: Persistence & lifecycle
