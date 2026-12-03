@@ -273,22 +273,21 @@ struct CaptureSheet: View {
       NavigationLink {
         ProjectPicker(selection: $noteProjectId, noneLabel: "Sin proyecto (privada)")
       } label: {
+        // One HStack in both cases, like the task's project row, so the row keeps one line's height.
         LabeledContent("Proyecto") {
-          if let project = noteProjectId.flatMap({ store.projects[$0] }) {
-            HStack(spacing: 8) {
+          HStack(spacing: 8) {
+            if let project = noteProjectId.flatMap({ store.projects[$0] }) {
               ProjectBadge(project: project, size: 22)
               Text(project.name).foregroundStyle(.primary)
+            } else {
+              Image(systemName: "lock")
+                .frame(width: 22)
+              Text("Privada").foregroundStyle(.primary)
             }
-          } else {
-            Label("Privada", systemImage: "lock").foregroundStyle(.primary)
           }
         }
       }
       .accessibilityIdentifier("capture.noteProject")
-    } footer: {
-      if noteProjectId.flatMap({ store.projects[$0] }) == nil {
-        Text("Solo vos vas a verla.")
-      }
     }
   }
 
