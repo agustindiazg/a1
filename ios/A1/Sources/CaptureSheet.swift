@@ -2,13 +2,22 @@ import A1Kit
 import SwiftUI
 import UserNotifications
 
-/// "Nueva tarea" (web: MobileCapture): × | Nueva tarea | ✓, title, then List, Date chips and
+/// "Nueva tarea" (web: MobileCapture): × | Tarea · Nota | ✓, title, then List, Date chips and
 /// "Asignar a" for shared projects. Starts on the project on screen, and with today's date from "Hoy".
+/// "Nota" turns the same sheet into a quick note: title, text and project (or none: private).
 struct CaptureSheet: View {
+  enum Kind: Hashable { case task, note }
+
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   @Environment(\.dismiss) private var dismiss
 
+  /// Always starts on "Tarea", so the "+" works as it always has.
+  @State private var kind = Kind.task
+  @State private var noteBody = ""
+  /// The note's project: the one on screen, else none (a private note).
+  @State private var noteProjectId: ProjectID?
+  @FocusState private var bodyFocused: Bool
   @State private var title = ""
   @State private var projectId: ProjectID?
   @State private var date: String?
@@ -24,6 +33,11 @@ struct CaptureSheet: View {
   @FocusState private var titleFocused: Bool
 
   private var draftKey: String { "a1.capture.\(store.me?.id ?? 0)" }
+  private var noteDraftKey: String { "a1.capture.note.\(store.me?.id ?? 0)" }
+  private var canSubmitNote: Bool {
+    !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || !noteBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
 
   var body: some View {
     let available = store.orderedProjects
@@ -34,155 +48,181 @@ struct CaptureSheet: View {
 
     NavigationStack {
       Form {
+        #if os(macOS)
         Section {
-          TextField("¿Qué querés hacer?", text: $title)
+          kindPicker.labelsHidden()
+        }
+        #endif
+
+        Section {
+          TextField(kind == .task ? "¿Qué querés hacer?" : "Título", text: $title)
             .font(.body.weight(.medium))
             .focused($titleFocused)
-            .submitLabel(.done)
-            .onSubmit(submit)
+            .submitLabel(kind == .task ? .done : .next)
+            .onSubmit { if kind == .task { submit() } else { bodyFocused = true } }
+          if kind == .note {
+            TextField("Escribí tu nota…", text: $noteBody, axis: .vertical)
+              .lineLimit(5...12)
+              .focused($bodyFocused)
+              .accessibilityIdentifier("capture.noteBody")
+          }
         }
 
-        Section {
-          if let selected {
-            NavigationLink {
-              ProjectPicker(selection: Binding(get: { selected.id }, set: { projectId = $0; assignee = nil }))
-            } label: {
-              LabeledContent("Proyecto") {
-                HStack(spacing: 8) {
-                  ProjectBadge(project: selected, size: 22)
-                  Text(selected.name).foregroundStyle(.primary)
-                }
-              }
-            }
-            .disabled(available.count <= 1)
-          }
-
-          VStack(alignment: .leading, spacing: 10) {
-            HStack {
-              HStack(spacing: 6) {
-                Image(systemName: "calendar")
-                Text("Fecha límite")
-              }
-              .foregroundStyle(.secondary)
-              Spacer()
-              if date != nil {
-                Button("Limpiar") { date = nil; customDate = false }.font(.footnote.weight(.medium))
-              }
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-              HStack(spacing: 8) {
-                Chip("Hoy", active: date == today) { customDate = false; date = date == today ? nil : today }
-                  .accessibilityIdentifier("chip.today")
-                Chip("Mañana", active: date == tomorrow) { customDate = false; date = date == tomorrow ? nil : tomorrow }
-                Chip(isCustom ? date.map(shortDate) ?? "" : "Elegir fecha…", active: customDate || isCustom) {
-                  customDate.toggle()
-                  if customDate && date == nil { date = today }
-                }
-              }
-            }
-            if customDate {
-              DatePicker("Fecha", selection: Binding(
-                get: { date.flatMap(DueDates.date) ?? .now },
-                set: { date = DueDates.iso($0) }
-              ), displayedComponents: .date)
-              .datePickerStyle(.graphical)
-            }
-          }
-          .buttonStyle(.borderless)
-
-          if shared, let selected {
-            NavigationLink {
-              AssigneePicker(members: selected.members, selection: $assignee)
-            } label: {
-              LabeledContent {
-                if let a = assignee.flatMap({ id in selected.members.first { $0.id == id } }) {
-                  HStack(spacing: 6) { Avatar(profile: a, size: 20); Text(a.name).foregroundStyle(.primary) }
-                } else {
-                  Text("Sin asignar")
-                }
+        if kind == .note {
+          noteProjectSection
+        } else {
+          Section {
+            if let selected {
+              NavigationLink {
+                ProjectPicker(selection: Binding<ProjectID?>(
+                  get: { selected.id },
+                  set: { if let id = $0 { projectId = id; assignee = nil } }
+                ))
               } label: {
-                Label("Asignar a", systemImage: "person.crop.circle.badge.checkmark")
+                LabeledContent("Proyecto") {
+                  HStack(spacing: 8) {
+                    ProjectBadge(project: selected, size: 22)
+                    Text(selected.name).foregroundStyle(.primary)
+                  }
+                }
+              }
+              .disabled(available.count <= 1)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+              HStack {
+                HStack(spacing: 6) {
+                  Image(systemName: "calendar")
+                  Text("Fecha límite")
+                }
+                .foregroundStyle(.secondary)
+                Spacer()
+                if date != nil {
+                  Button("Limpiar") { date = nil; customDate = false }.font(.footnote.weight(.medium))
+                }
+              }
+              ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                  Chip("Hoy", active: date == today) { customDate = false; date = date == today ? nil : today }
+                    .accessibilityIdentifier("chip.today")
+                  Chip("Mañana", active: date == tomorrow) { customDate = false; date = date == tomorrow ? nil : tomorrow }
+                  Chip(isCustom ? date.map(shortDate) ?? "" : "Elegir fecha…", active: customDate || isCustom) {
+                    customDate.toggle()
+                    if customDate && date == nil { date = today }
+                  }
+                }
+              }
+              if customDate {
+                DatePicker("Fecha", selection: Binding(
+                  get: { date.flatMap(DueDates.date) ?? .now },
+                  set: { date = DueDates.iso($0) }
+                ), displayedComponents: .date)
+                .datePickerStyle(.graphical)
+              }
+            }
+            .buttonStyle(.borderless)
+
+            if shared, let selected {
+              NavigationLink {
+                AssigneePicker(members: selected.members, selection: $assignee)
+              } label: {
+                LabeledContent {
+                  if let a = assignee.flatMap({ id in selected.members.first { $0.id == id } }) {
+                    HStack(spacing: 6) { Avatar(profile: a, size: 20); Text(a.name).foregroundStyle(.primary) }
+                  } else {
+                    Text("Sin asignar")
+                  }
+                } label: {
+                  Label("Asignar a", systemImage: "person.crop.circle.badge.checkmark")
+                }
               }
             }
           }
-        }
 
-        Section {
-          DisclosureGroup(isExpanded: $moreExpanded) {
-            Picker("Prioridad", selection: $priority) {
-              ForEach([TaskPriority.none, .low, .medium, .high], id: \.rawValue) { p in
-                Text(p == .none ? "Ninguna" : p.label).tag(p)
-              }
-            }
-            Toggle("Hora", isOn: Binding(
-              get: { hasTime },
-              set: { on in
-                hasTime = on
-                if on {
-                  if date == nil { date = today }
-                  if reminderOffset == nil { reminderOffset = 0 }
+          Section {
+            DisclosureGroup(isExpanded: $moreExpanded) {
+              Picker("Prioridad", selection: $priority) {
+                ForEach([TaskPriority.none, .low, .medium, .high], id: \.rawValue) { p in
+                  Text(p == .none ? "Ninguna" : p.label).tag(p)
                 }
               }
-            ))
-            if hasTime {
-              DatePicker("Horario", selection: $pickedTime, displayedComponents: .hourAndMinute)
-            }
-            Picker("Recordatorio", selection: Binding(
-              get: { reminderOffset ?? -1 },
-              set: { val in
-                reminderOffset = val < 0 ? nil : val
-                if reminderOffset != nil && date == nil { date = today }
+              Toggle("Hora", isOn: Binding(
+                get: { hasTime },
+                set: { on in
+                  hasTime = on
+                  if on {
+                    if date == nil { date = today }
+                    if reminderOffset == nil { reminderOffset = 0 }
+                  }
+                }
+              ))
+              if hasTime {
+                DatePicker("Horario", selection: $pickedTime, displayedComponents: .hourAndMinute)
               }
-            )) {
-              Text("Ninguno").tag(-1)
-              Text("A la hora").tag(0)
-              Text("15 min antes").tag(15)
-              Text("1 hora antes").tag(60)
-            }
-            Picker("Repetir", selection: Binding(
-              get: { repeatChoice },
-              set: { val in
-                repeatChoice = val
-                if val != "none" && date == nil { date = today }
+              Picker("Recordatorio", selection: Binding(
+                get: { reminderOffset ?? -1 },
+                set: { val in
+                  reminderOffset = val < 0 ? nil : val
+                  if reminderOffset != nil && date == nil { date = today }
+                }
+              )) {
+                Text("Ninguno").tag(-1)
+                Text("A la hora").tag(0)
+                Text("15 min antes").tag(15)
+                Text("1 hora antes").tag(60)
               }
-            )) {
-              Text("No repetir").tag("none")
-              Text("Todos los días").tag("daily")
-              Text("Días hábiles (L–V)").tag("weekdays")
-              Text("Cada semana").tag("weekly")
-              Text("Cada mes").tag("monthly")
-            }
-          } label: {
-            HStack {
-              Label("Más opciones", systemImage: "slider.horizontal.3")
-                .foregroundStyle(Color.accentColor)
-              Spacer()
-              if !moreExpanded {
-                Text("Prioridad · Hora · Repetir")
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
+              Picker("Repetir", selection: Binding(
+                get: { repeatChoice },
+                set: { val in
+                  repeatChoice = val
+                  if val != "none" && date == nil { date = today }
+                }
+              )) {
+                Text("No repetir").tag("none")
+                Text("Todos los días").tag("daily")
+                Text("Días hábiles (L–V)").tag("weekdays")
+                Text("Cada semana").tag("weekly")
+                Text("Cada mes").tag("monthly")
+              }
+            } label: {
+              HStack {
+                Label("Más opciones", systemImage: "slider.horizontal.3")
+                  .foregroundStyle(Color.accentColor)
+                Spacer()
+                if !moreExpanded {
+                  Text("Prioridad · Hora · Repetir")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
               }
             }
           }
         }
       }
       .a1SheetFrame(minWidth: 460, minHeight: 360)
-      .navigationTitle("Nueva tarea")
+      .navigationTitle(kind == .task ? "Nueva tarea" : "Nueva nota")
       .inlineNavigationTitle()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button(role: .cancel) { dismiss() } label: { Image(systemName: "xmark") }
             .accessibilityLabel("Cancelar")
         }
+        #if os(iOS)
+        ToolbarItem(placement: .principal) { kindPicker }
+        #endif
         ToolbarItem(placement: .confirmationAction) {
-          Button(role: .confirm, action: submit) { Image(systemName: "checkmark") }
-            .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || selected == nil)
+          Button(role: .confirm) {
+            if kind == .task { submit() } else { submitNote() }
+          } label: { Image(systemName: "checkmark") }
+            .disabled(kind == .task ? title.trimmingCharacters(in: .whitespaces).isEmpty || selected == nil : !canSubmitNote)
             .accessibilityLabel("Agregar")
         }
       }
       .onAppear {
         guard !ready else { return }
         ready = true
+        noteProjectId = nav.currentProjectId
+        noteBody = UserDefaults.standard.string(forKey: noteDraftKey) ?? ""
         if let prefill = nav.capturePrefill {
           nav.capturePrefill = nil
           projectId = store.inboxProjectId ?? nav.currentProjectId
@@ -203,14 +243,72 @@ struct CaptureSheet: View {
       .onChange(of: nav.capturePrefill) { _, prefill in
         guard let prefill else { return }
         nav.capturePrefill = nil
+        kind = .task
         projectId = store.inboxProjectId ?? projectId
         if let t = prefill.title { title = t }
         if let d = prefill.dueDate { date = d }
         titleFocused = true
       }
       .onChange(of: title) { _, t in UserDefaults.standard.set(t, forKey: draftKey) }
+      .onChange(of: noteBody) { _, t in UserDefaults.standard.set(t, forKey: noteDraftKey) }
     }
     .presentationDetents([.medium, .large])
+  }
+
+  /// "Tarea | Nota": in the top bar on iPhone and iPad (like Calendar's "Evento | Recordatorio"),
+  /// first in the form on Mac.
+  private var kindPicker: some View {
+    Picker("Crear", selection: $kind) {
+      Text("Tarea").tag(Kind.task)
+      Text("Nota").tag(Kind.note)
+    }
+    .pickerStyle(.segmented)
+    .fixedSize()
+    .accessibilityIdentifier("capture.kind")
+  }
+
+  /// The note's project, or "Privada" (no project).
+  private var noteProjectSection: some View {
+    Section {
+      NavigationLink {
+        ProjectPicker(selection: $noteProjectId, noneLabel: "Sin proyecto (privada)")
+      } label: {
+        LabeledContent("Proyecto") {
+          if let project = noteProjectId.flatMap({ store.projects[$0] }) {
+            HStack(spacing: 8) {
+              ProjectBadge(project: project, size: 22)
+              Text(project.name).foregroundStyle(.primary)
+            }
+          } else {
+            Label("Privada", systemImage: "lock").foregroundStyle(.primary)
+          }
+        }
+      }
+      .accessibilityIdentifier("capture.noteProject")
+    } footer: {
+      if noteProjectId.flatMap({ store.projects[$0] }) == nil {
+        Text("Solo vos vas a verla.")
+      }
+    }
+  }
+
+  /// Creates the note in the background and closes the sheet; "Abrir" in the toast opens it.
+  private func submitNote() {
+    let noteTitle = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+    let body = noteBody.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !noteTitle.isEmpty || !body.isEmpty else { return }
+    let projectId = noteProjectId.flatMap { store.projects[$0] }?.id
+    let store = store, nav = nav
+    Task {
+      guard let note = await store.createNote(in: projectId, title: noteTitle.isEmpty ? "Sin título" : noteTitle, body: body)
+      else { return }
+      nav.show("Nota creada", actionTitle: "Abrir") { nav.openNote(note.id) }
+    }
+    UserDefaults.standard.removeObject(forKey: draftKey)
+    UserDefaults.standard.removeObject(forKey: noteDraftKey)
+    title = ""
+    noteBody = ""
+    dismiss()
   }
 
   private func submit() {
@@ -283,22 +381,42 @@ struct Chip: View {
 struct ProjectPicker: View {
   @Environment(AppStore.self) private var store
   @Environment(\.dismiss) private var dismiss
-  @Binding var selection: ProjectID
+  @Binding var selection: ProjectID?
+  /// When set, a first row that picks no project (a private note).
+  var noneLabel: String? = nil
 
   var body: some View {
-    List(store.orderedProjects) { project in
-      Button {
-        selection = project.id
-        dismiss()
-      } label: {
-        HStack(spacing: 12) {
-          ProjectBadge(project: project)
-          Text(project.name).fontWeight(project.id == selection ? .semibold : .regular)
-          Spacer()
-          if project.id == selection { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).fontWeight(.semibold) }
+    List {
+      if let noneLabel {
+        Button {
+          selection = nil
+          dismiss()
+        } label: {
+          HStack(spacing: 12) {
+            Image(systemName: "lock")
+              .frame(width: 28)
+              .foregroundStyle(.secondary)
+            Text(noneLabel).fontWeight(selection == nil ? .semibold : .regular)
+            Spacer()
+            if selection == nil { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).fontWeight(.semibold) }
+          }
         }
+        .tint(.primary)
       }
-      .tint(.primary)
+      ForEach(store.orderedProjects) { project in
+        Button {
+          selection = project.id
+          dismiss()
+        } label: {
+          HStack(spacing: 12) {
+            ProjectBadge(project: project)
+            Text(project.name).fontWeight(project.id == selection ? .semibold : .regular)
+            Spacer()
+            if project.id == selection { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).fontWeight(.semibold) }
+          }
+        }
+        .tint(.primary)
+      }
     }
     .a1PlainListButtons()
     .navigationTitle("Elegir proyecto")

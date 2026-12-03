@@ -737,9 +737,9 @@ public final class AppStore {
   }
 
   /// Creates a note (private when `projectId` is nil). Returns it so the caller can open it.
-  public func createNote(in projectId: ProjectID?, title: String = "Sin título") async -> Note? {
+  public func createNote(in projectId: ProjectID?, title: String = "Sin título", body: String = "") async -> Note? {
     do {
-      let note = try await api.createNote(projectId: projectId, title: title)
+      let note = try await api.createNote(projectId: projectId, title: title, body: body)
       notes[note.id] = note.meta
       return note
     } catch {

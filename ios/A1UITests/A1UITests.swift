@@ -97,6 +97,36 @@ final class A1UITests: XCTestCase {
     shot("22-task-from-note")
   }
 
+  /// "+" → "Nota": a quick note in the project on screen, then "Privada" when there's no project on screen.
+  func testNoteFromPlus() throws {
+    try skipOnPad()
+    signInAsGuest()
+
+    row("My tasks").tap()
+    waitFor(row("Check me off ✓"))
+    app.buttons["action.newTask"].tap()
+    waitFor(app.navigationBars["Nueva tarea"])
+    app.buttons["Nota"].tap()
+    waitFor(app.navigationBars["Nueva nota"])
+    app.typeText("Itinerario")
+    app.descendants(matching: .any)["capture.noteBody"].firstMatch.tap()
+    app.typeText("Día 1: llegada")
+    shot("30-capture-note")
+    app.buttons["Agregar"].tap()
+    waitFor(app.buttons["Abrir"]) // the "Nota creada" toast
+    waitFor(row("Itinerario")) // in the project's Notas section
+    shot("31-note-in-project")
+
+    // Back on Inicio no project is on screen: the note starts private.
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    waitFor(row("My tasks"))
+    app.buttons["action.newTask"].tap()
+    waitFor(app.navigationBars["Nueva tarea"])
+    app.buttons["Nota"].tap()
+    waitFor(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Privada")).firstMatch)
+    shot("32-capture-note-private")
+  }
+
   func testGuestFlow() throws {
     try skipOnPad()
     signInAsGuest()

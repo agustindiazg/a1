@@ -159,11 +159,12 @@ export function ProjectMenuItems({ project }: { project: Project }) {
           </MenuItem>
         </>
       )}
+      <MenuSeparator />
+      {/* Archive sits with the ways out of a project: leave and delete. */}
       <MenuItem value="toggle-archive">
         <MenuItemIcon>{archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}</MenuItemIcon>
         {archived ? t("project.unarchive", locale) : t("project.archive", locale)}
       </MenuItem>
-      <MenuSeparator />
       {isOwner ? (
         <>
           {project.members.length > 1 && (

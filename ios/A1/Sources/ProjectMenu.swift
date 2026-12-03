@@ -7,8 +7,8 @@ struct ProjectMenuItems: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   let projectId: ProjectID
-  /// Inside the project's own screen: share and settings are toolbar buttons and the title is edited in
-  /// place, so the menu leaves them out.
+  /// Inside the project's own screen: share and settings are toolbar buttons, the title is edited in
+  /// place and "+" makes notes too, so the menu leaves them out.
   var inProject = false
 
   var body: some View {
@@ -22,10 +22,10 @@ struct ProjectMenuItems: View {
         if !inProject {
           Button { nav.sheet = .share(projectId) } label: { Label("Compartir…", systemImage: "person.crop.circle.badge.plus") }
         }
-        Button {
-          Task { if let note = await store.createNote(in: projectId) { nav.openNote(note.id) } }
-        } label: { Label("Nueva nota", systemImage: "square.and.pencil") }
         if !inProject {
+          Button {
+            Task { if let note = await store.createNote(in: projectId) { nav.openNote(note.id) } }
+          } label: { Label("Nueva nota", systemImage: "square.and.pencil") }
           Button { nav.renamingProject = projectId } label: { Label("Renombrar…", systemImage: "pencil") }
         }
         Menu {
@@ -60,6 +60,10 @@ struct ProjectMenuItems: View {
             Label(muted ? "Activar alertas" : "Silenciar", systemImage: muted ? "bell" : "bell.slash")
           }
         }
+      }
+
+      // Archive sits with the ways out of a project: leave and delete.
+      Section {
         let archived = prefs?.archived ?? false
         Button {
           store.setPrefs(projectId, ProjectPrefsPatch(archived: !archived))
@@ -67,9 +71,6 @@ struct ProjectMenuItems: View {
         } label: {
           Label(archived ? "Desarchivar" : "Archivar", systemImage: archived ? "archivebox.fill" : "archivebox")
         }
-      }
-
-      Section {
         if isOwner {
           if shared {
             Button { nav.sheet = .transferLeave(projectId) } label: {
