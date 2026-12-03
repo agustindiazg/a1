@@ -263,7 +263,7 @@ struct CaptureSheet: View {
       Text("Nota").tag(Kind.note)
     }
     .pickerStyle(.segmented)
-    .fixedSize()
+    .frame(width: 200) // roomy segments, not hugging "Tarea" and "Nota"
     .accessibilityIdentifier("capture.kind")
   }
 
