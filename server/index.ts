@@ -2651,7 +2651,8 @@ route("POST", "/api/tasks/:id/undo-recurrence", async (req, res, { user, params 
     if (nextTaskId !== null) {
       const spawned = one<TaskRow>(q.task, nextTaskId);
       if (spawned && spawned.project_id === existing.project_id) {
-        db.prepare("DELETE FROM tasks WHERE id = ?").run(spawned.id);
+        // Trashed, not deleted: a note showing it drops its line, and its id isn't handed to a new task.
+        db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?").run(now, now, spawned.id);
         removedId = spawned.id;
       }
     }
@@ -3116,21 +3117,36 @@ function reconcileNoteTasks(actor: NoteActor, noteId: number, taskProjectId: num
   for (const line of lines) {
     let task = line.id !== null && !claimed.has(line.id) ? byId.get(line.id) : undefined;
     if (!task && line.id !== null && !claimed.has(line.id)) {
-      // A loose task of the same project written back into the note (say, restored on its own) is linked again.
-      const loose = one<TaskRow>(q.task, line.id);
-      if (loose && loose.note_id === null && loose.project_id === taskProjectId) task = loose;
+      // A loose task of the same project written back into the note (say, restored on its own) is
+      // linked again; one of this note's tasks still in the trash (its line went away for a moment:
+      // an open code fence, a merge) comes back with its subtasks, reminders and repeat.
+      const other = one<TaskRow>(q.taskAny, line.id);
+      // A loose one must also match the title: an id purged and handed out again belongs to someone else.
+      const loose = other?.deleted_at === null && other.note_id === null && sameTaskTitle(other.title, lineTitle(line));
+      const ours = other?.deleted_at != null && other.note_id === noteId;
+      if (other && other.project_id === taskProjectId && (loose || ours)) task = other;
     }
     if (task) claimed.set(task.id, line);
     else fresh.push(line);
   }
   const removed = linked.filter((t) => !claimed.has(t.id));
-  // A line retyped without its id (an agent rewriting the list) keeps its task when the title matches.
+  // A line retyped without its id (an agent rewriting the list) keeps its task when the title
+  // matches, and so does one whose line just lost its id while it wasn't a task (the task went to
+  // the trash minutes ago; the latest one first).
+  const trashed = all<TaskRow>(qNotes.allTasks, noteId)
+    .filter((t) => t.deleted_at !== null && t.deleted_at > now - 10 * 60_000 && t.project_id === taskProjectId && !claimed.has(t.id))
+    .sort((a, b) => b.deleted_at! - a.deleted_at! || b.id - a.id);
   for (const line of [...fresh]) {
-    const i = removed.findIndex((t) => sameTaskTitle(t.title, lineTitle(line)));
-    if (i < 0) continue;
-    claimed.set(removed[i]!.id, line);
-    removed.splice(i, 1);
-    fresh.splice(fresh.indexOf(line), 1);
+    for (const candidates of [removed, trashed]) {
+      const titled = (t: TaskRow) => sameTaskTitle(t.title, lineTitle(line));
+      let i = candidates.findIndex((t) => titled(t) && (t.done === 1) === line.done);
+      if (i < 0) i = candidates.findIndex(titled);
+      if (i < 0) continue;
+      claimed.set(candidates[i]!.id, line);
+      candidates.splice(i, 1);
+      fresh.splice(fresh.indexOf(line), 1);
+      break;
+    }
   }
 
   const changes: NoteTaskChanges = { projectId: taskProjectId, created: [], updated: [], deletedIds: [] };
@@ -3142,17 +3158,19 @@ function reconcileNoteTasks(actor: NoteActor, noteId: number, taskProjectId: num
   const lineEdits = new Map<number, string>();
 
   for (const [taskId, line] of claimed) {
-    const task = byId.get(taskId) ?? one<TaskRow>(q.task, taskId)!;
+    const task = byId.get(taskId) ?? one<TaskRow>(q.taskAny, taskId)!;
     const title = lineTitle(line);
     const input: McpTaskUpdateInput = { taskId };
     if (title !== task.title) input.title = title;
     if (line.done !== (task.done === 1)) input.done = line.done;
     if (line.dueDate !== task.due_date) input.dueDate = line.dueDate;
     const relink = task.note_id !== noteId;
-    if (relink || Object.keys(input).length > 1) {
+    const restore = task.deleted_at !== null;
+    if (relink || restore || Object.keys(input).length > 1) {
       allow();
       if (title.length > 500) throw new HttpError(400, `Task title is too long: "${title.slice(0, 40)}…"`);
       if (relink) qNotes.linkTask.run(noteId, taskId);
+      if (restore) qNotes.untrashTask.run(now, taskId);
       changes.updated.push(applySingleTaskUpdate(actor, input, now));
     }
     if (line.id !== taskId) lineEdits.set(line.index, renderTaskLine({ ...line, title, id: taskId }));

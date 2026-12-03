@@ -22,6 +22,24 @@ test("mergeText: the same lines changed differently keep mine and count a confli
   assert.deepEqual(mergeText("x", "y", "x"), { text: "y", conflicts: 0 });
 });
 
+test("mergeText: a task line only they added survives a conflict", () => {
+  // The server adds the next occurrence of a recurring task while I type on the line below.
+  const base = "Intro\n- [x] Water ^t7\nnotes";
+  const merged = mergeText(base, "Intro\n- [x] Water ^t7\nnotes, longer", "Intro\n- [x] Water ^t7\n- [ ] Water ^t8\nnotes");
+  assert.deepEqual(merged, { text: "Intro\n- [x] Water ^t7\n- [ ] Water ^t8\nnotes, longer", conflicts: 1 });
+  // Both append at the end: theirs already has an id, mine doesn't yet.
+  assert.deepEqual(mergeText("a", "a\n- [ ] Paint", "a\n- [ ] Electrician ^t80"), { text: "a\n- [ ] Electrician ^t80\n- [ ] Paint", conflicts: 1 });
+  // I wrap a line in a code block while they add a task right above it: theirs stays out of the fence.
+  assert.deepEqual(mergeText("a\ncmd\nb", "a\n```\ncmd\n```\nb", "a\n- [ ] Fix ^t5\ncmd\nb"), { text: "a\n- [ ] Fix ^t5\n```\ncmd\n```\nb", conflicts: 1 });
+  // The server only stamped an id on a line I kept typing on: no duplicate line.
+  assert.deepEqual(mergeText("- [ ] Bu", "- [ ] Buy bread", "- [ ] Bu ^t9"), { text: "- [ ] Buy bread", conflicts: 1 });
+  // ...even when the server tidied it (trailing space, the @assignee it used).
+  assert.deepEqual(mergeText("- [ ] Buy ", "- [ ] Buy bread", "- [ ] Buy ^t9"), { text: "- [ ] Buy bread", conflicts: 1 });
+  assert.deepEqual(mergeText("- [ ] Call @ana", "- [ ] Call the plumber @ana", "- [ ] Call ^t9"), { text: "- [ ] Call the plumber @ana", conflicts: 1 });
+  // A task line I deleted stays deleted even if they checked it.
+  assert.deepEqual(mergeText("a\n- [ ] Milk ^t1\nb", "a\nb, edited", "a\n- [x] Milk ^t1\nb"), { text: "a\nb, edited", conflicts: 1 });
+});
+
 test("task ids: hidden while editing, put back on the lines that are still tasks", () => {
   const body = "Intro\n- [ ] Milk 📅 2026-12-01 ^t7\n- [x] Pack ^t3 📅 2026-12-02\n```\n- [ ] code ^t9\n```";
   const { text, ids } = withoutTaskIds(body);

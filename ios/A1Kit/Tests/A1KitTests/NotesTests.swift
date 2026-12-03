@@ -53,6 +53,17 @@ import Testing
     #expect(merged.text == "a\nmine\nc")
     #expect(merged.conflicts == 1)
   }
+
+  @Test func theirNewTaskLinesSurviveAConflict() {
+    let recurring = TextMerge.merge(base: "Intro\n- [x] Water ^t7\nnotes", mine: "Intro\n- [x] Water ^t7\nnotes, longer", theirs: "Intro\n- [x] Water ^t7\n- [ ] Water ^t8\nnotes")
+    #expect(recurring.text == "Intro\n- [x] Water ^t7\n- [ ] Water ^t8\nnotes, longer")
+    #expect(TextMerge.merge(base: "a", mine: "a\n- [ ] Paint", theirs: "a\n- [ ] Electrician ^t80").text == "a\n- [ ] Electrician ^t80\n- [ ] Paint")
+    #expect(TextMerge.merge(base: "a\ncmd\nb", mine: "a\n```\ncmd\n```\nb", theirs: "a\n- [ ] Fix ^t5\ncmd\nb").text == "a\n- [ ] Fix ^t5\n```\ncmd\n```\nb")
+    #expect(TextMerge.merge(base: "- [ ] Bu", mine: "- [ ] Buy bread", theirs: "- [ ] Bu ^t9").text == "- [ ] Buy bread")
+    #expect(TextMerge.merge(base: "- [ ] Buy ", mine: "- [ ] Buy bread", theirs: "- [ ] Buy ^t9").text == "- [ ] Buy bread")
+    #expect(TextMerge.merge(base: "- [ ] Call @ana", mine: "- [ ] Call the plumber @ana", theirs: "- [ ] Call ^t9").text == "- [ ] Call the plumber @ana")
+    #expect(TextMerge.merge(base: "a\n- [ ] Milk ^t1\nb", mine: "a\nb, edited", theirs: "a\n- [x] Milk ^t1\nb").text == "a\nb, edited")
+  }
 }
 
 @Suite struct MarkdownStyleTests {

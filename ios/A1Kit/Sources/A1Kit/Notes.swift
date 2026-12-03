@@ -276,10 +276,25 @@ public enum TextMerge {
   }
 
   /// Merges `mine` and `theirs`, both edited from `base`. Same lines changed differently: mine wins
-  /// and it counts as a conflict (the other version stays in the note's history).
+  /// and it counts as a conflict (the other version stays in the note's history). Task lines only
+  /// `theirs` has (`^t123` new since `base`) are kept even then, above mine: dropping one would trash that task.
   public static func merge(base: String, mine: String, theirs: String) -> (text: String, conflicts: Int) {
     if mine == theirs || theirs == base { return (mine, 0) }
     if mine == base { return (theirs, 0) }
+    let known = Set((NoteLines.parse(base) + NoteLines.parse(mine)).compactMap(\.id))
+    /// A task title as the server keeps it: trimmed, single spaces, no trailing @assignee, any case.
+    func sameTitle(_ title: String) -> String {
+      title.replacingOccurrences(of: #"\s+@[A-Za-z0-9_.-]+$"#, with: "", options: .regularExpression)
+        .split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+    }
+    /// Their new task lines in a conflicting region, unless the line is just one of ours given its id.
+    func theirNewTasks(_ part: [String], _ original: [String]) -> [String] {
+      let stamped = Set(NoteLines.parse(original.joined(separator: "\n")).filter { $0.id == nil }.map { sameTitle($0.title) })
+      return NoteLines.parse(part.joined(separator: "\n")).compactMap { l in
+        guard let id = l.id, !known.contains(id), !stamped.contains(sameTitle(l.title)) else { return nil }
+        return part[l.index]
+      }
+    }
     let o = base.components(separatedBy: "\n")
     let a = mine.components(separatedBy: "\n")
     let b = theirs.components(separatedBy: "\n")
@@ -302,7 +317,7 @@ public enum TextMerge {
       if ours == original { out += theirsPart }
       else if theirsPart == original || ours == theirsPart { out += ours }
       else {
-        out += ours
+        out += theirNewTasks(theirsPart, original) + ours // above ours: never inside a fence we opened
         conflicts += 1
       }
       if !stable { break }

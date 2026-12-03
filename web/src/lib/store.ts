@@ -427,7 +427,16 @@ function remapId(id: number): number {
 }
 
 function remapPath(path: string): string {
-  return path.replace(/\/tasks\/(-\d+)/, (_, neg: string) => `/tasks/${remapId(Number(neg))}`);
+  return path
+    .replace(/^\/api\/lists(?=\/)/, "/api/projects") // queued by the app before lists became projects
+    .replace(/\/tasks\/(-\d+)/, (_, neg: string) => `/tasks/${remapId(Number(neg))}`);
+}
+
+/** A body queued before lists became projects, in today's terms (task descriptions are gone). */
+function remapBody(body: unknown): unknown {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return body;
+  const { listId, listIds, notes: _notes, ...rest } = body as Record<string, unknown>;
+  return { ...rest, ...(listId !== undefined && { projectId: listId }), ...(listIds !== undefined && { projectIds: listIds }) };
 }
 
 async function queueOfflineOp(op: Omit<OutboxOp, "opId" | "createdAt">, opId = newOpId()): Promise<void> {
@@ -446,7 +455,7 @@ async function flushOutbox(): Promise<boolean> {
     for (const op of ops) {
       const path = remapPath(op.path);
       try {
-        const res = await api<Task | ProjectPrefs | { ok: boolean } | void>(op.method, path, op.body);
+        const res = await api<Task | ProjectPrefs | { ok: boolean } | void>(op.method, path, remapBody(op.body));
         if (op.tempTaskId !== undefined && res && typeof res === "object" && "id" in res) {
           const saved = res as Task;
           tempIdMap.set(op.tempTaskId, saved.id);

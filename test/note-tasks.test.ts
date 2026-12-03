@@ -202,6 +202,51 @@ test("completing a recurring task in a note puts the next one right under it", a
   );
 });
 
+test("a line that stops being a task for a moment gets the same task back, repeat and all", async () => {
+  const alice = await signup("nt_fence");
+  const note = (await alice.c<Note>("POST", "/api/notes", { projectId: alice.projectId, title: "Home", body: "Intro\n- [ ] Water plants\n" })).body;
+  const [water] = await tasksOf(alice.c, note.id);
+  await alice.c("PATCH", `/api/tasks/${water!.id}`, { recurrence: { freq: "weekly", interval: 1, mode: "schedule" } });
+  let rev = (await alice.c<Note>("GET", `/api/notes/${note.id}`)).body.revision;
+  // A code fence opened above it (saved mid-typing) hides the line, and the editor drops its id.
+  rev = (await alice.c<Note>("PATCH", `/api/notes/${note.id}`, { body: "```\nIntro\n- [ ] Water plants\n", baseRevision: rev })).body.revision;
+  assert.equal((await tasksOf(alice.c, note.id)).length, 0);
+  // Closed again: the same task, not a new one without its repeat.
+  const res = await alice.c<Note>("PATCH", `/api/notes/${note.id}`, { body: "```\nIntro\n```\n- [ ] Water plants\n", baseRevision: rev });
+  assert.equal(res.body.body, `\`\`\`\nIntro\n\`\`\`\n- [ ] Water plants ^t${water!.id}\n`);
+  const back = await tasksOf(alice.c, note.id);
+  assert.deepEqual(back.map((t) => [t.id, t.recurrence?.freq]), [[water!.id, "weekly"]]);
+});
+
+test("with two trashed tasks of the same title, the one just hidden comes back", async () => {
+  const alice = await signup("nt_fence_latest");
+  const note = (await alice.c<Note>("POST", "/api/notes", { projectId: alice.projectId, title: "Bills", body: "- [x] Rent\n- [ ] Rent\n" })).body;
+  const [, open] = await tasksOf(alice.c, note.id);
+  await alice.c("PATCH", `/api/tasks/${open!.id}`, { recurrence: { freq: "monthly", interval: 1, mode: "schedule" } });
+  const current = await alice.c<Note>("GET", `/api/notes/${note.id}`);
+  // The done one is tidied away, then the open one is hidden by a fence and shown again without its id.
+  let rev = (await alice.c<Note>("PATCH", `/api/notes/${note.id}`, { body: `- [ ] Rent ^t${open!.id}\n`, baseRevision: current.body.revision })).body.revision;
+  rev = (await alice.c<Note>("PATCH", `/api/notes/${note.id}`, { body: "```\n- [ ] Rent\n", baseRevision: rev })).body.revision;
+  await alice.c<Note>("PATCH", `/api/notes/${note.id}`, { body: "```\n```\n- [ ] Rent\n", baseRevision: rev });
+  const back = await tasksOf(alice.c, note.id);
+  assert.deepEqual(back.map((t) => [t.id, t.recurrence?.freq]), [[open!.id, "monthly"]]);
+});
+
+test("undoing a repeat's completion takes the next one's line out of the note", async () => {
+  const alice = await signup("nt_undo_recur");
+  const note = (await alice.c<Note>("POST", "/api/notes", { projectId: alice.projectId, title: "Home", body: "- [ ] Water plants 📅 2026-12-01\n" })).body;
+  const [water] = await tasksOf(alice.c, note.id);
+  const recurrence = { freq: "weekly", interval: 1, mode: "schedule" };
+  await alice.c("PATCH", `/api/tasks/${water!.id}`, { recurrence });
+  await alice.c<Note>("PATCH", `/api/notes/${note.id}`, { edits: [{ oldText: "- [ ] Water", newText: "- [x] Water" }] });
+  const next = (await tasksOf(alice.c, note.id)).find((t) => !t.done)!;
+  assert.equal((await alice.c("POST", `/api/tasks/${water!.id}/undo-recurrence`, { nextTaskId: next.id, recurrence })).status, 200);
+  assert.equal(await body(alice.c, note.id), `- [ ] Water plants 📅 2026-12-01 ^t${water!.id}\n`);
+  // The next task created doesn't get the removed one's id (and so its stale line).
+  const other = (await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Unrelated" })).body;
+  assert.notEqual(other.id, next.id);
+});
+
 // ---------- the note as a whole ----------
 
 test("private notes put their tasks in the owner's first project; moving a note moves its tasks", async () => {
