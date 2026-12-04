@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { client, startServer } from "./helpers.ts";
-import type { AdminSummary, AdminUser, Me, Note, Snapshot } from "../shared/types.ts";
+import type { AdminAuditEntry, AdminSummary, AdminUser, Me, Note, Snapshot } from "../shared/types.ts";
 
 test("manual bootstrap, metrics, account actions and last admin protection", async t => {
   const dir = mkdtempSync(join(tmpdir(), "a1-admin-"));
@@ -53,7 +53,9 @@ test("manual bootstrap, metrics, account actions and last admin protection", asy
   const withGuest = (await summary()).body;
   assert.equal(withGuest.totals.users, 3);
   assert.equal(withGuest.breakdown.guests, 1);
-  const guestId = (await guest<Me>("GET", "/api/me")).body.id;
+  const guestMe = (await guest<Me>("GET", "/api/me")).body;
+  const guestId = guestMe.id;
+  const guestName = guestMe.username;
   const guestToken = await guest("POST", "/api/tokens", { name: "Guest access" });
   assert.equal(guestToken.status, 201);
   assert.equal((await action(guestId, "deleteOrphan")).status, 409);
@@ -90,4 +92,13 @@ test("manual bootstrap, metrics, account actions and last admin protection", asy
   assert.equal((await action(id, "reactivate")).status, 200);
   assert.equal((await login()).status, 200);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM admin_audit").get()?.n, 6);
+  assert.equal((await member("GET", "/api/admin/audit")).status, 403);
+  const audit = await owner<{ entries: AdminAuditEntry[]; more: boolean }>("GET", "/api/admin/audit");
+  assert.equal(audit.status, 200);
+  assert.deepEqual(audit.body.entries.map(e => [e.action, e.actorName, e.targetName, e.targetDeleted]), [
+    ["reactivate", "owner", "member", 0], ["suspend", "owner", "member", 0], ["revoke", "owner", "member", 0],
+    ["demote", "owner", "member", 0], ["promote", "owner", "member", 0],
+    ["deleteOrphan", "owner", guestName, 1],
+  ]);
+  assert.equal(audit.body.more, false);
 });

@@ -804,3 +804,11 @@ if (!hasColumn("users", "super_admin")) {
     }
   });
 }
+
+// The audit keeps the target's username, so entries stay readable after an orphaned guest is deleted.
+if (!hasColumn("admin_audit", "target_name")) {
+  tx(() => {
+    db.exec("ALTER TABLE admin_audit ADD COLUMN target_name TEXT");
+    db.exec("UPDATE admin_audit SET target_name = (SELECT username FROM users WHERE id = target_id)");
+  });
+}

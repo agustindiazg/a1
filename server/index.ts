@@ -50,7 +50,7 @@ import {
   DEFAULT_COMPLETED_MODE, NOTE_BODY_MAX_BYTES, NOTE_TITLE_MAX, PROJECT_COLORS, PROJECT_COVERS, PROJECT_DESCRIPTION_MAX_LENGTH, PROJECT_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
 } from "../shared/types.ts";
 import type {
-  AccountExport, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Note, NoteEdit, NoteMeta, NoteRevision, NoteRevisionInfo,
+  AccountExport, AdminAction, AdminAuditEntry, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Note, NoteEdit, NoteMeta, NoteRevision, NoteRevisionInfo,
   NoteSearchResult, Project, ProjectColor, ProjectCover, ProjectPrefs, Me, Profile,
   RecurrenceRule, ReminderInput, ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Subtask, Task, TaskPatchResponse,
   TaskPriority, TaskReminder, TokenScope, UserSearchResponse, UserSearchResult,
@@ -1620,6 +1620,24 @@ function protectLastAdmin(id: number): void {
   }
 }
 
+function auditAdmin(actorId: number, targetId: number, action: AdminAction): void {
+  db.prepare(`INSERT INTO admin_audit (actor_id, target_id, target_name, action, created_at)
+    VALUES (?, ?, (SELECT username FROM users WHERE id = ?), ?, ?)`).run(actorId, targetId, targetId, action, Date.now());
+}
+
+route("GET", "/api/admin/audit", (_req, res, { user, query }) => {
+  requireAdmin(user);
+  const page = Number(query.get("page") ?? 0);
+  if (!Number.isSafeInteger(page) || page < 0 || page > 1e7) throw new HttpError(400, "Invalid page");
+  const rows = db.prepare(`
+    SELECT a.id, a.action, a.created_at AS createdAt, a.actor_id AS actorId, actor.username AS actorName,
+      a.target_id AS targetId, COALESCE(target.username, a.target_name) AS targetName, target.id IS NULL AS targetDeleted
+    FROM admin_audit a LEFT JOIN users actor ON actor.id = a.actor_id LEFT JOIN users target ON target.id = a.target_id
+    ORDER BY a.created_at DESC, a.id DESC LIMIT 21 OFFSET ?
+  `).all(page * 20) as AdminAuditEntry[];
+  json(res, 200, { entries: rows.slice(0, 20), more: rows.length > 20 }, { "Cache-Control": "no-store" });
+});
+
 route("GET", "/api/admin/summary", (_req, res, { user, query }) => {
   requireAdmin(user);
   const days = Number(query.get("days") ?? 7);
@@ -1716,7 +1734,7 @@ route("POST", "/api/admin/users/:id", async (req, res, { user, params }) => {
       default:
         throw new HttpError(400, "Unknown action");
     }
-    db.prepare("INSERT INTO admin_audit (actor_id, target_id, action, created_at) VALUES (?, ?, ?, ?)").run(user.id, id, action, Date.now());
+    auditAdmin(user.id, id, action);
   });
   if (action === "promote" || action === "demote") announceMe(getMe(id));
   if (action === "suspend" || action === "revoke") {
@@ -2026,8 +2044,7 @@ export function deleteUser(userId: number, admin?: { orphanDeletionBy: number })
       const orphan = db.prepare(`SELECT 1 FROM users u WHERE u.id = $id AND ${orphanGuestCondition}`)
         .get({ ...guestAccessWindow(), id: userId });
       if (!orphan) throw new HttpError(409, "Only guest accounts without valid access can be deleted here");
-      db.prepare("INSERT INTO admin_audit (actor_id, target_id, action, created_at) VALUES (?, ?, 'deleteOrphan', ?)")
-        .run(admin.orphanDeletionBy, userId, Date.now());
+      auditAdmin(admin.orphanDeletionBy, userId, "deleteOrphan");
     }
     protectLastAdmin(userId);
     const plan = planDeletion(userId);

@@ -575,3 +575,18 @@ export type AdminSummary = {
   history: { day: string; users: number; tasks: number; notes: number }[];
   metricsStarted: number;
 };
+
+export type AdminAction = "promote" | "demote" | "suspend" | "reactivate" | "revoke" | "deleteOrphan";
+
+export type AdminAuditEntry = {
+  id: number;
+  action: AdminAction;
+  createdAt: number;
+  actorId: number;
+  /** Null when the acting administrator's account was deleted. */
+  actorName: string | null;
+  targetId: number;
+  /** Kept from the time of the action, so deleted accounts still have a name. */
+  targetName: string | null;
+  targetDeleted: 0 | 1;
+};

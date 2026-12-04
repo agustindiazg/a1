@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import type { AdminSummary, AdminUser } from "../../../shared/types.ts";
+import type { AdminAction, AdminAuditEntry, AdminSummary, AdminUser } from "../../../shared/types.ts";
 import { api, ApiRequestError } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { actions, useStore } from "@/lib/store";
-import { ArrowLeft, ArrowRight, ChevronDown, LayoutDashboard, ListChecks, NotebookPen, Search, UsersRound, UserRoundCheck, CalendarDays, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, LayoutDashboard, ListChecks, NotebookPen, Search, UsersRound, UserRoundCheck, CalendarDays, History, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useShortcut } from "@ui-sdk/react/shortcuts";
 import { SIDEBAR_SHORTCUT, toggleSidebar, useSidebarCollapsed } from "@/lib/sidebar";
@@ -204,12 +204,52 @@ function Users() {
   </>;
 }
 
+const auditVerbs: Record<AdminAction, [es: string, en: string]> = {
+  promote: ["dio permiso de admin a", "granted admin access to"],
+  demote: ["quitó el permiso de admin a", "removed admin access from"],
+  suspend: ["suspendió a", "suspended"],
+  reactivate: ["reactivó a", "reactivated"],
+  revoke: ["cerró las sesiones de", "revoked the sessions of"],
+  deleteOrphan: ["eliminó al invitado", "deleted the guest"],
+};
+
+function Activity() {
+  const locale = useLocale();
+  const es = locale === "es";
+  const [page, setPage] = useState(0);
+  const [revision, setRevision] = useState(0);
+  const result = useAdminData<{ entries: AdminAuditEntry[]; more: boolean }>(`/api/admin/audit?page=${page}`, revision);
+  const when = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const deleted = es ? "cuenta eliminada" : "deleted account";
+  return <>
+    <header className="adm-heading adm-page-title"><h1>{es ? "Actividad" : "Activity"}</h1></header>
+    <p className="adm-caption">{es ? "Cada cambio hecho desde Administración, del más reciente al más antiguo." : "Every change made from Administration, newest first."}</p>
+    {result?.error && <p role="alert">{result.error} <Button onClick={() => setRevision(revision + 1)}>{es ? "Reintentar" : "Retry"}</Button></p>}
+    {!result && <p role="status">{es ? "Cargando…" : "Loading…"}</p>}
+    {result?.data && <>
+      {result.data.entries.length === 0 ? <p>{es ? "Todavía no hay cambios registrados." : "No changes recorded yet."}</p> :
+        <ol className="adm-card adm-directory adm-audit">{result.data.entries.map(entry => <li key={entry.id} className="adm-audit-row">
+          <span><strong>@{entry.actorName ?? deleted}</strong> {auditVerbs[entry.action]?.[es ? 0 : 1] ?? entry.action}{" "}
+            <strong>{entry.targetName ? `@${entry.targetName}` : `#${entry.targetId}`}</strong>
+            {entry.targetDeleted && entry.action !== "deleteOrphan" ? <small> ({deleted})</small> : null}</span>
+          <time dateTime={new Date(entry.createdAt).toISOString()}>{when.format(entry.createdAt)}</time>
+        </li>)}</ol>}
+      {(page > 0 || result.data.more) && <div className="flex gap-2"><Button variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>{es ? "Anterior" : "Previous"}</Button>
+        <Button variant="outline" disabled={!result.data.more} onClick={() => setPage(page + 1)}>{es ? "Siguiente" : "Next"}</Button></div>}
+    </>}
+  </>;
+}
+
+const tabs = ["summary", "users", "activity"] as const;
+type Tab = (typeof tabs)[number];
+const tabFromHash = (): Tab => tabs.find(t => location.hash === `#${t}`) ?? "summary";
+
 export default function AdminView() {
   const es = useLocale() === "es";
   const username = useStore().user?.username ?? "";
-  const [tab, setTab] = useState(() => location.hash === "#users" ? "users" : "summary");
+  const [tab, setTab] = useState(tabFromHash);
   useEffect(() => {
-    const sync = () => setTab(location.hash === "#users" ? "users" : "summary");
+    const sync = () => setTab(tabFromHash());
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);
   }, []);
@@ -228,7 +268,8 @@ export default function AdminView() {
       </div>
       <nav aria-label={title} id="admin-navigation">
         {[{ key: "summary", label: es ? "Resumen" : "Overview", Icon: LayoutDashboard },
-          { key: "users", label: es ? "Usuarios" : "Users", Icon: UsersRound }].map(({ key, label, Icon }) =>
+          { key: "users", label: es ? "Usuarios" : "Users", Icon: UsersRound },
+          { key: "activity", label: es ? "Actividad" : "Activity", Icon: History }].map(({ key, label, Icon }) =>
           <a key={key} href={`#${key}`} aria-current={tab === key ? "page" : undefined} aria-label={label} title={label}>
             <Icon size={17} aria-hidden="true" /><span>{label}</span>
           </a>)}
@@ -238,7 +279,7 @@ export default function AdminView() {
       </div>
     </aside>
     <main key={tab} className="adm-main"><div className="adm-content">
-      {tab === "summary" ? <Overview openUsers={() => { location.hash = "users"; }} /> : <Users />}
+      {tab === "summary" ? <Overview openUsers={() => { location.hash = "users"; }} /> : tab === "users" ? <Users /> : <Activity />}
     </div></main>
   </div>;
 }
