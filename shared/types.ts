@@ -595,3 +595,4 @@ export type AdminAuditEntry = {
 
 export type AdminUserFilter = "all" | "registered" | "guests" | "orphans" | "suspended" | "admins";
 export type AdminUserPage = { users: AdminUser[]; total: number; more: boolean };
+export type AdminBulkResult = { id: number; ok: true } | { id: number; ok: false; error: string };

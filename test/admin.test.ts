@@ -98,6 +98,17 @@ test("manual bootstrap, metrics, account actions and last admin protection", asy
   assert.equal((await action(id, "reactivate")).status, 200);
   assert.equal((await login()).status, 200);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM admin_audit").get()?.n, 6);
+  const bulk = (action: string, ids: unknown) => owner<{ results: { id: number; ok: boolean; error?: string }[] }>("POST", "/api/admin/bulk", { action, ids });
+  assert.equal((await member("POST", "/api/admin/bulk", { action: "revoke", ids: [id] })).status, 403);
+  for (const ids of [[], [id, id], ["x"], Array.from({ length: 101 }, (_, i) => i + 1000)]) assert.equal((await bulk("revoke", ids)).status, 400);
+  assert.equal((await bulk("explode", [id])).status, 400);
+  const mixed = await bulk("suspend", [id, me.user.id, 999999]);
+  assert.deepEqual(mixed.body.results.map(r => r.ok), [true, false, false]);
+  assert.match(mixed.body.results[1]!.error!, /administrator/);
+  assert.equal((await login()).status, 403);
+  assert.deepEqual((await bulk("reactivate", [id])).body.results, [{ id, ok: true }]);
+  assert.equal((await login()).status, 200);
+  db.prepare("DELETE FROM admin_audit WHERE id > 6").run();
   assert.equal((await member("GET", "/api/admin/audit")).status, 403);
   const audit = await owner<{ entries: AdminAuditEntry[]; more: boolean }>("GET", "/api/admin/audit");
   assert.equal(audit.status, 200);

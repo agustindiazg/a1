@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import type { AdminAction, AdminAuditEntry, AdminSummary, AdminUser, AdminUserFilter, AdminUserPage } from "../../../shared/types.ts";
+import type { AdminAction, AdminAuditEntry, AdminBulkResult, AdminSummary, AdminUser, AdminUserFilter, AdminUserPage } from "../../../shared/types.ts";
 import { api, ApiRequestError } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { actions, useStore } from "@/lib/store";
@@ -14,6 +14,7 @@ import { Button, buttonVariants } from "./ui/button";
 import { Badge } from "./ui/badge";
 import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { cn } from "@/lib/utils";
+import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { formatRelativeTime } from "@/lib/dates";
 
 const kinds = ["users", "tasks", "notes"] as const;
@@ -166,6 +167,15 @@ function actionsFor(user: AdminUser): UserAction[][] {
     .map(group => group.filter(a => !(a === "promote" && user.suspended)) as UserAction[]);
 }
 
+const bulkActions = ["revoke", "suspend", "reactivate", "deleteOrphan"] as const;
+type BulkAction = (typeof bulkActions)[number];
+const appliesTo: Record<BulkAction, (u: AdminUser) => boolean> = {
+  revoke: u => !u.is_guest,
+  suspend: u => !u.is_guest && !u.suspended,
+  reactivate: u => !u.is_guest && !!u.suspended,
+  deleteOrphan: u => !!u.orphan,
+};
+
 function Users() {
   const locale = useLocale();
   const es = locale === "es";
@@ -176,9 +186,20 @@ function Users() {
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean }>();
-  const result = useAdminData<AdminUserPage>(
-    `/api/admin/users?q=${encodeURIComponent(search)}&page=${page}&filter=${filter}`, revision);
+  const path = `/api/admin/users?q=${encodeURIComponent(search)}&page=${page}&filter=${filter}`;
+  const result = useAdminData<AdminUserPage>(path, revision);
   const data = result?.data;
+  // Selection belongs to the rows on screen: a new page, filter, search or reload starts empty.
+  const [selection, setSelection] = useState<{ key: string; users: Map<number, AdminUser> }>({ key: "", users: new Map() });
+  const selectionKey = `${path}#${revision}`;
+  const selected = selection.key === selectionKey ? selection.users : new Map<number, AdminUser>();
+  const selectable = data?.users.filter(u => u.id !== me?.id) ?? [];
+  const allSelected = selectable.length > 0 && selectable.every(u => selected.has(u.id));
+  function select(users: AdminUser[], on: boolean) {
+    const next = new Map(selected);
+    for (const u of users) on ? next.set(u.id, u) : next.delete(u.id);
+    setSelection({ key: selectionKey, users: next });
+  }
   const labels: Record<UserAction, string> = {
     suspend: es ? "Suspender cuenta" : "Suspend account", reactivate: es ? "Reactivar cuenta" : "Reactivate account",
     promote: es ? "Dar permiso de admin" : "Grant admin access", demote: es ? "Quitar permiso de admin" : "Remove admin access",
@@ -194,6 +215,32 @@ function Users() {
   ];
   const day = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric" });
   const fmt = (n: number) => n.toLocaleString(locale);
+  const bulkLabels: Record<BulkAction, string> = {
+    revoke: es ? "Cerrar sesiones" : "Revoke sessions", suspend: es ? "Suspender" : "Suspend",
+    reactivate: es ? "Reactivar" : "Reactivate", deleteOrphan: es ? "Eliminar invitados" : "Delete guests",
+  };
+  async function bulk(action: BulkAction) {
+    const targets = [...selected.values()].filter(appliesTo[action]);
+    const names = targets.slice(0, 5).map(u => "@" + u.username).join(", ") + (targets.length > 5 ? (es ? ` y ${targets.length - 5} más` : ` and ${targets.length - 5} more`) : "");
+    const skipped = selected.size - targets.length;
+    const description = (es ? `Se aplicará a ${targets.length} ${targets.length === 1 ? "cuenta" : "cuentas"}: ${names}.` : `Applies to ${targets.length} ${targets.length === 1 ? "account" : "accounts"}: ${names}.`)
+      + (skipped ? (es ? ` ${skipped} de la selección no aplican y se omiten.` : ` ${skipped} selected don't apply and are skipped.`) : "");
+    const title = `${bulkLabels[action]} (${targets.length})`;
+    if (!(await confirm({ title, description, action: bulkLabels[action], destructive: action !== "reactivate" }))) return;
+    setBusy(true);
+    setMessage(undefined);
+    try {
+      const { results } = await api<{ results: AdminBulkResult[] }>("POST", "/api/admin/bulk", { action, ids: targets.map(u => u.id) });
+      const failed = results.filter((r): r is Extract<AdminBulkResult, { ok: false }> => !r.ok);
+      const done = results.length - failed.length;
+      const detail = failed.map(f => `@${targets.find(u => u.id === f.id)?.username ?? f.id}: ${f.error}`).join(" · ");
+      setMessage({ error: failed.length > 0, text: (es ? `${bulkLabels[action]}: ${done} de ${results.length} listas.` : `${bulkLabels[action]}: ${done} of ${results.length} done.`) + (detail ? " " + detail : "") });
+      if (action === "deleteOrphan" && page > 0 && done === data?.users.length) setPage(page - 1);
+      setRevision(n => n + 1);
+    } catch (err) {
+      setMessage({ text: err instanceof Error ? err.message : String(err), error: true });
+    } finally { setBusy(false); }
+  }
   async function change(user: AdminUser, action: UserAction) {
     const description = {
       deleteOrphan: es ? `Se eliminarán @${user.username} y su contenido privado. Los proyectos compartidos seguirán disponibles para sus miembros.`
@@ -229,11 +276,25 @@ function Users() {
         {filters.map(([key, label]) => <button key={key} aria-pressed={filter === key} onClick={() => { setFilter(key); setPage(0); }}>{label}</button>)}
       </div>
     </div>
+    {selected.size > 0 && <div className="adm-bulkbar" role="toolbar" aria-label={es ? "Acciones para la selección" : "Selection actions"}>
+      <strong>{es ? `${selected.size} ${selected.size === 1 ? "seleccionada" : "seleccionadas"}` : `${selected.size} selected`}</strong>
+      <div className="flex flex-wrap gap-2">
+        {bulkActions.map(action => {
+          const count = [...selected.values()].filter(appliesTo[action]).length;
+          return count > 0 && <Button key={action} size="sm" variant={action === "reactivate" || action === "revoke" ? "outline" : "destructive"} disabled={busy}
+            onClick={() => void bulk(action)}>{bulkLabels[action]}{count !== selected.size && ` (${count})`}</Button>;
+        })}
+        <Button size="sm" variant="ghost" onClick={() => select([...selected.values()], false)}>{es ? "Deseleccionar" : "Clear"}</Button>
+      </div>
+    </div>}
     {message && <p role={message.error ? "alert" : "status"} className="adm-notice" data-error={message.error}>{message.text}</p>}
     {result?.error && <p role="alert">{result.error} <Button onClick={() => setRevision(revision + 1)}>{es ? "Reintentar" : "Retry"}</Button></p>}
     <div className="adm-card adm-table-wrap" aria-busy={!data}>
       <table className="adm-table">
         <thead><tr>
+          <th scope="col" className="adm-check"><Checkbox aria-label={es ? "Seleccionar todas en esta página" : "Select all on this page"}
+            disabled={!selectable.length || busy} checked={allSelected ? true : selected.size > 0 ? "indeterminate" : false}
+            onCheckedChange={value => select(selectable, value === true)} className="size-4 shrink-0 rounded-[0.25rem]"><CheckboxIndicator /></Checkbox></th>
           <th scope="col">{es ? "Cuenta" : "Account"}</th>
           <th scope="col">{es ? "Rol" : "Role"}</th>
           <th scope="col">{es ? "Estado" : "Status"}</th>
@@ -245,11 +306,13 @@ function Users() {
           <th scope="col"><span className="sr-only">{es ? "Acciones" : "Actions"}</span></th>
         </tr></thead>
         <tbody>
-          {!data && !result?.error && <tr><td colSpan={9} className="adm-empty" role="status">{es ? "Cargando…" : "Loading…"}</td></tr>}
-          {data?.users.length === 0 && <tr><td colSpan={9} className="adm-empty">{es ? "Ninguna cuenta coincide." : "No matching accounts."}</td></tr>}
+          {!data && !result?.error && <tr><td colSpan={10} className="adm-empty" role="status">{es ? "Cargando…" : "Loading…"}</td></tr>}
+          {data?.users.length === 0 && <tr><td colSpan={10} className="adm-empty">{es ? "Ninguna cuenta coincide." : "No matching accounts."}</td></tr>}
           {data?.users.map(user => {
             const groups = actionsFor(user).filter(g => g.length);
-            return <tr key={user.id} data-suspended={!!user.suspended}>
+            return <tr key={user.id} data-suspended={!!user.suspended} data-selected={selected.has(user.id)}>
+              <td className="adm-check">{user.id !== me?.id && <Checkbox aria-label={(es ? "Seleccionar @" : "Select @") + user.username}
+                disabled={busy} checked={selected.has(user.id)} onCheckedChange={value => select([user], value === true)} className="size-4 shrink-0 rounded-[0.25rem]"><CheckboxIndicator /></Checkbox>}</td>
               <AccountCells user={user} you={user.id === me?.id} />
               <td className="adm-num">{fmt(user.projectCount)}</td>
               <td className="adm-num">{fmt(user.taskCount)}</td>

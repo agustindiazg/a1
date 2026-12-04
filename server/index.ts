@@ -50,7 +50,7 @@ import {
   DEFAULT_COMPLETED_MODE, NOTE_BODY_MAX_BYTES, NOTE_TITLE_MAX, PROJECT_COLORS, PROJECT_COVERS, PROJECT_DESCRIPTION_MAX_LENGTH, PROJECT_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
 } from "../shared/types.ts";
 import type {
-  AccountExport, AdminAction, AdminAuditEntry, AdminUser, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Note, NoteEdit, NoteMeta, NoteRevision, NoteRevisionInfo,
+  AccountExport, AdminAction, AdminAuditEntry, AdminBulkResult, AdminUser, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Note, NoteEdit, NoteMeta, NoteRevision, NoteRevisionInfo,
   NoteSearchResult, Project, ProjectColor, ProjectCover, ProjectPrefs, Me, Profile,
   RecurrenceRule, ReminderInput, ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Subtask, Task, TaskPatchResponse,
   TaskPriority, TaskReminder, TokenScope, UserSearchResponse, UserSearchResult,
@@ -1708,13 +1708,18 @@ route("GET", "/api/admin/users", (_req, res, { user, query }) => {
   json(res, 200, { users: rows, total, more: (page + 1) * 10 < total }, { "Cache-Control": "no-store" });
 });
 
-route("POST", "/api/admin/users/:id", async (req, res, { user, params }) => {
-  const { action } = await readJson(req);
-  requireAdmin(user);
-  const id = Number(params.id);
+const ADMIN_ACTIONS = ["promote", "demote", "suspend", "reactivate", "revoke", "deleteOrphan"] as const satisfies readonly AdminAction[];
+
+function parseAdminAction(value: unknown): AdminAction {
+  if (!(ADMIN_ACTIONS as readonly unknown[]).includes(value)) throw new HttpError(400, "Unknown action");
+  return value as AdminAction;
+}
+
+/** Applies one administrator action to one account, audits it, and tells open clients. Throws HttpError when not allowed. */
+function applyAdminAction(actorId: number, id: number, action: AdminAction): void {
   if (action === "deleteOrphan") {
-    if (!deleteUser(id, { orphanDeletionBy: user.id })) throw new HttpError(404, "User not found");
-    return json(res, 200, { ok: true });
+    if (!deleteUser(id, { orphanDeletionBy: actorId })) throw new HttpError(404, "User not found");
+    return;
   }
   tx(() => {
     const target = db.prepare("SELECT is_guest, suspended FROM users WHERE id = ?").get(id);
@@ -1741,10 +1746,8 @@ route("POST", "/api/admin/users/:id", async (req, res, { user, params }) => {
       case "revoke":
         db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
         break;
-      default:
-        throw new HttpError(400, "Unknown action");
     }
-    auditAdmin(user.id, id, action);
+    auditAdmin(actorId, id, action);
   });
   if (action === "promote" || action === "demote") announceMe(getMe(id));
   if (action === "suspend" || action === "revoke") {
@@ -1752,7 +1755,34 @@ route("POST", "/api/admin/users/:id", async (req, res, { user, params }) => {
       if (action === "suspend" || stream.tokenId === null) stream.end();
     }
   }
+}
+
+route("POST", "/api/admin/users/:id", async (req, res, { user, params }) => {
+  const body = await readJson(req);
+  requireAdmin(user);
+  applyAdminAction(user.id, Number(params.id), parseAdminAction(body.action));
   json(res, 200, { ok: true });
+});
+
+// Each account succeeds or fails on its own (e.g. the last administrator stays protected), so one refusal doesn't block the rest.
+route("POST", "/api/admin/bulk", async (req, res, { user }) => {
+  const body = await readJson(req);
+  requireAdmin(user);
+  const action = parseAdminAction(body.action);
+  const ids = body.ids;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100 || !ids.every(Number.isSafeInteger) || new Set(ids).size !== ids.length) {
+    throw new HttpError(400, "ids must be 1 to 100 distinct account IDs");
+  }
+  const results: AdminBulkResult[] = ids.map((id: number) => {
+    try {
+      applyAdminAction(user.id, id, action);
+      return { id, ok: true };
+    } catch (err) {
+      if (!(err instanceof HttpError)) throw err;
+      return { id, ok: false, error: err.message };
+    }
+  });
+  json(res, 200, { results });
 });
 
 route("GET", "/api/me", (_req, res, { user }) => {
