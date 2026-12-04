@@ -1644,14 +1644,39 @@ route("GET", "/api/admin/summary", (_req, res, { user, query }) => {
   json(res, 200, { totals, breakdown, history, metricsStarted: Number(config?.value) }, { "Cache-Control": "no-store" });
 });
 
+// Guests have no login password. Include credentials that can still issue a new access token.
+const orphanGuestCondition = `u.is_guest = 1 AND u.super_admin = 0
+  AND NOT EXISTS (SELECT 1 FROM sessions WHERE user_id = u.id AND COALESCE(last_used_at, created_at) >= $sessionCutoff)
+  AND NOT EXISTS (SELECT 1 FROM api_tokens WHERE user_id = u.id AND (expires_at IS NULL OR expires_at > $now))
+  AND NOT EXISTS (SELECT 1 FROM oauth_refresh_tokens WHERE user_id = u.id AND expires_at > $now AND revoked_at IS NULL AND replaced_by_id IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM oauth_codes WHERE user_id = u.id AND expires_at > $now AND used_at IS NULL)`;
+
+function guestAccessWindow() {
+  const now = Date.now();
+  return { now, sessionCutoff: now - SESSION_DAYS * 864e5 };
+}
+
 route("GET", "/api/admin/users", (_req, res, { user, query }) => {
   requireAdmin(user);
   const page = Number(query.get("page") ?? 0);
   if (!Number.isSafeInteger(page) || page < 0 || page > 1e7) throw new HttpError(400, "Invalid page");
   const term = (query.get("q") ?? "").trim().toLowerCase();
-  const rows = db.prepare(`SELECT id, username, email, created_at, is_guest, super_admin, suspended FROM users
-    WHERE instr(lower(username), ?) OR instr(lower(email), ?) ORDER BY created_at DESC, id DESC LIMIT 11 OFFSET ?`
-  ).all(term, term, page * 10);
+  const rows = db.prepare(`
+    WITH page AS MATERIALIZED (
+      SELECT u.id, username, email, created_at, is_guest, super_admin, suspended,
+        (${orphanGuestCondition}) AS orphan
+      FROM users u WHERE (instr(lower(username), $term) OR instr(lower(email), $term))
+        AND ($onlyOrphans = 0 OR orphan)
+      ORDER BY created_at DESC, id DESC LIMIT 11 OFFSET $offset
+    )
+    SELECT page.*,
+      (SELECT COUNT(*) FROM project_members WHERE user_id = page.id) AS projectCount,
+      (SELECT COUNT(*) FROM tasks t JOIN project_members m ON m.project_id = t.project_id
+        WHERE m.user_id = page.id AND t.deleted_at IS NULL) AS taskCount,
+      (SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL AND (owner_id = page.id OR
+        project_id IN (SELECT project_id FROM project_members WHERE user_id = page.id))) AS noteCount
+    FROM page ORDER BY created_at DESC, id DESC
+  `).all({ ...guestAccessWindow(), term, onlyOrphans: Number(query.get("orphans") === "1"), offset: page * 10 });
   json(res, 200, { users: rows.slice(0, 10), more: rows.length > 10 }, { "Cache-Control": "no-store" });
 });
 
@@ -1659,6 +1684,10 @@ route("POST", "/api/admin/users/:id", async (req, res, { user, params }) => {
   const { action } = await readJson(req);
   requireAdmin(user);
   const id = Number(params.id);
+  if (action === "deleteOrphan") {
+    if (!deleteUser(id, { orphanDeletionBy: user.id })) throw new HttpError(404, "User not found");
+    return json(res, 200, { ok: true });
+  }
   tx(() => {
     const target = db.prepare("SELECT is_guest, suspended FROM users WHERE id = ?").get(id);
     if (!target) throw new HttpError(404, "User not found");
@@ -1989,10 +2018,17 @@ function deletionPreview(userId: number): DeletionPreview {
  * shared/types.ts). Then tells the remaining members and ends all of the user's SSE streams.
  * Returns false if the user no longer exists.
  */
-export function deleteUser(userId: number): boolean {
+export function deleteUser(userId: number, admin?: { orphanDeletionBy: number }): boolean {
   const peers = peersOf(userId);
   const done = tx(() => {
     if (!q.userById.get(userId)) return null;
+    if (admin) {
+      const orphan = db.prepare(`SELECT 1 FROM users u WHERE u.id = $id AND ${orphanGuestCondition}`)
+        .get({ ...guestAccessWindow(), id: userId });
+      if (!orphan) throw new HttpError(409, "Only guest accounts without valid access can be deleted here");
+      db.prepare("INSERT INTO admin_audit (actor_id, target_id, action, created_at) VALUES (?, ?, 'deleteOrphan', ?)")
+        .run(admin.orphanDeletionBy, userId, Date.now());
+    }
     protectLastAdmin(userId);
     const plan = planDeletion(userId);
     const kept = [...plan.transfers, ...plan.leaves].map((l) => l.projectId);

@@ -15,7 +15,7 @@
 .adm-rail {
   display: flex;
   flex-direction: column;
-  gap: 36px;
+  gap: 22px;
   min-width: 0;
   padding: 26px 14px 16px;
   background: var(--adm-card);
@@ -28,7 +28,21 @@
 }
 .adm-brand { padding-inline: 8px; font-size: 15px; letter-spacing: -.025em; }
 .adm-brand img { width: 32px; height: 32px; border-radius: 9px; }
-.adm-rail nav { display: grid; gap: 4px; }
+.adm-rail nav { display: grid; gap: 3px; }
+.adm-rail nav a:any-link { text-decoration: none; }
+.adm-rail :is(a,button):focus-visible { outline: 2px solid var(--ui-ring); outline-offset: 2px; }
+.adm-toggle { display: none; }
+@media (min-width: 768px) {
+  .adm-toggle { display: grid; place-items: center; flex: none; margin-left: auto; width: 30px; height: 30px; border-radius: 6px; color: var(--adm-muted); cursor: pointer; }
+  .adm-toggle:hover { background: var(--adm-card); color: var(--ui-foreground); }
+  .adm-brand { gap: 7px; padding-inline: 0; }
+  .adm-shell[data-collapsed=true] { grid-template-columns: 62px minmax(0,1fr); }
+  .adm-shell[data-collapsed=true] .adm-rail { padding-inline: 8px; }
+  .adm-shell[data-collapsed=true] :is(.adm-brand img,.adm-brand strong,.adm-rail nav span,.adm-rail-foot button span,.adm-identity strong) { display: none; }
+  .adm-shell[data-collapsed=true] :is(.adm-brand,.adm-identity,.adm-rail nav a,.adm-rail-foot button) { justify-content: center; }
+  .adm-shell[data-collapsed=true] .adm-toggle { margin-inline: auto; }
+  .adm-shell[data-collapsed=true] .adm-rail-foot button { width: 100%; }
+}
 .adm-rail nav a, .adm-rail-foot button {
   display: flex;
   align-items: center;
@@ -125,4 +139,13 @@
   .adm-metric dd { font-size: clamp(22px,5vw,32px); overflow-wrap: anywhere; }
   .adm-row { grid-template-columns: minmax(0,1fr) auto 16px; }.adm-row time { grid-column: 1; grid-row: 2; margin-left: 42px; }.adm-row > svg { grid-column: 3; grid-row: 1; }
   .adm-segment button, .adm-link, .adm-daily summary, .adm-legend button { min-height: 44px; }
+}
+.adm-entry > .adm-row { grid-template-columns: minmax(0,1fr) minmax(180px, .85fr) minmax(70px,.3fr) minmax(92px,.36fr) 16px; }
+.adm-counts { display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 12px; color: var(--adm-muted); }
+.adm-counts span { white-space: nowrap; }
+@media (max-width: 900px) {
+  .adm-entry > .adm-row { grid-template-columns: minmax(0,1fr) auto 16px; }
+  .adm-entry .adm-counts { grid-column: 1/-1; grid-row: 3; padding-left: 42px; }
+  .adm-entry .adm-row time { grid-row: 2; grid-column: 1/-1; margin-left: 42px; }
+  .adm-entry .adm-row > svg { grid-column: 3; grid-row: 1; }
 }

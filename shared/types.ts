@@ -556,6 +556,10 @@ export type NoteRevision = NoteRevisionInfo & { body: string; icon: string | nul
 export type NoteSearchResult = { note: NoteMeta; snippet: string };
 
 export type AdminUser = {
+  orphan: number;
+  projectCount: number;
+  taskCount: number;
+  noteCount: number;
   id: number;
   username: string;
   email: string | null;

@@ -3,8 +3,10 @@ import type { AdminSummary, AdminUser } from "../../../shared/types.ts";
 import { api, ApiRequestError } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { actions, useStore } from "@/lib/store";
-import { ArrowLeft, ArrowRight, ChevronDown, LayoutDashboard, ListChecks, NotebookPen, Search, UsersRound, UserRoundCheck, CalendarDays } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, LayoutDashboard, ListChecks, NotebookPen, Search, UsersRound, UserRoundCheck, CalendarDays, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useShortcut } from "@ui-sdk/react/shortcuts";
+import { SIDEBAR_SHORTCUT, toggleSidebar, useSidebarCollapsed } from "@/lib/sidebar";
 import { APP_ICON_URL } from "@/lib/env";
 import { confirm } from "./ui/confirm";
 import "./admin.css";
@@ -120,7 +122,12 @@ function AccountRow({ user, children }: { user: AdminUser; children?: React.Reac
   const info = <>
     <span className="adm-person"><span className="adm-avatar" aria-hidden="true">{user.username.slice(0, 2).toUpperCase()}</span><span><strong>{user.username}</strong>
       <small>{user.is_guest ? (es ? "Invitado" : "Guest") : user.super_admin ? "Super admin" : (es ? "Usuario" : "User")}</small></span></span>
-    <span className="adm-status" data-suspended={!!user.suspended}>{user.suspended ? (es ? "Suspendido" : "Suspended") : (es ? "Activo" : "Active")}</span>
+    {children && <span className="adm-counts">
+      <span>{user.projectCount} {es ? "proyectos" : "projects"}</span>
+      <span>{user.taskCount} {es ? "tareas" : "tasks"}</span>
+      <span>{user.noteCount} {es ? "notas" : "notes"}</span>
+    </span>}
+    <span className="adm-status" data-suspended={!!(user.suspended || user.orphan)}>{user.orphan ? (es ? "Huérfano" : "Orphaned") : user.suspended ? (es ? "Suspendido" : "Suspended") : (es ? "Activo" : "Active")}</span>
     <time dateTime={new Date(user.created_at).toISOString()}>{new Date(user.created_at).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" })}</time>
   </>;
   return children ? <details className="adm-entry"><summary className="adm-row">{info}<ChevronDown size={16} /></summary>{children}</details> : <div className="adm-row">{info}</div>;
@@ -139,27 +146,34 @@ function RecentAccounts() {
 function Users() {
   const es = useLocale() === "es";
   const me = useStore().user;
+  const [onlyOrphans, setOnlyOrphans] = useState(false);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const result = useAdminData<{ users: AdminUser[]; more: boolean }>(
-    `/api/admin/users?q=${encodeURIComponent(search)}&page=${page}`, revision);
+    `/api/admin/users?q=${encodeURIComponent(search)}&page=${page}&orphans=${Number(onlyOrphans)}`, revision);
   const labels = {
     suspend: es ? "Suspender" : "Suspend", reactivate: es ? "Reactivar" : "Reactivate",
     promote: es ? "Dar permiso de admin" : "Grant admin access", demote: es ? "Quitar permiso de admin" : "Remove admin access",
+    deleteOrphan: es ? "Eliminar invitado" : "Delete guest",
     revoke: es ? "Cerrar sesiones" : "Revoke sessions",
   };
   async function change(user: AdminUser, action: keyof typeof labels) {
-    if (!(await confirm({ title: labels[action], description: `@${user.username}`, action: labels[action],
-      destructive: ["suspend", "demote", "revoke"].includes(action) }))) return;
+    const description = action === "deleteOrphan"
+      ? (es ? `Se eliminarán @${user.username} y su contenido privado. Los proyectos compartidos seguirán disponibles para sus miembros.`
+        : `This deletes @${user.username} and their private content. Shared projects stay available to their members.`)
+      : `@${user.username}`;
+    if (!(await confirm({ title: labels[action], description, action: labels[action],
+      destructive: ["suspend", "demote", "revoke", "deleteOrphan"].includes(action) }))) return;
     setBusy(true);
     setMessage("");
     try {
       await api("POST", `/api/admin/users/${user.id}`, { action });
       if (user.id === me?.id) { window.location.reload(); return; }
       setMessage(es ? "Cambio guardado." : "Change saved.");
+      if (action === "deleteOrphan" && page > 0 && result?.data?.users.length === 1) setPage(page - 1);
       setRevision(n => n + 1);
     } catch (err) {
       setMessage(err instanceof Error ? err.message : String(err));
@@ -169,13 +183,17 @@ function Users() {
     <header className="adm-heading"><h1>{es ? "Usuarios" : "Users"}</h1></header>
     <label className="adm-search"><Search size={18} /><input type="search" aria-label={es ? "Buscar usuarios" : "Search users"} placeholder={es ? "Buscar por usuario o email" : "Search by username or email"}
       className="min-w-0 flex-1 bg-transparent" value={search} onChange={e => { setSearch(e.target.value); setPage(0); }} /></label>
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={onlyOrphans} onChange={e => { setOnlyOrphans(e.target.checked); setPage(0); }} />
+      {es ? "Solo invitados huérfanos" : "Only orphaned guests"}</label>
+    {onlyOrphans && <p className="adm-caption">{es ? "Invitados sin sesiones ni credenciales de acceso vigentes." : "Guests without a valid session or access credential."}</p>}
     {message && <p role="status">{message}</p>}
     {result?.error && <p role="alert">{result.error} <Button onClick={() => setRevision(revision + 1)}>{es ? "Reintentar" : "Retry"}</Button></p>}
     {!result && <p role="status">{es ? "Cargando…" : "Loading…"}</p>}
     {result?.data && <>
       {result.data.users.length === 0 && <p>{es ? "Sin resultados." : "No matching users."}</p>}
       <div className="adm-card adm-directory">{result.data.users.map(user => <AccountRow key={user.id} user={user}>
-        <div className="adm-entry-body"><p className="mb-3 text-sm text-muted-foreground">{user.email ?? (es ? "Sin email" : "No email")}</p>
+        <div className="adm-entry-body"><p className="mb-2 text-sm">{es ? "Se cuentan las tareas y notas de todos sus proyectos, incluidos los compartidos, y sus notas privadas. Se excluye la papelera." : "Counts include tasks in their projects and private or project notes. Trash is excluded."}</p><p className="mb-3 text-sm text-muted-foreground">{user.email ?? (es ? "Sin email" : "No email")}</p>
+        {Boolean(user.orphan) && <Button variant="outline" disabled={busy} onClick={() => void change(user, "deleteOrphan")}>{labels.deleteOrphan}</Button>}
         {!user.is_guest && <div className="flex flex-wrap gap-2">{([user.suspended ? "reactivate" : "suspend", user.super_admin ? "demote" : "promote", "revoke"] as const).map(action =>
           <Button variant="outline" key={action} disabled={busy || Boolean(user.suspended && action === "promote")} onClick={() => void change(user, action)}>{labels[action]}</Button>)}</div>}
         </div>
@@ -196,14 +214,26 @@ export default function AdminView() {
     return () => window.removeEventListener("hashchange", sync);
   }, []);
   const title = es ? "Administración" : "Administration";
-  return <div className="adm-shell">
+  const collapsed = useSidebarCollapsed();
+  const toggleLabel = collapsed ? (es ? "Expandir menú" : "Expand sidebar") : (es ? "Plegar menú" : "Collapse sidebar");
+  const back = es ? "Volver a A1" : "Back to A1";
+  useShortcut(SIDEBAR_SHORTCUT, () => {
+    if (window.matchMedia("(min-width: 768px)").matches) toggleSidebar();
+  }, { description: "Toggle sidebar" });
+  return <div className="adm-shell" data-collapsed={collapsed}>
     <aside className="adm-rail">
-      <div className="adm-brand"><img src={APP_ICON_URL} alt="A1" /><strong>{title}</strong></div>
-      <nav aria-label={title}>
-        <a href="#summary" aria-current={tab === "summary" ? "page" : undefined}><LayoutDashboard size={17} />{es ? "Resumen" : "Overview"}</a>
-        <a href="#users" aria-current={tab === "users" ? "page" : undefined}><UsersRound size={17} />{es ? "Usuarios" : "Users"}</a>
+      <div className="adm-brand"><img src={APP_ICON_URL} alt="A1" /><strong>{title}</strong>
+        <button className="adm-toggle" aria-label={toggleLabel} aria-expanded={!collapsed} aria-controls="admin-navigation"
+          title={toggleLabel} onClick={toggleSidebar}>{collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>
+      </div>
+      <nav aria-label={title} id="admin-navigation">
+        {[{ key: "summary", label: es ? "Resumen" : "Overview", Icon: LayoutDashboard },
+          { key: "users", label: es ? "Usuarios" : "Users", Icon: UsersRound }].map(({ key, label, Icon }) =>
+          <a key={key} href={`#${key}`} aria-current={tab === key ? "page" : undefined} aria-label={label} title={label}>
+            <Icon size={17} aria-hidden="true" /><span>{label}</span>
+          </a>)}
       </nav>
-      <div className="adm-rail-foot"><button onClick={() => actions.selectView("projects")}><ArrowLeft size={17} />{es ? "Volver a A1" : "Back to A1"}</button>
+      <div className="adm-rail-foot"><button aria-label={back} title={back} onClick={() => actions.selectView("projects")}><ArrowLeft size={17} /><span>{back}</span></button>
         <div className="adm-identity"><span className="adm-avatar">{username.slice(0, 2).toUpperCase()}</span><strong>{username}</strong></div>
       </div>
     </aside>
