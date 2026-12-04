@@ -3,7 +3,7 @@ import Charts
 import SwiftUI
 
 /// Administración (owner panel), like the web's /admin: it replaces the whole app with its own tabs
-/// (Resumen · Usuarios · Actividad) and "Volver a A1" goes back to the main app. Opened from Inicio's top bar,
+/// (Resumen · Usuarios · Actividad) and "Volver a A1" goes back to the main app. Opened from Perfil,
 /// only for accounts with `superAdmin`; the server checks the permission on every request.
 struct AdminRootView: View {
   @Environment(Nav.self) private var nav

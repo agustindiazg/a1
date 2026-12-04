@@ -64,14 +64,7 @@ struct HomeView: View {
           .accessibilityLabel("Personalizar Inicio")
           .accessibilityIdentifier("home.customize")
       }
-      if store.me?.isSuperAdmin == true {
-        ToolbarItem(placement: .a1Leading) {
-          Button { nav.admin = true } label: { Image(systemName: "chart.bar.xaxis") }
-            .help("Administración")
-            .accessibilityLabel("Administración")
-            .accessibilityIdentifier("open-admin")
-        }
-      }
+
       ToolbarItem(placement: .a1Leading) {
         ConnectionBadge(status: store.connection)
       }

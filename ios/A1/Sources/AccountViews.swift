@@ -63,6 +63,18 @@ struct ProfileView: View {
           }
         }
 
+        if me.isSuperAdmin {
+          Section {
+            Button { nav.admin = true } label: {
+              Label { Text("Administración").foregroundStyle(.primary) } icon: { Image(systemName: "chart.bar.xaxis") }
+            }
+            .a1PlainListButtons()
+            .accessibilityIdentifier("open-admin")
+          } footer: {
+            Text("Métricas del producto y gestión de cuentas.")
+          }
+        }
+
         Section {
           Button(role: .destructive) {
             if me.guest { nav.confirm = .guestSignOut } else { Task { await store.logout() } }
