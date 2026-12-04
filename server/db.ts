@@ -777,3 +777,30 @@ db.exec(`CREATE TABLE IF NOT EXISTS temporary_passwords (
   password_hash TEXT NOT NULL,
   expires_at INTEGER NOT NULL
 )`);
+
+if (!hasColumn("users", "super_admin")) {
+  tx(() => {
+    db.exec(`
+      ALTER TABLE users ADD COLUMN super_admin INTEGER NOT NULL DEFAULT 0 CHECK (super_admin IN (0, 1));
+      ALTER TABLE users ADD COLUMN suspended INTEGER NOT NULL DEFAULT 0 CHECK (suspended IN (0, 1));
+      CREATE TABLE admin_audit (
+        id INTEGER PRIMARY KEY, actor_id INTEGER NOT NULL, target_id INTEGER NOT NULL,
+        action TEXT NOT NULL, created_at INTEGER NOT NULL
+      );
+      CREATE TABLE daily_creations (
+        day TEXT NOT NULL, kind TEXT NOT NULL, total INTEGER NOT NULL, PRIMARY KEY(day, kind)
+      );
+    `);
+    db.prepare("INSERT INTO server_config (key, value) VALUES ('metrics_started', ?)").run(String(Date.now()));
+    for (const table of ["users", "tasks", "notes"]) {
+      db.exec(`
+        INSERT INTO daily_creations
+          SELECT date(created_at / 1000, 'unixepoch'), '${table}', COUNT(*) FROM ${table} GROUP BY 1;
+        CREATE TRIGGER count_new_${table} AFTER INSERT ON ${table} BEGIN
+          INSERT INTO daily_creations VALUES (date(NEW.created_at / 1000, 'unixepoch'), '${table}', 1)
+          ON CONFLICT(day, kind) DO UPDATE SET total = total + 1;
+        END;
+      `);
+    }
+  });
+}

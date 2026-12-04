@@ -77,6 +77,9 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/health": "public",
   "GET /api/invites/:token": "public",
 
+  "GET /api/admin/summary": "session-only",
+  "GET /api/admin/users": "session-only",
+  "POST /api/admin/users/:id": "session-only",
   "GET /api/state": "read",
   "GET /api/me": "read",
   "GET /api/events": "read",
@@ -227,6 +230,10 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
   const requestFor = (method: string, pattern: string): { path: string; body?: unknown } => {
     const key = `${method} ${pattern}`;
     switch (key) {
+      case "POST /api/admin/users/:id":
+        return { path: `/api/admin/users/${bob.id}`, body: { action: "revoke" } };
+      case "GET /api/admin/summary":
+      case "GET /api/admin/users":
       case "GET /api/state":
       case "GET /api/me":
       case "GET /api/events":

@@ -1,0 +1,58 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { client, startServer } from "./helpers.ts";
+import type { AdminSummary, Me, Note, Snapshot } from "../shared/types.ts";
+
+test("manual bootstrap, metrics, account actions and last admin protection", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "a1-admin-"));
+  const path = join(dir, "db");
+  const srv = await startServer(path);
+  const db = new DatabaseSync(path);
+  t.after(async () => { await srv.stop(); db.close(); rmSync(dir, { recursive: true }); });
+  const owner = client(srv.base);
+  const member = client(srv.base);
+  const password = "test-password";
+  for (const [c, username] of [[owner, "owner"], [member, "member"]] as const) {
+    assert.equal((await c("POST", "/api/signup", { username, password })).status, 200);
+  }
+  const me = (await owner<Snapshot>("GET", "/api/state")).body;
+  const id = (await member<Me>("GET", "/api/me")).body.id;
+  const summary = () => owner<AdminSummary>("GET", "/api/admin/summary?days=30");
+  const action = (target: number, action: string) => owner("POST", `/api/admin/users/${target}`, { action });
+  assert.equal((await summary()).status, 403);
+  db.prepare("UPDATE users SET super_admin=1 WHERE id=?").run(me.user.id);
+  assert.equal((await owner<Me>("GET", "/api/me")).body.superAdmin, true);
+  assert.equal((await member("GET", "/api/admin/users")).status, 403);
+  const note = await owner<Note>("POST", "/api/notes", { projectId: me.projects[0]!.id, title: "Plan", body: "- [ ] First task" });
+  assert.equal(note.status, 201);
+  const stats = (await summary()).body;
+  assert.deepEqual(stats.totals, { users: 2, tasks: 1, notes: 1 });
+  assert.equal(stats.history.length, 30);
+  assert.equal(stats.history.at(-1)?.tasks, 1);
+  await owner("DELETE", `/api/notes/${note.body.id}`);
+  const afterDelete = (await summary()).body;
+  assert.equal(afterDelete.totals.notes, 0);
+  assert.equal(afterDelete.history.at(-1)?.notes, 1);
+  for (const op of ["demote", "suspend"]) assert.equal((await action(me.user.id, op)).status, 409);
+  assert.equal((await owner("DELETE", "/api/me", { password })).status, 409);
+  assert.equal((await action(id, "promote")).status, 200);
+  assert.equal((await member("GET", "/api/admin/users")).status, 200);
+  assert.equal((await action(id, "demote")).status, 200);
+  assert.equal((await member("GET", "/api/admin/users")).status, 403);
+  assert.equal((await action(id, "revoke")).status, 200);
+  assert.equal((await member("GET", "/api/me")).status, 401);
+  const login = () => member("POST", "/api/login", { username: "member", password });
+  assert.equal((await login()).status, 200);
+  const token = (await member<{secret: string}>("POST", "/api/tokens", { name: "Local" })).body.secret;
+  assert.equal((await action(id, "suspend")).status, 200);
+  assert.equal((await login()).status, 403);
+  assert.equal((await member("GET", "/api/me")).status, 401);
+  assert.equal((await fetch(srv.base + "/api/me", { headers: { Authorization: `Bearer ${token}` } })).status, 401);
+  assert.equal((await action(id, "reactivate")).status, 200);
+  assert.equal((await login()).status, 200);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM admin_audit").get()?.n, 5);
+});

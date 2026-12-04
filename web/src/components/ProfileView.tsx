@@ -108,6 +108,9 @@ export function ProfileView() {
         </div>
       </section>
 
+      {user.superAdmin && <button className="ios-grouped-card p-4 text-left" onClick={() => actions.selectView("admin")}>
+        {locale === "es" ? "Administración" : "Administration"}
+      </button>}
       {/* Settings tucked cleanly inside Profile */}
       <section className="ios-grouped-card">
         <button

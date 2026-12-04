@@ -341,10 +341,10 @@ type ProfileRow = { id: number; username: string; display_name: string | null; a
 const q = {
   sessionUser: db.prepare(`
     SELECT u.id, u.username, u.is_guest, s.created_at, s.last_used_at
-    FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`),
+    FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND u.suspended = 0`),
   tokenUser: db.prepare(`
     SELECT t.id AS token_id, t.name AS token_name, t.scopes, t.allowed_project_ids, t.resource, t.expires_at, u.id, u.username, u.is_guest
-    FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?`),
+    FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND u.suspended = 0`),
   touchToken: db.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?"),
   touchSession: db.prepare("UPDATE sessions SET last_used_at = ? WHERE token = ?"),
   deleteSession: db.prepare("DELETE FROM sessions WHERE token = ?"),
@@ -354,7 +354,7 @@ const q = {
     ORDER BY COALESCE(last_used_at, created_at) DESC, id DESC`),
   sessionById: db.prepare("SELECT token FROM sessions WHERE id = ? AND user_id = ?"),
   otherSessionTokens: db.prepare("SELECT token FROM sessions WHERE user_id = ? AND token != ?"),
-  me: db.prepare(`SELECT ${PROFILE_COLS}, u.is_guest, u.email, u.default_completed, u.start_view, u.timezone FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id = ?`),
+  me: db.prepare(`SELECT ${PROFILE_COLS}, u.super_admin, u.is_guest, u.email, u.default_completed, u.start_view, u.timezone FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id = ?`),
   userById: db.prepare("SELECT * FROM users WHERE id = ?"),
   sharesProject: db.prepare(`
     SELECT 1 FROM project_members a JOIN project_members b ON b.project_id = a.project_id
@@ -545,10 +545,11 @@ function toProfile(r: ProfileRow): Profile {
 }
 
 function getMe(userId: number): Me {
-  const r = one<ProfileRow & { is_guest: 0 | 1; email: string | null; default_completed: CompletedMode; start_view: StartView; timezone: string | null }>(q.me, userId);
+  const r = one<ProfileRow & { super_admin: number; is_guest: 0 | 1; email: string | null; default_completed: CompletedMode; start_view: StartView; timezone: string | null }>(q.me, userId);
   if (!r) throw new HttpError(401, "Not signed in");
   return {
     ...toProfile(r),
+    ...(r.super_admin ? { superAdmin: true as const } : {}),
     guest: r.is_guest === 1,
     email: r.email,
     defaultCompleted: r.default_completed,
@@ -1532,6 +1533,7 @@ route("POST", "/api/login", async (req, res) => {
   if (!row || !(await verifyPassword(String(body.password ?? ""), row.password_hash))) {
     throw new HttpError(401, "Wrong username or password");
   }
+  if (!db.prepare("SELECT 1 FROM users WHERE id = ? AND suspended = 0").get(row.id)) throw new HttpError(403, "Account suspended");
   startSession(req, res, row.id);
 }, { auth: false });
 
@@ -1604,6 +1606,91 @@ route("GET", "/api/state", (_req, res, { user }) => {
 }, { scope: "read" });
 
 // ---------- account: profile, avatar, password, guest upgrade, sessions ----------
+
+function requireAdmin(user: SessionUser): void {
+  if (user.via !== "session" || !db.prepare("SELECT 1 FROM users WHERE id = ? AND super_admin = 1 AND suspended = 0").get(user.id)) {
+    throw new HttpError(403, "Administrator access required");
+  }
+}
+
+function protectLastAdmin(id: number): void {
+  if (db.prepare(`SELECT 1 FROM users WHERE id = ? AND super_admin = 1 AND suspended = 0
+    AND NOT EXISTS (SELECT 1 FROM users WHERE id != ? AND super_admin = 1 AND suspended = 0)`).get(id, id)) {
+    throw new HttpError(409, "At least one active administrator is required");
+  }
+}
+
+route("GET", "/api/admin/summary", (_req, res, { user, query }) => {
+  requireAdmin(user);
+  const days = Number(query.get("days") ?? 7);
+  if (days !== 7 && days !== 30) throw new HttpError(400, "Invalid period");
+  const history = db.prepare(`
+    WITH RECURSIVE dates(day) AS (SELECT date('now', ?) UNION ALL SELECT date(day, '+1 day') FROM dates WHERE day < date('now'))
+    SELECT dates.day, SUM(CASE WHEN kind = 'users' THEN total ELSE 0 END) AS users,
+      SUM(CASE WHEN kind = 'tasks' THEN total ELSE 0 END) AS tasks,
+      SUM(CASE WHEN kind = 'notes' THEN total ELSE 0 END) AS notes
+    FROM dates LEFT JOIN daily_creations USING(day) GROUP BY dates.day ORDER BY dates.day
+  `).all(`-${days - 1} days`);
+  const totals = db.prepare(`SELECT (SELECT COUNT(*) FROM users) AS users,
+    (SELECT COUNT(*) FROM tasks WHERE deleted_at IS NULL) AS tasks,
+    (SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL) AS notes`).get();
+  const config = db.prepare("SELECT value FROM server_config WHERE key = 'metrics_started'").get();
+  json(res, 200, { totals, history, metricsStarted: Number(config?.value) }, { "Cache-Control": "no-store" });
+});
+
+route("GET", "/api/admin/users", (_req, res, { user, query }) => {
+  requireAdmin(user);
+  const page = Number(query.get("page") ?? 0);
+  if (!Number.isSafeInteger(page) || page < 0 || page > 1e7) throw new HttpError(400, "Invalid page");
+  const term = (query.get("q") ?? "").trim().toLowerCase();
+  const rows = db.prepare(`SELECT id, username, email, created_at, is_guest, super_admin, suspended FROM users
+    WHERE instr(lower(username), ?) OR instr(lower(email), ?) ORDER BY created_at DESC, id DESC LIMIT 11 OFFSET ?`
+  ).all(term, term, page * 10);
+  json(res, 200, { users: rows.slice(0, 10), more: rows.length > 10 }, { "Cache-Control": "no-store" });
+});
+
+route("POST", "/api/admin/users/:id", async (req, res, { user, params }) => {
+  const { action } = await readJson(req);
+  requireAdmin(user);
+  const id = Number(params.id);
+  tx(() => {
+    const target = db.prepare("SELECT is_guest, suspended FROM users WHERE id = ?").get(id);
+    if (!target) throw new HttpError(404, "User not found");
+    if (target.is_guest) throw new HttpError(409, "Guest accounts must be upgraded first");
+    if (action === "suspend" || action === "demote") protectLastAdmin(id);
+    switch (action) {
+      case "promote":
+        if (target.suspended) throw new HttpError(409, "Account suspended");
+        db.prepare("UPDATE users SET super_admin = 1 WHERE id = ?").run(id);
+        break;
+      case "demote":
+        db.prepare("UPDATE users SET super_admin = 0 WHERE id = ?").run(id);
+        break;
+      case "reactivate":
+        db.prepare("UPDATE users SET suspended = 0 WHERE id = ?").run(id);
+        break;
+      case "suspend":
+        db.prepare("UPDATE users SET suspended = 1 WHERE id = ?").run(id);
+        for (const table of ["api_tokens", "oauth_codes", "oauth_refresh_tokens", "push_subscriptions", "sessions"]) {
+          db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
+        }
+        break;
+      case "revoke":
+        db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+        break;
+      default:
+        throw new HttpError(400, "Unknown action");
+    }
+    db.prepare("INSERT INTO admin_audit (actor_id, target_id, action, created_at) VALUES (?, ?, ?, ?)").run(user.id, id, action, Date.now());
+  });
+  if (action === "promote" || action === "demote") announceMe(getMe(id));
+  if (action === "suspend" || action === "revoke") {
+    for (const stream of [...(streams.get(id) ?? [])]) {
+      if (action === "suspend" || stream.tokenId === null) stream.end();
+    }
+  }
+  json(res, 200, { ok: true });
+});
 
 route("GET", "/api/me", (_req, res, { user }) => {
   json(res, 200, getMe(user.id));
@@ -1900,6 +1987,7 @@ export function deleteUser(userId: number): boolean {
   const peers = peersOf(userId);
   const done = tx(() => {
     if (!q.userById.get(userId)) return null;
+    protectLastAdmin(userId);
     const plan = planDeletion(userId);
     const kept = [...plan.transfers, ...plan.leaves].map((l) => l.projectId);
     // Projects that stay and show something "by" this user, so their members see "Deleted user" live.
@@ -4580,7 +4668,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
 
 const isMain = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 if (isMain) {
-  server.listen(PORT, () => {
+  server.listen({ port: PORT, host: process.env.BIND_HOST }, () => {
     // The actual port (PORT=0 picks a free one; the tests read it from this line).
     const { port } = server.address() as AddressInfo;
     console.log(`Todo server on http://localhost:${port}`);

@@ -16,6 +16,7 @@ import { NotesHomeView } from "@/components/NotesHomeView";
 const NoteView = lazy(() => import("@/components/NoteView").then((m) => ({ default: m.NoteView })));
 // Loaded on first visit (and warmed up when idle so mobile push transitions never flash a fallback).
 const loadSettingsView = () => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView }));
+const AdminView = lazy(() => import("./components/AdminView"));
 const SettingsView = lazy(loadSettingsView);
 const ProjectSettingsDialog = lazy(() => import("@/components/ProjectSettingsDialog").then((m) => ({ default: m.ProjectSettingsDialog })));
 const OAuthConsentScreen = lazy(() => import("@/components/OAuthConsentScreen").then((m) => ({ default: m.OAuthConsentScreen })));
@@ -109,7 +110,7 @@ export function App() {
   const project = currentProjectId === null ? undefined : projects.get(currentProjectId);
   const inProjectsStack =
     view === "projects" || view === "project" || view === "upcoming" || view === "all" || view === "assigned" || view === "search";
-  const inProfileStack = view === "profile" || view === "settings";
+  const inProfileStack = view === "admin" || view === "profile" || view === "settings";
   const hasActiveProject = [...projects.values()].some((l) => !prefsOf(l.id).archived);
   const showMobileDock = view !== "note";
   const mobileActionKind = inProfileStack ? "settings" : view === "notes" ? "note" : "task";
@@ -145,6 +146,8 @@ export function App() {
               >
                 {view === "join" && joinToken ? (
                   <JoinScreen token={joinToken} />
+                ) : view === "admin" ? (
+                  user?.superAdmin ? <Suspense fallback={<LoadingView />}><AdminView /></Suspense> : <ProfileView />
                 ) : view === "settings" ? (
                   <Suspense fallback={<LoadingView />}>
                     <SettingsView />

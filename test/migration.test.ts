@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, randomBytes, scryptSync } from "node:crypto";
-import { TOKEN_SCOPES, type ApiToken, type Me, type Note, type SessionInfo, type Snapshot } from "../shared/types.ts";
+import { TOKEN_SCOPES, type AdminSummary, type ApiToken, type Me, type Note, type SessionInfo, type Snapshot } from "../shared/types.ts";
 import { client, startServer } from "./helpers.ts";
 
 // The schema as it was before the account work (what existing deployments have on disk).
@@ -130,6 +130,7 @@ test("migrates a database created with the previous schema, keeping users, sessi
     for (const col of ["scopes", "expires_at"]) assert.ok(columns(db, "api_tokens").includes(col), col);
     for (const col of ["created_via_token_id", "created_via_name"]) assert.ok(columns(db, "tasks").includes(col), col);
     assert.deepEqual(columns(db, "avatars"), ["user_id", "image", "mime", "version"]);
+    db.prepare("UPDATE users SET super_admin=1 WHERE id=1").run();
     // Email uniqueness is enforced by the database too, case-insensitively.
     assert.throws(() => db.prepare("UPDATE users SET email = 'OLD@example.com' WHERE id = 2").run(), /UNIQUE/);
     db.close();
@@ -140,6 +141,9 @@ test("migrates a database created with the previous schema, keeping users, sessi
       const c = client(srv.base);
       c.cookie = "sid=tok-used";
       assert.equal((await c<Me>("GET", "/api/me")).body.email, "old@example.com");
+      const summary = (await c<AdminSummary>("GET", "/api/admin/summary")).body;
+      assert.deepEqual(summary.totals, { users: 2, tasks: 2, notes: 0 });
+      assert.equal(summary.history.reduce((sum, day) => sum + day.tasks, 0), 2);
     } finally {
       await srv.stop();
     }

@@ -17,6 +17,7 @@ export type Member = Profile;
 
 /** The signed-in user. A guest has no password yet (see POST /api/guest and /api/me/upgrade). */
 export type Me = Profile & {
+  superAdmin?: true;
   guest: boolean;
   /** Optional, private (never sent to other users). Not verified yet (that's Phase 4). */
   email: string | null;
@@ -553,3 +554,19 @@ export type NoteRevisionInfo = {
 export type NoteRevision = NoteRevisionInfo & { body: string; icon: string | null };
 
 export type NoteSearchResult = { note: NoteMeta; snippet: string };
+
+export type AdminUser = {
+  id: number;
+  username: string;
+  email: string | null;
+  created_at: number;
+  super_admin: number;
+  suspended: number;
+  is_guest: number;
+};
+
+export type AdminSummary = {
+  totals: Record<"users" | "tasks" | "notes", number>;
+  history: { day: string; users: number; tasks: number; notes: number }[];
+  metricsStarted: number;
+};

@@ -84,6 +84,7 @@ export type ActiveView =
   | "search"
   | "notes"
   | "note"
+  | "admin"
   | "profile"
   | "settings"
   | "join"
@@ -171,6 +172,7 @@ let state: State = {
     initialRoute.kind === "search" ||
     initialRoute.kind === "notes" ||
     initialRoute.kind === "note" ||
+    initialRoute.kind === "admin" ||
     initialRoute.kind === "profile" ||
     initialRoute.kind === "settings" ||
     initialRoute.kind === "join" ||
@@ -295,6 +297,7 @@ function currentRouteTarget(s: State): RouteTarget {
   if (s.view === "search") return { kind: "search" };
   if (s.view === "notes") return { kind: "notes" };
   if (s.view === "note" && s.currentNoteId !== null) return { kind: "note", noteId: s.currentNoteId };
+  if (s.view === "admin") return { kind: "admin" };
   if (s.view === "profile") return { kind: "profile" };
   if (s.view === "settings") return { kind: "settings", section: s.settingsSection };
   if (s.view === "join" && s.joinToken) return { kind: "join", token: s.joinToken };
@@ -526,6 +529,8 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
             ? defaultView
             : route.kind === "join"
               ? "join"
+              : route.kind === "admin"
+                ? (snap.user.superAdmin ? "admin" : "profile")
               : route.kind === "settings"
                 ? "settings"
                 : route.kind === "note"
@@ -802,6 +807,7 @@ addEventListener("popstate", (event) => {
     target.kind === "assigned" ||
     target.kind === "search" ||
     target.kind === "notes" ||
+    target.kind === "admin" ||
     target.kind === "profile"
   ) {
     commit(target.kind, state.currentProjectId, () => set({ view: target.kind, joinToken: null }));
@@ -966,7 +972,7 @@ export const actions = {
     void actions.markProjectSeen(id);
   },
 
-  selectView(view: "projects" | "today" | "upcoming" | "all" | "assigned" | "search" | "notes" | "profile"): void {
+  selectView(view: "projects" | "today" | "upcoming" | "all" | "assigned" | "search" | "notes" | "profile" | "admin"): void {
     startViewPending = false;
     const kind = classifyNavTransition(state.view, state.currentProjectId, view, state.currentProjectId);
     runNavTransition(kind, () => {

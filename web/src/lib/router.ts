@@ -23,6 +23,7 @@ export type RouteTarget =
   | { kind: "search" }
   | { kind: "notes" }
   | { kind: "note"; noteId: number }
+  | { kind: "admin" }
   | { kind: "profile" }
   | { kind: "settings"; section: SettingsSection | null }
   | { kind: "join"; token: string }
@@ -46,6 +47,7 @@ export function parseRoute(pathname = location.pathname): RouteTarget {
   if (pathname === "/all" || pathname === "/all/") return { kind: "all" };
   if (pathname === "/assigned" || pathname === "/assigned/") return { kind: "assigned" };
   if (pathname === "/search" || pathname === "/search/") return { kind: "search" };
+  if (pathname === "/admin" || pathname === "/admin/") return { kind: "admin" };
   if (pathname === "/profile" || pathname === "/profile/") return { kind: "profile" };
   if (pathname === "/notes" || pathname === "/notes/") return { kind: "notes" };
   const noteMatch = NOTE_PATH.exec(pathname);
@@ -79,6 +81,8 @@ export function routeToPath(target: RouteTarget): string {
       return "/notes";
     case "note":
       return `/notes/${target.noteId}`;
+    case "admin":
+      return "/admin";
     case "profile":
       return "/profile";
     case "settings":

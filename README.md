@@ -59,6 +59,28 @@ npm run build && npm start   # production: one process serves everything on :300
 To try live sync, open the app in two browsers (or a normal and a private window), sign in as two users,
 share a project from one to the other, and toggle tasks.
 
+### Test the administration panel locally
+
+Build the web app and run a separate instance on loopback with its own SQLite file.
+
+```sh
+npm run build
+BIND_HOST=127.0.0.1 PORT=3100 DATABASE_PATH=data/admin-local.db npm start
+```
+
+Sign up through the app. To bootstrap the first administrator, open the local database with
+`sqlite3 data/admin-local.db`, identify the account, and substitute its numeric ID below.
+
+```sql
+SELECT id, username FROM users WHERE is_guest = 0;
+UPDATE users SET super_admin = 1 WHERE id = <account_id> AND is_guest = 0 AND suspended = 0;
+```
+
+Reload the app and open Administration in the sidebar or mobile Profile. Manage subsequent
+administrators under Users. Account totals include guests. Current task and note totals exclude
+trash. Daily creations use UTC and preserve counts after deletion. Dates before the migration
+include only records still present when the migration ran.
+
 ## UI components
 
 Components come from `@ui-sdk/react` (Button, Input, Field, PasswordInput, Checkbox, Dialog, AlertDialog,

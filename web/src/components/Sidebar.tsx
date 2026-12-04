@@ -532,6 +532,8 @@ function AccountFooter({ onNavigate }: { onNavigate?: () => void }) {
 
   return (
     <div className="flex flex-col gap-1.5 pb-[env(safe-area-inset-bottom)]">
+      {user.superAdmin && <SmartViewRow icon={SettingsIcon} label={locale === "es" ? "Administración" : "Administration"}
+        active={view === "admin"} count={0} onSelect={() => { actions.selectView("admin"); onNavigate?.(); }} />}
       <SmartViewRow
         icon={SettingsIcon}
         label={t("account.settings", locale)}
