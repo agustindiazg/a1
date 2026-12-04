@@ -102,14 +102,16 @@ struct SmartListView: View {
               ForEach(TaskSort.allCases) { Text($0.label(for: kind)).tag($0.rawValue) }
             }
           } label: {
-            Image(systemName: "arrow.up.arrow.down")
+            Image(systemName: "line.3.horizontal.decrease")
           }
           .menuIndicator(.hidden)
           .help("Ordenar")
           .accessibilityLabel("Ordenar")
           .accessibilityIdentifier("action.sort")
         }
-        ToolbarSpacer(.fixed, placement: .a1Trailing)
+        if nav.split {
+          ToolbarSpacer(.fixed, placement: .a1Trailing)
+        }
       }
       NewTaskToolbarItem()
     }

@@ -10,13 +10,13 @@ import {
   MoreHorizontalIcon,
   LogOutIcon,
   PlusIcon,
+  SearchIcon,
   Trash2Icon,
   UserCheckIcon,
   UsersIcon,
 } from "lucide-react";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
-import { MobileTopActions } from "@/components/MobileTopActions";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
@@ -73,14 +73,21 @@ export function ProjectsHomeView() {
 
   return (
     <div className="task-view mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-8">
-      {/* Sticky iOS 26 top bar */}
+      {/* Sticky iOS 26 top bar: Search sits top-right while main "+" lives beside the bottom dock */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
         <div className="flex items-center">
           {(status !== "live" || pendingOps > 0) && (
             <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-0" />
           )}
         </div>
-        <MobileTopActions />
+        <button
+          type="button"
+          onClick={() => actions.selectView("search")}
+          aria-label={t("nav.searchShort", locale)}
+          className="ios-glass-circle-btn liquid-glass"
+        >
+          <SearchIcon aria-hidden="true" />
+        </button>
       </div>
 
       <header className="flex items-center justify-between gap-2">

@@ -1,4 +1,4 @@
-import { CalendarIcon, ListIcon, NotebookTextIcon, SearchIcon, UserRoundIcon } from "lucide-react";
+import { CalendarIcon, HomeIcon, NotebookTextIcon, PlusIcon, SquarePenIcon, UserRoundIcon } from "lucide-react";
 import { t, useLocale } from "@/lib/i18n";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm";
@@ -107,8 +107,13 @@ export function App() {
   }, []);
 
   const project = currentProjectId === null ? undefined : projects.get(currentProjectId);
-  const inProjectsStack = view === "projects" || view === "project" || view === "upcoming" || view === "all" || view === "assigned";
+  const inProjectsStack =
+    view === "projects" || view === "project" || view === "upcoming" || view === "all" || view === "assigned" || view === "search";
   const inProfileStack = view === "profile" || view === "settings";
+  const hasActiveProject = [...projects.values()].some((l) => !prefsOf(l.id).archived);
+  const showMobileDock = view !== "note";
+  const showMobileFab = !inProfileStack;
+  const notesMainAction = view === "notes";
 
   return (
     <>
@@ -170,65 +175,71 @@ export function App() {
             <TaskDetailPane />
           </div>
 
-          {/* Mobile: subtle edge veil + unified 4-tab Floating Liquid Glass Dock (Projects · Today · Search · Profile) */}
-          <div aria-hidden="true" className="mobile-glass-dock-backdrop md:hidden" />
-          <div className="mobile-glass-dock md:hidden">
-            <nav className="mobile-glass-tabs liquid-glass" aria-label={t("nav.mobile", locale)}>
-              <button
-                type="button"
-                className="mobile-glass-tab"
-                aria-current={inProjectsStack ? "page" : undefined}
-                onClick={() => actions.selectView("projects")}
-              >
-                <ListIcon aria-hidden="true" />
-                <span>{t("nav.projects", locale)}</span>
-              </button>
-              <button
-                type="button"
-                className="mobile-glass-tab"
-                aria-current={view === "today" ? "page" : undefined}
-                onClick={() => actions.selectView("today")}
-              >
-                <CalendarIcon aria-hidden="true" />
-                <span>{t("nav.today", locale)}</span>
-              </button>
-              <button
-                type="button"
-                className="mobile-glass-tab"
-                aria-current={view === "notes" || view === "note" ? "page" : undefined}
-                onClick={() => actions.selectView("notes")}
-              >
-                <NotebookTextIcon aria-hidden="true" />
-                <span>{t("nav.notes", locale)}</span>
-              </button>
-              <button
-                type="button"
-                className="mobile-glass-tab"
-                aria-current={view === "search" ? "page" : undefined}
-                onClick={() => actions.selectView("search")}
-              >
-                <SearchIcon aria-hidden="true" />
-                <span>{t("nav.searchShort", locale)}</span>
-              </button>
-              <button
-                type="button"
-                className="mobile-glass-tab"
-                aria-current={inProfileStack ? "page" : undefined}
-                onClick={() => actions.selectView("profile")}
-              >
-                <span className="relative inline-flex">
-                  <UserRoundIcon aria-hidden="true" />
-                  {user?.guest && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute -top-0.5 -right-1 size-2 rounded-full bg-warning"
-                    />
-                  )}
-                </span>
-                <span>{t("nav.profile", locale)}</span>
-              </button>
-            </nav>
-          </div>
+          {/* Mobile: subtle edge veil + 4-icon Floating Liquid Glass Dock paired with circular main action button */}
+          {showMobileDock && (
+            <>
+              <div aria-hidden="true" className="mobile-glass-dock-backdrop md:hidden" />
+              <div className="mobile-glass-dock md:hidden">
+                <nav className="mobile-glass-tabs liquid-glass" aria-label={t("nav.mobile", locale)}>
+                  <button
+                    type="button"
+                    className="mobile-glass-tab"
+                    aria-label={t("nav.projects", locale)}
+                    aria-current={inProjectsStack ? "page" : undefined}
+                    onClick={() => actions.selectView("projects")}
+                  >
+                    <HomeIcon aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="mobile-glass-tab"
+                    aria-label={t("nav.today", locale)}
+                    aria-current={view === "today" ? "page" : undefined}
+                    onClick={() => actions.selectView("today")}
+                  >
+                    <CalendarIcon aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="mobile-glass-tab"
+                    aria-label={t("nav.notes", locale)}
+                    aria-current={view === "notes" ? "page" : undefined}
+                    onClick={() => actions.selectView("notes")}
+                  >
+                    <NotebookTextIcon aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="mobile-glass-tab"
+                    aria-label={t("nav.profile", locale)}
+                    aria-current={inProfileStack ? "page" : undefined}
+                    onClick={() => actions.selectView("profile")}
+                  >
+                    <span className="relative inline-flex">
+                      <UserRoundIcon aria-hidden="true" />
+                      {user?.guest && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute -top-0.5 -right-1 size-2 rounded-full bg-warning"
+                        />
+                      )}
+                    </span>
+                  </button>
+                </nav>
+                {showMobileFab && (
+                  <button
+                    type="button"
+                    disabled={!notesMainAction && !hasActiveProject}
+                    aria-label={notesMainAction ? t("notes.new", locale) : t("task.new", locale)}
+                    onClick={() => (notesMainAction ? void actions.createNote(null) : actions.setCaptureOpen(true))}
+                    className="mobile-glass-fab liquid-glass"
+                  >
+                    {notesMainAction ? <SquarePenIcon aria-hidden="true" /> : <PlusIcon aria-hidden="true" />}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
       )}
       {isMobile && user && !onboardingOpen && <MobileCapture key={user.id} userId={user.id} />}

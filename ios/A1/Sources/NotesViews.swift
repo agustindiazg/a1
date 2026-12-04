@@ -81,12 +81,14 @@ struct NotesListView: View {
         .accessibilityLabel("Opciones de vista")
         .accessibilityIdentifier("notes.viewOptions")
       }
-      ToolbarSpacer(.fixed, placement: .a1Trailing)
-      ToolbarItem(placement: .a1Trailing) {
-        Button { create(in: nil) } label: { Image(systemName: "square.and.pencil") }
-          .a1PrimaryAction()
-          .help("Nueva nota")
-          .accessibilityLabel("Nueva nota")
+      if nav.split {
+        ToolbarSpacer(.fixed, placement: .a1Trailing)
+        ToolbarItem(placement: .a1Trailing) {
+          Button { create(in: nil) } label: { Image(systemName: "square.and.pencil") }
+            .a1PrimaryAction()
+            .help("Nueva nota")
+            .accessibilityLabel("Nueva nota")
+        }
       }
     }
   }

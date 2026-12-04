@@ -926,17 +926,6 @@
     height: 20px;
     stroke-width: 1.9;
   }
-  .ios-glass-add-btn {
-    color: var(--app-tint);
-  }
-  .ios-glass-add-btn:disabled {
-    opacity: 0.4;
-  }
-  .ios-glass-add-btn svg {
-    width: 22px;
-    height: 22px;
-    stroke-width: 2.35;
-  }
 
   /* Soft bottom edge veil behind floating dock */
   .mobile-glass-dock-backdrop {
@@ -951,17 +940,17 @@
     background: linear-gradient(to top, var(--app-edge-fade) 0%, var(--app-edge-fade-mid) 48%, transparent 100%);
   }
 
-  /* Floating iOS 26 Dock: pixel-calibrated to native UITabBar (62pt tall, 21pt bottom gap, 22pt side insets) */
+  /* Floating iOS 26 Dock: 4-icon capsule + detached same-height action orb (60px tall, 12px gap) */
   .mobile-glass-dock {
     position: fixed;
-    left: max(22px, env(safe-area-inset-left));
-    right: max(22px, env(safe-area-inset-right));
+    left: max(18px, env(safe-area-inset-left));
+    right: max(18px, env(safe-area-inset-right));
     bottom: max(12px, calc(env(safe-area-inset-bottom) - 13px));
     z-index: 35;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 10px;
+    gap: 12px;
     pointer-events: none;
     touch-action: none;
   }
@@ -969,12 +958,12 @@
   .mobile-glass-tabs {
     pointer-events: auto;
     flex: 1;
-    max-width: 420px;
-    height: 62px;
+    max-width: 348px;
+    height: 60px;
     padding: 4px;
     border-radius: 9999px;
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     align-items: stretch;
     gap: 2px;
   }
@@ -982,17 +971,11 @@
   .mobile-glass-tab {
     position: relative;
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 1px;
     border-radius: 9999px;
     color: var(--color-foreground);
     opacity: 1;
-    font-size: 10.5px;
-    line-height: 1.15;
-    font-weight: 600;
-    letter-spacing: 0.005em;
     touch-action: manipulation;
     user-select: none;
     -webkit-user-select: none;
@@ -1002,20 +985,19 @@
       transform 180ms cubic-bezier(0.32, 0.72, 0, 1);
   }
   .mobile-glass-tab svg {
-    width: 26px;
-    height: 26px;
-    stroke-width: 2.1;
+    width: 22px;
+    height: 22px;
+    stroke-width: 1.95;
   }
 
   .mobile-glass-tab[aria-current],
   .mobile-glass-tab[aria-expanded="true"] {
     color: var(--app-tint);
-    font-weight: 600;
     background: var(--glass-lens-bg);
   }
   .mobile-glass-tab[aria-current] svg,
   .mobile-glass-tab[aria-expanded="true"] svg {
-    stroke-width: 2.3;
+    stroke-width: 2.2;
   }
   .mobile-glass-tab:active {
     transform: scale(0.94);
@@ -1025,18 +1007,18 @@
     outline-offset: 2px;
   }
 
-  /* Detached neutral Liquid Glass circular + orb (62px matching tab bar height) */
+  /* Detached neutral Liquid Glass circular main action orb (60px matching tab bar height) */
   .mobile-glass-fab {
     pointer-events: auto;
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 62px;
-    height: 62px;
+    width: 60px;
+    height: 60px;
     padding: 0;
     border-radius: 9999px;
-    color: var(--app-tint);
+    color: var(--color-foreground);
     touch-action: manipulation;
     user-select: none;
     -webkit-user-select: none;
@@ -1046,16 +1028,16 @@
     transform: scale(0.92);
   }
   .mobile-glass-fab:disabled {
-    opacity: 0.4;
+    opacity: 0.35;
   }
   .mobile-glass-fab:focus-visible {
     outline: 2px solid var(--color-ring);
     outline-offset: 3px;
   }
   .mobile-glass-fab svg {
-    width: 28px;
-    height: 28px;
-    stroke-width: 2.35;
+    width: 23px;
+    height: 23px;
+    stroke-width: 2.15;
   }
 
   /* Prevent dimmed sheet backdrops from dragging the locked viewport */

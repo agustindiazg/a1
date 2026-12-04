@@ -114,8 +114,10 @@ struct ProjectDetailView: View {
         .help("Opciones del proyecto")
         .accessibilityLabel("Opciones del proyecto")
       }
-      ToolbarSpacer(.fixed, placement: .a1Trailing)
-      NewTaskToolbarItem()
+      if nav.split {
+        ToolbarSpacer(.fixed, placement: .a1Trailing)
+        NewTaskToolbarItem()
+      }
     }
     .refreshable { store.resume() }
     .onAppear {

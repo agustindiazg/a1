@@ -67,10 +67,12 @@ struct HomeView: View {
       ToolbarItem(placement: .a1Leading) {
         ConnectionBadge(status: store.connection)
       }
-      // Search and "+": two separate glass buttons.
+      // Search in the top bar; "+" lives in the bottom dock on iPhone and in the top bar on iPad/Mac.
       SearchToolbarItem()
-      ToolbarSpacer(.fixed, placement: .a1Trailing)
-      NewTaskToolbarItem()
+      if nav.split {
+        ToolbarSpacer(.fixed, placement: .a1Trailing)
+        NewTaskToolbarItem()
+      }
     }
   }
 

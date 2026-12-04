@@ -35,7 +35,6 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { DueDateDialog } from "@/components/DueDateDialog";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
-import { MobileTopActions } from "@/components/MobileTopActions";
 import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
@@ -67,8 +66,8 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
   const [dueDateTaskId, setDueDateTaskId] = useState<number | null>(null);
   const [taskMenu] = useState(() => createMenuController<Task>());
 
-  // All and Assigned span every project, so they get their own Manual / Priority / Due date order (default: due date).
-  const sortable = mode === "all" || mode === "assigned";
+  // Today, All and Assigned get their own Manual / Priority / Time-or-Due order (default: due/time).
+  const sortable = mode === "today" || mode === "all" || mode === "assigned";
   const sortKey = `smartSort:${mode}`;
   const [sortMode, setSortMode] = useState<ProjectSortMode>(() => {
     const saved = storageGet(sortKey);
@@ -151,6 +150,11 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
       }
     }
 
+    if (mode === "today" && sortMode !== "due") {
+      overdueProject.sort(bySelectedSort);
+      todayProject.sort(bySelectedSort);
+    }
+
     const assigned = user
       ? open
           .filter((task) => task.assignedTo === user.id)
@@ -166,7 +170,7 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
       allOpenTasks: allOpen,
       allDoneTasks: allDone,
     };
-  }, [tasks, settling, today, weekEnd, user, projects, sortMode]);
+  }, [mode, tasks, settling, today, weekEnd, user, projects, sortMode]);
 
   async function addSmartTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -319,7 +323,7 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
         splitOpen ? "max-w-none md:px-7 md:py-7" : "max-w-[960px] md:px-10 md:py-8",
       )}
     >
-      {/* Mobile iOS 26 sticky top bar: same top actions as Projects Home (+ / Settings / Avatar) */}
+      {/* Mobile iOS 26 sticky top bar */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
         <div className="flex min-w-0 items-center gap-2">
           {mode !== "today" ? (
@@ -337,7 +341,25 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
             )
           )}
         </div>
-        <MobileTopActions />
+        {sortable && (
+          <SortMenu
+            value={sortMode}
+            onChange={changeSortMode}
+            defaultMode="due"
+            dueLabel={mode === "today" ? t("time.label", locale) : undefined}
+            iconOnly
+            triggerClassName="ios-glass-circle-btn liquid-glass"
+            options={
+              mode === "all"
+                ? [
+                    { value: "group", label: t("view.groupByProject", locale), checked: groupByProject },
+                    { value: "showProject", label: t("view.showProject", locale), checked: showProjectBadge },
+                  ]
+                : undefined
+            }
+            onToggleOption={toggleViewOption}
+          />
+        )}
       </div>
 
       <header className="flex flex-col gap-1">
@@ -380,6 +402,7 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
                 value={sortMode}
                 onChange={changeSortMode}
                 defaultMode="due"
+                dueLabel={mode === "today" ? t("time.label", locale) : undefined}
                 options={
                   mode === "all"
                     ? [

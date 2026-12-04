@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { LockIcon, NotebookTextIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { MobileTopActions } from "@/components/MobileTopActions";
 import { NoteList, byRecent } from "@/components/NoteList";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { api } from "@/lib/api";
@@ -52,14 +51,7 @@ export function NotesHomeView() {
 
   return (
     <div className="task-view mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-8">
-      <div className="ios-mobile-topbar flex items-center justify-end gap-2 md:hidden">
-        <div className="ios-glass-cluster liquid-glass">
-          <button type="button" className="ios-glass-icon-btn" aria-label={t("notes.new", locale)} onClick={() => void actions.createNote(null)}>
-            <PlusIcon aria-hidden="true" />
-          </button>
-        </div>
-        <MobileTopActions />
-      </div>
+      <div aria-hidden="true" className="ios-mobile-topbar flex items-center justify-end gap-2 md:hidden" />
 
       <header className="flex items-center justify-between gap-2">
         <h1

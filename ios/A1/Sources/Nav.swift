@@ -6,8 +6,46 @@ import Observation
 /// search actions) can open the same sheets and confirmations the web app opens with `openDialog`.
 @MainActor @Observable
 final class Nav {
-  /// The iPhone tab bar: Inicio · Hoy · Notas · Perfil. Search is a screen pushed from the top bar's magnifying glass.
-  enum AppTab: Hashable, CaseIterable { case home, today, notes, profile }
+  /// The iPhone bottom dock tabs: Inicio · Hoy · Notas · Perfil. Search is pushed from Inicio's top bar.
+  enum AppTab: Hashable, CaseIterable {
+    case home, today, notes, profile
+
+    var title: String {
+      switch self {
+      case .home: "Inicio"
+      case .today: "Hoy"
+      case .notes: "Notas"
+      case .profile: "Perfil"
+      }
+    }
+
+    var symbol: String {
+      switch self {
+      case .home: "house"
+      case .today: "calendar"
+      case .notes: "note.text"
+      case .profile: "person.crop.circle"
+      }
+    }
+
+    var selectedSymbol: String {
+      switch self {
+      case .home: "house.fill"
+      case .today: "calendar"
+      case .notes: "note.text"
+      case .profile: "person.crop.circle.fill"
+      }
+    }
+
+    var accessibilityID: String {
+      switch self {
+      case .home: "tab.home"
+      case .today: "tab.today"
+      case .notes: "tab.notes"
+      case .profile: "tab.profile"
+      }
+    }
+  }
 
   enum DetailFocusField: Hashable { case title }
 
@@ -241,6 +279,42 @@ final class Nav {
   var onToday: Bool {
     if split { return selection == .today && detailPath.isEmpty }
     return (tab == .today && todayPath.isEmpty) || currentPath.last == .today
+  }
+
+  /// "Notas" list is on screen on iPhone (so the dock's main action creates a note directly).
+  var onNotesRoot: Bool {
+    !split && tab == .notes && notesPath.isEmpty
+  }
+
+  /// A note editor is on top of the active stack on iPhone (hides the bottom dock for full editing height).
+  var isEditingNote: Bool {
+    guard !split, case .note = currentPath.last else { return false }
+    return true
+  }
+
+  /// Switches tabs on iPhone, or pops the current tab's stack back to root when tapped again.
+  func selectTab(_ target: AppTab) {
+    if tab == target {
+      switch target {
+      case .home: homePath = []
+      case .today: todayPath = []
+      case .notes: notesPath = []
+      case .profile: profilePath = []
+      }
+    } else {
+      tab = target
+    }
+    syncCurrentProject()
+  }
+
+  /// Keeps `currentProjectId` aligned with the active tab's top route when switching tabs.
+  func syncCurrentProject() {
+    guard !split else { return }
+    if case let .project(id) = currentPath.last {
+      currentProjectId = id
+    } else {
+      currentProjectId = nil
+    }
   }
 
   /// The project is going away (deleted, left): don't leave its screen open.

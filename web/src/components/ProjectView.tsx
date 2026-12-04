@@ -58,7 +58,6 @@ import { DueDateDialog } from "@/components/DueDateDialog";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
 import { SortMenu } from "@/components/SortMenu";
-import { MobileTopActions } from "@/components/MobileTopActions";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { ProjectNotes } from "@/components/NoteList";
 import { TaskItem } from "@/components/TaskItem";
@@ -519,26 +518,23 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
           <span>{t("nav.projects", locale)}</span>
         </button>
 
-        <div className="flex items-center gap-2">
-          <div className="ios-glass-cluster liquid-glass">
-            <button
-              type="button"
-              className="ios-glass-icon-btn"
-              aria-label={t("project.share", locale)}
-              onClick={() => actions.openDialog("share", project.id)}
-            >
-              <ShareIcon aria-hidden="true" />
-            </button>
-            <Menu presentation="auto" onAction={(value) => void runProjectAction(project, value)}>
-              <MenuTrigger aria-label="Project options" className="ios-glass-icon-btn">
-                <EllipsisIcon aria-hidden="true" />
-              </MenuTrigger>
-              <MenuContent align="end" collisionPadding={8}>
-                <ProjectMenuItems project={project} />
-              </MenuContent>
-            </Menu>
-          </div>
-          <MobileTopActions />
+        <div className="ios-glass-cluster liquid-glass">
+          <button
+            type="button"
+            className="ios-glass-icon-btn"
+            aria-label={t("project.share", locale)}
+            onClick={() => actions.openDialog("share", project.id)}
+          >
+            <ShareIcon aria-hidden="true" />
+          </button>
+          <Menu presentation="auto" onAction={(value) => void runProjectAction(project, value)}>
+            <MenuTrigger aria-label="Project options" className="ios-glass-icon-btn">
+              <EllipsisIcon aria-hidden="true" />
+            </MenuTrigger>
+            <MenuContent align="end" collisionPadding={8}>
+              <ProjectMenuItems project={project} />
+            </MenuContent>
+          </Menu>
         </div>
       </div>
 

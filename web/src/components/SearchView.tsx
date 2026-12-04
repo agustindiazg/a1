@@ -4,6 +4,7 @@ import {
   CalendarDaysIcon,
   CalendarIcon,
   CheckCircle2Icon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   CircleIcon,
   InboxIcon,
@@ -23,7 +24,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
-import { MobileTopActions } from "@/components/MobileTopActions";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { setLocale, t, useLocale } from "@/lib/i18n";
 import { actions, displayName, prefsOf, useStore } from "@/lib/store";
@@ -229,14 +229,21 @@ export function SearchView() {
 
   return (
     <div className="task-view mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-8">
-      {/* Sticky iOS 26 top bar: consistent Settings + User Avatar (Profile & Sign out) */}
+      {/* Sticky iOS 26 top bar: back to Home since Search opens from Home's top-right magnifying glass */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
+        <button
+          type="button"
+          onClick={() => actions.selectView("projects")}
+          className="ios-glass-pill liquid-glass"
+        >
+          <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
+          <span>{t("nav.projects", locale)}</span>
+        </button>
         <div className="flex items-center">
           {(status !== "live" || pendingOps > 0) && (
             <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-0" />
           )}
         </div>
-        <MobileTopActions />
       </div>
 
       <header className="flex flex-col gap-3">

@@ -29,7 +29,6 @@ import type { EditorView } from "@codemirror/view";
 import { buttonVariants } from "@/components/ui/button";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
-import { MobileTopActions } from "@/components/MobileTopActions";
 import { NoteIcon } from "@/components/NoteList";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { api, ApiRequestError } from "@/lib/api";
@@ -249,18 +248,15 @@ export function NoteView({ noteId }: { noteId: number }) {
           <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
           <span>{t("nav.notes", locale)}</span>
         </button>
-        <div className="flex items-center gap-2">
-          <div className="ios-glass-cluster liquid-glass">
-            <Menu presentation="auto" onAction={(value) => runAction(String(value))}>
-              <MenuTrigger aria-label={t("notes.options", locale)} className="ios-glass-icon-btn">
-                <EllipsisIcon aria-hidden="true" />
-              </MenuTrigger>
-              <MenuContent align="end" collisionPadding={8}>
-                {menuItems}
-              </MenuContent>
-            </Menu>
-          </div>
-          <MobileTopActions />
+        <div className="ios-glass-cluster liquid-glass">
+          <Menu presentation="auto" onAction={(value) => runAction(String(value))}>
+            <MenuTrigger aria-label={t("notes.options", locale)} className="ios-glass-icon-btn">
+              <EllipsisIcon aria-hidden="true" />
+            </MenuTrigger>
+            <MenuContent align="end" collisionPadding={8}>
+              {menuItems}
+            </MenuContent>
+          </Menu>
         </div>
       </div>
 

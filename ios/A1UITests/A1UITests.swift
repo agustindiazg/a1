@@ -62,9 +62,14 @@ final class A1UITests: XCTestCase {
 
   // MARK: tests
 
-  /// iPhone layout (tab bar). iPad has its own test below.
+  /// iPhone layout (bottom dock). iPad has its own test below.
   func skipOnPad() throws {
     if UIDevice.current.userInterfaceIdiom == .pad { throw XCTSkip("iPhone layout") }
+  }
+
+  /// Bottom dock navigation tab button by identifier (`tab.home`, `tab.today`, `tab.notes`, `tab.profile`).
+  func dockTab(_ id: String) -> XCUIElement {
+    app.buttons[id].firstMatch
   }
 
   /// Notas: write a note whose checkbox line becomes a real task in "My tasks", then check it off from the note.
@@ -72,9 +77,9 @@ final class A1UITests: XCTestCase {
     try skipOnPad()
     signInAsGuest()
 
-    app.tabBars.buttons["Notas"].tap()
-    waitFor(app.buttons["Nueva nota"])
-    app.buttons["Nueva nota"].firstMatch.tap()
+    dockTab("tab.notes").tap()
+    waitFor(app.buttons["action.newNote"])
+    app.buttons["action.newNote"].tap()
 
     let title = app.textViews["note.title"].exists ? app.textViews["note.title"] : app.textFields["note.title"]
     waitFor(title)
@@ -87,11 +92,11 @@ final class A1UITests: XCTestCase {
     Thread.sleep(forTimeInterval: 2)
     XCTAssertFalse((editor.value as? String ?? "").contains("^t"), "task ids never show in the editor")
 
-    // The task shows up in the private note owner's first project (the keyboard hides the tab bar).
+    // The task shows up in the private note owner's first project (the editor hides the bottom dock).
     app.navigationBars.buttons.element(boundBy: 0).tap() // back to Notas (closes the keyboard)
     waitFor(app.navigationBars["Notas"])
     shot("21-notes-list")
-    app.tabBars.buttons["Inicio"].tap()
+    dockTab("tab.home").tap()
     row("My tasks").tap()
     waitFor(row("Comprar pan"))
     shot("22-task-from-note")
@@ -214,12 +219,14 @@ final class A1UITests: XCTestCase {
     app.buttons["Listo"].tap()
 
     // "Hoy" tab.
-    app.tabBars.buttons["Hoy"].tap()
+    dockTab("tab.today").tap()
     waitFor(row("Comprar leche"))
     shot("10-today")
 
-    // Search: the magnifying glass next to "+" on Inicio, with the field ready to type.
-    app.tabBars.buttons["Inicio"].tap()
+    // Search: switch back to Inicio, tap Inicio again to pop My tasks to root, then tap Search.
+    dockTab("tab.home").tap()
+    dockTab("tab.home").tap()
+    waitFor(app.buttons["action.search"])
     app.buttons["action.search"].tap()
     let field = app.searchFields.firstMatch
     waitFor(field)
@@ -263,7 +270,7 @@ final class A1UITests: XCTestCase {
   func testProfileTab() throws {
     try skipOnPad()
     signInAsGuest()
-    app.tabBars.buttons["Perfil"].tap()
+    dockTab("tab.profile").tap()
     waitFor(app.buttons["Guardar cuenta"])
     shot("12-profile")
     app.buttons["Configuración"].tap()
