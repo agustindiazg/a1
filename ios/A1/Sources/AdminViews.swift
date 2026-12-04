@@ -7,42 +7,46 @@ import SwiftUI
 /// only for accounts with `superAdmin`; the server checks the permission on every request.
 struct AdminRootView: View {
   @Environment(Nav.self) private var nav
-  @State private var tab = Tab.summary
+  @State private var tab = DockTab.summary
+  @State private var usersFilter = AdminUserFilter.all
 
-  private enum Tab: Hashable { case summary, users, activity }
+  /// `.backToApp` is never selected: like "+" in the app's dock, choosing it runs an action (leave Administración).
+  private enum DockTab: Hashable { case summary, users, activity, backToApp }
+
+  private var selection: Binding<DockTab> {
+    Binding(get: { tab }, set: { next in
+      if next == .backToApp { nav.admin = false } else { tab = next }
+    })
+  }
+
+  private var exitRole: TabRole {
+    if #available(iOS 27.0, macOS 27.0, *) { return .prominent }
+    return .search
+  }
 
   var body: some View {
-    TabView(selection: $tab) {
-      SwiftUI.Tab("Resumen", systemImage: "chart.bar.xaxis", value: Tab.summary) {
-        NavigationStack { AdminSummaryView(openUsers: { tab = .users }).adminChrome() }
+    TabView(selection: selection) {
+      Tab("Resumen", systemImage: "chart.bar.xaxis", value: DockTab.summary) {
+        NavigationStack {
+          AdminSummaryView(openUsers: { filter in usersFilter = filter; tab = .users })
+        }
       }
-      SwiftUI.Tab("Usuarios", systemImage: "person.2", value: Tab.users) {
-        NavigationStack { AdminUsersView().adminChrome() }
+      Tab("Usuarios", systemImage: "person.2", value: DockTab.users) {
+        NavigationStack { AdminUsersView(filter: $usersFilter) }
       }
-      SwiftUI.Tab("Actividad", systemImage: "clock.arrow.circlepath", value: Tab.activity) {
-        NavigationStack { AdminActivityView().adminChrome() }
+      Tab("Actividad", systemImage: "clock.arrow.circlepath", value: DockTab.activity) {
+        NavigationStack { AdminActivityView() }
+      }
+      Tab(value: DockTab.backToApp, role: exitRole) {
+        Color.clear
+      } label: {
+        Label("Volver a A1", systemImage: "house")
+          .labelStyle(.iconOnly)
+          .accessibilityIdentifier("admin-back")
       }
     }
     .tabViewStyle(.sidebarAdaptable)
   }
-}
-
-private struct AdminChrome: ViewModifier {
-  @Environment(Nav.self) private var nav
-
-  func body(content: Content) -> some View {
-    content.toolbar {
-      ToolbarItem(placement: .navigation) {
-        Button { nav.admin = false } label: { Label("Volver a A1", systemImage: "chevron.backward") }
-          .help("Volver a A1")
-          .accessibilityIdentifier("admin-back")
-      }
-    }
-  }
-}
-
-private extension View {
-  func adminChrome() -> some View { modifier(AdminChrome()) }
 }
 
 private func describe(_ error: Error) -> String {
@@ -68,20 +72,26 @@ private var shortUTCDate: Date.FormatStyle {
 
 struct AdminSummaryView: View {
   @Environment(AppStore.self) private var store
-  let openUsers: () -> Void
+  let openUsers: (AdminUserFilter) -> Void
   @State private var days = 7
   @State private var summary: AdminSummary?
   @State private var recent: [AdminUser] = []
   @State private var error: String?
+  @State private var chartSeries: Series?
 
   var body: some View {
     List {
       Section {
-        Picker("Período", selection: $days) {
-          Text("7 días").tag(7)
-          Text("30 días").tag(30)
+        VStack(spacing: 16) {
+          Picker("Período", selection: $days) {
+            Text("7 días").tag(7)
+            Text("30 días").tag(30)
+          }
+          .pickerStyle(.segmented)
+          if let summary, error == nil {
+            MetricTiles(summary: summary, openUsers: openUsers, showSeries: { chartSeries = $0 })
+          }
         }
-        .pickerStyle(.segmented)
         .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets())
       }
@@ -93,12 +103,7 @@ struct AdminSummaryView: View {
         }
       } else if let summary {
         Section {
-          MetricsGrid(summary: summary)
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-        }
-        Section {
-          ActivityChart(history: summary.history)
+          ActivityChart(history: summary.history, only: $chartSeries)
         } header: {
           Text("Actividad del producto")
         } footer: {
@@ -108,7 +113,7 @@ struct AdminSummaryView: View {
         }
         Section {
           ForEach(recent.prefix(5)) { AdminUserRow(user: $0) }
-          Button("Ver todos los usuarios", action: openUsers)
+          Button("Ver todos los usuarios") { openUsers(.all) }
         } header: {
           Text("Últimas cuentas")
         }
@@ -136,44 +141,73 @@ struct AdminSummaryView: View {
   }
 }
 
-private struct MetricsGrid: View {
+/// The four totals, drawn like Inicio's smart tiles (SmartTile): tinted circle, count, title, plus one detail line.
+private struct MetricTiles: View {
   let summary: AdminSummary
+  let openUsers: (AdminUserFilter) -> Void
+  let showSeries: (Series) -> Void
 
   var body: some View {
     let t = summary.totals, b = summary.breakdown
-    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-      Metric(title: "Cuentas registradas", systemImage: "person.crop.circle.badge.checkmark", value: t.users - b.guests,
-             detail: "De \(t.users.formatted()) cuentas")
-      Metric(title: "Invitadas", systemImage: "person.2", value: b.guests, detail: "Sin contraseña")
-      Metric(title: "Tareas", systemImage: "checklist", value: t.tasks,
-             detail: "\(b.openTasks.formatted()) pendientes · \((t.tasks - b.openTasks).formatted()) hechas")
-      Metric(title: "Notas", systemImage: "note.text", value: t.notes,
-             detail: "\(b.projectNotes.formatted()) de proyecto · \((t.notes - b.projectNotes).formatted()) privadas")
+    Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+      GridRow {
+        MetricTile(title: "Registradas", symbol: "person.crop.circle.badge.checkmark", tint: Series.users.color,
+                   count: t.users - b.guests, detail: "de \(t.users.formatted()) cuentas") { openUsers(.registered) }
+        MetricTile(title: "Invitadas", symbol: "person.2.fill", tint: .gray,
+                   count: b.guests, detail: "sin contraseña") { openUsers(.guests) }
+      }
+      GridRow {
+        MetricTile(title: "Tareas", symbol: "checklist", tint: Series.tasks.color,
+                   count: t.tasks, detail: "\(b.openTasks.formatted()) pendientes") { showSeries(.tasks) }
+        MetricTile(title: "Notas", symbol: "note.text", tint: Series.notes.color,
+                   count: t.notes, detail: "\((t.notes - b.projectNotes).formatted()) privadas") { showSeries(.notes) }
+      }
     }
   }
 }
 
-private struct Metric: View {
+private struct MetricTile: View {
   let title: String
-  let systemImage: String
-  let value: Int
+  let symbol: String
+  let tint: Color
+  let count: Int
   let detail: String
+  let action: () -> Void
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack {
-        Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-        Spacer(minLength: 4)
-        Image(systemName: systemImage).font(.footnote).foregroundStyle(.secondary)
+    Button(action: action) {
+      VStack(alignment: .leading, spacing: 10) {
+        HStack {
+          Image(systemName: symbol)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 32, height: 32)
+            .background(tint, in: Circle())
+          Spacer()
+          Text(count.formatted())
+            .font(.title2.bold())
+            .foregroundStyle(.primary)
+            .monospacedDigit()
+            .contentTransition(.numericText())
+        }
+        VStack(alignment: .leading, spacing: 1) {
+          Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+          Text(detail)
+            .font(.caption)
+            .foregroundStyle(.tertiary)
+            .lineLimit(1)
+        }
       }
-      Text(value.formatted()).font(.system(.title, design: .rounded, weight: .semibold)).monospacedDigit()
-        .contentTransition(.numericText())
-      Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+      .padding(.horizontal, 14)
+      .padding(.vertical, 12)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Color.a1CardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+      .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
-    .padding(14)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(.background.secondary, in: .rect(cornerRadius: 16))
-    .accessibilityElement(children: .combine)
+    .buttonStyle(.plain)
+    .accessibilityLabel("\(title), \(count), \(detail)")
   }
 }
 
@@ -183,7 +217,7 @@ private enum Series: String, CaseIterable, Identifiable {
   var color: Color {
     switch self {
     case .users: .blue
-    case .tasks: .teal
+    case .tasks: .orange
     case .notes: .purple
     }
   }
@@ -198,7 +232,7 @@ private enum Series: String, CaseIterable, Identifiable {
 
 private struct ActivityChart: View {
   let history: [AdminSummary.Day]
-  @State private var only: Series?
+  @Binding var only: Series?
   @State private var selected: Date?
 
   private struct Point: Identifiable {
@@ -251,7 +285,7 @@ private struct ActivityChart: View {
           RuleMark(x: .value("Día", date, unit: .day))
             .foregroundStyle(.secondary.opacity(0.6))
             .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-            .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
+            .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
               VStack(alignment: .leading, spacing: 3) {
                 Text(date.formatted(shortUTCDate) + " · UTC").font(.caption.weight(.semibold))
                 ForEach(shown) { s in
@@ -281,7 +315,6 @@ private struct ActivityChart: View {
       }
       .chartYAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
       .frame(height: 220)
-      .padding(.top, 52)
       .animation(.snappy, value: only)
     }
     .padding(.vertical, 6)
@@ -390,7 +423,7 @@ private extension AdminUserFilter {
 struct AdminUsersView: View {
   @Environment(AppStore.self) private var store
   @State private var search = ""
-  @State private var filter = AdminUserFilter.all
+  @Binding var filter: AdminUserFilter
   @State private var users: [AdminUser] = []
   @State private var total = 0
   @State private var more = false
