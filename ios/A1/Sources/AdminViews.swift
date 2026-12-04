@@ -77,7 +77,7 @@ struct AdminSummaryView: View {
   @State private var summary: AdminSummary?
   @State private var recent: [AdminUser] = []
   @State private var error: String?
-  @State private var chartSeries: Series?
+  @State private var chartSeries = Series.users
 
   var body: some View {
     List {
@@ -103,12 +103,12 @@ struct AdminSummaryView: View {
         }
       } else if let summary {
         Section {
-          ActivityChart(history: summary.history, only: $chartSeries)
+          ActivityChart(history: summary.history, days: days, series: $chartSeries)
         } header: {
           Text("Actividad del producto")
         } footer: {
           let partial = (utcDay.date(from: summary.history.first?.day ?? "")?.timeIntervalSince1970 ?? .infinity) * 1000 < summary.metricsStarted
-          Text("Creaciones diarias en UTC, incluidas las que después se eliminaron."
+          Text("Creaciones por día (UTC), incluidas las que después se eliminaron. Deslizá sobre el gráfico para ver cada día."
             + (partial ? " Antes del \(Date(timeIntervalSince1970: summary.metricsStarted / 1000).formatted(shortUTCDate)) el histórico es parcial." : ""))
         }
         Section {
@@ -214,6 +214,13 @@ private struct MetricTile: View {
 private enum Series: String, CaseIterable, Identifiable {
   case users = "Cuentas", tasks = "Tareas", notes = "Notas"
   var id: Self { self }
+  var unit: String {
+    switch self {
+    case .users: "cuentas nuevas"
+    case .tasks: "tareas creadas"
+    case .notes: "notas creadas"
+    }
+  }
   var color: Color {
     switch self {
     case .users: .blue
@@ -230,94 +237,95 @@ private enum Series: String, CaseIterable, Identifiable {
   }
 }
 
+/// Days parsed at local midnight, so Swift Charts' day bins (local calendar) put each bar on its own date.
+private let chartDay: DateFormatter = {
+  let f = DateFormatter()
+  f.calendar = Calendar(identifier: .gregorian)
+  f.locale = Locale(identifier: "en_US_POSIX")
+  f.timeZone = .current
+  f.dateFormat = "yyyy-MM-dd"
+  return f
+}()
+
+/// One series at a time as daily bars, like Salud: the big number is the period total, or the touched
+/// day's value while scrubbing; a dashed line marks the daily average.
 private struct ActivityChart: View {
   let history: [AdminSummary.Day]
-  @Binding var only: Series?
+  let days: Int
+  @Binding var series: Series
   @State private var selected: Date?
 
-  private struct Point: Identifiable {
+  private struct Bar: Identifiable {
     var date: Date
-    var series: Series
     var value: Int
-    var id: String { "\(series.rawValue)-\(date.timeIntervalSince1970)" }
+    var id: Date { date }
   }
 
   var body: some View {
-    let shown = only.map { [$0] } ?? Series.allCases
-    let points = history.flatMap { day in
-      shown.compactMap { s in utcDay.date(from: day.day).map { Point(date: $0, series: s, value: s.value(day)) } }
-    }
-    let selectedDay = selected.flatMap { date in
-      history.min { abs((utcDay.date(from: $0.day) ?? .distantPast).timeIntervalSince(date)) < abs((utcDay.date(from: $1.day) ?? .distantPast).timeIntervalSince(date)) }
-    }
+    let bars = history.compactMap { d in chartDay.date(from: d.day).map { Bar(date: $0, value: series.value(d)) } }
+    let total = bars.reduce(0) { $0 + $1.value }
+    let average = bars.isEmpty ? 0 : Double(total) / Double(bars.count)
+    let focus = selected.flatMap { s in bars.first { Calendar.current.isDate($0.date, inSameDayAs: s) } }
 
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(spacing: 6) {
-        ForEach(Series.allCases) { s in
-          Button {
-            only = only == s ? nil : s
-          } label: {
-            HStack(spacing: 5) {
-              Circle().fill(s.color).frame(width: 8, height: 8)
-              Text(s.rawValue).font(.footnote)
-            }
-            .padding(.horizontal, 9).padding(.vertical, 5)
-            .background(only == s ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.clear), in: .capsule)
-            .opacity(only == nil || only == s ? 1 : 0.45)
-          }
-          .buttonStyle(.plain)
-          .accessibilityAddTraits(only == s ? .isSelected : [])
-        }
+    VStack(alignment: .leading, spacing: 16) {
+      Picker("Serie", selection: $series) {
+        ForEach(Series.allCases) { Text($0.rawValue).tag($0) }
       }
+      .pickerStyle(.segmented)
+
+      VStack(alignment: .leading, spacing: 2) {
+        Text(focus == nil ? "TOTAL" : "EN EL DÍA")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary)
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+          Text((focus?.value ?? total).formatted())
+            .font(.system(.largeTitle, design: .rounded, weight: .semibold))
+            .monospacedDigit()
+            .contentTransition(.numericText())
+          Text(series.unit)
+            .font(.headline)
+            .foregroundStyle(.secondary)
+        }
+        Text(focus.map { $0.date.formatted(.dateTime.weekday(.wide).day().month(.wide)) }
+          ?? "Últimos \(days) días · \(average.formatted(.number.precision(.fractionLength(0...1)))) por día en promedio")
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+      }
+      .accessibilityElement(children: .combine)
 
       Chart {
-        ForEach(points) { p in
-          AreaMark(x: .value("Día", p.date, unit: .day), y: .value(p.series.rawValue, p.value))
-            .foregroundStyle(by: .value("Serie", p.series.rawValue))
-            .opacity(0.18)
-            .interpolationMethod(.monotone)
-            .position(by: .value("Serie", p.series.rawValue))
-          LineMark(x: .value("Día", p.date, unit: .day), y: .value(p.series.rawValue, p.value))
-            .foregroundStyle(by: .value("Serie", p.series.rawValue))
-            .interpolationMethod(.monotone)
+        ForEach(bars) { bar in
+          BarMark(x: .value("Día", bar.date, unit: .day), y: .value(series.rawValue, bar.value))
+            .foregroundStyle(series.color.gradient)
+            .cornerRadius(days == 7 ? 6 : 3)
+            .opacity(focus == nil || focus?.id == bar.id ? 1 : 0.3)
         }
-        if let selectedDay, let date = utcDay.date(from: selectedDay.day) {
-          RuleMark(x: .value("Día", date, unit: .day))
-            .foregroundStyle(.secondary.opacity(0.6))
-            .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-            .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
-              VStack(alignment: .leading, spacing: 3) {
-                Text(date.formatted(shortUTCDate) + " · UTC").font(.caption.weight(.semibold))
-                ForEach(shown) { s in
-                  HStack(spacing: 6) {
-                    Circle().fill(s.color).frame(width: 7, height: 7)
-                    Text(s.rawValue).foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
-                    Text(s.value(selectedDay).formatted()).monospacedDigit()
-                  }
-                  .font(.caption)
-                }
-              }
-              .padding(8)
-              .frame(minWidth: 130)
-              .background(.regularMaterial, in: .rect(cornerRadius: 10))
+        if focus == nil, total > 0 {
+          RuleMark(y: .value("Promedio", average))
+            .foregroundStyle(Color.secondary)
+            .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+            .annotation(position: .top, alignment: .leading, spacing: 2) {
+              Text("Promedio").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
             }
         }
       }
-      .chartForegroundStyleScale(domain: Series.allCases.map(\.rawValue), range: Series.allCases.map(\.color))
-      .chartLegend(.hidden)
       .chartXSelection(value: $selected)
       .chartXAxis {
-        AxisMarks(values: .automatic(desiredCount: 5)) { value in
+        AxisMarks(values: .stride(by: .day, count: days == 7 ? 1 : 7)) { value in
           AxisGridLine()
-          AxisValueLabel { if let d = value.as(Date.self) { Text(d.formatted(shortUTCDate)) } }
+          AxisValueLabel {
+            if let date = value.as(Date.self) {
+              Text(days == 7 ? date.formatted(.dateTime.weekday(.narrow)) : date.formatted(.dateTime.day().month(.abbreviated)))
+            }
+          }
         }
       }
-      .chartYAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
-      .frame(height: 220)
-      .animation(.snappy, value: only)
+      .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) }
+      .frame(height: 200)
+      .animation(.snappy, value: series)
+      .sensoryFeedback(.selection, trigger: focus?.id)
     }
-    .padding(.vertical, 6)
+    .padding(.vertical, 8)
   }
 }
 
