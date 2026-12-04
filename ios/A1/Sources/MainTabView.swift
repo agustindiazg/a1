@@ -29,16 +29,49 @@ struct AppShell: View {
 }
 
 #if os(iOS)
-/// iPhone layout: floating Liquid Glass bottom dock (Inicio · Hoy · Notas · Perfil) paired at the same level
-/// with a detached circular main action button ("+" for tasks/notes, or compose on Notas), matching T3 Code.
-/// Search stays in Inicio's top bar.
+/// iPhone layout: native iOS Liquid Glass `TabView` (Inicio · Hoy · Notas · Perfil) with the primary action
+/// ("+" or compose on Notas) rendered in the system's detached trailing Liquid Glass circle at the same level,
+/// matching T3 Code while preserving full native Liquid Glass lensing, drag magnification, and scroll-edge effects.
 struct MainTabView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   @State private var taskSheetDetent: PresentationDetent = .medium
-  @State private var visitedTabs: Set<Nav.AppTab> = [.home]
 
-  private var showDock: Bool { !nav.isEditingNote }
+  private enum DockTab: Hashable {
+    case app(Nav.AppTab)
+    case action
+  }
+
+  private var selection: Binding<DockTab> {
+    Binding(
+      get: { .app(nav.tab) },
+      set: { next in
+        switch next {
+        case let .app(tab):
+          nav.selectTab(tab)
+        case .action:
+          triggerMainAction()
+        }
+      }
+    )
+  }
+
+  private var actionRole: TabRole {
+    if #available(iOS 27.0, *) {
+      return .prominent
+    }
+    return .search
+  }
+
+  private var actionMeta: (label: String, symbol: String) {
+    if nav.tab == .profile {
+      return ("Configuración", "gearshape")
+    }
+    if nav.onNotesRoot {
+      return ("Nueva nota", "square.and.pencil")
+    }
+    return ("Nueva tarea", "plus")
+  }
 
   var body: some View {
     @Bindable var nav = nav
@@ -46,46 +79,59 @@ struct MainTabView: View {
       get: { nav.selectedTaskId.flatMap { store.tasks[$0] } },
       set: { next in if next == nil { nav.selectTask(nil) } }
     )
+    let action = actionMeta
 
-    ZStack {
-      tabLayer(.home) {
+    TabView(selection: selection) {
+      Tab(value: DockTab.app(.home)) {
         NavigationStack(path: $nav.homePath) {
           HomeView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
         }
+      } label: {
+        Label("Inicio", systemImage: nav.tab == .home ? "house.fill" : "house")
+          .labelStyle(.iconOnly)
       }
-      tabLayer(.today) {
+
+      Tab(value: DockTab.app(.today)) {
         NavigationStack(path: $nav.todayPath) {
           SmartListView(kind: .today).navigationDestination(for: Nav.Route.self, destination: RouteView.init)
         }
+      } label: {
+        Label("Hoy", systemImage: "calendar")
+          .labelStyle(.iconOnly)
       }
-      tabLayer(.notes) {
+
+      Tab(value: DockTab.app(.notes)) {
         NavigationStack(path: $nav.notesPath) {
           NotesListView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
         }
+      } label: {
+        Label("Notas", systemImage: "note.text")
+          .labelStyle(.iconOnly)
       }
-      tabLayer(.profile) {
+
+      Tab(value: DockTab.app(.profile)) {
         NavigationStack(path: $nav.profilePath) {
           ProfileView()
         }
+      } label: {
+        Label("Perfil", systemImage: nav.tab == .profile ? "person.crop.circle.fill" : "person.crop.circle")
+          .labelStyle(.iconOnly)
+      }
+
+      Tab(value: DockTab.action, role: actionRole) {
+        Color.clear
+      } label: {
+        Label(action.label, systemImage: action.symbol)
+          .labelStyle(.iconOnly)
       }
     }
-    .safeAreaPadding(.bottom, showDock ? 74 : 0)
-    .overlay(alignment: .bottom) {
-      if showDock {
-        A1BottomDock()
-          .transition(.move(edge: .bottom).combined(with: .opacity))
-      }
-    }
-    .ignoresSafeArea(.keyboard, edges: .bottom)
-    .animation(.snappy(duration: 0.24), value: showDock)
     .sheet(item: selectedTaskSheet) { task in
       TaskDetailView(taskId: task.id, sheetDetent: $taskSheetDetent)
         .id(task.id)
         .presentationDetents([.medium, .large], selection: $taskSheetDetent)
         .presentationDragIndicator(.visible)
     }
-    .onChange(of: nav.tab) { _, next in
-      visitedTabs.insert(next)
+    .onChange(of: nav.tab) { _, _ in
       nav.syncCurrentProject()
     }
     .onChange(of: nav.selectedTaskId) { _, id in
@@ -95,104 +141,18 @@ struct MainTabView: View {
     }
   }
 
-  @ViewBuilder
-  private func tabLayer<Content: View>(_ tab: Nav.AppTab, @ViewBuilder content: () -> Content) -> some View {
-    let active = nav.tab == tab
-    if active || visitedTabs.contains(tab) {
-      content()
-        .opacity(active ? 1 : 0)
-        .allowsHitTesting(active)
-        .accessibilityHidden(!active)
-        .zIndex(active ? 1 : 0)
-    }
-  }
-}
-
-/// Floating Liquid Glass dock at the bottom of iPhone screens:
-/// a 4-icon navigation capsule alongside a same-height circular primary action button.
-private struct A1BottomDock: View {
-  @Environment(AppStore.self) private var store
-  @Environment(Nav.self) private var nav
-  @Namespace private var tabSelection
-
-  private let dockHeight: CGFloat = 60
-
-  private var showMainAction: Bool { nav.tab != .profile }
-
-  var body: some View {
-    GlassEffectContainer(spacing: 12) {
-      HStack(spacing: 12) {
-        tabBarPill
-        if showMainAction {
-          mainActionButton
-            .transition(.scale(scale: 0.85).combined(with: .opacity))
-        }
+  private func triggerMainAction() {
+    if nav.tab == .profile {
+      if nav.profilePath.last != .settings {
+        nav.profilePath = [.settings]
       }
-    }
-    .animation(.snappy(duration: 0.24), value: showMainAction)
-    .padding(.horizontal, 18)
-    .padding(.bottom, 6)
-  }
-
-  private var tabBarPill: some View {
-    HStack(spacing: 0) {
-      ForEach(Nav.AppTab.allCases, id: \.self) { tab in
-        let selected = nav.tab == tab
-        Button {
-          withAnimation(.snappy(duration: 0.26, extraBounce: 0.08)) {
-            nav.selectTab(tab)
-          }
-        } label: {
-          ZStack {
-            if selected {
-              Capsule()
-                .fill(Color.primary.opacity(0.11))
-                .matchedGeometryEffect(id: "a1.activeTab", in: tabSelection)
-            }
-            Image(systemName: selected ? tab.selectedSymbol : tab.symbol)
-              .font(.system(size: 20, weight: selected ? .semibold : .regular))
-              .foregroundStyle(selected ? Color.a1Tint : .primary)
-              .frame(maxWidth: .infinity, maxHeight: .infinity)
-          }
-          .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityLabel(tab.title)
-        .accessibilityIdentifier(tab.accessibilityID)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    } else if nav.onNotesRoot {
+      Task {
+        if let note = await store.createNote(in: nil) { nav.openNote(note.id) }
       }
+    } else if !store.orderedProjects.isEmpty {
+      nav.sheet = .capture
     }
-    .padding(4)
-    .frame(height: dockHeight)
-    .glassEffect(.regular.interactive(), in: .capsule)
-  }
-
-  private var mainActionButton: some View {
-    let notesMode = nav.onNotesRoot
-    let disabled = !notesMode && store.orderedProjects.isEmpty
-    return Button {
-      if notesMode {
-        Task {
-          if let note = await store.createNote(in: nil) { nav.openNote(note.id) }
-        }
-      } else {
-        nav.sheet = .capture
-      }
-    } label: {
-      Image(systemName: notesMode ? "square.and.pencil" : "plus")
-        .font(.system(size: notesMode ? 21 : 23, weight: notesMode ? .medium : .semibold))
-        .contentTransition(.symbolEffect(.replace))
-        .foregroundStyle(.primary)
-        .opacity(disabled ? 0.35 : 1)
-        .frame(width: dockHeight, height: dockHeight)
-        .contentShape(Circle())
-    }
-    .buttonStyle(.plain)
-    .disabled(disabled)
-    .glassEffect(.regular.interactive(), in: .circle)
-    .accessibilityLabel(notesMode ? "Nueva nota" : "Nueva tarea")
-    .accessibilityIdentifier(notesMode ? "action.newNote" : "action.newTask")
   }
 }
 #endif

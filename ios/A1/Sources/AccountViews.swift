@@ -460,9 +460,11 @@ struct SettingsView: View {
 
         // MARK: Ayuda y versión
         Section("Ayuda") {
+          #if os(macOS)
           NavigationLink(value: Nav.ProfileRoute.shortcuts) {
             Label { Text("Atajos de teclado").foregroundStyle(.primary) } icon: { Image(systemName: "keyboard") }
           }
+          #endif
           LabeledContent("Versión de la app", value: appVersionLabel)
         }
 

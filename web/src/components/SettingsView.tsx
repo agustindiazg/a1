@@ -1349,7 +1349,7 @@ function HelpSection() {
 
   return (
     <ul className="flex flex-col divide-y rounded-lg border">
-      <li className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+      <li className="hidden flex-col gap-2 px-3 py-3 md:flex sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-col gap-0.5">
           <span className="text-sm font-medium">{t("account.shortcuts", locale)}</span>
           <span className="text-xs text-muted-foreground">{t("help.shortcutsHint", locale)}</span>

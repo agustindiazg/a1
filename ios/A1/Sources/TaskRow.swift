@@ -10,6 +10,7 @@ struct TaskRow: View {
   let task: TaskItem
   let showProject: Bool
   var hideTodayDue = false
+  var grouped = false
   #if os(macOS)
   @State private var hovering = false
   #endif
@@ -114,13 +115,14 @@ struct TaskRow: View {
     let selected = nav.split && nav.selectedTaskId == task.id
     let accent = store.projects[task.projectId]?.color?.color ?? Color.accentColor
     let vPad: CGFloat = compact ? 8 : 11
+    let hPad: CGFloat = grouped ? 16 : 20
 
     HStack(alignment: .top, spacing: 0) {
       // Checkbox: its own wide, full-height tap target (the whole leading gutter), so completing
       // never needs precision and never opens the detail by accident.
       Button { store.toggle(task.id) } label: {
         checkboxGlyph(accent: accent)
-          .padding(.leading, 20)
+          .padding(.leading, hPad)
           .padding(.trailing, 12)
           .padding(.vertical, vPad)
           .frame(maxHeight: .infinity, alignment: .top)
@@ -150,7 +152,7 @@ struct TaskRow: View {
         }
       }
       .padding(.vertical, vPad)
-      .padding(.trailing, 20)
+      .padding(.trailing, hPad)
       .contentShape(Rectangle())
       .onTapGesture { nav.selectTask(task.id) }
       .accessibilityElement(children: nav.split ? .contain : .combine)
@@ -175,7 +177,7 @@ struct TaskRow: View {
               .padding(.trailing, 2)
           }
         } else {
-          Color.a1SurfaceBackground
+          grouped ? Color.a1CardBackground : Color.a1SurfaceBackground
         }
       }
     )

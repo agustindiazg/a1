@@ -23,10 +23,12 @@ import {
   FileTextIcon,
   FlagIcon,
   FolderInputIcon,
+  InboxIcon,
   PanelLeftOpenIcon,
   PanelRightIcon,
   PencilIcon,
   PlusIcon,
+  SunIcon,
   Trash2Icon,
   UserCheckIcon,
   XIcon,
@@ -500,9 +502,10 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
             )}
           </div>
         ) : (
-          <div className="flex flex-col items-center gap-1 py-16 text-center">
-            <p className="text-[15px] font-medium text-foreground">{t("smart.emptyAll", locale)}</p>
-            <p className="max-w-xs text-[13px] text-muted-foreground">{t("smart.emptyAllHint", locale)}</p>
+          <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
+            <InboxIcon aria-hidden="true" className="mb-1 size-10 stroke-[1.5] text-muted-foreground/70" />
+            <p className="text-[17px] font-semibold text-foreground">{t("smart.emptyAll", locale)}</p>
+            <p className="max-w-xs text-[14px] text-muted-foreground">{t("smart.emptyAllHint", locale)}</p>
           </div>
         )
       ) : mode === "assigned" ? (
@@ -513,9 +516,10 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
             </ul>
           </div>
         ) : (
-          <div className="flex flex-col items-center gap-1 py-16 text-center">
-            <p className="text-[15px] font-medium text-foreground">{t("smart.emptyAssigned", locale)}</p>
-            <p className="max-w-xs text-[13px] text-muted-foreground">{t("smart.emptyAssignedHint", locale)}</p>
+          <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
+            <UserCheckIcon aria-hidden="true" className="mb-1 size-10 stroke-[1.5] text-muted-foreground/70" />
+            <p className="text-[17px] font-semibold text-foreground">{t("smart.emptyAssigned", locale)}</p>
+            <p className="max-w-xs text-[14px] text-muted-foreground">{t("smart.emptyAssignedHint", locale)}</p>
           </div>
         )
       ) : mode === "today" ? (
@@ -554,9 +558,10 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
             )}
           </div>
         ) : (
-          <div className="flex flex-col items-center gap-1 py-16 text-center">
-            <p className="text-[16px] font-medium text-foreground">{t("smart.emptyToday", locale)}</p>
-            <p className="text-[14px] text-muted-foreground">{t("smart.emptyTodayHint", locale)}</p>
+          <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
+            <SunIcon aria-hidden="true" className="mb-1 size-10 stroke-[1.5] text-muted-foreground/70" />
+            <p className="text-[17px] font-semibold text-foreground">{t("smart.emptyToday", locale)}</p>
+            <p className="max-w-xs text-[14px] text-muted-foreground">{t("smart.emptyTodayHint", locale)}</p>
           </div>
         )
       ) : hasAnyUpcoming ? (
@@ -602,9 +607,10 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
           )}
         </div>
       ) : (
-        <div className="flex flex-col items-center gap-1 py-16 text-center">
-          <p className="text-[15px] font-medium text-foreground">{t("smart.emptyUpcoming", locale)}</p>
-          <p className="max-w-xs text-[13px] text-muted-foreground">{t("smart.emptyUpcomingHint", locale)}</p>
+        <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
+          <CalendarIcon aria-hidden="true" className="mb-1 size-10 stroke-[1.5] text-muted-foreground/70" />
+          <p className="text-[17px] font-semibold text-foreground">{t("smart.emptyUpcoming", locale)}</p>
+          <p className="max-w-xs text-[14px] text-muted-foreground">{t("smart.emptyUpcomingHint", locale)}</p>
         </div>
       )}
 

@@ -27,15 +27,7 @@ struct NotesListView: View {
           NoteRowLink(note: store.notes[result.note.id] ?? result.note, preview: result.snippet)
         }
       } else if store.notes.isEmpty {
-        ContentUnavailableView {
-          Label("Todavía no hay notas", systemImage: "note.text")
-        } description: {
-          Text("Las notas son páginas en Markdown para planes, actas o ideas. Las líneas con casilla se vuelven tareas.")
-        } actions: {
-          Button("Nueva nota") { create(in: nil) }
-            .buttonStyle(.borderedProminent)
-        }
-        .listRowBackground(Color.clear)
+        EmptyView()
       } else if !grouped {
         Section {
           ForEach(store.orderedNotes) { NoteRowLink(note: $0, showPlace: true) }
@@ -60,6 +52,21 @@ struct NotesListView: View {
       }
     }
     .a1ListStyle()
+    #if os(iOS)
+    .listSectionSpacing(.compact)
+    #endif
+    .overlay {
+      if results == nil && store.notes.isEmpty {
+        ContentUnavailableView(
+          "Sin notas",
+          systemImage: "note.text",
+          description: Text("Tus notas y páginas van a aparecer acá.")
+        )
+        #if os(iOS)
+        .background(Color.a1GroupedBackground)
+        #endif
+      }
+    }
     .navigationTitle("Notas")
     .a1Searchable(text: $query, prompt: "Buscar notas")
     .task(id: query) {
@@ -561,6 +568,7 @@ struct NoteDetailView: View {
     .background(Color.a1SurfaceBackground)
     #if os(iOS)
     .navigationBarTitleDisplayMode(.inline)
+    .toolbarVisibility(.hidden, for: .tabBar)
     #endif
     // Every action in sight (three fit next to Back on an iPhone): download, move, delete.
     .toolbar {

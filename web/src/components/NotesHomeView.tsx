@@ -88,16 +88,10 @@ export function NotesHomeView() {
           <p className="px-1 text-[14px] text-muted-foreground">{t("notes.noResults", locale)}</p>
         )
       ) : groups.total === 0 ? (
-        <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
-          <span className="inline-flex size-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
-            <NotebookTextIcon aria-hidden="true" className="size-6" />
-          </span>
-          <p className="text-[17px] font-semibold">{t("notes.empty", locale)}</p>
-          <p className="max-w-sm text-[14px] text-muted-foreground">{t("notes.emptyHint", locale)}</p>
-          <Button className="mt-2" onClick={() => void actions.createNote(null)}>
-            <PlusIcon />
-            <span>{t("notes.new", locale)}</span>
-          </Button>
+        <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
+          <NotebookTextIcon aria-hidden="true" className="mb-1 size-10 stroke-[1.5] text-muted-foreground/70" />
+          <p className="text-[17px] font-semibold text-foreground">{t("notes.empty", locale)}</p>
+          <p className="max-w-xs text-[14px] text-muted-foreground">{t("notes.emptyHint", locale)}</p>
         </div>
       ) : (
         <>

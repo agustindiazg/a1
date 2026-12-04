@@ -67,9 +67,10 @@ final class A1UITests: XCTestCase {
     if UIDevice.current.userInterfaceIdiom == .pad { throw XCTSkip("iPhone layout") }
   }
 
-  /// Bottom dock navigation tab button by identifier (`tab.home`, `tab.today`, `tab.notes`, `tab.profile`).
-  func dockTab(_ id: String) -> XCUIElement {
-    app.buttons[id].firstMatch
+  /// Bottom tab bar button by accessibility label ("Inicio", "Hoy", "Notas", "Perfil", "Nueva tarea", "Nueva nota").
+  func tabBarButton(_ label: String) -> XCUIElement {
+    let inBar = app.tabBars.buttons[label].firstMatch
+    return inBar.exists ? inBar : app.buttons[label].firstMatch
   }
 
   /// Notas: write a note whose checkbox line becomes a real task in "My tasks", then check it off from the note.
@@ -77,9 +78,9 @@ final class A1UITests: XCTestCase {
     try skipOnPad()
     signInAsGuest()
 
-    dockTab("tab.notes").tap()
-    waitFor(app.buttons["action.newNote"])
-    app.buttons["action.newNote"].tap()
+    app.tabBars.buttons["Notas"].tap()
+    waitFor(app.tabBars.buttons["Nueva nota"])
+    app.tabBars.buttons["Nueva nota"].tap()
 
     let title = app.textViews["note.title"].exists ? app.textViews["note.title"] : app.textFields["note.title"]
     waitFor(title)
@@ -92,11 +93,11 @@ final class A1UITests: XCTestCase {
     Thread.sleep(forTimeInterval: 2)
     XCTAssertFalse((editor.value as? String ?? "").contains("^t"), "task ids never show in the editor")
 
-    // The task shows up in the private note owner's first project (the editor hides the bottom dock).
+    // The task shows up in the private note owner's first project (the editor hides the tab bar).
     app.navigationBars.buttons.element(boundBy: 0).tap() // back to Notas (closes the keyboard)
     waitFor(app.navigationBars["Notas"])
     shot("21-notes-list")
-    dockTab("tab.home").tap()
+    app.tabBars.buttons["Inicio"].tap()
     row("My tasks").tap()
     waitFor(row("Comprar pan"))
     shot("22-task-from-note")
@@ -109,7 +110,7 @@ final class A1UITests: XCTestCase {
 
     row("My tasks").tap()
     waitFor(row("Check me off ✓"))
-    app.buttons["action.newTask"].tap()
+    tabBarButton("Nueva tarea").tap()
     waitFor(app.navigationBars["Nueva tarea"])
     app.buttons["Nota"].tap()
     waitFor(app.navigationBars["Nueva nota"])
@@ -125,7 +126,7 @@ final class A1UITests: XCTestCase {
     // Back on Inicio no project is on screen: the note starts private.
     app.navigationBars.buttons.element(boundBy: 0).tap()
     waitFor(row("My tasks"))
-    app.buttons["action.newTask"].tap()
+    tabBarButton("Nueva tarea").tap()
     waitFor(app.navigationBars["Nueva tarea"])
     app.buttons["Nota"].tap()
     waitFor(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Privada")).firstMatch)
@@ -142,7 +143,7 @@ final class A1UITests: XCTestCase {
     shot("02-project")
 
     // New task from the floating "+", due today.
-    app.buttons["action.newTask"].tap()
+    tabBarButton("Nueva tarea").tap()
     waitFor(app.navigationBars["Nueva tarea"])
     app.typeText("Comprar leche")
     app.buttons["chip.today"].tap()
@@ -219,13 +220,13 @@ final class A1UITests: XCTestCase {
     app.buttons["Listo"].tap()
 
     // "Hoy" tab.
-    dockTab("tab.today").tap()
+    app.tabBars.buttons["Hoy"].tap()
     waitFor(row("Comprar leche"))
     shot("10-today")
 
     // Search: switch back to Inicio, tap Inicio again to pop My tasks to root, then tap Search.
-    dockTab("tab.home").tap()
-    dockTab("tab.home").tap()
+    app.tabBars.buttons["Inicio"].tap()
+    app.tabBars.buttons["Inicio"].tap()
     waitFor(app.buttons["action.search"])
     app.buttons["action.search"].tap()
     let field = app.searchFields.firstMatch
@@ -270,10 +271,12 @@ final class A1UITests: XCTestCase {
   func testProfileTab() throws {
     try skipOnPad()
     signInAsGuest()
-    dockTab("tab.profile").tap()
+    app.tabBars.buttons["Perfil"].tap()
     waitFor(app.buttons["Guardar cuenta"])
+    XCTAssertFalse(app.tabBars.buttons["Nueva tarea"].exists, "Perfil swaps + for Settings shortcut")
+    waitFor(app.tabBars.buttons["Configuración"])
     shot("12-profile")
-    app.buttons["Configuración"].tap()
+    app.tabBars.buttons["Configuración"].tap()
     waitFor(app.navigationBars["Configuración"])
     shot("13-settings")
     app.navigationBars.buttons.firstMatch.tap() // back to Perfil

@@ -304,22 +304,28 @@ struct SmartListView: View {
       if kind == .all {
         if !g.allOpen.isEmpty {
           Section {
-            ForEach(g.allOpen) { TaskRow(task: $0, showProject: true) }
+            ForEach(g.allOpen) { TaskRow(task: $0, showProject: true, grouped: true) }
           }
-          .listSectionSeparator(.hidden)
         } else if !g.allDone.isEmpty {
-          Text("Todo listo.")
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 24)
-            .listRowInsets(EdgeInsets(top: 8, leading: 24, bottom: 8, trailing: 24))
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.a1SurfaceBackground)
+          Section {
+            ContentUnavailableView {
+              Label("Todo listo", systemImage: "checkmark.circle")
+            } description: {
+              Text("Completaste todas tus tareas.")
+            }
+            .listRowBackground(Color.clear)
+          }
         }
 
         if !g.allDone.isEmpty {
           Section {
+            if completedAllOpen {
+              ForEach(g.allDone) { task in
+                TaskRow(task: task, showProject: true, grouped: true)
+                  .opacity(0.75)
+              }
+            }
+          } header: {
             Button {
               withAnimation(.easeInOut(duration: 0.2)) { completedAllOpen.toggle() }
             } label: {
@@ -328,37 +334,27 @@ struct SmartListView: View {
                   .font(.caption.weight(.semibold))
                   .frame(width: 12)
                 Text("Completadas · \(g.allDone.count)")
-                  .font(.subheadline.weight(.semibold))
                 Spacer()
               }
-              .foregroundStyle(.secondary)
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .listRowInsets(EdgeInsets(top: g.allOpen.isEmpty ? 8 : 18, leading: 20, bottom: 6, trailing: 20))
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.a1SurfaceBackground)
-
-            if completedAllOpen {
-              ForEach(g.allDone) { task in
-                TaskRow(task: task, showProject: true)
-                  .opacity(0.75)
-              }
-            }
+            .textCase(nil)
           }
-          .listSectionSeparator(.hidden)
         }
       } else if kind == .assigned {
-        Section {
-          ForEach(g.assigned) { TaskRow(task: $0, showProject: true) }
+        if !g.assigned.isEmpty {
+          Section {
+            ForEach(g.assigned) { TaskRow(task: $0, showProject: true, grouped: true) }
+          }
         }
-        .listSectionSeparator(.hidden)
       } else {
         if !g.overdue.isEmpty {
           Section {
+            ForEach(g.overdue) { TaskRow(task: $0, showProject: true, hideTodayDue: kind == .today, grouped: true) }
+          } header: {
             HStack {
               Text("Vencidas · \(g.overdue.count)")
-                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.red)
               Spacer()
               Button("Pasar a hoy") {
@@ -368,44 +364,39 @@ struct SmartListView: View {
               .buttonStyle(.borderless)
               .font(.footnote.weight(.medium))
             }
-            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 4, trailing: 20))
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.a1SurfaceBackground)
-
-            ForEach(g.overdue) { TaskRow(task: $0, showProject: true, hideTodayDue: kind == .today) }
+            .textCase(nil)
           }
-          .listSectionSeparator(.hidden)
         }
 
         if kind == .today {
           if g.overdue.isEmpty && g.today.isEmpty && !g.completedToday.isEmpty {
-            VStack(spacing: 6) {
-              Image(systemName: "checkmark.circle")
-                .font(.system(size: 32, weight: .light))
-                .foregroundStyle(Color.accentColor.opacity(0.85))
-              Text("Listo por hoy.")
-                .font(.headline)
-              Text("Completaste todo lo que tenías programado.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            Section {
+              ContentUnavailableView {
+                Label("Listo por hoy", systemImage: "checkmark.circle")
+              } description: {
+                Text("Completaste todo lo que tenías programado.")
+              }
+              .listRowBackground(Color.clear)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 36)
-            .listRowInsets(EdgeInsets(top: 8, leading: 24, bottom: 8, trailing: 24))
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.a1SurfaceBackground)
           } else if !g.today.isEmpty {
             Section {
+              ForEach(g.today) { TaskRow(task: $0, showProject: true, hideTodayDue: true, grouped: true) }
+            } header: {
               if !g.overdue.isEmpty {
-                smartSectionHeader("Para hoy", topPadding: 18)
+                Text("Para hoy").textCase(nil)
               }
-              ForEach(g.today) { TaskRow(task: $0, showProject: true, hideTodayDue: true) }
             }
-            .listSectionSeparator(.hidden)
           }
 
           if !g.completedToday.isEmpty {
             Section {
+              if completedTodayOpen {
+                ForEach(g.completedToday) { task in
+                  TaskRow(task: task, showProject: true, hideTodayDue: true, grouped: true)
+                    .opacity(0.75)
+                }
+              }
+            } header: {
               Button {
                 withAnimation(.easeInOut(duration: 0.2)) { completedTodayOpen.toggle() }
               } label: {
@@ -414,60 +405,40 @@ struct SmartListView: View {
                     .font(.caption.weight(.semibold))
                     .frame(width: 12)
                   Text("Completadas hoy · \(g.completedToday.count)")
-                    .font(.subheadline.weight(.semibold))
                   Spacer()
                 }
-                .foregroundStyle(.secondary)
                 .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
-              .listRowInsets(EdgeInsets(top: (g.overdue.isEmpty && g.today.isEmpty) ? 8 : 18, leading: 20, bottom: 6, trailing: 20))
-              .listRowSeparator(.hidden)
-              .listRowBackground(Color.a1SurfaceBackground)
-
-              if completedTodayOpen {
-                ForEach(g.completedToday) { task in
-                  TaskRow(task: task, showProject: true, hideTodayDue: true)
-                    .opacity(0.75)
-                }
-              }
+              .textCase(nil)
             }
-            .listSectionSeparator(.hidden)
           }
         } else {
-          ForEach(Array(g.days.enumerated()), id: \.element.day) { idx, day in
+          ForEach(g.days, id: \.day) { day in
             Section {
-              smartSectionHeader(dayTitle(day.day), topPadding: (idx == 0 && g.overdue.isEmpty) ? 6 : 18)
-              ForEach(day.tasks) { TaskRow(task: $0, showProject: true) }
+              ForEach(day.tasks) { TaskRow(task: $0, showProject: true, grouped: true) }
+            } header: {
+              Text(dayTitle(day.day)).textCase(nil)
             }
-            .listSectionSeparator(.hidden)
           }
           if !g.later.isEmpty {
             Section {
-              smartSectionHeader("Más adelante", topPadding: (g.overdue.isEmpty && g.days.isEmpty) ? 6 : 18)
-              ForEach(g.later) { TaskRow(task: $0, showProject: true) }
+              ForEach(g.later) { TaskRow(task: $0, showProject: true, grouped: true) }
+            } header: {
+              Text("Más adelante").textCase(nil)
             }
-            .listSectionSeparator(.hidden)
           }
         }
       }
     }
-    .listStyle(.plain)
-    .environment(\.defaultMinListRowHeight, 0)
-    .scrollContentBackground(.hidden)
-    .background(Color.a1SurfaceBackground)
+    .a1ListStyle()
+    .listSectionSpacing(.compact)
     .overlay {
-      if isEmpty(g) { empty }
+      if isEmpty(g) {
+        empty
+          .background(Color.a1GroupedBackground)
+      }
     }
-  }
-
-  private func smartSectionHeader(_ title: String, topPadding: CGFloat) -> some View {
-    Text(title)
-      .font(.subheadline.weight(.semibold))
-      .foregroundStyle(.secondary)
-      .listRowInsets(EdgeInsets(top: topPadding, leading: 20, bottom: 4, trailing: 20))
-      .listRowSeparator(.hidden)
-      .listRowBackground(Color.a1SurfaceBackground)
   }
   #endif
 
@@ -542,30 +513,29 @@ struct SmartListView: View {
   @ViewBuilder private var empty: some View {
     switch kind {
     case .today:
-      #if os(macOS)
-      ContentUnavailableView("Todo despejado por hoy.", systemImage: "sun.max", description: Text("Hacé clic en + o presioná ⌘N cuando se te ocurra algo."))
-      #else
-      ContentUnavailableView("Todo despejado por hoy.", systemImage: "sun.max", description: Text("Tocá + cuando se te ocurra algo."))
-      #endif
+      ContentUnavailableView(
+        "Sin tareas para hoy",
+        systemImage: "sun.max",
+        description: Text("Las tareas con fecha de hoy van a aparecer acá.")
+      )
     case .upcoming:
-      ContentUnavailableView("Nada programado por ahora.", systemImage: "calendar",
-                             description: Text("Sumale fecha a cualquier tarea para planificar tu semana."))
+      ContentUnavailableView(
+        "Nada programado",
+        systemImage: "calendar",
+        description: Text("Las tareas con fecha futura van a aparecer acá.")
+      )
     case .all:
-      #if os(macOS)
-      ContentUnavailableView("Todavía no hay tareas.", systemImage: "tray",
-                             description: Text("Hacé clic en + o presioná ⌘N para ver todo junto en un solo lugar."))
-      #else
-      ContentUnavailableView("Todavía no hay tareas.", systemImage: "tray",
-                             description: Text("Tocá + para ver todo junto en un solo lugar."))
-      #endif
+      ContentUnavailableView(
+        "Sin tareas",
+        systemImage: "tray",
+        description: Text("Todas tus tareas abiertas van a aparecer acá.")
+      )
     case .assigned:
-      #if os(macOS)
-      ContentUnavailableView("No tenés tareas asignadas.", systemImage: "person.crop.circle.badge.checkmark",
-                             description: Text("En un proyecto compartido, hacé clic derecho en una tarea › Asignar a."))
-      #else
-      ContentUnavailableView("No tenés tareas asignadas.", systemImage: "person.crop.circle.badge.checkmark",
-                             description: Text("En un proyecto compartido, mantené presionada una tarea › Asignar a."))
-      #endif
+      ContentUnavailableView(
+        "Sin tareas asignadas",
+        systemImage: "person.crop.circle.badge.checkmark",
+        description: Text("Las tareas que te asignen van a aparecer acá.")
+      )
     }
   }
 

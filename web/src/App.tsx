@@ -1,4 +1,4 @@
-import { CalendarIcon, HomeIcon, NotebookTextIcon, PlusIcon, SquarePenIcon, UserRoundIcon } from "lucide-react";
+import { CalendarIcon, HomeIcon, NotebookTextIcon, PlusIcon, SettingsIcon, SquarePenIcon, UserRoundIcon } from "lucide-react";
 import { t, useLocale } from "@/lib/i18n";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm";
@@ -112,8 +112,7 @@ export function App() {
   const inProfileStack = view === "profile" || view === "settings";
   const hasActiveProject = [...projects.values()].some((l) => !prefsOf(l.id).archived);
   const showMobileDock = view !== "note";
-  const showMobileFab = !inProfileStack;
-  const notesMainAction = view === "notes";
+  const mobileActionKind = inProfileStack ? "settings" : view === "notes" ? "note" : "task";
 
   return (
     <>
@@ -226,17 +225,33 @@ export function App() {
                     </span>
                   </button>
                 </nav>
-                {showMobileFab && (
-                  <button
-                    type="button"
-                    disabled={!notesMainAction && !hasActiveProject}
-                    aria-label={notesMainAction ? t("notes.new", locale) : t("task.new", locale)}
-                    onClick={() => (notesMainAction ? void actions.createNote(null) : actions.setCaptureOpen(true))}
-                    className="mobile-glass-fab liquid-glass"
-                  >
-                    {notesMainAction ? <SquarePenIcon aria-hidden="true" /> : <PlusIcon aria-hidden="true" />}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={mobileActionKind === "task" && !hasActiveProject}
+                  aria-label={
+                    mobileActionKind === "settings"
+                      ? t("settings.title", locale)
+                      : mobileActionKind === "note"
+                        ? t("notes.new", locale)
+                        : t("task.new", locale)
+                  }
+                  onClick={() =>
+                    mobileActionKind === "settings"
+                      ? actions.openSettings()
+                      : mobileActionKind === "note"
+                        ? void actions.createNote(null)
+                        : actions.setCaptureOpen(true)
+                  }
+                  className="mobile-glass-fab liquid-glass"
+                >
+                  {mobileActionKind === "settings" ? (
+                    <SettingsIcon aria-hidden="true" />
+                  ) : mobileActionKind === "note" ? (
+                    <SquarePenIcon aria-hidden="true" />
+                  ) : (
+                    <PlusIcon aria-hidden="true" />
+                  )}
+                </button>
               </div>
             </>
           )}
