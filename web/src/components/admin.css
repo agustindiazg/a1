@@ -177,3 +177,4 @@
 .adm-table tbody tr[data-selected=true] td { background: color-mix(in srgb, var(--adm-blue) 8%, transparent); }
 .adm-bulkbar { position: sticky; top: 8px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
   padding: 8px 8px 8px 16px; font-size: 13px; border: 1px solid var(--adm-edge); border-radius: 10px; background: var(--adm-card); box-shadow: 0 6px 18px -10px #0006; }
+.adm-bulkbar-text { display: grid; gap: 2px; min-width: 0; }

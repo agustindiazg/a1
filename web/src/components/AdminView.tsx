@@ -195,6 +195,7 @@ function Users() {
   const selected = selection.key === selectionKey ? selection.users : new Map<number, AdminUser>();
   const selectable = data?.users.filter(u => u.id !== me?.id) ?? [];
   const allSelected = selectable.length > 0 && selectable.every(u => selected.has(u.id));
+  const activeGuests = [...selected.values()].filter(u => u.is_guest && !u.orphan).length;
   function select(users: AdminUser[], on: boolean) {
     const next = new Map(selected);
     for (const u of users) on ? next.set(u.id, u) : next.delete(u.id);
@@ -277,12 +278,16 @@ function Users() {
       </div>
     </div>
     {selected.size > 0 && <div className="adm-bulkbar" role="toolbar" aria-label={es ? "Acciones para la selección" : "Selection actions"}>
-      <strong>{es ? `${selected.size} ${selected.size === 1 ? "seleccionada" : "seleccionadas"}` : `${selected.size} selected`}</strong>
+      <div className="adm-bulkbar-text"><strong>{es ? `${selected.size} ${selected.size === 1 ? "seleccionada" : "seleccionadas"}` : `${selected.size} selected`}</strong>
+        {activeGuests > 0 && <span className="adm-caption">{es
+          ? `${activeGuests} ${activeGuests === 1 ? "es invitada activa" : "son invitadas activas"}: no admiten acciones hasta registrarse o quedar huérfanas.`
+          : `${activeGuests} ${activeGuests === 1 ? "is an active guest" : "are active guests"}: no actions until they sign up or become orphaned.`}</span>}</div>
       <div className="flex flex-wrap gap-2">
         {bulkActions.map(action => {
           const count = [...selected.values()].filter(appliesTo[action]).length;
-          return count > 0 && <Button key={action} size="sm" variant={action === "reactivate" || action === "revoke" ? "outline" : "destructive"} disabled={busy}
-            onClick={() => void bulk(action)}>{bulkLabels[action]}{count !== selected.size && ` (${count})`}</Button>;
+          return <Button key={action} size="sm" variant={action === "reactivate" || action === "revoke" ? "outline" : "destructive"} disabled={busy || count === 0}
+            title={count === 0 ? (es ? "No aplica a ninguna cuenta seleccionada" : "Doesn't apply to any selected account") : undefined}
+            onClick={() => void bulk(action)}>{bulkLabels[action]}{count > 0 && count !== selected.size && ` (${count})`}</Button>;
         })}
         <Button size="sm" variant="ghost" onClick={() => select([...selected.values()], false)}>{es ? "Deseleccionar" : "Clear"}</Button>
       </div>
