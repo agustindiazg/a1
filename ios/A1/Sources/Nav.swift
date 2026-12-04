@@ -154,6 +154,8 @@ final class Nav {
   var creatingProject = false
   /// The full-screen welcome, shown in place of the app right after a new guest account is created.
   var guestOnboarding = false
+  /// Administración replaces the app (its own tabs) until "Volver a A1". Only shown to super admins.
+  var admin = false
   var toast: Toast?
   /// The project on screen, so "+" (new task) starts there, like the web's capture sheet.
   var currentProjectId: ProjectID?
@@ -357,6 +359,7 @@ final class Nav {
     sheet = nil
     capturePrefill = nil
     guestOnboarding = false
+    admin = false
   }
 
   func show(_ message: String, actionTitle: String? = nil, action: (@MainActor () -> Void)? = nil) {

@@ -6,12 +6,22 @@ import UserNotifications
 /// width and macOS: a sidebar with the views and every project, and the selected one beside it
 /// (SplitRootView). Both share one Nav, so switching layouts (rotation, Stage Manager) keeps the same screen.
 struct AppShell: View {
+  @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   #if os(iOS)
   @Environment(\.horizontalSizeClass) private var sizeClass
   #endif
 
   var body: some View {
+    // Losing the permission (another admin removed it) drops back to the app on the next `me` update.
+    if nav.admin, store.me?.isSuperAdmin == true {
+      AdminRootView()
+    } else {
+      app
+    }
+  }
+
+  @ViewBuilder private var app: some View {
     #if os(macOS)
     SplitRootView()
       .modifier(AppPresentations())

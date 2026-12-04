@@ -41,7 +41,10 @@ public struct Me: Codable, Hashable, Sendable {
   public var defaultCompleted: CompletedMode
   public var startView: StartView
   public var timezone: String?
+  /// Present (true) only for accounts with access to Administration.
+  public var superAdmin: Bool? = nil
 
+  public var isSuperAdmin: Bool { superAdmin == true }
   public var profile: Profile { Profile(id: id, username: username, displayName: displayName, avatarVersion: avatarVersion) }
 }
 
