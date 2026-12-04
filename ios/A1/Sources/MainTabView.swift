@@ -13,12 +13,21 @@ struct AppShell: View {
   #endif
 
   var body: some View {
-    // Losing the permission (another admin removed it) drops back to the app on the next `me` update.
-    if nav.admin, store.me?.isSuperAdmin == true {
-      AdminRootView()
-    } else {
-      app
+    // Administración covers the app (it stays alive underneath, so "Volver a A1" returns to the same screen).
+    // Losing the permission (another admin removed it) closes it on the next `me` update.
+    let admin = Binding(get: { nav.admin && store.me?.isSuperAdmin == true }, set: { nav.admin = $0 })
+    #if os(iOS)
+    app.fullScreenCover(isPresented: admin) { AdminRootView() }
+    #else
+    ZStack {
+      if admin.wrappedValue {
+        AdminRootView().transition(.opacity)
+      } else {
+        app.transition(.opacity)
+      }
     }
+    .animation(.easeInOut(duration: 0.2), value: admin.wrappedValue)
+    #endif
   }
 
   @ViewBuilder private var app: some View {
