@@ -72,7 +72,7 @@ export function ProjectsHomeView() {
   }, [tasks, projects, lastSeen, view, currentProjectId, user]);
 
   return (
-    <div className="task-view mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-8">
+    <div className="task-view home-view mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-8">
       {/* Sticky iOS 26 top bar: Search sits top-right while main "+" lives beside the bottom dock */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
         <div className="flex items-center">

@@ -1309,6 +1309,56 @@
   }
 }
 
+/* Projects home on desktop (>= 768px): the tiles and grouped project card above are styled only
+   inside the mobile block, so without these the home renders as bare buttons and rows. */
+@media (min-width: 768px) {
+  .home-view .ios-smart-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px 16px;
+    border: 1px solid var(--app-pane-border);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--color-foreground) 3%, transparent);
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+  .home-view .ios-smart-tile:hover {
+    background: color-mix(in srgb, var(--color-foreground) 6%, transparent);
+  }
+  .home-view .ios-smart-tile:focus-visible {
+    outline: 2px solid var(--ui-ring, var(--app-tint));
+    outline-offset: 2px;
+  }
+  .home-view .ios-grouped-card {
+    overflow: hidden;
+    border: 1px solid var(--app-pane-border);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--color-foreground) 2%, transparent);
+  }
+  .home-view .ios-grouped-row {
+    position: relative;
+  }
+  .home-view .ios-grouped-row + .ios-grouped-row::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 56px;
+    right: 0;
+    height: 1px;
+    background: var(--app-separator);
+    pointer-events: none;
+    z-index: 2;
+  }
+  .home-view .project-row-swipe-track {
+    overflow: hidden;
+  }
+  .home-view .ios-grouped-row:hover {
+    background: color-mix(in srgb, var(--color-foreground) 3%, transparent);
+  }
+}
+
 @keyframes ios-push-in {
   from {
     transform: translate3d(100%, 0, 0);
