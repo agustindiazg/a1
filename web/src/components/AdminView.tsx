@@ -1,16 +1,20 @@
-import { useEffect, useState } from "react";
-import type { AdminAction, AdminAuditEntry, AdminSummary, AdminUser } from "../../../shared/types.ts";
+import { Fragment, useEffect, useState } from "react";
+import type { AdminAction, AdminAuditEntry, AdminSummary, AdminUser, AdminUserFilter, AdminUserPage } from "../../../shared/types.ts";
 import { api, ApiRequestError } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { actions, useStore } from "@/lib/store";
-import { ArrowLeft, ArrowRight, ChevronDown, LayoutDashboard, ListChecks, NotebookPen, Search, UsersRound, UserRoundCheck, CalendarDays, History, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, LayoutDashboard, ListChecks, NotebookPen, Search, UsersRound, UserRoundCheck, CalendarDays, History, Ban, ChevronLeft, ChevronRight, CircleCheck, LogOut, MoreHorizontal, ShieldCheck, ShieldOff, Trash2, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useShortcut } from "@ui-sdk/react/shortcuts";
 import { SIDEBAR_SHORTCUT, toggleSidebar, useSidebarCollapsed } from "@/lib/sidebar";
 import { APP_ICON_URL } from "@/lib/env";
 import { confirm } from "./ui/confirm";
 import "./admin.css";
-import { Button } from "./ui/button";
+import { Button, buttonVariants } from "./ui/button";
+import { Badge } from "./ui/badge";
+import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
+import { cn } from "@/lib/utils";
+import { formatRelativeTime } from "@/lib/dates";
 
 const kinds = ["users", "tasks", "notes"] as const;
 const seriesColors = { users: "var(--adm-blue)", tasks: "var(--adm-teal)", notes: "var(--adm-purple)" };
@@ -109,98 +113,171 @@ function Overview({ openUsers }: { openUsers: () => void }) {
         </> : <p role="status">{es ? "Cargando…" : "Loading…"}</p>}
       </section>
     </>}
-    <section className="adm-card adm-directory">
+    <section className="adm-card adm-recent">
       <div className="adm-heading"><h2>{es ? "Últimas cuentas" : "Recent accounts"}</h2><button onClick={openUsers} className="adm-link">{es ? "Ver usuarios" : "View users"} <ArrowRight size={15} /></button></div>
       <RecentAccounts />
     </section>
   </>;
 }
 
-function AccountRow({ user, children }: { user: AdminUser; children?: React.ReactNode }) {
-  const locale = useLocale();
-  const es = locale === "es";
-  const info = <>
-    <span className="adm-person"><span className="adm-avatar" aria-hidden="true">{user.username.slice(0, 2).toUpperCase()}</span><span><strong>{user.username}</strong>
-      <small>{user.is_guest ? (es ? "Invitado" : "Guest") : user.super_admin ? "Super admin" : (es ? "Usuario" : "User")}</small></span></span>
-    {children && <span className="adm-counts">
-      <span>{user.projectCount} {es ? "proyectos" : "projects"}</span>
-      <span>{user.taskCount} {es ? "tareas" : "tasks"}</span>
-      <span>{user.noteCount} {es ? "notas" : "notes"}</span>
-    </span>}
-    <span className="adm-status" data-suspended={!!(user.suspended || user.orphan)}>{user.orphan ? (es ? "Huérfano" : "Orphaned") : user.suspended ? (es ? "Suspendido" : "Suspended") : (es ? "Activo" : "Active")}</span>
-    <time dateTime={new Date(user.created_at).toISOString()}>{new Date(user.created_at).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" })}</time>
+const accountStatus = (u: AdminUser, es: boolean) => u.suspended ? ["suspended", es ? "Suspendida" : "Suspended"]
+  : u.orphan ? ["orphan", es ? "Huérfana" : "Orphaned"] : ["active", es ? "Activa" : "Active"];
+
+function AccountCells({ user, you }: { user: AdminUser; you?: boolean }) {
+  const es = useLocale() === "es";
+  const [statusKey, statusLabel] = accountStatus(user, es);
+  const role = user.super_admin ? "Super admin" : user.is_guest ? (es ? "Invitado" : "Guest") : (es ? "Usuario" : "User");
+  return <>
+    <td><span className="adm-person"><span className="adm-avatar" aria-hidden="true">{user.username.slice(0, 2).toUpperCase()}</span>
+      <span><strong>{user.username}{you && <small> · {es ? "vos" : "you"}</small>}</strong><small>{user.email ?? (es ? "Sin email" : "No email")}</small></span></span></td>
+    <td><Badge variant={user.super_admin ? "default" : user.is_guest ? "outline" : "secondary"}>{role}</Badge></td>
+    <td><span className="adm-status" data-state={statusKey}>{statusLabel}</span></td>
   </>;
-  return children ? <details className="adm-entry"><summary className="adm-row">{info}<ChevronDown size={16} /></summary>{children}</details> : <div className="adm-row">{info}</div>;
 }
 
 function RecentAccounts() {
-  const es = useLocale() === "es";
+  const locale = useLocale();
+  const es = locale === "es";
   const [revision, setRevision] = useState(0);
-  const result = useAdminData<{ users: AdminUser[] }>("/api/admin/users?page=0", revision);
-  if (result?.error) return <p role="alert">{result.error} <Button onClick={() => setRevision(revision + 1)}>{es ? "Reintentar" : "Retry"}</Button></p>;
-  if (!result?.data) return <p role="status">{es ? "Cargando…" : "Loading…"}</p>;
-  return <><div className="adm-row adm-columns" aria-hidden="true"><span>{es ? "Cuenta" : "Account"}</span><span>{es ? "Estado" : "Status"}</span><span>{es ? "Fecha de alta" : "Joined"}</span></div>
-    {result.data.users.slice(0, 5).map(user => <AccountRow key={user.id} user={user} />)}</>;
+  const result = useAdminData<AdminUserPage>("/api/admin/users?page=0", revision);
+  const day = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric" });
+  if (result?.error) return <p role="alert" className="adm-empty">{result.error} <Button onClick={() => setRevision(revision + 1)}>{es ? "Reintentar" : "Retry"}</Button></p>;
+  return <table className="adm-table" aria-busy={!result?.data}>
+    <thead><tr>
+      <th scope="col">{es ? "Cuenta" : "Account"}</th><th scope="col">{es ? "Rol" : "Role"}</th><th scope="col">{es ? "Estado" : "Status"}</th>
+      <th scope="col" className="adm-num">{es ? "Tareas" : "Tasks"}</th><th scope="col" className="adm-num">{es ? "Alta" : "Joined"}</th>
+    </tr></thead>
+    <tbody>
+      {!result?.data && <tr><td colSpan={5} className="adm-empty" role="status">{es ? "Cargando…" : "Loading…"}</td></tr>}
+      {result?.data?.users.slice(0, 5).map(user => <tr key={user.id}>
+        <AccountCells user={user} />
+        <td className="adm-num">{user.taskCount.toLocaleString(locale)}</td>
+        <td className="adm-num adm-muted"><time dateTime={new Date(user.created_at).toISOString()}>{day.format(user.created_at)}</time></td>
+      </tr>)}
+    </tbody>
+  </table>;
+}
+
+type UserAction = "suspend" | "reactivate" | "promote" | "demote" | "revoke" | "deleteOrphan";
+
+function actionsFor(user: AdminUser): UserAction[][] {
+  if (user.is_guest) return user.orphan ? [["deleteOrphan"]] : [];
+  return [[user.super_admin ? "demote" : "promote", "revoke"], [user.suspended ? "reactivate" : "suspend"]]
+    .map(group => group.filter(a => !(a === "promote" && user.suspended)) as UserAction[]);
 }
 
 function Users() {
-  const es = useLocale() === "es";
+  const locale = useLocale();
+  const es = locale === "es";
   const me = useStore().user;
-  const [onlyOrphans, setOnlyOrphans] = useState(false);
+  const [filter, setFilter] = useState<AdminUserFilter>("all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const result = useAdminData<{ users: AdminUser[]; more: boolean }>(
-    `/api/admin/users?q=${encodeURIComponent(search)}&page=${page}&orphans=${Number(onlyOrphans)}`, revision);
-  const labels = {
-    suspend: es ? "Suspender" : "Suspend", reactivate: es ? "Reactivar" : "Reactivate",
+  const [message, setMessage] = useState<{ text: string; error?: boolean }>();
+  const result = useAdminData<AdminUserPage>(
+    `/api/admin/users?q=${encodeURIComponent(search)}&page=${page}&filter=${filter}`, revision);
+  const data = result?.data;
+  const labels: Record<UserAction, string> = {
+    suspend: es ? "Suspender cuenta" : "Suspend account", reactivate: es ? "Reactivar cuenta" : "Reactivate account",
     promote: es ? "Dar permiso de admin" : "Grant admin access", demote: es ? "Quitar permiso de admin" : "Remove admin access",
-    deleteOrphan: es ? "Eliminar invitado" : "Delete guest",
-    revoke: es ? "Cerrar sesiones" : "Revoke sessions",
+    deleteOrphan: es ? "Eliminar invitado" : "Delete guest", revoke: es ? "Cerrar sesiones" : "Revoke sessions",
   };
-  async function change(user: AdminUser, action: keyof typeof labels) {
-    const description = action === "deleteOrphan"
-      ? (es ? `Se eliminarán @${user.username} y su contenido privado. Los proyectos compartidos seguirán disponibles para sus miembros.`
-        : `This deletes @${user.username} and their private content. Shared projects stay available to their members.`)
-      : `@${user.username}`;
-    if (!(await confirm({ title: labels[action], description, action: labels[action],
-      destructive: ["suspend", "demote", "revoke", "deleteOrphan"].includes(action) }))) return;
+  const icons: Record<UserAction, typeof ShieldCheck> = {
+    suspend: Ban, reactivate: CircleCheck, promote: ShieldCheck, demote: ShieldOff, revoke: LogOut, deleteOrphan: Trash2,
+  };
+  const destructive = (a: UserAction) => a === "suspend" || a === "deleteOrphan";
+  const filters: [AdminUserFilter, string][] = [
+    ["all", es ? "Todas" : "All"], ["registered", es ? "Registradas" : "Registered"], ["guests", es ? "Invitadas" : "Guests"],
+    ["orphans", es ? "Huérfanas" : "Orphaned"], ["suspended", es ? "Suspendidas" : "Suspended"], ["admins", "Admins"],
+  ];
+  const day = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric" });
+  const fmt = (n: number) => n.toLocaleString(locale);
+  async function change(user: AdminUser, action: UserAction) {
+    const description = {
+      deleteOrphan: es ? `Se eliminarán @${user.username} y su contenido privado. Los proyectos compartidos seguirán disponibles para sus miembros.`
+        : `This deletes @${user.username} and their private content. Shared projects stay available to their members.`,
+      suspend: es ? `@${user.username} no podrá entrar ni usar integraciones. Sus datos se conservan.` : `@${user.username} loses access, including integrations. Their data is kept.`,
+      revoke: es ? `@${user.username} tendrá que volver a iniciar sesión en todos sus dispositivos.` : `@${user.username} will have to sign in again on every device.`,
+      promote: es ? `@${user.username} podrá ver este panel y gestionar cuentas.` : `@${user.username} will be able to open this panel and manage accounts.`,
+      demote: es ? `@${user.username} dejará de ver este panel.` : `@${user.username} will no longer see this panel.`,
+      reactivate: es ? `@${user.username} podrá volver a entrar.` : `@${user.username} will be able to sign in again.`,
+    }[action];
+    if (!(await confirm({ title: labels[action], description, action: labels[action], destructive: destructive(action) }))) return;
     setBusy(true);
-    setMessage("");
+    setMessage(undefined);
     try {
       await api("POST", `/api/admin/users/${user.id}`, { action });
       if (user.id === me?.id) { window.location.reload(); return; }
-      setMessage(es ? "Cambio guardado." : "Change saved.");
-      if (action === "deleteOrphan" && page > 0 && result?.data?.users.length === 1) setPage(page - 1);
+      setMessage({ text: es ? `Listo: ${labels[action].toLowerCase()} · @${user.username}` : `Done: ${labels[action].toLowerCase()} · @${user.username}` });
+      if (action === "deleteOrphan" && page > 0 && data?.users.length === 1) setPage(page - 1);
       setRevision(n => n + 1);
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : String(err));
+      setMessage({ text: err instanceof Error ? err.message : String(err), error: true });
     } finally { setBusy(false); }
   }
   return <>
-    <header className="adm-heading"><h1>{es ? "Usuarios" : "Users"}</h1></header>
-    <label className="adm-search"><Search size={18} /><input type="search" aria-label={es ? "Buscar usuarios" : "Search users"} placeholder={es ? "Buscar por usuario o email" : "Search by username or email"}
-      className="min-w-0 flex-1 bg-transparent" value={search} onChange={e => { setSearch(e.target.value); setPage(0); }} /></label>
-    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={onlyOrphans} onChange={e => { setOnlyOrphans(e.target.checked); setPage(0); }} />
-      {es ? "Solo invitados huérfanos" : "Only orphaned guests"}</label>
-    {onlyOrphans && <p className="adm-caption">{es ? "Invitados sin sesiones ni credenciales de acceso vigentes." : "Guests without a valid session or access credential."}</p>}
-    {message && <p role="status">{message}</p>}
+    <header className="adm-heading adm-page-title"><div><h1>{es ? "Usuarios" : "Users"}</h1>
+      <p className="adm-caption">{es ? "Tareas y notas cuentan todo lo que la cuenta ve: sus proyectos, los compartidos y sus notas privadas. Sin papelera."
+        : "Task and note counts include everything the account can see: its projects, shared ones and private notes. Trash excluded."}</p></div></header>
+    <div className="adm-toolbar">
+      <label className="adm-search"><Search size={16} /><input type="search" aria-label={es ? "Buscar usuarios" : "Search users"}
+        placeholder={es ? "Buscar por usuario o email…" : "Search username or email…"}
+        className="min-w-0 flex-1 bg-transparent" value={search} onChange={e => { setSearch(e.target.value); setPage(0); }} /></label>
+      <div className="adm-segment adm-filters" role="group" aria-label={es ? "Tipo de cuenta" : "Account type"}>
+        {filters.map(([key, label]) => <button key={key} aria-pressed={filter === key} onClick={() => { setFilter(key); setPage(0); }}>{label}</button>)}
+      </div>
+    </div>
+    {message && <p role={message.error ? "alert" : "status"} className="adm-notice" data-error={message.error}>{message.text}</p>}
     {result?.error && <p role="alert">{result.error} <Button onClick={() => setRevision(revision + 1)}>{es ? "Reintentar" : "Retry"}</Button></p>}
-    {!result && <p role="status">{es ? "Cargando…" : "Loading…"}</p>}
-    {result?.data && <>
-      {result.data.users.length === 0 && <p>{es ? "Sin resultados." : "No matching users."}</p>}
-      <div className="adm-card adm-directory">{result.data.users.map(user => <AccountRow key={user.id} user={user}>
-        <div className="adm-entry-body"><p className="mb-2 text-sm">{es ? "Se cuentan las tareas y notas de todos sus proyectos, incluidos los compartidos, y sus notas privadas. Se excluye la papelera." : "Counts include tasks in their projects and private or project notes. Trash is excluded."}</p><p className="mb-3 text-sm text-muted-foreground">{user.email ?? (es ? "Sin email" : "No email")}</p>
-        {Boolean(user.orphan) && <Button variant="outline" disabled={busy} onClick={() => void change(user, "deleteOrphan")}>{labels.deleteOrphan}</Button>}
-        {!user.is_guest && <div className="flex flex-wrap gap-2">{([user.suspended ? "reactivate" : "suspend", user.super_admin ? "demote" : "promote", "revoke"] as const).map(action =>
-          <Button variant="outline" key={action} disabled={busy || Boolean(user.suspended && action === "promote")} onClick={() => void change(user, action)}>{labels[action]}</Button>)}</div>}
-        </div>
-      </AccountRow>)}</div>
-      {(page > 0 || result.data.more) && <div className="flex gap-2"><Button variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>{es ? "Anterior" : "Previous"}</Button>
-        <Button variant="outline" disabled={!result.data.more} onClick={() => setPage(page + 1)}>{es ? "Siguiente" : "Next"}</Button></div>}
-    </>}
+    <div className="adm-card adm-table-wrap" aria-busy={!data}>
+      <table className="adm-table">
+        <thead><tr>
+          <th scope="col">{es ? "Cuenta" : "Account"}</th>
+          <th scope="col">{es ? "Rol" : "Role"}</th>
+          <th scope="col">{es ? "Estado" : "Status"}</th>
+          <th scope="col" className="adm-num">{es ? "Proyectos" : "Projects"}</th>
+          <th scope="col" className="adm-num">{es ? "Tareas" : "Tasks"}</th>
+          <th scope="col" className="adm-num">{es ? "Notas" : "Notes"}</th>
+          <th scope="col">{es ? "Última actividad" : "Last active"}</th>
+          <th scope="col">{es ? "Alta" : "Joined"}</th>
+          <th scope="col"><span className="sr-only">{es ? "Acciones" : "Actions"}</span></th>
+        </tr></thead>
+        <tbody>
+          {!data && !result?.error && <tr><td colSpan={9} className="adm-empty" role="status">{es ? "Cargando…" : "Loading…"}</td></tr>}
+          {data?.users.length === 0 && <tr><td colSpan={9} className="adm-empty">{es ? "Ninguna cuenta coincide." : "No matching accounts."}</td></tr>}
+          {data?.users.map(user => {
+            const groups = actionsFor(user).filter(g => g.length);
+            return <tr key={user.id} data-suspended={!!user.suspended}>
+              <AccountCells user={user} you={user.id === me?.id} />
+              <td className="adm-num">{fmt(user.projectCount)}</td>
+              <td className="adm-num">{fmt(user.taskCount)}</td>
+              <td className="adm-num">{fmt(user.noteCount)}</td>
+              <td className="adm-muted">{user.lastActiveAt ? formatRelativeTime(user.lastActiveAt, locale) : "—"}</td>
+              <td className="adm-muted"><time dateTime={new Date(user.created_at).toISOString()}>{day.format(user.created_at)}</time></td>
+              <td className="adm-actions">{groups.length > 0 && <Menu onAction={value => void change(user, value as UserAction)}>
+                <MenuTrigger aria-label={(es ? "Acciones para @" : "Actions for @") + user.username} disabled={busy}
+                  className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }))}><MoreHorizontal size={16} /></MenuTrigger>
+                <MenuContent align="end" collisionPadding={8}>
+                  {groups.map((group, i) => <Fragment key={i}>{i > 0 && <MenuSeparator />}{group.map(action => {
+                    const Icon = icons[action];
+                    return <MenuItem key={action} value={action} className={destructive(action) ? "text-destructive" : undefined}>
+                      <MenuItemIcon><Icon /></MenuItemIcon>{labels[action]}</MenuItem>;
+                  })}</Fragment>)}
+                </MenuContent>
+              </Menu>}</td>
+            </tr>;
+          })}
+        </tbody>
+      </table>
+    </div>
+    {data && data.total > 0 && <div className="adm-pager">
+      <span className="adm-caption">{es ? `${fmt(page * 10 + 1)}–${fmt(page * 10 + data.users.length)} de ${fmt(data.total)} cuentas`
+        : `${fmt(page * 10 + 1)}–${fmt(page * 10 + data.users.length)} of ${fmt(data.total)} accounts`}</span>
+      <div className="flex gap-2"><Button variant="outline" size="sm" disabled={!page} onClick={() => setPage(page - 1)}><ChevronLeft size={15} />{es ? "Anterior" : "Previous"}</Button>
+        <Button variant="outline" size="sm" disabled={!data.more} onClick={() => setPage(page + 1)}>{es ? "Siguiente" : "Next"}<ChevronRight size={15} /></Button></div>
+    </div>}
   </>;
 }
 
@@ -228,7 +305,7 @@ function Activity() {
     {!result && <p role="status">{es ? "Cargando…" : "Loading…"}</p>}
     {result?.data && <>
       {result.data.entries.length === 0 ? <p>{es ? "Todavía no hay cambios registrados." : "No changes recorded yet."}</p> :
-        <ol className="adm-card adm-directory adm-audit">{result.data.entries.map(entry => <li key={entry.id} className="adm-audit-row">
+        <ol className="adm-card adm-audit">{result.data.entries.map(entry => <li key={entry.id} className="adm-audit-row">
           <span><strong>@{entry.actorName ?? deleted}</strong> {auditVerbs[entry.action]?.[es ? 0 : 1] ?? entry.action}{" "}
             <strong>{entry.targetName ? `@${entry.targetName}` : `#${entry.targetId}`}</strong>
             {entry.targetDeleted && entry.action !== "deleteOrphan" ? <small> ({deleted})</small> : null}</span>

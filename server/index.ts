@@ -50,7 +50,7 @@ import {
   DEFAULT_COMPLETED_MODE, NOTE_BODY_MAX_BYTES, NOTE_TITLE_MAX, PROJECT_COLORS, PROJECT_COVERS, PROJECT_DESCRIPTION_MAX_LENGTH, PROJECT_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
 } from "../shared/types.ts";
 import type {
-  AccountExport, AdminAction, AdminAuditEntry, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Note, NoteEdit, NoteMeta, NoteRevision, NoteRevisionInfo,
+  AccountExport, AdminAction, AdminAuditEntry, AdminUser, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Note, NoteEdit, NoteMeta, NoteRevision, NoteRevisionInfo,
   NoteSearchResult, Project, ProjectColor, ProjectCover, ProjectPrefs, Me, Profile,
   RecurrenceRule, ReminderInput, ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Subtask, Task, TaskPatchResponse,
   TaskPriority, TaskReminder, TokenScope, UserSearchResponse, UserSearchResult,
@@ -1674,28 +1674,38 @@ function guestAccessWindow() {
   return { now, sessionCutoff: now - SESSION_DAYS * 864e5 };
 }
 
+const ADMIN_USER_FILTERS = ["all", "registered", "guests", "orphans", "suspended", "admins"] as const;
+
 route("GET", "/api/admin/users", (_req, res, { user, query }) => {
   requireAdmin(user);
   const page = Number(query.get("page") ?? 0);
   if (!Number.isSafeInteger(page) || page < 0 || page > 1e7) throw new HttpError(400, "Invalid page");
-  const term = (query.get("q") ?? "").trim().toLowerCase();
+  const filter = query.get("filter") ?? "all";
+  if (!(ADMIN_USER_FILTERS as readonly string[]).includes(filter)) throw new HttpError(400, "Invalid filter");
+  const where = `(instr(lower(u.username), $term) OR instr(lower(u.email), $term)) AND CASE $filter
+    WHEN 'registered' THEN u.is_guest = 0 WHEN 'guests' THEN u.is_guest = 1 WHEN 'orphans' THEN (${orphanGuestCondition})
+    WHEN 'suspended' THEN u.suspended = 1 WHEN 'admins' THEN u.super_admin = 1 ELSE 1 END`;
+  const params = { ...guestAccessWindow(), term: (query.get("q") ?? "").trim().toLowerCase(), filter };
   const rows = db.prepare(`
     WITH page AS MATERIALIZED (
-      SELECT u.id, username, email, created_at, is_guest, super_admin, suspended,
+      SELECT u.id, u.username, u.email, u.created_at, u.is_guest, u.super_admin, u.suspended,
         (${orphanGuestCondition}) AS orphan
-      FROM users u WHERE (instr(lower(username), $term) OR instr(lower(email), $term))
-        AND ($onlyOrphans = 0 OR orphan)
-      ORDER BY created_at DESC, id DESC LIMIT 11 OFFSET $offset
+      FROM users u WHERE ${where}
+      ORDER BY u.created_at DESC, u.id DESC LIMIT 10 OFFSET $offset
     )
     SELECT page.*,
       (SELECT COUNT(*) FROM project_members WHERE user_id = page.id) AS projectCount,
       (SELECT COUNT(*) FROM tasks t JOIN project_members m ON m.project_id = t.project_id
         WHERE m.user_id = page.id AND t.deleted_at IS NULL) AS taskCount,
       (SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL AND (owner_id = page.id OR
-        project_id IN (SELECT project_id FROM project_members WHERE user_id = page.id))) AS noteCount
+        project_id IN (SELECT project_id FROM project_members WHERE user_id = page.id))) AS noteCount,
+      MAX(COALESCE((SELECT MAX(COALESCE(last_used_at, created_at)) FROM sessions WHERE user_id = page.id), 0),
+        COALESCE((SELECT MAX(last_used_at) FROM api_tokens WHERE user_id = page.id), 0)) AS lastActiveAt
     FROM page ORDER BY created_at DESC, id DESC
-  `).all({ ...guestAccessWindow(), term, onlyOrphans: Number(query.get("orphans") === "1"), offset: page * 10 });
-  json(res, 200, { users: rows.slice(0, 10), more: rows.length > 10 }, { "Cache-Control": "no-store" });
+  `).all({ ...params, offset: page * 10 }) as AdminUser[];
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM users u WHERE ${where}`).get(params) as { total: number };
+  for (const row of rows) row.lastActiveAt ||= null;
+  json(res, 200, { users: rows, total, more: (page + 1) * 10 < total }, { "Cache-Control": "no-store" });
 });
 
 route("POST", "/api/admin/users/:id", async (req, res, { user, params }) => {

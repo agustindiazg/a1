@@ -560,6 +560,8 @@ export type AdminUser = {
   projectCount: number;
   taskCount: number;
   noteCount: number;
+  /** Latest session or personal token use; null when the account has none left. */
+  lastActiveAt: number | null;
   id: number;
   username: string;
   email: string | null;
@@ -590,3 +592,6 @@ export type AdminAuditEntry = {
   targetName: string | null;
   targetDeleted: 0 | 1;
 };
+
+export type AdminUserFilter = "all" | "registered" | "guests" | "orphans" | "suspended" | "admins";
+export type AdminUserPage = { users: AdminUser[]; total: number; more: boolean };
