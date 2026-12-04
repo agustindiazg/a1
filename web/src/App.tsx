@@ -69,7 +69,7 @@ export function App() {
   useShortcut(
     "mod+k",
     () => {
-      if (getState().phase !== "ready") return;
+      if (getState().phase !== "ready" || getState().view === "admin") return;
       if (matchMedia("(max-width: 767px)").matches) {
         actions.selectView("search");
       } else {
@@ -83,7 +83,7 @@ export function App() {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const s = getState();
-      if (s.phase !== "ready" || s.dialog || s.commandOpen || s.shortcutsOpen) return;
+      if (s.phase !== "ready" || s.view === "admin" || s.dialog || s.commandOpen || s.shortcutsOpen) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (isEditableElement(document.activeElement)) return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
@@ -123,6 +123,8 @@ export function App() {
         <AuthScreen />
       ) : onboardingOpen ? (
         <GuestOnboarding />
+      ) : view === "admin" && user?.superAdmin ? (
+        <Suspense fallback={<LoadingView />}><AdminView /></Suspense>
       ) : view === "oauth-authorize" ? (
         <Suspense fallback={<LoadingView />}>
           <OAuthConsentScreen />
@@ -147,7 +149,7 @@ export function App() {
                 {view === "join" && joinToken ? (
                   <JoinScreen token={joinToken} />
                 ) : view === "admin" ? (
-                  user?.superAdmin ? <Suspense fallback={<LoadingView />}><AdminView /></Suspense> : <ProfileView />
+                  <ProfileView />
                 ) : view === "settings" ? (
                   <Suspense fallback={<LoadingView />}>
                     <SettingsView />
