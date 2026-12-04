@@ -4,7 +4,7 @@ import { api, ApiRequestError } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { actions, useStore } from "@/lib/store";
 import { ArrowLeft, ArrowRight, ChevronDown, LayoutDashboard, ListChecks, NotebookPen, Search, UsersRound, UserRoundCheck, CalendarDays, History, Ban, ChevronLeft, ChevronRight, CircleCheck, LogOut, MoreHorizontal, ShieldCheck, ShieldOff, Trash2, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, useActiveTooltipLabel } from "recharts";
 import { useShortcut } from "@ui-sdk/react/shortcuts";
 import { SIDEBAR_SHORTCUT, toggleSidebar, useSidebarCollapsed } from "@/lib/sidebar";
 import { APP_ICON_URL } from "@/lib/env";
@@ -18,7 +18,7 @@ import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { formatRelativeTime } from "@/lib/dates";
 
 const kinds = ["users", "tasks", "notes"] as const;
-const seriesColors = { users: "var(--adm-blue)", tasks: "var(--adm-teal)", notes: "var(--adm-purple)" };
+const seriesColors = { users: "var(--adm-blue)", tasks: "var(--adm-orange)", notes: "var(--adm-purple)" };
 type Metric = (typeof kinds)[number];
 
 function useAdminData<T>(path: string, revision = 0) {
@@ -37,12 +37,60 @@ function useAdminData<T>(path: string, revision = 0) {
   return result?.path === path && result.revision === revision ? result : undefined;
 }
 
+/** Reports the chart's active day (mouse hover or arrow keys through accessibilityLayer) to the headline. */
+function ActiveDay({ onChange }: { onChange: (day: string | null) => void }) {
+  const label = useActiveTooltipLabel();
+  useEffect(() => { onChange(label == null ? null : String(label)); }, [label, onChange]);
+  return null;
+}
+
+/** One series at a time as daily bars, like iOS: the period total (or the active day) as the headline and a dashed daily average. */
+function ActivityChart({ history, days, labels }: { history: AdminSummary["history"]; days: number; labels: Record<Metric, string> }) {
+  const locale = useLocale();
+  const es = locale === "es";
+  const [series, setSeries] = useState<Metric>("users");
+  const [active, setActive] = useState<string | null>(null);
+  const units = es ? { users: "cuentas nuevas", tasks: "tareas creadas", notes: "notas creadas" } : { users: "new accounts", tasks: "tasks created", notes: "notes created" };
+  const total = history.reduce((sum, d) => sum + d[series], 0);
+  const average = history.length ? total / history.length : 0;
+  const activeRow = active ? history.find(d => d.day === active) : undefined;
+  const short = new Intl.DateTimeFormat(locale, days === 7 ? { weekday: "short", day: "numeric", timeZone: "UTC" } : { month: "short", day: "numeric", timeZone: "UTC" });
+  const long = new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+  const number = (n: number, digits = 0) => n.toLocaleString(locale, { maximumFractionDigits: digits });
+  return <>
+    <div className="adm-segment adm-series" role="group" aria-label={es ? "Serie" : "Series"}>
+      {kinds.map(k => <button key={k} aria-pressed={series === k} onClick={() => setSeries(k)}><i style={{ background: seriesColors[k] }} />{labels[k]}</button>)}
+    </div>
+    <div className="adm-headline" aria-live="polite">
+      <span className="adm-eyebrow">{activeRow ? (es ? "En el día" : "On the day") : "Total"}</span>
+      <p><strong>{number(activeRow ? activeRow[series] : total)}</strong> <span>{units[series]}</span></p>
+      <span className="adm-caption">{activeRow ? `${long.format(new Date(activeRow.day))} · UTC`
+        : es ? `Últimos ${days} días · ${number(average, 1)} por día en promedio` : `Last ${days} days · ${number(average, 1)} per day on average`}</span>
+    </div>
+    <div className="adm-area" onMouseLeave={() => setActive(null)}>
+      <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+        <BarChart accessibilityLayer data={history} margin={{ top: 14, right: 0, bottom: 0, left: 0 }} barCategoryGap={days === 7 ? "28%" : "18%"}>
+          <CartesianGrid vertical={false} stroke="var(--adm-edge)" strokeDasharray="3 4" />
+          <XAxis dataKey="day" tickFormatter={day => short.format(new Date(day))} minTickGap={18} tickMargin={9} tickLine={false} axisLine={false} />
+          <YAxis orientation="right" width={40} allowDecimals={false} tickLine={false} axisLine={false} />
+          <Tooltip content={() => null} cursor={false} isAnimationActive={false} />
+          <ActiveDay onChange={setActive} />
+          {!activeRow && total > 0 && <ReferenceLine y={average} stroke="var(--adm-muted)" strokeDasharray="4 4"
+            label={{ value: es ? "Promedio" : "Average", position: "insideTopLeft", fill: "var(--adm-muted)", fontSize: 11 }} />}
+          <Bar dataKey={series} name={labels[series]} fill={seriesColors[series]} radius={days === 7 ? [6, 6, 0, 0] : [3, 3, 0, 0]} isAnimationActive={false}>
+            {history.map(d => <Cell key={d.day} fillOpacity={!activeRow || activeRow.day === d.day ? 1 : 0.3} />)}
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  </>;
+}
+
 function Overview({ openUsers }: { openUsers: () => void }) {
   const locale = useLocale();
   const es = locale === "es";
   const [days, setDays] = useState(7);
   const [revision, setRevision] = useState(0);
-  const [series, setSeries] = useState<Metric | "all">("all");
   const result = useAdminData<AdminSummary>(`/api/admin/summary?days=${days}`, revision);
   const data = result?.data;
   const labels = { users: es ? "Cuentas" : "Accounts", tasks: es ? "Tareas" : "Tasks", notes: es ? "Notas" : "Notes" };
@@ -80,31 +128,7 @@ function Overview({ openUsers }: { openUsers: () => void }) {
           </div>
         </div>
         {data ? <>
-          <div className="adm-legend" role="group" aria-label={es ? "Series" : "Chart series"}>
-            {kinds.map(k => <button key={k} aria-pressed={series === k} onClick={() => setSeries(series === k ? "all" : k)}
-              data-muted={series !== "all" && series !== k}><i style={{background: seriesColors[k]}} />{labels[k]}</button>)}
-          </div>
-          <div className="adm-area">
-            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-              <AreaChart accessibilityLayer data={data.history} margin={{ top: 8, right: 14, bottom: 0, left: 0 }}>
-                <defs>{kinds.map(k => <linearGradient key={k} id={`admin-fill-${k}`} x1="0" x2="0" y1="0" y2="1">
-                  <stop offset="0%" stopColor={seriesColors[k]} stopOpacity={0.35} /><stop offset="100%" stopColor={seriesColors[k]} stopOpacity={0.02} />
-                </linearGradient>)}</defs>
-                <CartesianGrid vertical={false} stroke="var(--adm-edge)" strokeDasharray="3 4" />
-                <XAxis dataKey="day" tickFormatter={fmt} minTickGap={26} tickMargin={9} tickLine={false} axisLine={false} />
-                <YAxis width={36} allowDecimals={false} tickLine={false} axisLine={false} />
-                <Tooltip isAnimationActive={false} cursor={{ stroke: "var(--adm-muted)", strokeDasharray: "4 3" }}
-                  content={({active, payload, label}) => active && payload?.length ? <div className="adm-tooltip" role="status">
-                    <strong>{fmt(String(label))} · UTC</strong>
-                    {payload.map(item => <div key={String(item.dataKey)}><i style={{ background: item.color }} />
-                      <span>{item.name}</span><b>{format(Number(item.value))}</b></div>)}
-                  </div> : null} />
-                {kinds.filter(k => series === "all" || k === series).map(k => <Area key={k} dataKey={k} name={labels[k]}
-                  type="linear" stroke={seriesColors[k]} strokeWidth={2} fill={`url(#admin-fill-${k})`}
-                  activeDot={{ r: 4, stroke: "var(--adm-card)", strokeWidth: 2 }} isAnimationActive={false} />)}
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          <ActivityChart history={data.history} days={days} labels={labels} />
           <details className="adm-daily"><summary>{es ? "Detalle diario" : "Daily breakdown"} <ChevronDown size={15} /></summary>
             <table><thead><tr><th>UTC</th>{kinds.map(k => <th key={k}>{labels[k]}</th>)}</tr></thead>
               <tbody>{data.history.map(row => <tr key={row.day}><td>{date.format(new Date(row.day))}</td>{kinds.map(k => <td key={k}>{row[k]}</td>)}</tr>)}</tbody>
