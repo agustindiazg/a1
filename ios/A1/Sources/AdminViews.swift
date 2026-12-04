@@ -3,7 +3,7 @@ import Charts
 import SwiftUI
 
 /// Administración (owner panel), like the web's /admin: it replaces the whole app with its own tabs
-/// (Resumen · Usuarios · Actividad) and "Volver a A1" goes back to the main app. Opened from Perfil,
+/// (Resumen · Usuarios · Actividad) and "Volver a A1" goes back to the main app. Opened from Inicio's top bar,
 /// only for accounts with `superAdmin`; the server checks the permission on every request.
 struct AdminRootView: View {
   @Environment(Nav.self) private var nav
@@ -78,6 +78,7 @@ struct AdminSummaryView: View {
   @State private var recent: [AdminUser] = []
   @State private var error: String?
   @State private var chartSeries = Series.users
+  @State private var openedRecent: AdminUser?
 
   var body: some View {
     List {
@@ -112,7 +113,10 @@ struct AdminSummaryView: View {
             + (partial ? " Antes del \(Date(timeIntervalSince1970: summary.metricsStarted / 1000).formatted(shortUTCDate)) el histórico es parcial." : ""))
         }
         Section {
-          ForEach(recent.prefix(5)) { AdminUserRow(user: $0) }
+          ForEach(recent.prefix(5)) { user in
+            Button { openedRecent = user } label: { AdminUserRow(user: user).contentShape(.rect) }
+              .buttonStyle(.plain)
+          }
           Button("Ver todos los usuarios") { openUsers(.all) }
         } header: {
           Text("Últimas cuentas")
@@ -126,6 +130,9 @@ struct AdminSummaryView: View {
     .navigationTitle("Resumen")
     .refreshable { await load() }
     .task(id: days) { await load() }
+    .sheet(item: $openedRecent) { user in
+      AdminUserSheet(user: user) { Task { await load() } }
+    }
   }
 
   private func load() async {
@@ -440,6 +447,7 @@ struct AdminUsersView: View {
   @State private var error: String?
   @State private var pending: (user: AdminUser, action: AdminAction)?
   @State private var busy = false
+  @State private var opened: AdminUser?
 
   var body: some View {
     List {
@@ -448,7 +456,10 @@ struct AdminUsersView: View {
       }
       Section {
         ForEach(users) { user in
-          AdminUserRow(user: user, showCounts: true)
+          Button { opened = user } label: {
+            AdminUserRow(user: user, showCounts: true).contentShape(.rect)
+          }
+          .buttonStyle(.plain)
             .contextMenu { actionButtons(user) }
             .swipeActions(edge: .trailing) {
               if let first = user.availableActions.last {
@@ -464,7 +475,7 @@ struct AdminUsersView: View {
         }
       } footer: {
         if !loading || !users.isEmpty {
-          Text(users.isEmpty ? "Ninguna cuenta coincide." : "\(users.count.formatted()) de \(total.formatted()) cuentas. Mantené presionada una cuenta para ver sus acciones.")
+          Text(users.isEmpty ? "Ninguna cuenta coincide." : "\(users.count.formatted()) de \(total.formatted()) cuentas. Tocá una cuenta para ver sus datos y acciones.")
         }
       }
     }
@@ -495,6 +506,9 @@ struct AdminUsersView: View {
       Button("Cancelar", role: .cancel) {}
     } message: { p in
       Text(p.action.explanation(p.user.username))
+    }
+    .sheet(item: $opened) { user in
+      AdminUserSheet(user: user) { Task { await load(page: 0) } }
     }
   }
 
@@ -533,6 +547,137 @@ struct AdminUsersView: View {
     do {
       try await store.api.adminAction(action, userId: user.id)
       await load(page: 0)
+    } catch {
+      self.error = describe(error)
+    }
+  }
+}
+
+/// The drawer for one account (tap a row): who it is, usage, and the same actions as the web's ⋯ menu.
+/// Each action asks first; on success the drawer closes and `onChange` refreshes the list behind it.
+struct AdminUserSheet: View {
+  @Environment(AppStore.self) private var store
+  @Environment(\.dismiss) private var dismiss
+  let user: AdminUser
+  let onChange: () -> Void
+  @State private var pending: AdminAction?
+  @State private var busy = false
+  @State private var error: String?
+
+  var body: some View {
+    NavigationStack {
+      List {
+        Section {
+          VStack(spacing: 8) {
+            Text(user.username.prefix(2).uppercased())
+              .font(.title3.weight(.semibold))
+              .frame(width: 64, height: 64)
+              .background(.fill.tertiary, in: .circle)
+            Text(user.username).font(.title3.weight(.semibold))
+            HStack(spacing: 8) {
+              Text(role)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background((user.superAdmin ? Color.accentColor : Color.secondary).opacity(0.15), in: .capsule)
+                .foregroundStyle(user.superAdmin ? Color.accentColor : Color.secondary)
+              HStack(spacing: 5) {
+                Circle().fill(status.color).frame(width: 7, height: 7)
+                Text(status.label).font(.caption).foregroundStyle(.secondary)
+              }
+            }
+          }
+          .frame(maxWidth: .infinity)
+          .listRowBackground(Color.clear)
+        }
+
+        Section {
+          HStack(spacing: 0) {
+            stat(user.projectCount, "Proyectos")
+            Divider()
+            stat(user.taskCount, "Tareas")
+            Divider()
+            stat(user.noteCount, "Notas")
+          }
+          .padding(.vertical, 4)
+        } footer: {
+          Text("Incluye lo que la cuenta ve: sus proyectos, los compartidos y sus notas privadas. Sin papelera.")
+        }
+
+        Section {
+          LabeledContent("Email", value: user.email ?? "Sin email")
+          LabeledContent("Alta", value: Date(timeIntervalSince1970: user.createdAt / 1000).formatted(date: .long, time: .omitted))
+          LabeledContent("Última actividad", value: user.lastActiveAt.map {
+            Date(timeIntervalSince1970: $0 / 1000).formatted(.relative(presentation: .named))
+          } ?? "Sin sesiones")
+        }
+
+        Section {
+          let actions = user.availableActions
+          if actions.isEmpty {
+            Text("Una cuenta invitada activa no admite acciones hasta que se registre o quede huérfana.")
+              .foregroundStyle(.secondary)
+          }
+          ForEach(actions, id: \.self) { action in
+            Button(role: action.destructive ? .destructive : nil) { pending = action } label: {
+              Label(action.label, systemImage: action.systemImage)
+            }
+            .disabled(busy || isMe && action != .revoke)
+          }
+        } header: {
+          Text("Acciones")
+        } footer: {
+          if isMe { Text("Es tu cuenta: solo podés cerrar tus otras sesiones desde acá.") }
+        }
+      }
+      .a1ListStyle()
+      .navigationTitle("Cuenta")
+      .inlineNavigationTitle()
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cerrar", systemImage: "xmark") { dismiss() }
+        }
+      }
+      .overlay { if busy { ProgressView() } }
+      .confirmationDialog(pending?.label ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+                          titleVisibility: .visible, presenting: pending) { action in
+        Button(action.label, role: action.destructive ? .destructive : nil) { Task { await apply(action) } }
+        Button("Cancelar", role: .cancel) {}
+      } message: { action in
+        Text(action.explanation(user.username))
+      }
+      .alert("No se pudo aplicar", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+        Button("OK", role: .cancel) {}
+      } message: {
+        Text(error ?? "")
+      }
+    }
+    .presentationDetents([.medium, .large])
+    .presentationDragIndicator(.visible)
+  }
+
+  private var isMe: Bool { user.id == store.me?.id }
+  private var role: String { user.superAdmin ? "Super admin" : user.isGuest ? "Invitado" : "Usuario" }
+  private var status: (label: String, color: Color) {
+    if user.suspended { return ("Suspendida", .red) }
+    if user.orphan { return ("Huérfana", .orange) }
+    return ("Activa", .green)
+  }
+
+  private func stat(_ value: Int, _ label: String) -> some View {
+    VStack(spacing: 2) {
+      Text(value.formatted()).font(.title3.weight(.semibold)).monospacedDigit()
+      Text(label).font(.caption).foregroundStyle(.secondary)
+    }
+    .frame(maxWidth: .infinity)
+  }
+
+  private func apply(_ action: AdminAction) async {
+    busy = true
+    defer { busy = false }
+    do {
+      try await store.api.adminAction(action, userId: user.id)
+      onChange()
+      dismiss()
     } catch {
       self.error = describe(error)
     }
