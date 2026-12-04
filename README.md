@@ -77,7 +77,8 @@ UPDATE users SET super_admin = 1 WHERE id = <account_id> AND is_guest = 0 AND su
 ```
 
 Reload the app and open Administration in the sidebar or mobile Profile. Manage subsequent
-administrators under Users. Account totals include guests. Current task and note totals exclude
+administrators under Users. The overview separates registered accounts from guests. The daily
+creation chart includes both account types and counts starter tasks created for guests. Current task and note totals exclude
 trash. Daily creations use UTC and preserve counts after deletion. Dates before the migration
 include only records still present when the migration ran.
 

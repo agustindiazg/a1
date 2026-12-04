@@ -1631,11 +1631,17 @@ route("GET", "/api/admin/summary", (_req, res, { user, query }) => {
       SUM(CASE WHEN kind = 'notes' THEN total ELSE 0 END) AS notes
     FROM dates LEFT JOIN daily_creations USING(day) GROUP BY dates.day ORDER BY dates.day
   `).all(`-${days - 1} days`);
-  const totals = db.prepare(`SELECT (SELECT COUNT(*) FROM users) AS users,
-    (SELECT COUNT(*) FROM tasks WHERE deleted_at IS NULL) AS tasks,
-    (SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL) AS notes`).get();
+  const counts = db.prepare(`
+    SELECT * FROM
+      (SELECT COUNT(*) AS users, COUNT(*) FILTER (WHERE is_guest = 1) AS guests FROM users),
+      (SELECT COUNT(*) AS tasks, COUNT(*) FILTER (WHERE done = 0) AS openTasks FROM tasks WHERE deleted_at IS NULL),
+      (SELECT COUNT(*) AS notes, COUNT(project_id) AS projectNotes FROM notes WHERE deleted_at IS NULL)
+  `).get()!;
+  const { users, tasks, notes, guests, openTasks, projectNotes } = counts;
+  const totals = { users, tasks, notes };
+  const breakdown = { guests, openTasks, projectNotes };
   const config = db.prepare("SELECT value FROM server_config WHERE key = 'metrics_started'").get();
-  json(res, 200, { totals, history, metricsStarted: Number(config?.value) }, { "Cache-Control": "no-store" });
+  json(res, 200, { totals, breakdown, history, metricsStarted: Number(config?.value) }, { "Cache-Control": "no-store" });
 });
 
 route("GET", "/api/admin/users", (_req, res, { user, query }) => {

@@ -3,14 +3,15 @@ import type { AdminSummary, AdminUser } from "../../../shared/types.ts";
 import { api, ApiRequestError } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { actions, useStore } from "@/lib/store";
-import { ArrowLeft, ArrowRight, ChevronDown, LayoutDashboard, ListChecks, NotebookPen, Search, UsersRound } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, LayoutDashboard, ListChecks, NotebookPen, Search, UsersRound, UserRoundCheck, CalendarDays } from "lucide-react";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { APP_ICON_URL } from "@/lib/env";
 import { confirm } from "./ui/confirm";
 import "./admin.css";
 import { Button } from "./ui/button";
 
 const kinds = ["users", "tasks", "notes"] as const;
-const metricIcons = [UsersRound, ListChecks, NotebookPen];
+const seriesColors = { users: "var(--adm-blue)", tasks: "var(--adm-teal)", notes: "var(--adm-purple)" };
 type Metric = (typeof kinds)[number];
 
 function useAdminData<T>(path: string, revision = 0) {
@@ -33,48 +34,70 @@ function Overview({ openUsers }: { openUsers: () => void }) {
   const locale = useLocale();
   const es = locale === "es";
   const [days, setDays] = useState(7);
-  const [metric, setMetric] = useState<Metric>("tasks");
   const [revision, setRevision] = useState(0);
+  const [series, setSeries] = useState<Metric | "all">("all");
   const result = useAdminData<AdminSummary>(`/api/admin/summary?days=${days}`, revision);
   const data = result?.data;
   const labels = { users: es ? "Cuentas" : "Accounts", tasks: es ? "Tareas" : "Tasks", notes: es ? "Notas" : "Notes" };
   const date = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" });
-  const sum = (key: Metric) => data?.history.reduce((total, row) => total + row[key], 0) ?? 0;
-  const peak = Math.max(2, ...(data?.history.map(row => row[metric]) ?? []));
-  const step = 10 ** Math.floor(Math.log10(peak / 2));
-  const ceiling = Math.ceil(peak / (2 * step)) * 2 * step;
+  const fmt = (day: string) => date.format(new Date(day));
+  const format = (n: number) => n.toLocaleString(locale);
+  const metrics = data && [
+    { label: es ? "Cuentas registradas" : "Registered accounts", icon: UserRoundCheck, count: data.totals.users - data.breakdown.guests,
+      detail: es ? `De ${format(data.totals.users)} cuentas actuales` : `Of ${format(data.totals.users)} current accounts` },
+    { label: es ? "Cuentas invitadas" : "Guest accounts", icon: UsersRound, count: data.breakdown.guests,
+      detail: es ? "Acceso sin contraseña" : "Passwordless guest access" },
+    { label: es ? "Tareas actuales" : "Current tasks", icon: ListChecks, count: data.totals.tasks,
+      detail: es ? `${format(data.breakdown.openTasks)} pendientes · ${format(data.totals.tasks - data.breakdown.openTasks)} completadas` : `${format(data.breakdown.openTasks)} open · ${format(data.totals.tasks - data.breakdown.openTasks)} completed` },
+    { label: es ? "Notas actuales" : "Current notes", icon: NotebookPen, count: data.totals.notes,
+      detail: es ? `${format(data.breakdown.projectNotes)} de proyecto · ${format(data.totals.notes - data.breakdown.projectNotes)} privadas` : `${format(data.breakdown.projectNotes)} project · ${format(data.totals.notes - data.breakdown.projectNotes)} private` },
+  ];
   return <>
-    <header className="adm-heading">
+    <header className="adm-heading adm-page-title">
       <h1>{es ? "Resumen del producto" : "Product overview"}</h1>
-      <div className="adm-segment" aria-label={es ? "Período" : "Period"} role="group">
-        {[7, 30].map(n => <button key={n} aria-pressed={days === n} onClick={() => setDays(n)}>{n} {es ? "días" : "days"}</button>)}
-      </div>
+      <span className="adm-asof"><CalendarDays size={15} />{new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(Date.now())}</span>
     </header>
     {result?.error ? <div role="alert">{result.error} <Button onClick={() => setRevision(revision + 1)}>{es ? "Reintentar" : "Retry"}</Button></div> : <>
       <dl className="adm-metrics" aria-busy={!data}>
-        {kinds.map((kind, i) => {
-          const Icon = metricIcons[i]!;
-          return <div key={kind} className="adm-card adm-metric" data-metric={kind}>
-            <dt><span className="adm-icon"><Icon size={17} /></span>{labels[kind]}</dt>
-            <dd>{data ? data.totals[kind].toLocaleString(locale) : "… "}</dd>
-            <div className="adm-caption">{data && <><strong>+{sum(kind).toLocaleString(locale)}</strong> {es ? "en el período" : "in period"}</>}</div>
-          </div>;
-        })}
+        {metrics?.map(({label, icon: Icon, count, detail}) => <div key={label} className="adm-card adm-metric">
+          <dt>{label}<Icon size={17} aria-hidden="true" /></dt>
+          <dd>{format(count)}</dd>
+          <div className="adm-caption">{detail}</div>
+        </div>)}
       </dl>
-      <section className="adm-card adm-chart" data-metric={metric}>
-        <div className="adm-heading"><h2>{es ? "Creaciones por día" : "Daily creations"}</h2>
-          <select value={metric} aria-label={es ? "Métrica del gráfico" : "Chart metric"} onChange={e => setMetric(e.target.value as Metric)}>
-            {kinds.map(kind => <option key={kind} value={kind}>{labels[kind]}</option>)}
-          </select>
+      <section className="adm-card adm-chart">
+        <div className="adm-heading"><div><h2>{es ? "Actividad del producto" : "Product activity"}</h2>
+          <p className="adm-caption">{es ? "Creaciones diarias, incluidas las que después se eliminaron." : "Daily creations, including records later deleted."}</p></div>
+          <div className="adm-segment" aria-label={es ? "Período" : "Period"} role="group">
+            {[7, 30].map(n => <button key={n} aria-pressed={days === n} onClick={() => setDays(n)}>{n} {es ? "días" : "days"}</button>)}
+          </div>
         </div>
         {data ? <>
-          <div className="adm-plot" role="img" aria-label={`${labels[metric]} · ${sum(metric)} · ${days} ${es ? "días" : "days"}`}>
-            <div className="adm-scale">{[ceiling, ceiling / 2, 0].map(n => <span key={n}>{n.toLocaleString(locale)}</span>)}</div>
-            <div className="adm-bars">{data.history.map(row => <div className="adm-slot" key={row.day} title={`${row.day} · ${row[metric]}`}>
-              <i style={{ height: `${row[metric] / ceiling * 100}%` }} />
-            </div>)}</div>
+          <div className="adm-legend" role="group" aria-label={es ? "Series" : "Chart series"}>
+            {kinds.map(k => <button key={k} aria-pressed={series === k} onClick={() => setSeries(series === k ? "all" : k)}
+              data-muted={series !== "all" && series !== k}><i style={{background: seriesColors[k]}} />{labels[k]}</button>)}
           </div>
-          <div className="adm-dates">{[0, Math.floor(days / 2), days - 1].map(i => <span key={i}>{date.format(new Date(data.history[i]!.day))}</span>)}</div>
+          <div className="adm-area">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <AreaChart accessibilityLayer data={data.history} margin={{ top: 8, right: 14, bottom: 0, left: 0 }}>
+                <defs>{kinds.map(k => <linearGradient key={k} id={`admin-fill-${k}`} x1="0" x2="0" y1="0" y2="1">
+                  <stop offset="0%" stopColor={seriesColors[k]} stopOpacity={0.35} /><stop offset="100%" stopColor={seriesColors[k]} stopOpacity={0.02} />
+                </linearGradient>)}</defs>
+                <CartesianGrid vertical={false} stroke="var(--adm-edge)" strokeDasharray="3 4" />
+                <XAxis dataKey="day" tickFormatter={fmt} minTickGap={26} tickMargin={9} tickLine={false} axisLine={false} />
+                <YAxis width={36} allowDecimals={false} tickLine={false} axisLine={false} />
+                <Tooltip isAnimationActive={false} cursor={{ stroke: "var(--adm-muted)", strokeDasharray: "4 3" }}
+                  content={({active, payload, label}) => active && payload?.length ? <div className="adm-tooltip" role="status">
+                    <strong>{fmt(String(label))} · UTC</strong>
+                    {payload.map(item => <div key={String(item.dataKey)}><i style={{ background: item.color }} />
+                      <span>{item.name}</span><b>{format(Number(item.value))}</b></div>)}
+                  </div> : null} />
+                {kinds.filter(k => series === "all" || k === series).map(k => <Area key={k} dataKey={k} name={labels[k]}
+                  type="linear" stroke={seriesColors[k]} strokeWidth={2} fill={`url(#admin-fill-${k})`}
+                  activeDot={{ r: 4, stroke: "var(--adm-card)", strokeWidth: 2 }} isAnimationActive={false} />)}
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
           <details className="adm-daily"><summary>{es ? "Detalle diario" : "Daily breakdown"} <ChevronDown size={15} /></summary>
             <table><thead><tr><th>UTC</th>{kinds.map(k => <th key={k}>{labels[k]}</th>)}</tr></thead>
               <tbody>{data.history.map(row => <tr key={row.day}><td>{date.format(new Date(row.day))}</td>{kinds.map(k => <td key={k}>{row[k]}</td>)}</tr>)}</tbody>
@@ -109,7 +132,8 @@ function RecentAccounts() {
   const result = useAdminData<{ users: AdminUser[] }>("/api/admin/users?page=0", revision);
   if (result?.error) return <p role="alert">{result.error} <Button onClick={() => setRevision(revision + 1)}>{es ? "Reintentar" : "Retry"}</Button></p>;
   if (!result?.data) return <p role="status">{es ? "Cargando…" : "Loading…"}</p>;
-  return result.data.users.slice(0, 5).map(user => <AccountRow key={user.id} user={user} />);
+  return <><div className="adm-row adm-columns" aria-hidden="true"><span>{es ? "Cuenta" : "Account"}</span><span>{es ? "Estado" : "Status"}</span><span>{es ? "Fecha de alta" : "Joined"}</span></div>
+    {result.data.users.slice(0, 5).map(user => <AccountRow key={user.id} user={user} />)}</>;
 }
 
 function Users() {

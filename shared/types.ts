@@ -566,6 +566,7 @@ export type AdminUser = {
 };
 
 export type AdminSummary = {
+  breakdown: { guests: number; openTasks: number; projectNotes: number };
   totals: Record<"users" | "tasks" | "notes", number>;
   history: { day: string; users: number; tasks: number; notes: number }[];
   metricsStarted: number;
