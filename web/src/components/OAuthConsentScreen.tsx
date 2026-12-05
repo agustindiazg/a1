@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { t, tf, useLocale, type I18nKey } from "@/lib/i18n";
 import { actions, useStore } from "@/lib/store";
-import { TOKEN_SCOPES, type OAuthAuthorizePreview, type TokenScope } from "../../../shared/types.ts";
+import { TOKEN_SCOPES, normalizeScopes, type OAuthAuthorizePreview, type TokenScope } from "../../../shared/types.ts";
 
 const SCOPE_LABELS: Record<TokenScope, { label: I18nKey; desc: I18nKey }> = {
   read: { label: "oauth.scope.read", desc: "oauth.scope.readDesc" },
@@ -85,7 +85,7 @@ export function OAuthConsentScreen() {
         redirectUri: preview.redirectUri,
         codeChallenge,
         codeChallengeMethod: codeChallengeMethod === "S256" ? "S256" : "S256",
-        scopes: TOKEN_SCOPES.filter((s) => selectedScopes.has(s)),
+        scopes: normalizeScopes(selectedScopes),
         allowedProjectIds: projectMode === "selected" ? [...selectedProjectIds] : null,
         resource: preview.resource,
         state: preview.state,

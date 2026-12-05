@@ -47,7 +47,7 @@ import {
 } from "../shared/recurrence.ts";
 import {
   AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_PROJECT_PREFS, DISPLAY_NAME_MAX, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX, INVITE_POLICIES,
-  DEFAULT_COMPLETED_MODE, NOTE_BODY_MAX_BYTES, NOTE_TITLE_MAX, PROJECT_COLORS, PROJECT_COVERS, PROJECT_DESCRIPTION_MAX_LENGTH, PROJECT_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
+  DEFAULT_COMPLETED_MODE, NOTE_BODY_MAX_BYTES, NOTE_TITLE_MAX, PROJECT_COLORS, PROJECT_COVERS, PROJECT_DESCRIPTION_MAX_LENGTH, PROJECT_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES, normalizeScopes, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
 } from "../shared/types.ts";
 import type {
   AccountExport, AdminAction, AdminAuditEntry, AdminBulkResult, AdminUser, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Note, NoteEdit, NoteMeta, NoteRevision, NoteRevisionInfo,
@@ -189,26 +189,19 @@ function sha256Hex(value: string): string {
 }
 
 function parseStoredScopes(raw: string): TokenScope[] {
-  const valid = new Set<string>(TOKEN_SCOPES);
-  const picked = new Set<TokenScope>(["read"]);
-  for (const part of raw.split(/\s+/)) {
-    if (valid.has(part)) picked.add(part as TokenScope);
-  }
-  return TOKEN_SCOPES.filter((s) => picked.has(s));
+  return normalizeScopes(raw.split(/\s+/));
 }
 
 function parseTokenScopes(value: unknown): TokenScope[] {
   if (value === undefined) return [...TOKEN_SCOPE_PRESETS.tasks];
   if (!Array.isArray(value)) throw new HttpError(400, "scopes must be an array");
   const valid = new Set<string>(TOKEN_SCOPES);
-  const picked = new Set<TokenScope>(["read"]);
   for (const item of value) {
     if (typeof item !== "string" || !valid.has(item)) {
       throw new HttpError(400, `Unknown scope: ${String(item)}`);
     }
-    picked.add(item as TokenScope);
   }
-  return TOKEN_SCOPES.filter((s) => picked.has(s));
+  return normalizeScopes(value);
 }
 
 function parseTokenExpiry(value: unknown, now: number): number | null {
