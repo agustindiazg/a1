@@ -93,6 +93,11 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "PATCH /api/tasks/:id": "tasks:write",
   "DELETE /api/tasks/:id": "tasks:write",
   "POST /api/tasks/:id/restore": "tasks:write",
+  "PATCH /api/projects/:id/tags": "session-only",
+  "PATCH /api/tasks/:id/tags": "session-only",
+  "PATCH /api/notes/:id/tags": "session-only",
+  "PATCH /api/links/:id/tags": "session-only",
+  "GET /api/tag-suggestions": "session-only",
   "GET /api/links": "session-only",
   "POST /api/links": "session-only",
   "PATCH /api/links/:id": "session-only",
@@ -343,6 +348,13 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
         return { path: `/api/reminders/${taskSub.reminders![0]!.id}` };
       case "POST /api/reminders/:id/snooze":
         return { path: `/api/reminders/${taskSub.reminders![1]!.id}/snooze`, body: { minutes: 15 } };
+      case "GET /api/tag-suggestions":
+        return { path: "/api/tag-suggestions" };
+      case "PATCH /api/projects/:id/tags":
+      case "PATCH /api/tasks/:id/tags":
+      case "PATCH /api/notes/:id/tags":
+      case "PATCH /api/links/:id/tags":
+        return { path: pattern.replace(":id", String(alice.projectId)), body: { tag: "sample", action: "add" } };
       case "GET /api/links":
         return { path: "/api/links" };
       case "POST /api/links":

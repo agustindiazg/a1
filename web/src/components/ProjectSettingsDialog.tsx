@@ -1,3 +1,4 @@
+import { EntityTags } from "@/components/TagField";
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
@@ -138,6 +139,8 @@ export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }:
               className="min-h-[60px] w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-base shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:text-sm"
             />
           </Field>
+
+          <EntityTags entity="projects" id={project.id} tags={project.tags} projectId={project.id} />
 
           <IconPicker icon={project.icon} onChange={(icon) => void save({ icon })} />
 

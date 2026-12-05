@@ -2,7 +2,7 @@ import { FileTextIcon } from "lucide-react";
 import { GroupedCreateRow, GroupedEntryContent, groupedEntryTargetClass } from "@/components/GroupedEntry";
 import { formatRelativeTime } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
-import { actions, useStore } from "@/lib/store";
+import { actions } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type { NoteMeta } from "../../../shared/types.ts";
 
@@ -64,15 +64,14 @@ export function NoteList({
 }
 
 /** The notes of one project, above its tasks. Shows nothing until the project has a note. */
-export function ProjectNotes({ projectId }: { projectId: number }) {
-  const { notes } = useStore();
+export function ProjectNotes({ projectId, notes, filtered }: { projectId: number; notes: NoteMeta[]; filtered: boolean }) {
   const locale = useLocale();
-  const inProject = [...notes.values()].filter((n) => n.projectId === projectId).sort(byRecent);
+  const inProject = notes.toSorted(byRecent);
   if (inProject.length === 0) return null;
   return (
     <section className="flex flex-col gap-2" aria-label={t("nav.notes", locale)}>
       <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">{t("nav.notes", locale)}</h2>
-      <NoteList notes={inProject} onCreate={() => void actions.createNote(projectId)} />
+      <NoteList notes={inProject} onCreate={filtered ? undefined : () => void actions.createNote(projectId)} />
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { DraftTags } from "@/components/TagField";
 import { useState, type FormEvent } from "react";
 import { Input } from "@ui-sdk/react/input";
 import { BanIcon, CheckIcon, ListIcon, XIcon } from "lucide-react";
@@ -29,10 +30,12 @@ export function CreateProjectDialog({ open, onOpenChange, onCreated }: Props) {
   const [emojiError, setEmojiError] = useState("");
   const [color, setColor] = useState<ProjectColor | null>(null);
   const [error, setError] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
 
   function reset() {
     setName("");
+    setTags([]);
     setIcon(null);
     setCustomEmoji("");
     setEmojiError("");
@@ -73,7 +76,7 @@ export function CreateProjectDialog({ open, onOpenChange, onCreated }: Props) {
     setPending(true);
     setError("");
     try {
-      await actions.createProject(trimmed, { icon, color });
+      await actions.createProject(trimmed, { icon, color, tags });
       handleOpenChange(false);
       onCreated?.();
     } catch (err) {
@@ -235,6 +238,7 @@ export function CreateProjectDialog({ open, onOpenChange, onCreated }: Props) {
           </div>
         </div>
 
+        <DraftTags tags={tags} onChange={setTags} />
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}

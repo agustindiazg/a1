@@ -1,3 +1,4 @@
+import { EntityTags } from "@/components/TagField";
 import { useEffect, useRef, useState } from "react";
 import {
   Menu,
@@ -334,6 +335,7 @@ export function NoteView({ noteId }: { noteId: number }) {
             <span className="md:hidden"> · {t(STATUS_KEYS[status], locale)}</span>
           </p>
         )}
+        {shown && <EntityTags entity="notes" id={noteId} tags={shown.tags} projectId={shown.projectId} />}
       </header>
 
       <div ref={editorHost} className={cn("note-editor min-h-[40vh]", !loaded && "animate-pulse rounded-lg bg-muted/40")} />

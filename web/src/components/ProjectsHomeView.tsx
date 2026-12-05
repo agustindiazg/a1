@@ -18,12 +18,13 @@ import {
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
+import { TagFilter } from "@/components/TagField";
+import { matchesTag, tagKey, uniqueTags } from "../../../shared/tags.ts";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
 import { projectColorVar } from "@/lib/project-style";
 import { actions, prefsOf, useStore } from "@/lib/store";
-import { cn } from "@/lib/utils";
 import type { Project } from "../../../shared/types.ts";
 
 /** Full-page iOS Reminders-style Home view: smart tiles, grouped projects, and archived projects. */
@@ -32,6 +33,10 @@ export function ProjectsHomeView() {
   const locale = useLocale();
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [creatingProject, setCreatingProject] = useState(false);
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const projectTags = useMemo(() => uniqueTags([...projects.values()].flatMap((project) => project.tags ?? [])).sort((a, b) => a.localeCompare(b, locale)), [projects, locale]);
+  const activeTag = projectTags.some((tag) => tagKey(tag) === tagFilter) ? tagFilter : null;
+  useEffect(() => { if (tagFilter !== null && activeTag === null) setTagFilter(null); }, [tagFilter, activeTag]);
   const [projectMenu] = useState(() => createMenuController<Project>());
 
   const { activeProjects, archivedProjects, hasSharedProject } = useMemo(() => {
@@ -40,11 +45,12 @@ export function ProjectsHomeView() {
     let shared = false;
     for (const l of projects.values()) {
       if (l.members.length > 1) shared = true;
+      if (!matchesTag(l, activeTag)) continue;
       if (prefsOf(l.id).archived) archived.push(l);
       else active.push(l);
     }
     return { activeProjects: active, archivedProjects: archived, hasSharedProject: shared };
-  }, [projects, prefs]);
+  }, [projects, prefs, activeTag]);
 
   const { openCounts, todayCount, upcomingCount, allOpenCount, assignedCount, unreadProjects } = useMemo(() => {
     const counts = new Map<number, number>();
@@ -184,6 +190,7 @@ export function ProjectsHomeView() {
         <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
           {t("projects.myProjects", locale)}
         </h2>
+        <TagFilter tags={projectTags} active={activeTag} onChange={setTagFilter} />
         {activeProjects.length > 0 && (
           <div className="ios-grouped-card">
             {activeProjects.map((l) => (
@@ -404,8 +411,9 @@ function HomeProjectRow({
             )}
           </span>
 
-          <span className={cn("min-w-0 flex-1 truncate text-[16px]")}>
-            {project.name}
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-[16px]">{project.name}</span>
+            {Boolean(project.tags?.length) && <span className="truncate text-xs text-muted-foreground">{project.tags?.join(" · ")}</span>}
             {project.members.length > 1 && <span className="sr-only">{t("sidebar.sharedSuffix", locale)}</span>}
           </span>
 

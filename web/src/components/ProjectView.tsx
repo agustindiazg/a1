@@ -59,8 +59,10 @@ import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
 import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
-import { ProjectLinks } from "@/components/LinksView";
+import { ProjectLinks, useVisibleLinks } from "@/components/LinksView";
 import { ProjectNotes } from "@/components/NoteList";
+import { TagFilter, TagLabels } from "@/components/TagField";
+import { matchesTag, tagKey, uniqueTags } from "../../../shared/tags.ts";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, formatDueDate, localTimezone, todayIso } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
@@ -105,7 +107,7 @@ function positionForInsert(orderedDesc: Task[], draggedId: number, insertIndex: 
 }
 
 export function ProjectView({ project, onOpenProjects }: { project: Project; onOpenProjects: () => void }) {
-  const { projects, tasks, user, onlineUsers, flashing, settling, density, smartCapture, status, pendingOps, selectedTaskId, quickActions } = useStore();
+  const { projects, tasks, notes, user, onlineUsers, flashing, settling, density, smartCapture, status, pendingOps, selectedTaskId, quickActions } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
   const canSplit = useCanSplitDetail(sidebarCollapsed);
@@ -123,6 +125,19 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
     return saved === "priority" || saved === "due" ? saved : "manual";
   });
   const [assigneeFilter, setAssigneeFilter] = useState<number | null>(null);
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const { links } = useVisibleLinks();
+  const projectLinks = useMemo(() => (links ?? []).filter((link) => link.projectId === project.id), [links, project.id]);
+  const projectNotes = useMemo(() => [...notes.values()].filter((note) => note.projectId === project.id), [notes, project.id]);
+  const filterTags = useMemo(() => uniqueTags([
+    ...[...tasks.values()].filter((task) => task.projectId === project.id).flatMap((task) => task.tags ?? []),
+    ...projectNotes.flatMap((note) => note.tags ?? []),
+    ...projectLinks.flatMap((link) => link.tags ?? []),
+  ]).sort((a, b) => a.localeCompare(b, locale)), [tasks, projectNotes, projectLinks, project.id, locale]);
+  const activeTag = tagFilter !== null && filterTags.some((tag) => tagKey(tag) === tagFilter) ? tagFilter : null;
+  const shownNotes = projectNotes.filter((note) => matchesTag(note, activeTag));
+  const shownLinks = projectLinks.filter((link) => matchesTag(link, activeTag));
+  useEffect(() => { if (tagFilter !== null && activeTag === null) setTagFilter(null); }, [tagFilter, activeTag]);
   const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
   const [dueDateTaskId, setDueDateTaskId] = useState<number | null>(null);
   const [taskMenu] = useState(() => createMenuController<Task>());
@@ -406,7 +421,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   }
 
   const reserveDragSpace =
-    sortMode === "manual" && activeFilter === null && (mainRows.length > 1 || (expanded && done.length > 1));
+    activeTag === null && sortMode === "manual" && activeFilter === null && (mainRows.length > 1 || (expanded && done.length > 1));
 
   const renderRow = (task: Task, reorderableProject?: Task[]) => {
     const canDrag = Boolean(sortMode === "manual" && reorderableProject && reorderableProject.length > 1 && activeFilter === null);
@@ -428,7 +443,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         accentColor={project.color ? projectColorVar(project.color) : undefined}
         onSelect={(opts) => actions.selectTask(task.id, opts)}
         flashing={flashing.has(task.id)}
-        leaving={mode !== "inline" && settling.get(task.id) === "leave"}
+        leaving={activeTag === null && mode !== "inline" && settling.get(task.id) === "leave"}
         menu={taskMenu}
         editing={editingTaskId === task.id}
         onStartEdit={() => setEditingTaskId(task.id)}
@@ -629,8 +644,24 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         </div>
       )}
 
-      <ProjectNotes projectId={project.id} />
-      <ProjectLinks projectId={project.id} />
+      <TagLabels tags={project.tags} />
+      <TagFilter tags={filterTags} active={activeTag} onChange={setTagFilter} />
+
+      <ProjectNotes projectId={project.id} notes={shownNotes} filtered={activeTag !== null} />
+      <ProjectLinks projectId={project.id} links={shownLinks} filtered={activeTag !== null} />
+
+      {activeTag !== null ? (
+        <div className="flex flex-col gap-3" {...focusFix}>
+          {all.some((task) => matchesTag(task, activeTag)) ? (
+            <section className="flex flex-col gap-2">
+              <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">{t("tags.tasks", locale)}</h2>
+              <TaskCard label={t("tags.tasks", locale)}>{all.filter((task) => matchesTag(task, activeTag)).map((task) => renderRow(task))}</TaskCard>
+            </section>
+          ) : !shownNotes.length && !shownLinks.length ? (
+            <p role="status" className="py-6 text-center text-sm text-muted-foreground">{t("tags.empty", locale)}</p>
+          ) : null}
+        </div>
+      ) : <>
 
       {/* Desktop-only inline composer (mobile uses the floating circular + button so capture is never duplicated) */}
       <div className="hidden flex-col gap-2 md:flex">
@@ -800,6 +831,8 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
           </>
         )}
       </div>
+
+      </>}
 
       <Menu
         controller={taskMenu}

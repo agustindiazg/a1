@@ -1,3 +1,4 @@
+import { EntityTags } from "@/components/TagField";
 import {
   useEffect,
   useLayoutEffect,
@@ -712,6 +713,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
 
       {/* Subtasks, and the note that holds this task's context */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain bg-[var(--app-surface)] px-5 py-5 md:px-6">
+        <div className="mb-3"><EntityTags entity="tasks" id={task.id} tags={task.tags} projectId={project.id} /></div>
         {/* Lightweight 1-level checklist subtasks */}
         <section
           aria-label={t("subtask.heading", locale)}
