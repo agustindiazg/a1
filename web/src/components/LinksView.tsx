@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { Input } from "@ui-sdk/react/input";
+import { useEffect, useId, useState, type FormEvent } from "react";
+import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { EllipsisIcon, FolderInputIcon, LinkIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, EllipsisIcon, ExternalLinkIcon, FolderInputIcon, LinkIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { GroupedCreateRow, GroupedEntryContent, groupedEntryTargetClass } from "@/components/GroupedEntry";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { toast } from "@/components/ui/toaster";
 import { api } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
+import { useIsMobile } from "@/lib/media";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type { Project, SavedLink } from "../../../shared/types.ts";
@@ -37,11 +38,13 @@ function ContainerPicker({ value, onChange, projects }: {
   );
 }
 
-const inputClass = "h-11 w-full rounded-xl bg-[var(--app-surface)] text-base md:h-10 md:rounded-lg md:text-sm";
+const captureInput = "w-full border-0 bg-transparent px-4 py-3 text-[17px] leading-snug text-foreground outline-none placeholder:text-muted-foreground";
 
 function LinkEditor({ projectId, link, onClose }: { projectId: number | null; link?: SavedLink; onClose: () => void }) {
   const { projects } = useStore();
   const locale = useLocale();
+  const mobile = useIsMobile();
+  const formId = useId();
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
   const [destination, setDestination] = useState(projectId);
@@ -66,34 +69,107 @@ function LinkEditor({ projectId, link, onClose }: { projectId: number | null; li
     }
   }
 
+  const sheetTitle = t(link ? "links.moveTitle" : "links.new", locale);
+  const submitLabel = t(link ? "links.move" : "links.save", locale);
+  const compactCapture = mobile && !link;
+  const form = (
+    <form
+      id={formId}
+      onSubmit={(event) => void save(event)}
+      className={cn("flex min-h-0 flex-col gap-3.5", compactCapture && "flex-1 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-5")}
+    >
+      {!link && (
+        <div className="ios-grouped-card flex flex-col md:rounded-lg md:border">
+          <label className="ios-grouped-row">
+            <span className="sr-only">{t("links.url", locale)}</span>
+            <input className={cn(captureInput, "font-medium")} value={url} onChange={(e) => setUrl(e.target.value)} type="url" required maxLength={4096} placeholder="https://…" autoCapitalize="none" autoCorrect="off" />
+          </label>
+          <label className="ios-grouped-row">
+            <span className="sr-only">{t("links.title", locale)}</span>
+            <input className={captureInput} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder={t("links.title", locale)} />
+          </label>
+        </div>
+      )}
+      <ContainerPicker value={destination} onChange={setDestination} projects={projects} />
+      {link && destination === null && <p className="text-xs text-muted-foreground">{t("links.movePrivate", locale)}</p>}
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {!compactCapture && (
+        <Button type="submit" disabled={pending || !canSave} className="h-11 w-full md:h-9 md:w-auto md:self-end">{submitLabel}</Button>
+      )}
+    </form>
+  );
+
+  if (compactCapture) {
+    return (
+      <Drawer side="bottom" open dismissible={!pending} onOpenChange={(open) => { if (!open) onClose(); }}>
+        <DrawerBackdrop className="bg-black/35" />
+        <DrawerContent className="ios-sheet ios-capture-sheet">
+          <div className="flex shrink-0 flex-col items-center pt-2.5 pb-1.5"><DrawerHandle aria-label={sheetTitle} /></div>
+          <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-1 pb-3">
+            <DrawerClose className="ios-sheet-close" disabled={pending} aria-label={t("common.cancel", locale)}><XIcon aria-hidden="true" /></DrawerClose>
+            <DrawerTitle className="text-[17px] font-semibold tracking-[-0.015em]">{sheetTitle}</DrawerTitle>
+            <button type="submit" form={formId} disabled={pending || !canSave} aria-label={submitLabel} className="ios-sheet-confirm"><CheckIcon aria-hidden="true" /></button>
+          </div>
+          {form}
+        </DrawerContent>
+      </Drawer>
+    );
+  }
+
   return (
     <ResponsiveSheet
       open
       onOpenChange={(open) => { if (!open) onClose(); }}
-      title={t(link ? "links.moveTitle" : "links.new", locale)}
+      title={sheetTitle}
       description={link?.title}
       closeLabel={t("common.cancel", locale)}
       dismissible={!pending}
       dialogClassName="max-w-md gap-5"
       footer={null}
     >
-      <form onSubmit={(event) => void save(event)} className="flex flex-col gap-4">
-        {!link && (
-          <>
-            <label className="flex flex-col gap-1.5">
-              <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("links.url", locale)}</span>
-              <Input className={inputClass} value={url} onChange={(e) => setUrl(e.target.value)} type="url" required maxLength={4096} placeholder="https://…" />
-            </label>
-            <Input className={inputClass} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder={t("links.title", locale)} aria-label={t("links.title", locale)} />
-          </>
-        )}
-        <ContainerPicker value={destination} onChange={setDestination} projects={projects} />
-        {link && destination === null && <p className="text-xs text-muted-foreground">{t("links.movePrivate", locale)}</p>}
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        <Button type="submit" disabled={pending || !canSave} className="h-11 w-full md:h-9 md:w-auto md:self-end">
-          {t(link ? "links.move" : "links.save", locale)}
-        </Button>
-      </form>
+      {form}
+    </ResponsiveSheet>
+  );
+}
+
+function LinkDetails({ link, onClose, onMove }: { link: SavedLink; onClose: () => void; onMove: () => void }) {
+  const { projects } = useStore();
+  const locale = useLocale();
+  const project = link.projectId === null ? null : projects.get(link.projectId);
+  return (
+    <ResponsiveSheet
+      open
+      onOpenChange={(open) => { if (!open) onClose(); }}
+      title={t("links.details", locale)}
+      dialogClassName="max-w-md gap-4"
+      footer={null}
+    >
+      <div className="flex min-w-0 flex-col gap-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <span aria-hidden="true" className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground"><LinkIcon className="size-5" /></span>
+          <h3 className="min-w-0 break-words text-[22px] leading-tight font-semibold tracking-tight">{link.title}</h3>
+        </div>
+        <div className="ios-grouped-card md:rounded-lg md:border">
+          <div className="ios-grouped-row px-3.5 py-3">
+            <span className="text-xs font-semibold text-muted-foreground">{t("links.url", locale)}</span>
+            <p className="mt-0.5 [overflow-wrap:anywhere] text-sm">{link.url}</p>
+          </div>
+          <button
+            type="button" onClick={onMove}
+            className="ios-grouped-row flex min-h-12 w-full items-center gap-2.5 px-3.5 text-left text-sm active:bg-muted/50 md:hover:bg-muted/40"
+          >
+            {project ? <ProjectGlyph project={project} size="sm" /> : <LockIcon aria-hidden="true" className="size-4 text-muted-foreground" />}
+            <span className="min-w-0 flex-1 truncate">{project?.name ?? t("links.private", locale)}</span>
+            <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/70" />
+          </button>
+        </div>
+        <a
+          href={link.url} target="_blank" rel="noopener noreferrer"
+          className={cn(buttonVariants(), "inline-flex h-11 items-center justify-center gap-2 no-underline md:h-9 md:self-end")}
+        >
+          <ExternalLinkIcon aria-hidden="true" className="size-4" />{t("links.open", locale)}
+        </a>
+      </div>
     </ResponsiveSheet>
   );
 }
@@ -105,7 +181,9 @@ export function LinkComposerDialog() {
 
 function LinkRow({ link }: { link: SavedLink }) {
   const locale = useLocale();
-  const [moving, setMoving] = useState(false);
+  const target = new URL(link.url);
+  const subtitle = link.title === target.hostname ? (target.pathname === "/" ? undefined : target.pathname) : target.hostname;
+  const [sheet, setSheet] = useState<"details" | "move" | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   async function remove() {
@@ -130,16 +208,16 @@ function LinkRow({ link }: { link: SavedLink }) {
 
   return (
     <div className="ios-grouped-row flex min-w-0 items-center active:bg-muted/50 md:hover:bg-muted/40">
-      <a href={link.url} target="_blank" rel="noopener noreferrer" className={cn(groupedEntryTargetClass, "flex-1 no-underline")}>
+      <button type="button" onClick={() => setSheet("details")} className={cn(groupedEntryTargetClass, "flex-1")}>
         <GroupedEntryContent
           icon={<LinkIcon className="size-4 text-muted-foreground" />}
           title={link.title}
-          subtitle={new URL(link.url).hostname}
+          subtitle={subtitle}
           trailing={formatRelativeTime(link.createdAt, locale)}
         />
-      </a>
+      </button>
       <Menu presentation="auto" onAction={(value) => {
-        if (value === "move") setMoving(true);
+        if (value === "move") setSheet("move");
         if (value === "delete") void remove();
       }}>
         <MenuTrigger aria-label={t("links.options", locale)} className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "mr-1.5 size-10 shrink-0 md:size-8")} disabled={deleting}>
@@ -155,7 +233,8 @@ function LinkRow({ link }: { link: SavedLink }) {
           </MenuItem>
         </MenuContent>
       </Menu>
-      {moving && <LinkEditor projectId={link.projectId} link={link} onClose={() => setMoving(false)} />}
+      {sheet === "details" && <LinkDetails link={link} onClose={() => setSheet(null)} onMove={() => setSheet("move")} />}
+      {sheet === "move" && <LinkEditor projectId={link.projectId} link={link} onClose={() => setSheet(null)} />}
     </div>
   );
 }
