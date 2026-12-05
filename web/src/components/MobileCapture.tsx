@@ -96,8 +96,7 @@ export function MobileCapture({ userId }: { userId: number }) {
     setAssigneeId(null);
     setStep("form");
     setError("");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [captureOpen]);
+  }, [captureOpen]); // intentionally only when the sheet opens, not when `defaultProject` or `view` change under it
 
   function changeOpen(next: boolean) {
     if (sending.current) return;

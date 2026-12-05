@@ -100,7 +100,7 @@ export function NoteView({ noteId }: { noteId: number }) {
   // Keep the title field in step with changes made elsewhere, unless it's being edited.
   useEffect(() => {
     if (meta && document.activeElement?.id !== `note-title-${noteId}`) setTitle(meta.title);
-  }, [meta?.title, noteId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [meta?.title, noteId]); // intentionally not on `meta`: only a title change should touch the field
 
   useEffect(() => {
     if (!loaded || !editorHost.current) return;
@@ -136,7 +136,7 @@ export function NoteView({ noteId }: { noteId: number }) {
       viewRef.current = null;
       syncRef.current = null;
     };
-  }, [loaded, noteId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loaded, noteId]); // intentionally not on `locale`: the editor is rebuilt only for another note or a fresh load
 
   // A newer revision (a live event, or the snapshot after reconnecting): bring it into the editor.
   const knownRevision = meta?.revision ?? 0;
