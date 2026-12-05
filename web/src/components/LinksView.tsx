@@ -93,7 +93,7 @@ function LinkEditor({ projectId, link, onClose }: { projectId: number | null; li
         </div>
       )}
       <ContainerPicker value={destination} onChange={setDestination} projects={projects} />
-      {!link && <DraftTags tags={tags} onChange={setTags} projectId={destination} />}
+      {!link && <div className="flex"><DraftTags tags={tags} onChange={setTags} projectId={destination} /></div>}
       {link && destination === null && <p className="text-xs text-muted-foreground">{t("links.movePrivate", locale)}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {!compactCapture && (
@@ -166,7 +166,7 @@ function LinkDetails({ link, onClose, onMove }: { link: SavedLink; onClose: () =
             <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/70" />
           </button>
         </div>
-        <EntityTags entity="links" id={link.id} tags={link.tags} projectId={link.projectId} />
+        <div className="flex"><EntityTags entity="links" id={link.id} tags={link.tags} projectId={link.projectId} /></div>
         <a
           href={link.url} target="_blank" rel="noopener noreferrer"
           className={cn(buttonVariants(), "inline-flex h-11 items-center justify-center gap-2 no-underline md:h-9 md:self-end")}

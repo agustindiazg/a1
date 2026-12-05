@@ -140,7 +140,7 @@ export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }:
             />
           </Field>
 
-          <EntityTags entity="projects" id={project.id} tags={project.tags} projectId={project.id} />
+          <EntityTags variant="field" entity="projects" id={project.id} tags={project.tags} projectId={project.id} />
 
           <IconPicker icon={project.icon} onChange={(icon) => void save({ icon })} />
 

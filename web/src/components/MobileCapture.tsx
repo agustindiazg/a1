@@ -342,6 +342,9 @@ export function MobileCapture({ userId }: { userId: number }) {
                     </button>
                   </>
                 )}
+
+                <div className="ml-4 h-[0.5px] bg-[var(--app-separator)]" />
+                <DraftTags variant="row" tags={tags} onChange={setTags} projectId={selected?.id} />
               </div>
 
               {/* Progressive disclosure: collapsed by default so casual capture stays minimal */}
@@ -476,7 +479,6 @@ export function MobileCapture({ userId }: { userId: number }) {
                 )}
               </div>
 
-              <DraftTags tags={tags} onChange={setTags} projectId={selected?.id} />
               {error && (
                 <p role="alert" className="px-1 text-[13px] text-destructive">
                   {error}

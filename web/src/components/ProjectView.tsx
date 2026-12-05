@@ -61,7 +61,7 @@ import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { ProjectLinks, useVisibleLinks } from "@/components/LinksView";
 import { ProjectNotes } from "@/components/NoteList";
-import { TagFilter, TagLabels } from "@/components/TagField";
+import { TagFilterBanner, TagLabels } from "@/components/TagField";
 import { matchesTag, tagKey, uniqueTags } from "../../../shared/tags.ts";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, formatDueDate, localTimezone, todayIso } from "@/lib/dates";
@@ -535,6 +535,10 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         </button>
 
         <div className="ios-glass-cluster liquid-glass">
+          <SortMenu
+            value={sortMode} onChange={changeSortMode} iconOnly triggerClassName="ios-glass-icon-btn"
+            tags={filterTags} activeTag={activeTag} onTagChange={setTagFilter}
+          />
           <button
             type="button"
             className="ios-glass-icon-btn"
@@ -581,7 +585,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
 
           {/* Desktop-only header controls */}
           <div className="hidden items-center gap-2 md:flex">
-            <SortMenu value={sortMode} onChange={changeSortMode} />
+            <SortMenu value={sortMode} onChange={changeSortMode} tags={filterTags} activeTag={activeTag} onTagChange={setTagFilter} />
             <Button variant="outline" size="sm" onClick={() => actions.openDialog("share", project.id)}>
               <UserPlusIcon />
               <span>{t("project.share", locale)}</span>
@@ -645,7 +649,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
       )}
 
       <TagLabels tags={project.tags} />
-      <TagFilter tags={filterTags} active={activeTag} onChange={setTagFilter} />
+      <TagFilterBanner tags={filterTags} active={activeTag} onClear={() => setTagFilter(null)} />
 
       <ProjectNotes projectId={project.id} notes={shownNotes} filtered={activeTag !== null} />
       <ProjectLinks projectId={project.id} links={shownLinks} filtered={activeTag !== null} />

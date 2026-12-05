@@ -238,7 +238,7 @@ export function CreateProjectDialog({ open, onOpenChange, onCreated }: Props) {
           </div>
         </div>
 
-        <DraftTags tags={tags} onChange={setTags} />
+        <DraftTags variant="field" tags={tags} onChange={setTags} />
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
