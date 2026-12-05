@@ -1,0 +1,23 @@
+# Disposable, isolated UAT. Do not apply this Blueprint to an existing service.
+services:
+  - type: web
+    name: a1-links-uat
+    runtime: docker
+    plan: free
+    branch: poc/links
+    dockerfilePath: ./Dockerfile
+    autoDeployTrigger: 'off'
+    healthCheckPath: /api/health
+    envVars:
+      - key: A1_UAT
+        value: '1'
+      - key: A1_UAT_KEY
+        sync: false
+      - key: DATABASE_PATH
+        value: /tmp/a1-uat/todo.db
+      - key: BIND_HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: '3000'
+      - key: TRUST_PROXY
+        value: '1'

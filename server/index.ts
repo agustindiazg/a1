@@ -37,6 +37,7 @@ import {
   revokeOAuthApp,
   type OAuthDeps,
 } from "./oauth.ts";
+import { createUatGate } from "./uat.ts";
 import { getVapidPublicKey, notifyProjectPush, notifyReminderPush } from "./push.ts";
 import {
   computeNextOccurrence,
@@ -59,6 +60,7 @@ import type {
 const scrypt = promisify(scryptCb) as (password: BinaryLike, salt: BinaryLike, keylen: number) => Promise<Buffer>;
 const PORT = Number(process.env.PORT ?? 3000);
 const STATIC_DIR = join(import.meta.dirname, "..", "dist");
+const uatAllows = createUatGate(process.env.A1_UAT === "1", process.env.A1_UAT_KEY);
 const SESSION_DAYS = 30;
 const SESSION_TOUCH_MS = 60_000;
 
@@ -4787,6 +4789,12 @@ const server = createServer((req, res) => requestActor.run({ actor: null }, () =
 async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<unknown> {
   const { pathname, searchParams } = new URL(req.url ?? "/", "http://x");
   try {
+    if (!uatAllows(req.method, pathname, req.headers.authorization)) {
+      return json(res, 401, { error: "UAT access required" }, {
+        "WWW-Authenticate": 'Basic realm="A1 UAT", charset="UTF-8"',
+        "Cache-Control": "no-store",
+      });
+    }
     if (await dispatchPublicOAuth(req, res, pathname, oauthDeps)) return;
     if (pathname === "/mcp" || pathname === "/mcp/readonly") {
       const origin = publicOrigin(req, TRUST_PROXY);
