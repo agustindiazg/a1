@@ -1,0 +1,57 @@
+import Foundation
+
+public typealias LinkID = Int
+
+/// A saved URL (web: SavedLink). Private (`projectId` nil, only its owner sees it) or in a project, where
+/// every member sees it. The server never visits the URL: the title defaults to the host.
+public struct SavedLink: Codable, Hashable, Sendable, Identifiable {
+  public var id: LinkID
+  public var projectId: ProjectID?
+  /// Set only for a private link.
+  public var ownerId: UserID?
+  public var url: String
+  public var title: String
+  public var createdAt: Double
+  /// Optional labels (see `Tags`); nil when the link has none (the server leaves the key out).
+  public var tags: [String]? = nil
+
+  public var host: String? { URL(string: url)?.host() }
+
+  /// Second line of a row: the host when the title is something else, else the path (nil for "/").
+  public var subtitle: String? {
+    guard let components = URL(string: url) else { return nil }
+    if title != components.host() { return components.host() }
+    let path = components.path()
+    return path.isEmpty || path == "/" ? nil : path
+  }
+}
+
+extension APIClient {
+  /// Links you can see: your private ones and those in your projects, newest first.
+  public func links() async throws -> [SavedLink] {
+    try await send("GET", "/api/links")
+  }
+
+  public func createLink(url: String, title: String?, projectId: ProjectID?, tags: [String]) async throws -> SavedLink {
+    struct Body: Encodable { var url: String; var title: String?; var projectId: ProjectID?; var tags: [String]? }
+    return try await send("POST", "/api/links", body: Body(url: url, title: title, projectId: projectId, tags: tags.isEmpty ? nil : tags))
+  }
+
+  /// Moves a link to a project, or makes it private (`projectId` nil).
+  public func moveLink(id: LinkID, projectId: ProjectID?) async throws -> SavedLink {
+    // The server needs `projectId` present, `null` included, so it's encoded by hand.
+    struct Body: Encodable {
+      var projectId: ProjectID?
+      enum K: String, CodingKey { case projectId }
+      func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: K.self)
+        if let projectId { try c.encode(projectId, forKey: .projectId) } else { try c.encodeNil(forKey: .projectId) }
+      }
+    }
+    return try await send("PATCH", "/api/links/\(id)", body: Body(projectId: projectId))
+  }
+
+  public func deleteLink(id: LinkID) async throws {
+    try await sendIgnoringBody("DELETE", "/api/links/\(id)")
+  }
+}

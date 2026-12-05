@@ -6,16 +6,23 @@ import Observation
 /// search actions) can open the same sheets and confirmations the web app opens with `openDialog`.
 @MainActor @Observable
 final class Nav {
-  /// The iPhone bottom dock tabs: Inicio · Hoy · Notas · Perfil. Search is pushed from Inicio's top bar.
-  enum AppTab: Hashable, CaseIterable {
-    case home, today, notes, profile
+  /// The iPhone bottom dock tabs. iOS fits five items (four tabs plus "+"), so Inicio and Perfil are fixed
+  /// and the person picks the two in between (`DockLayout`: Hoy, Notas, Links or a project; Notas · Links by
+  /// default). Search is pushed from Inicio's top bar.
+  enum AppTab: Hashable {
+    case home, today, notes, links, profile
+    /// A project of the person's own, pinned to the dock.
+    case project(ProjectID)
 
+    /// Fixed name for built-in tabs; a project tab is named after its project by the view.
     var title: String {
       switch self {
       case .home: "Inicio"
       case .today: "Hoy"
       case .notes: "Notas"
+      case .links: "Links"
       case .profile: "Perfil"
+      case .project: "Proyecto"
       }
     }
 
@@ -24,25 +31,42 @@ final class Nav {
       case .home: "house"
       case .today: "calendar"
       case .notes: "note.text"
+      case .links: "link"
       case .profile: "person.crop.circle"
+      case .project: "list.bullet"
       }
     }
 
     var selectedSymbol: String {
       switch self {
       case .home: "house.fill"
-      case .today: "calendar"
-      case .notes: "note.text"
       case .profile: "person.crop.circle.fill"
+      default: symbol
       }
     }
 
-    var accessibilityID: String {
+    /// Saved form ("today", "project:12"), also the accessibility id suffix.
+    var key: String {
       switch self {
-      case .home: "tab.home"
-      case .today: "tab.today"
-      case .notes: "tab.notes"
-      case .profile: "tab.profile"
+      case .home: "home"
+      case .today: "today"
+      case .notes: "notes"
+      case .links: "links"
+      case .profile: "profile"
+      case let .project(id): "project:\(id)"
+      }
+    }
+
+    init?(key: String) {
+      switch key {
+      case "home": self = .home
+      case "today": self = .today
+      case "notes": self = .notes
+      case "links": self = .links
+      case "profile": self = .profile
+      default:
+        guard key.hasPrefix("project:"), let id = Int(key.dropFirst("project:".count)) else { return nil }
+        self = .project(id)
       }
     }
   }
@@ -59,12 +83,15 @@ final class Nav {
     case assigned
     case note(NoteID)
     case search
+    /// Notas or Links pushed on Inicio, when they aren't in the dock.
+    case notesList
+    case links
   }
 
   /// A top-level place. On iPad (regular width) it's the sidebar selection; on iPhone it maps to a
   /// tab plus a path, so menus and search can say "go here" without knowing the layout.
   enum Place: Hashable {
-    case today, upcoming, all, assigned, notes, search, profile
+    case today, upcoming, all, assigned, notes, links, search, profile
     case project(ProjectID)
 
     init(_ route: Route) {
@@ -74,7 +101,8 @@ final class Nav {
       case .upcoming: self = .upcoming
       case .all: self = .all
       case .assigned: self = .assigned
-      case .note: self = .notes
+      case .note, .notesList: self = .notes
+      case .links: self = .links
       case .search: self = .search
       }
     }
@@ -88,6 +116,9 @@ final class Nav {
     case editTask(TaskID)
     case dueDate(TaskID)
     case customizeHome
+    /// "Nuevo link", starting in this project (nil: private).
+    case newLink(ProjectID?)
+    case link(LinkID)
 
     var id: String {
       switch self {
@@ -98,6 +129,8 @@ final class Nav {
       case let .editTask(id): "edit-\(id)"
       case let .dueDate(id): "due-\(id)"
       case .customizeHome: "customize-home"
+      case let .newLink(id): "new-link-\(id.map(String.init) ?? "private")"
+      case let .link(id): "link-\(id)"
       }
     }
   }
@@ -141,9 +174,22 @@ final class Nav {
   var detailFocusToken = 0
 
   var tab: AppTab = .home
+  /// The dock's middle tabs (between Inicio and Perfil), as chosen in "Personalizar Inicio".
+  private(set) var dockMiddle: [AppTab] = DockLayout.load()
+  /// Every tab in the dock, in order.
+  var dockTabs: [AppTab] { [.home] + dockMiddle + [.profile] }
+
+  func setDock(_ middle: [AppTab]) {
+    dockMiddle = DockLayout.normalized(middle)
+    DockLayout.save(dockMiddle)
+    if !dockTabs.contains(tab) { tab = .home }
+  }
   var homePath: [Route] = []
   var todayPath: [Route] = []
   var notesPath: [Route] = []
+  var linksPath: [Route] = []
+  /// Each pinned project tab's stack.
+  var projectTabPaths: [ProjectID: [Route]] = [:]
   var searchQuery = ""
   var profilePath: [ProfileRoute] = []
   var sheet: Sheet?
@@ -179,12 +225,17 @@ final class Nav {
       return
     }
     switch place {
+    case .today where !dockTabs.contains(.today): tab = .home; homePath = [.today]
+    case .notes where !dockTabs.contains(.notes): tab = .home; homePath = [.notesList]
+    case .links where !dockTabs.contains(.links): tab = .home; homePath = [.links]
     case .today: tab = .today; todayPath = []
     case .upcoming: tab = .home; homePath = [.upcoming]
     case .all: tab = .home; homePath = [.all]
     case .assigned: tab = .home; homePath = [.assigned]
+    case let .project(id) where dockTabs.contains(.project(id)): tab = .project(id); projectTabPaths[id] = []
     case let .project(id): tab = .home; homePath = [.project(id)]
     case .notes: tab = .notes; notesPath = []
+    case .links: tab = .links; linksPath = []
     case .search: openSearch()
     case .profile: tab = .profile
     }
@@ -197,7 +248,9 @@ final class Nav {
       case .home: homePath
       case .today: todayPath
       case .notes: notesPath
+      case .links: linksPath
       case .profile: []
+      case let .project(id): projectTabPaths[id] ?? []
       }
     }
     set {
@@ -205,7 +258,9 @@ final class Nav {
       case .home: homePath = newValue
       case .today: todayPath = newValue
       case .notes: notesPath = newValue
+      case .links: linksPath = newValue
       case .profile: tab = .home; homePath = newValue
+      case let .project(id): projectTabPaths[id] = newValue
       }
     }
   }
@@ -224,7 +279,11 @@ final class Nav {
       detailPath.append(.note(id))
       return
     }
-    if tab == .profile { tab = .notes; notesPath = [.note(id)] } else { currentPath.append(.note(id)) }
+    if tab == .profile {
+      if dockTabs.contains(.notes) { tab = .notes; notesPath = [.note(id)] } else { tab = .home; homePath = [.note(id)] }
+    } else {
+      currentPath.append(.note(id))
+    }
   }
 
   /// A task's context: opens its note, making one (with the task inside) if it has none.
@@ -241,7 +300,9 @@ final class Nav {
     homePath.removeAll { $0 == .note(id) }
     todayPath.removeAll { $0 == .note(id) }
     notesPath.removeAll { $0 == .note(id) }
+    linksPath.removeAll { $0 == .note(id) }
     detailPath.removeAll { $0 == .note(id) }
+    for key in projectTabPaths.keys { projectTabPaths[key]?.removeAll { $0 == .note(id) } }
   }
 
   /// Selects a task to expand in the Task Detail Inspector, optionally focusing a field.
@@ -277,6 +338,18 @@ final class Nav {
     if split { go(Place(route)) } else { currentPath.append(route) }
   }
 
+  /// The project on screen, read from the navigation itself (not from views appearing), so "+" starts there.
+  var projectOnScreen: ProjectID? {
+    if split {
+      if case let .project(id)? = detailPath.last { return id }
+      if detailPath.isEmpty, case let .project(id)? = selection { return id }
+      return nil
+    }
+    if case let .project(id)? = currentPath.last { return id }
+    if currentPath.isEmpty, case let .project(id) = tab { return id }
+    return nil
+  }
+
   /// "Hoy" is on screen (new tasks then default to today).
   var onToday: Bool {
     if split { return selection == .today && detailPath.isEmpty }
@@ -286,6 +359,11 @@ final class Nav {
   /// "Notas" list is on screen on iPhone (so the dock's main action creates a note directly).
   var onNotesRoot: Bool {
     !split && tab == .notes && notesPath.isEmpty
+  }
+
+  /// "Links" list is on screen on iPhone (so the dock's main action saves a new link).
+  var onLinksRoot: Bool {
+    !split && tab == .links && linksPath.isEmpty
   }
 
   /// A note editor is on top of the active stack on iPhone (hides the bottom dock for full editing height).
@@ -301,7 +379,9 @@ final class Nav {
       case .home: homePath = []
       case .today: todayPath = []
       case .notes: notesPath = []
+      case .links: linksPath = []
       case .profile: profilePath = []
+      case let .project(id): projectTabPaths[id] = []
       }
     } else {
       tab = target
@@ -314,6 +394,8 @@ final class Nav {
     guard !split else { return }
     if case let .project(id) = currentPath.last {
       currentProjectId = id
+    } else if case let .project(id) = tab, currentPath.isEmpty {
+      currentProjectId = id
     } else {
       currentProjectId = nil
     }
@@ -324,7 +406,10 @@ final class Nav {
     homePath.removeAll { $0 == .project(project) }
     todayPath.removeAll { $0 == .project(project) }
     notesPath.removeAll { $0 == .project(project) }
+    linksPath.removeAll { $0 == .project(project) }
     detailPath.removeAll { $0 == .project(project) }
+    projectTabPaths[project] = nil
+    if tab == .project(project) { tab = .home }
     if selection == .project(project) { selection = .today }
   }
 
@@ -339,7 +424,9 @@ final class Nav {
       case .home: place = homePath.last.map(Place.init)
       case .today: place = .today
       case .notes: place = .notes
+      case .links: place = .links
       case .profile: place = .profile
+      case let .project(id): place = projectTabPaths[id]?.last.map(Place.init) ?? .project(id)
       }
     }
     split = value
@@ -353,7 +440,7 @@ final class Nav {
   }
 
   func reset() {
-    homePath = []; todayPath = []; notesPath = []; profilePath = []; detailPath = []
+    homePath = []; todayPath = []; notesPath = []; linksPath = []; profilePath = []; detailPath = []; projectTabPaths = [:]
     tab = .home; selection = .today
     selectedTaskId = nil; detailFocusField = nil
     sheet = nil
@@ -387,5 +474,34 @@ final class Nav {
       let id = UserDefaults.standard.integer(forKey: Self.lastProjectKey)
       if projects[id] != nil { open(id) }
     }
+  }
+}
+
+/// Which tabs sit between Inicio and Perfil in the iPhone dock: Hoy, Notas, Links or projects. Saved on this device.
+enum DockLayout {
+  static let key = "a1.dock.middle"
+  /// Inicio · Notas · Links · Perfil (Hoy is a tile in Inicio).
+  static let defaults: [Nav.AppTab] = [.notes, .links]
+  /// The built-in ones that can be picked, in dock order (projects go after them).
+  static let builtIns: [Nav.AppTab] = [.today, .notes, .links]
+  /// Four tabs plus "+" is all iOS shows before folding the rest into "Más".
+  static let maxMiddle = 2
+
+  static func load() -> [Nav.AppTab] {
+    guard let raw = UserDefaults.standard.string(forKey: key) else { return defaults }
+    return normalized(raw.split(separator: ",").compactMap { Nav.AppTab(key: String($0)) })
+  }
+
+  static func save(_ middle: [Nav.AppTab]) {
+    UserDefaults.standard.set(middle.map(\.key).joined(separator: ","), forKey: key)
+  }
+
+  /// Built-ins in dock order, then projects in the order they were picked; at most `maxMiddle`, no Inicio/Perfil.
+  static func normalized(_ middle: [Nav.AppTab]) -> [Nav.AppTab] {
+    var projects: [Nav.AppTab] = []
+    for tab in middle {
+      if case .project = tab, !projects.contains(tab) { projects.append(tab) }
+    }
+    return Array((builtIns.filter(middle.contains) + projects).prefix(maxMiddle))
   }
 }

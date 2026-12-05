@@ -18,6 +18,7 @@ struct CreateProjectSheet: View {
   @State private var name = ""
   @State private var icon = ""
   @State private var color: ProjectColor?
+  @State private var tags: [String] = []
   @State private var busy = false
   @FocusState private var nameFocused: Bool
 
@@ -72,6 +73,10 @@ struct CreateProjectSheet: View {
         Section("Ícono") {
           ProjectEmojiPicker(icon: $icon)
         }
+
+        Section {
+          TagsRow(draft: $tags, projectId: nil)
+        }
       }
       .a1SheetFrame(minWidth: 440, minHeight: 460)
       .navigationTitle("Nuevo proyecto")
@@ -107,7 +112,7 @@ struct CreateProjectSheet: View {
     busy = true
     Task {
       let chosenIcon = icon.isEmpty ? nil : icon
-      if let project = await store.createProject(name: trimmed, icon: chosenIcon, color: color) {
+      if let project = await store.createProject(name: trimmed, icon: chosenIcon, color: color, tags: tags) {
         dismiss()
         nav.open(project.id)
       } else {
@@ -321,6 +326,7 @@ struct ProjectSettingsSheet: View {
   @State private var color: ProjectColor?
   @State private var cover: ProjectCover?
   @State private var policy: InvitePolicy = .members
+  @State private var tags: [String] = []
   @State private var loaded = false
 
   var body: some View {
@@ -335,6 +341,7 @@ struct ProjectSettingsSheet: View {
               .onChange(of: descriptionText) { _, v in
                 if v.count > 500 { descriptionText = String(v.prefix(500)) }
               }
+            TagsRow(draft: $tags, projectId: projectId)
             VStack(alignment: .leading, spacing: 10) {
               Text("Ícono")
               ProjectEmojiPicker(icon: $icon)
@@ -399,6 +406,7 @@ struct ProjectSettingsSheet: View {
           color = project.color
           cover = project.cover
           policy = project.invitePolicy
+          tags = project.tags
           loaded = true
         }
       }
@@ -418,6 +426,10 @@ struct ProjectSettingsSheet: View {
       cover: cover != project.cover ? .some(cover) : nil,
       invitePolicy: store.isOwner(project.id) && policy != project.invitePolicy ? policy : nil
     )
+    // Tags go one at a time (like the web), so a teammate's edits to other tags aren't overwritten.
+    let before = Set(project.tags.map(Tags.key)), after = Set(tags.map(Tags.key))
+    for tag in project.tags where !after.contains(Tags.key(tag)) { store.setTag(.project(project.id), tag, add: false) }
+    for tag in tags where !before.contains(Tags.key(tag)) { store.setTag(.project(project.id), tag, add: true) }
     dismiss()
     Task { await store.updateProject(project.id, update) }
   }

@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A part of Inicio that can be shown, hidden and reordered ("Personalizar Inicio").
 enum HomeSection: String, CaseIterable, Codable, Identifiable {
-  case today, upcoming, all, assigned, notes, projects, archived
+  case today, upcoming, all, assigned, notes, links, projects, archived
 
   var id: String { rawValue }
 
@@ -14,6 +14,7 @@ enum HomeSection: String, CaseIterable, Codable, Identifiable {
     case .all: "Todas"
     case .assigned: "Asignadas a mí"
     case .notes: "Notas recientes"
+    case .links: "Links recientes"
     case .projects: "Mis proyectos"
     case .archived: "Archivados"
     }
@@ -26,6 +27,7 @@ enum HomeSection: String, CaseIterable, Codable, Identifiable {
     case .all: "tray.fill"
     case .assigned: "person.crop.circle.badge.checkmark"
     case .notes: "note.text"
+    case .links: "link"
     case .projects: "list.bullet"
     case .archived: "archivebox"
     }
@@ -63,6 +65,7 @@ enum HomeLayout {
     .init(section: .all, visible: true),
     .init(section: .assigned, visible: true),
     .init(section: .notes, visible: false),
+    .init(section: .links, visible: false),
     .init(section: .projects, visible: true),
     .init(section: .archived, visible: true),
   ]
@@ -98,12 +101,17 @@ enum HomeLayout {
 /// "Personalizar Inicio": a switch per section and drag handles to reorder. Changes apply live.
 struct HomeCustomizeSheet: View {
   @Environment(\.dismiss) private var dismiss
+  @Environment(Nav.self) private var nav
+  @Environment(AppStore.self) private var store
   @AppStorage(HomeLayout.key) private var layoutRaw = ""
   @State private var items: [HomeLayoutItem] = []
 
   var body: some View {
     NavigationStack {
       List {
+        #if os(iOS)
+        if !nav.split { dockSection }
+        #endif
         Section {
           ForEach($items, id: \.section) { $item in
             Toggle(isOn: Binding(get: { item.visible || item.section.alwaysVisible }, set: { item.visible = $0 })) {
@@ -118,11 +126,16 @@ struct HomeCustomizeSheet: View {
             .accessibilityIdentifier("home.section.\(item.section.rawValue)")
           }
           .onMove { items.move(fromOffsets: $0, toOffset: $1) }
+        } header: {
+          Text("Inicio")
         } footer: {
           Text("Arrastrá para cambiar el orden. Se guarda en este dispositivo.")
         }
         Section {
-          Button("Restablecer") { items = HomeLayout.defaults }
+          Button("Restablecer") {
+            items = HomeLayout.defaults
+            nav.setDock(DockLayout.defaults)
+          }
         }
       }
       #if os(iOS)
@@ -140,4 +153,45 @@ struct HomeCustomizeSheet: View {
     }
     .presentationDetents([.medium, .large])
   }
+
+  #if os(iOS)
+  /// "Barra inferior": Inicio and Perfil are fixed; two of Hoy, Notas, Links or a project go in between.
+  private var dockSection: some View {
+    Section {
+      Label("Inicio", systemImage: "house")
+        .foregroundStyle(.secondary)
+      ForEach(DockLayout.builtIns, id: \.self) { tab in
+        dockToggle(tab) { Label(tab.title, systemImage: tab.symbol) }
+      }
+      ForEach(store.orderedProjects) { project in
+        dockToggle(.project(project.id)) {
+          Label {
+            Text(project.displayName)
+          } icon: {
+            ProjectBadge(project: project, size: 22)
+          }
+        }
+      }
+      Label("Perfil", systemImage: "person.crop.circle")
+        .foregroundStyle(.secondary)
+    } header: {
+      Text("Barra inferior")
+    } footer: {
+      Text("Inicio y Perfil siempre están. Elegí dos más: Hoy, Notas, Links o un proyecto. Lo que no esté en la barra sigue en Inicio.")
+    }
+    .moveDisabled(true)
+  }
+
+  private func dockToggle(_ tab: Nav.AppTab, @ViewBuilder label: () -> some View) -> some View {
+    let on = nav.dockMiddle.contains(tab)
+    return Toggle(isOn: Binding(
+      get: { on },
+      set: { nav.setDock($0 ? nav.dockMiddle + [tab] : nav.dockMiddle.filter { $0 != tab }) }
+    )) {
+      label()
+    }
+    .disabled(!on && nav.dockMiddle.count >= DockLayout.maxMiddle)
+    .accessibilityIdentifier("dock.\(tab.key)")
+  }
+  #endif
 }

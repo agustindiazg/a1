@@ -75,10 +75,12 @@ public struct TaskProject: Codable, Hashable, Sendable, Identifiable {
   public var ownerId: UserID
   public var position: Double
   public var members: [Profile]
+  /// Optional labels (see `Tags`); empty when the project has none.
+  public var tags: [String]
 
   public init(
     id: ProjectID, name: String, description: String? = nil, icon: String?, color: ProjectColor?, cover: ProjectCover? = nil,
-    invitePolicy: InvitePolicy, ownerId: UserID, position: Double, members: [Profile]
+    invitePolicy: InvitePolicy, ownerId: UserID, position: Double, members: [Profile], tags: [String] = []
   ) {
     self.id = id
     self.name = name
@@ -90,9 +92,10 @@ public struct TaskProject: Codable, Hashable, Sendable, Identifiable {
     self.ownerId = ownerId
     self.position = position
     self.members = members
+    self.tags = tags
   }
 
-  enum CodingKeys: String, CodingKey { case id, name, description, icon, color, cover, invitePolicy, ownerId, position, members }
+  enum CodingKeys: String, CodingKey { case id, name, description, icon, color, cover, invitePolicy, ownerId, position, members, tags }
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -106,6 +109,7 @@ public struct TaskProject: Codable, Hashable, Sendable, Identifiable {
     ownerId = try c.decode(UserID.self, forKey: .ownerId)
     position = try c.decode(Double.self, forKey: .position)
     members = try c.decode([Profile].self, forKey: .members)
+    tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
   }
 }
 
@@ -275,6 +279,8 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
   public var assignedTo: UserID?
   /// The note this task is a checkbox line of, or nil. Tasks have no description: context lives in notes.
   public var noteId: NoteID?
+  /// Optional labels (see `Tags`); empty when the task has none.
+  public var tags: [String]
   public var createdBy: UserID?
   public var completedBy: UserID?
   /// Name of the API token that created this task (e.g. "Claude"), or nil if created in an app.
@@ -297,6 +303,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
     reminders: [TaskReminder] = [],
     assignedTo: UserID? = nil,
     noteId: NoteID? = nil,
+    tags: [String] = [],
     createdBy: UserID? = nil,
     completedBy: UserID? = nil,
     createdVia: String? = nil,
@@ -317,6 +324,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
     self.reminders = reminders
     self.assignedTo = assignedTo
     self.noteId = noteId
+    self.tags = tags
     self.createdBy = createdBy
     self.completedBy = completedBy
     self.createdVia = createdVia
@@ -326,7 +334,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
 
   enum CodingKeys: String, CodingKey {
     case id, projectId, title, done, position, dueDate, dueTime, dueTz, priority, recurrence, subtasks, reminders
-    case assignedTo, noteId, createdBy, completedBy, createdVia, createdAt, updatedAt
+    case assignedTo, noteId, tags, createdBy, completedBy, createdVia, createdAt, updatedAt
   }
 
   public init(from decoder: Decoder) throws {
@@ -345,6 +353,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
     reminders = try c.decodeIfPresent([TaskReminder].self, forKey: .reminders) ?? []
     assignedTo = try c.decodeIfPresent(UserID.self, forKey: .assignedTo)
     noteId = try c.decodeIfPresent(NoteID.self, forKey: .noteId)
+    tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
     createdBy = try c.decodeIfPresent(UserID.self, forKey: .createdBy)
     completedBy = try c.decodeIfPresent(UserID.self, forKey: .completedBy)
     createdVia = try c.decodeIfPresent(String.self, forKey: .createdVia)
@@ -431,6 +440,8 @@ public enum ServerEvent: Sendable {
   /// A note was created or changed (metadata only: refetch the body when `revision` moved).
   case note(NoteMeta)
   case noteRemoved(noteId: NoteID)
+  /// Links you can see changed (created, moved, deleted, retagged): reload them.
+  case linksChanged
 
   /// Decodes one SSE message. Unknown event names return nil so newer servers don't break old apps.
   public static func decode(name: String, data: Data) throws -> ServerEvent? {
@@ -487,6 +498,8 @@ public enum ServerEvent: Sendable {
     case "note-removed":
       struct P: Decodable { var noteId: NoteID }
       return .noteRemoved(noteId: try d.decode(P.self, from: data).noteId)
+    case "links-changed":
+      return .linksChanged
     default:
       return nil
     }

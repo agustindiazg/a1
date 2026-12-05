@@ -205,6 +205,7 @@ extension APIClient {
     subtasks: [String]? = nil,
     reminders: [ReminderInput]? = nil,
     assignedTo: UserID?,
+    tags: [String]? = nil,
     clientOpId: String
   ) async throws -> TaskItem {
     struct Body: Encodable {
@@ -217,6 +218,7 @@ extension APIClient {
       var subtasks: [String]?
       var reminders: [ReminderInput]?
       var assignedTo: UserID?
+      var tags: [String]?
       var clientOpId: String
     }
     return try await send(
@@ -225,7 +227,7 @@ extension APIClient {
       body: Body(
         title: title, dueDate: dueDate, dueTime: dueTime, dueTz: dueTz,
         priority: priority, recurrence: recurrence, subtasks: subtasks, reminders: reminders,
-        assignedTo: assignedTo, clientOpId: clientOpId
+        assignedTo: assignedTo, tags: tags, clientOpId: clientOpId
       )
     )
   }
