@@ -320,6 +320,16 @@ export const DEFAULT_PROJECT_PREFS: ProjectPrefs = {};
 export const TOKEN_SCOPES = ["read", "tasks:write", "projects:write", "notes:write", "sharing"] as const;
 export type TokenScope = (typeof TOKEN_SCOPES)[number];
 
+/**
+ * The one place that decides what a set of picked scopes means: unknown names are dropped, `read` is
+ * always included, and the result is in TOKEN_SCOPES order. Every entry point (token creation, the
+ * OAuth `scope` parameter, stored rows, the consent screen) must go through it so they can't drift.
+ */
+export function normalizeScopes(picked: Iterable<string>): TokenScope[] {
+  const set = new Set<string>(picked);
+  return TOKEN_SCOPES.filter((s) => s === "read" || set.has(s));
+}
+
 export const TOKEN_SCOPE_PRESETS = {
   read: ["read"],
   tasks: ["read", "tasks:write"],

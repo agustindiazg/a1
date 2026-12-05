@@ -10,6 +10,7 @@ import { isIP } from "node:net";
 import { db, tx, one, all, type OAuthClientRow, type OAuthCodeRow, type OAuthRefreshTokenRow } from "./db.ts";
 import {
   TOKEN_SCOPES,
+  normalizeScopes,
   type OAuthAppGrant,
   type OAuthApproveRequest,
   type OAuthAuthorizePreview,
@@ -322,16 +323,11 @@ function matchesRegisteredRedirectUri(requested: string, registeredUris: string[
 
 function parseScopeParam(raw: string | null | undefined): TokenScope[] {
   if (!raw || !raw.trim()) return ["read", "tasks:write"];
+  const parts = raw.trim().split(/\s+/);
   const valid = new Set<string>(TOKEN_SCOPES);
-  const picked = new Set<TokenScope>(["read"]);
-  for (const part of raw.trim().split(/\s+/)) {
-    if (!part) continue;
-    if (!valid.has(part)) {
-      throw new OAuthError(400, "invalid_scope", `Unknown scope: ${part}`);
-    }
-    picked.add(part as TokenScope);
-  }
-  return TOKEN_SCOPES.filter((s) => picked.has(s));
+  const unknown = parts.find((part) => !valid.has(part));
+  if (unknown !== undefined) throw new OAuthError(400, "invalid_scope", `Unknown scope: ${unknown}`);
+  return normalizeScopes(parts);
 }
 
 function validateCodeChallenge(challenge: string, method: string): void {
