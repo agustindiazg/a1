@@ -11,7 +11,7 @@ import { MobileCapture } from "@/components/MobileCapture";
 import { ProjectView } from "@/components/ProjectView";
 import { NameDialog } from "@/components/NameDialog";
 import { ProfileView } from "@/components/ProfileView";
-import { LinksHomeView } from "@/components/LinksView";
+import { LinkComposerDialog, LinksHomeView } from "@/components/LinksView";
 import { NotesHomeView } from "@/components/NotesHomeView";
 // The note editor (CodeMirror) loads on first use.
 const NoteView = lazy(() => import("@/components/NoteView").then((m) => ({ default: m.NoteView })));
@@ -276,6 +276,7 @@ export function App() {
       )}
       {isMobile && user && !onboardingOpen && <MobileCapture key={user.id} userId={user.id} />}
       <ProjectDialogs />
+      {user && <LinkComposerDialog />}
       {!isMobile && <CommandPalette />}
       <ShortcutsDialog />
       <UpdateBanner />

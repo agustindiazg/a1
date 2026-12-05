@@ -20,6 +20,7 @@ import {
   ClipboardCopyIcon,
   EraserIcon,
   FilePlusIcon,
+  LinkIcon,
   ListChecksIcon,
   LogOutIcon,
   PencilIcon,
@@ -72,6 +73,10 @@ export function ProjectMenuItems({ project }: { project: Project }) {
           <FilePlusIcon />
         </MenuItemIcon>
         {t("notes.new", locale)}
+      </MenuItem>
+      <MenuItem value="new-link">
+        <MenuItemIcon><LinkIcon /></MenuItemIcon>
+        {t("links.new", locale)}
       </MenuItem>
       <MenuItem value="rename">
         <MenuItemIcon>
@@ -209,6 +214,10 @@ export async function runProjectAction(project: Project | undefined, value: stri
   }
   if (value === "new-note") {
     await actions.createNote(project.id);
+    return;
+  }
+  if (value === "new-link") {
+    actions.openLinkComposer(project.id);
     return;
   }
   if (value === "copy-markdown") {

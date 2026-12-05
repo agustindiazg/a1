@@ -106,7 +106,7 @@ export type State = {
   /** Notes you can see (metadata only; an open note loads its body). */
   notes: ReadonlyMap<number, NoteMeta>;
   linkRevision: number;
-  linkComposerOpen: boolean;
+  linkComposer: { projectId: number | null } | null;
   /** The note open in the note view. */
   currentNoteId: number | null;
   /** This user's per-project display prefs. Projects without an entry use DEFAULT_PROJECT_PREFS. */
@@ -162,7 +162,7 @@ let state: State = {
   tasks: new Map(),
   notes: new Map(),
   linkRevision: 0,
-  linkComposerOpen: false,
+  linkComposer: null,
   currentNoteId: initialRoute.kind === "note" ? initialRoute.noteId : null,
   prefs: new Map(),
   users: new Map(),
@@ -778,7 +778,7 @@ function signedOut(): void {
     tasks: new Map(),
     notes: new Map(),
     linkRevision: 0,
-    linkComposerOpen: false,
+    linkComposer: null,
     currentNoteId: null,
     prefs: new Map(),
     users: new Map(),
@@ -998,13 +998,14 @@ export const actions = {
     set((s) => ({ linkRevision: s.linkRevision + 1 }));
   },
 
-  openLinkComposer(): void {
-    if (state.view !== "links") actions.selectView("links");
-    set({ linkComposerOpen: true });
+  openLinkComposer(projectId: number | null = null): void {
+    if (projectId !== null && !state.projects.has(projectId)) return;
+    if (projectId === null && state.view !== "links") actions.selectView("links");
+    set({ linkComposer: { projectId } });
   },
 
   closeLinkComposer(): void {
-    set({ linkComposerOpen: false });
+    set({ linkComposer: null });
   },
 
   selectTask(id: number | null, opts?: { focus?: "title" | "subtasks" }): void {
