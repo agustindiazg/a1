@@ -271,7 +271,7 @@ test("GET /api/me/export: an attachment with account, projects, tasks, prefs and
 
   assert.equal(ex.format, EXPORT_FORMAT);
   assert.ok(!Number.isNaN(Date.parse(ex.exportedAt)));
-  assert.deepEqual(Object.keys(ex).sort(), ["account", "apiTokens", "exportedAt", "format", "notes", "projects"]);
+  assert.deepEqual(Object.keys(ex).sort(), ["account", "apiTokens", "exportedAt", "format", "links", "notes", "projects"]);
   assert.equal(ex.account.id, alice.id);
   assert.equal(ex.account.username, "ex_alice");
   assert.equal(ex.account.displayName, "Alice");

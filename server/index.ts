@@ -51,7 +51,7 @@ import {
 } from "../shared/types.ts";
 import type {
   AccountExport, AdminAction, AdminAuditEntry, AdminBulkResult, AdminUser, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Note, NoteEdit, NoteMeta, NoteRevision, NoteRevisionInfo,
-  NoteSearchResult, Project, ProjectColor, ProjectCover, ProjectPrefs, Me, Profile,
+  NoteSearchResult, Project, ProjectColor, ProjectCover, ProjectPrefs, Me, Profile, SavedLink,
   RecurrenceRule, ReminderInput, ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Subtask, Task, TaskPatchResponse,
   TaskPriority, TaskReminder, TokenScope, UserSearchResponse, UserSearchResult,
 } from "../shared/types.ts";
@@ -688,6 +688,7 @@ type ProjectAction =
   | "view" // see the project, its tasks and its invite link; per-user state (prefs, seen); leave it
   | "edit-tasks" // add, edit, move, delete, restore tasks
   | "edit-notes" // create, edit, move, delete, restore the project's notes
+  | "edit-links" // create, move, delete the project's links
   | "edit-settings" // rename, icon, color, cover
   | "invite" // add people by username (POST /members); depends on the project's invitePolicy
   | "manage-invite-links" // create, rotate or disable the invite link
@@ -714,6 +715,7 @@ const ROLE_ALLOWS: Record<ProjectAction, (a: ProjectAccess) => boolean> = {
   "view": () => true,
   "edit-tasks": (a) => a.role === "owner" || a.role === "member",
   "edit-notes": (a) => a.role === "owner" || a.role === "member",
+  "edit-links": (a) => a.role === "owner" || a.role === "member",
   "edit-settings": (a) => a.role === "owner" || a.role === "member",
   "invite": (a) => a.role === "owner" || (a.role === "member" && a.invitePolicy === "members"),
   "manage-invite-links": (a) => a.role === "owner",
@@ -728,6 +730,7 @@ const DENIED: Record<ProjectAction, string> = {
   "view": "You can't view this project",
   "edit-tasks": "You can't edit tasks in this project",
   "edit-notes": "You can't edit notes in this project",
+  "edit-links": "You can't edit links in this project",
   "edit-settings": "You can't change this project's settings",
   "invite": "Only the owner can invite people to this project",
   "manage-invite-links": "Only the owner can manage invite links",
@@ -842,7 +845,8 @@ function projectIdOfEvent<K extends ServerEventName>(type: K, data: ServerEvents
   return null;
 }
 
-function eventAllowedForStream(s: { allowedProjectIds: ReadonlySet<number> | null }, type: ServerEventName, projectId: number | null): boolean {
+function eventAllowedForStream(s: { allowedProjectIds: ReadonlySet<number> | null; tokenId: number | null }, type: ServerEventName, projectId: number | null): boolean {
+  if (type === "links-changed") return s.tokenId === null;
   if (!s.allowedProjectIds) return true;
   if (type === "projects-order") return false;
   // Private notes belong to no project, so a token restricted to some projects never sees them.
@@ -2178,6 +2182,7 @@ route("GET", "/api/me/export", (_req, res, { user }) => {
       tasks: tasksOf(l.id, user.id),
     })),
     notes: all<NoteRow>(qNotes.fullForUser, user.id).map(toNote),
+    links: all<LinkRow>(linksByUser, user.id, user.id).map(toSavedLink),
     apiTokens: all<ApiTokenRow>(q.tokensForUser, user.id).map((t) => ({ name: t.name, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
   };
   // Usernames match USERNAME_PATTERN (letters, digits, _ . -), so they're safe inside the quoted filename.
@@ -3717,6 +3722,83 @@ function revertNote(actor: NoteActor, id: number, revision: number): NoteRow {
   if (!r) throw new HttpError(404, "Revision not found");
   return updateNote(actor, existing, { title: r.title, icon: r.icon, body: r.body, baseRevision: existing.revision }, { separateRevision: true });
 }
+
+// ---------- Links (web sessions only for this prototype) ----------
+
+type LinkRow = { id: number; project_id: number | null; owner_id: number | null; url: string; title: string; created_at: number };
+
+const linksByUser = db.prepare(`
+  SELECT l.* FROM links l
+  WHERE l.owner_id = ? OR l.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?)
+  ORDER BY l.created_at DESC, l.id DESC
+`);
+const linkById = db.prepare("SELECT * FROM links WHERE id = ?");
+const insertLink = db.prepare("INSERT INTO links (project_id, owner_id, url, title, created_at) VALUES (?, ?, ?, ?, ?) RETURNING *");
+const moveLink = db.prepare("UPDATE links SET project_id = ?, owner_id = ? WHERE id = ? RETURNING *");
+const deleteLink = db.prepare("DELETE FROM links WHERE id = ?");
+
+function toSavedLink(link: LinkRow): SavedLink {
+  return { id: link.id, projectId: link.project_id, ownerId: link.owner_id, url: link.url, title: link.title, createdAt: link.created_at };
+}
+
+function requireEditableLink(user: SessionUser, id: number): LinkRow {
+  const link = one<LinkRow>(linkById, id);
+  if (!link || (link.project_id === null && link.owner_id !== user.id)) throw new HttpError(404, "Link not found");
+  if (link.project_id !== null) requireCan(user, link.project_id, "edit-links");
+  return link;
+}
+
+function linkAudience(link: LinkRow): number[] {
+  return link.project_id === null ? [link.owner_id!] : memberIds(link.project_id);
+}
+
+function parseSavedUrl(input: unknown): URL {
+  const value = text(input, "url", 4096);
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new HttpError(400, "Enter a valid HTTP or HTTPS URL");
+  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) {
+    throw new HttpError(400, "Enter an HTTP or HTTPS URL without embedded credentials");
+  }
+  return url;
+}
+
+route("GET", "/api/links", (_req, res, { user }) => {
+  json(res, 200, all<LinkRow>(linksByUser, user.id, user.id).map(toSavedLink), { "Cache-Control": "no-store" });
+});
+
+route("POST", "/api/links", async (req, res, { user }) => {
+  const body = await readJson(req);
+  const url = parseSavedUrl(body.url);
+  const title = body.title === undefined || body.title === "" ? url.hostname : text(body.title, "title", 200);
+  const projectId = parseOptionalId(body.projectId, "projectId");
+  if (projectId !== null) requireCan(user, projectId, "edit-links");
+  const link = one<LinkRow>(insertLink, projectId, projectId === null ? user.id : null, url.href, title, Date.now())!;
+  sendTo(linkAudience(link), "links-changed", {});
+  json(res, 201, toSavedLink(link));
+});
+
+route("PATCH", "/api/links/:id", async (req, res, { user, params }) => {
+  const body = await readJson(req);
+  if (body.projectId === undefined) throw new HttpError(400, "projectId is required");
+  const projectId = parseOptionalId(body.projectId, "projectId");
+  const before = requireEditableLink(user, Number(params.id));
+  if (projectId !== null) requireCan(user, projectId, "edit-links");
+  if (projectId === before.project_id) return json(res, 200, toSavedLink(before));
+  const link = one<LinkRow>(moveLink, projectId, projectId === null ? user.id : null, before.id)!;
+  sendTo([...new Set([...linkAudience(before), ...linkAudience(link)])], "links-changed", {});
+  json(res, 200, toSavedLink(link));
+});
+
+route("DELETE", "/api/links/:id", (_req, res, { user, params }) => {
+  const link = requireEditableLink(user, Number(params.id));
+  deleteLink.run(link.id);
+  sendTo(linkAudience(link), "links-changed", {});
+  json(res, 200, { ok: true });
+});
 
 route("POST", "/api/notes", async (req, res, { user }) => {
   const body = await readJson(req);

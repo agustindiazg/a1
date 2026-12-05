@@ -132,6 +132,7 @@ export type AccountExport = {
   projects: (Project & { myPrefs: ProjectPrefs; tasks: Task[] })[];
   /** Every note you can see (yours and those in your projects), with its Markdown body. */
   notes: Note[];
+  links: SavedLink[];
   /** Names only, never secrets. */
   apiTokens: { name: string; createdAt: number; lastUsedAt: number | null }[];
 };
@@ -412,6 +413,16 @@ export type UserSearchResponse = { users: UserSearchResult[] };
 
 /** PATCH /api/projects/:id/prefs  body: Partial<ProjectPrefs>  → ProjectPrefs */
 
+/** Exactly one container is set: a project, or a private owner. */
+export type SavedLink = {
+  id: number;
+  projectId: number | null;
+  ownerId: number | null;
+  url: string;
+  title: string;
+  createdAt: number;
+};
+
 /** Events pushed over Server-Sent Events at /api/events, keyed by event name. */
 export type ServerEvents = {
   task: { task: Task };
@@ -440,6 +451,8 @@ export type ServerEvents = {
   note: { note: NoteMeta };
   /** A note was deleted, or the receiver can no longer see it. */
   "note-removed": { noteId: number; projectId: number | null };
+  /** Invalidate links; never put saved URLs in the event history. */
+  "links-changed": Record<string, never>;
   /** A personal task reminder fired. Sent only to the reminder owner's connected devices. */
   reminder: {
     reminderId: number;

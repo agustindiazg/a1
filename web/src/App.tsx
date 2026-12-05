@@ -1,4 +1,4 @@
-import { CalendarIcon, HomeIcon, NotebookTextIcon, PlusIcon, SettingsIcon, SquarePenIcon, UserRoundIcon } from "lucide-react";
+import { CalendarIcon, HomeIcon, LinkIcon, NotebookTextIcon, PlusIcon, SettingsIcon, SquarePenIcon, UserRoundIcon } from "lucide-react";
 import { t, useLocale } from "@/lib/i18n";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm";
@@ -11,6 +11,7 @@ import { MobileCapture } from "@/components/MobileCapture";
 import { ProjectView } from "@/components/ProjectView";
 import { NameDialog } from "@/components/NameDialog";
 import { ProfileView } from "@/components/ProfileView";
+import { LinksHomeView } from "@/components/LinksView";
 import { NotesHomeView } from "@/components/NotesHomeView";
 // The note editor (CodeMirror) loads on first use.
 const NoteView = lazy(() => import("@/components/NoteView").then((m) => ({ default: m.NoteView })));
@@ -113,7 +114,7 @@ export function App() {
   const inProfileStack = view === "admin" || view === "profile" || view === "settings";
   const hasActiveProject = [...projects.values()].some((l) => !prefsOf(l.id).archived);
   const showMobileDock = view !== "note";
-  const mobileActionKind = inProfileStack ? "settings" : view === "notes" ? "note" : "task";
+  const mobileActionKind = inProfileStack ? "settings" : view === "notes" ? "note" : view === "links" ? "link" : "task";
 
   return (
     <>
@@ -160,6 +161,8 @@ export function App() {
                   <ProjectsHomeView />
                 ) : view === "search" ? (
                   <SearchView />
+                ) : view === "links" ? (
+                  <LinksHomeView />
                 ) : view === "notes" ? (
                   <NotesHomeView />
                 ) : view === "note" && currentNoteId !== null ? (
@@ -179,7 +182,7 @@ export function App() {
             <TaskDetailPane />
           </div>
 
-          {/* Mobile: subtle edge veil + 4-icon Floating Liquid Glass Dock paired with circular main action button */}
+          {/* Mobile: subtle edge veil + Floating Liquid Glass Dock paired with circular main action button */}
           {showMobileDock && (
             <>
               <div aria-hidden="true" className="mobile-glass-dock-backdrop md:hidden" />
@@ -215,6 +218,15 @@ export function App() {
                   <button
                     type="button"
                     className="mobile-glass-tab"
+                    aria-label={t("nav.links", locale)}
+                    aria-current={view === "links" ? "page" : undefined}
+                    onClick={() => actions.selectView("links")}
+                  >
+                    <LinkIcon aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="mobile-glass-tab"
                     aria-label={t("nav.profile", locale)}
                     aria-current={inProfileStack ? "page" : undefined}
                     onClick={() => actions.selectView("profile")}
@@ -238,14 +250,14 @@ export function App() {
                       ? t("settings.title", locale)
                       : mobileActionKind === "note"
                         ? t("notes.new", locale)
-                        : t("task.new", locale)
+                        : mobileActionKind === "link" ? t("links.new", locale) : t("task.new", locale)
                   }
                   onClick={() =>
                     mobileActionKind === "settings"
                       ? actions.openSettings()
                       : mobileActionKind === "note"
                         ? void actions.createNote(null)
-                        : actions.setCaptureOpen(true)
+                        : mobileActionKind === "link" ? actions.openLinkComposer() : actions.setCaptureOpen(true)
                   }
                   className="mobile-glass-fab liquid-glass"
                 >

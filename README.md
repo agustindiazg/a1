@@ -95,6 +95,10 @@ trigger, such as `<DialogClose className={buttonVariants({ variant: "outline" })
 
 UI SDK is in **beta** (`0.1.0-beta.x`), so its APIs may still change.
 
+## Links (prototype)
+
+Use **Links** or **New link** in the desktop command palette. Save a URL privately or choose a project; a project's **Links** section also lets you save directly into it. Private links are visible only to you. Project links are visible to members, and project editors can move or delete them. The server never visits the URL; the host is the default title. Previews, MCP and native share capture are not part of this prototype.
+
 ## How live sync works
 
 ```

@@ -83,6 +83,7 @@ export type ActiveView =
   | "assigned"
   | "search"
   | "notes"
+  | "links"
   | "note"
   | "admin"
   | "profile"
@@ -104,6 +105,8 @@ export type State = {
   tasks: ReadonlyMap<number, Task>;
   /** Notes you can see (metadata only; an open note loads its body). */
   notes: ReadonlyMap<number, NoteMeta>;
+  linkRevision: number;
+  linkComposerOpen: boolean;
   /** The note open in the note view. */
   currentNoteId: number | null;
   /** This user's per-project display prefs. Projects without an entry use DEFAULT_PROJECT_PREFS. */
@@ -158,6 +161,8 @@ let state: State = {
   projects: new Map(),
   tasks: new Map(),
   notes: new Map(),
+  linkRevision: 0,
+  linkComposerOpen: false,
   currentNoteId: initialRoute.kind === "note" ? initialRoute.noteId : null,
   prefs: new Map(),
   users: new Map(),
@@ -171,6 +176,7 @@ let state: State = {
     initialRoute.kind === "assigned" ||
     initialRoute.kind === "search" ||
     initialRoute.kind === "notes" ||
+    initialRoute.kind === "links" ||
     initialRoute.kind === "note" ||
     initialRoute.kind === "admin" ||
     initialRoute.kind === "profile" ||
@@ -296,6 +302,7 @@ function currentRouteTarget(s: State): RouteTarget {
   if (s.view === "assigned") return { kind: "assigned" };
   if (s.view === "search") return { kind: "search" };
   if (s.view === "notes") return { kind: "notes" };
+  if (s.view === "links") return { kind: "links" };
   if (s.view === "note" && s.currentNoteId !== null) return { kind: "note", noteId: s.currentNoteId };
   if (s.view === "admin") return { kind: "admin" };
   if (s.view === "profile") return { kind: "profile" };
@@ -535,7 +542,9 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
                 ? "settings"
                 : route.kind === "note"
                   ? "note"
-                  : s.view === "projects" ||
+                  : route.kind === "links"
+                    ? "links"
+                    : s.view === "projects" ||
                     s.view === "today" ||
                     s.view === "upcoming" ||
                     s.view === "all" ||
@@ -736,6 +745,7 @@ function connect(): void {
   );
   on(source, "user", ({ user }) => set((s) => applyProfile(s, user)));
   on(source, "me", ({ me }) => applyMe(me));
+  on(source, "links-changed", () => actions.invalidateLinks());
   on(source, "note", ({ note }) => set((s) => ({ notes: withEntry(s.notes, note.id, note) })));
   on(source, "note-removed", ({ noteId }) => set((s) => ({ notes: without(s.notes, noteId) })));
   on(source, "reminder", (ev) => {
@@ -767,6 +777,8 @@ function signedOut(): void {
     projects: new Map(),
     tasks: new Map(),
     notes: new Map(),
+    linkRevision: 0,
+    linkComposerOpen: false,
     currentNoteId: null,
     prefs: new Map(),
     users: new Map(),
@@ -807,6 +819,7 @@ addEventListener("popstate", (event) => {
     target.kind === "assigned" ||
     target.kind === "search" ||
     target.kind === "notes" ||
+    target.kind === "links" ||
     target.kind === "admin" ||
     target.kind === "profile"
   ) {
@@ -972,13 +985,26 @@ export const actions = {
     void actions.markProjectSeen(id);
   },
 
-  selectView(view: "projects" | "today" | "upcoming" | "all" | "assigned" | "search" | "notes" | "profile" | "admin"): void {
+  selectView(view: "projects" | "today" | "upcoming" | "all" | "assigned" | "search" | "notes" | "links" | "profile" | "admin"): void {
     startViewPending = false;
     const kind = classifyNavTransition(state.view, state.currentProjectId, view, state.currentProjectId);
     runNavTransition(kind, () => {
       set({ view, joinToken: null, selectedTaskId: null, detailFocus: null });
     });
     syncRouteUrl({ kind: view });
+  },
+
+  invalidateLinks(): void {
+    set((s) => ({ linkRevision: s.linkRevision + 1 }));
+  },
+
+  openLinkComposer(): void {
+    if (state.view !== "links") actions.selectView("links");
+    set({ linkComposerOpen: true });
+  },
+
+  closeLinkComposer(): void {
+    set({ linkComposerOpen: false });
   },
 
   selectTask(id: number | null, opts?: { focus?: "title" | "subtasks" }): void {

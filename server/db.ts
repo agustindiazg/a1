@@ -478,6 +478,21 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS reminders_task_user ON task_reminders(task_id, user_id);
 `);
 
+// Links follow the same ownership invariant as notes.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS links (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+    owner_id   INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    url        TEXT NOT NULL,
+    title      TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    CHECK ((project_id IS NULL) <> (owner_id IS NULL))
+  );
+  CREATE INDEX IF NOT EXISTS links_project ON links(project_id);
+  CREATE INDEX IF NOT EXISTS links_owner ON links(owner_id);
+`);
+
 // ---------- notes: Markdown pages in a project, or private to one person ----------
 
 // Exactly one of project_id / owner_id is set: a project note belongs to the project (deleted with it),
