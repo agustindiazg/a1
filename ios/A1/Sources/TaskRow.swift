@@ -1,10 +1,31 @@
 import A1Kit
 import SwiftUI
 
-/// One task. On iOS: tapping the checkbox (a wide, full-height target) completes it (a task with
-/// subtasks has a chevron there that shows them instead), tapping
-/// anywhere else opens the task detail, swiping left deletes, and long-press opens the task menu.
+/// One task, plus its subtasks when opened. On iOS: tapping the checkbox (a wide, full-height
+/// target) completes it, tapping anywhere else opens the task detail, swiping left deletes, and
+/// long-press opens the task menu. A task with subtasks has a chevron instead of the checkbox: it
+/// lists them as rows of their own right under the task (List animates inserting rows smoothly,
+/// which it doesn't do for a row that grows), each checkable there.
 struct TaskRow: View {
+  let task: TaskItem
+  let showProject: Bool
+  var hideTodayDue = false
+  var grouped = false
+  @State private var expanded = false
+
+  var body: some View {
+    TaskRowContent(task: task, showProject: showProject, hideTodayDue: hideTodayDue, grouped: grouped, expanded: $expanded)
+    #if os(iOS)
+    if expanded {
+      ForEach(task.subtasks) { sub in
+        SubtaskRow(task: task, subtask: sub, grouped: grouped, isLast: sub.id == task.subtasks.last?.id)
+      }
+    }
+    #endif
+  }
+}
+
+private struct TaskRowContent: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   @AppStorage("a1.density") private var densityRaw = AppDensity.comfortable.rawValue
@@ -12,9 +33,10 @@ struct TaskRow: View {
   let showProject: Bool
   var hideTodayDue = false
   var grouped = false
-  /// Subtasks shown inline under the row (tap the "0/5" chip), so they can be checked off
-  /// without opening the task.
-  @State private var expanded = false
+  @Binding var expanded: Bool
+  #if os(macOS)
+  @State private var subtasksHeight: CGFloat = 0
+  #endif
   #if os(macOS)
   @State private var hovering = false
   #endif
@@ -86,9 +108,10 @@ struct TaskRow: View {
       }
       .opacity(hovering || selected ? 1 : 0)
     }
-    if expanded && !task.subtasks.isEmpty {
+    if !task.subtasks.isEmpty {
       InlineSubtasks(task: task, accent: Color.accentColor, leading: 28, trailing: 0)
         .padding(.top, 4)
+        .modifier(Reveal(shown: expanded, height: $subtasksHeight))
     }
     }
     .padding(.horizontal, 10)
@@ -127,7 +150,6 @@ struct TaskRow: View {
     let vPad: CGFloat = compact ? 8 : 11
     let hPad: CGFloat = grouped ? 16 : 20
 
-    VStack(alignment: .leading, spacing: 0) {
     HStack(alignment: .top, spacing: 0) {
       // Checkbox: its own wide, full-height tap target (the whole leading gutter), so completing
       // never needs precision and never opens the detail by accident.
@@ -136,7 +158,7 @@ struct TaskRow: View {
       let hasSubtasks = !task.subtasks.isEmpty
       Button {
         if hasSubtasks {
-          withAnimation(.snappy(duration: 0.25)) { expanded.toggle() }
+          withAnimation(.smooth(duration: 0.3)) { expanded.toggle() }
         } else {
           store.toggle(task.id)
         }
@@ -187,15 +209,8 @@ struct TaskRow: View {
       .accessibilityHint("Abrir detalles")
     }
     .fixedSize(horizontal: false, vertical: true)
-
-    if expanded && !task.subtasks.isEmpty {
-      InlineSubtasks(task: task, accent: accent, leading: hPad + 36, trailing: hPad)
-        .padding(.top, -vPad + 2)
-        .padding(.bottom, vPad - 2)
-        .transition(.opacity.combined(with: .move(edge: .top)))
-    }
-    }
     .opacity(task.id < 0 ? 0.6 : 1) // not confirmed by the server yet
+    .listRowSeparator(expanded && !task.subtasks.isEmpty ? .hidden : .automatic, edges: .bottom)
     .listRowInsets(EdgeInsets())
     .listRowBackground(
       Group {
@@ -278,7 +293,7 @@ struct TaskRow: View {
             Text("·").font(.caption).foregroundStyle(.tertiary)
           }
           Button {
-            withAnimation(.snappy(duration: 0.25)) { expanded.toggle() }
+            withAnimation(.smooth(duration: 0.3)) { expanded.toggle() }
           } label: {
             HStack(spacing: 3) {
               Image(systemName: "checklist")
@@ -343,6 +358,25 @@ struct TaskRow: View {
   }
 }
 
+#if os(macOS)
+/// Opens content like a drawer: its height grows from 0 to its measured size (so the list row
+/// resizes smoothly) while it fades in, instead of being inserted and sliding over the row.
+private struct Reveal: ViewModifier {
+  let shown: Bool
+  @Binding var height: CGFloat
+
+  func body(content: Content) -> some View {
+    content
+      .fixedSize(horizontal: false, vertical: true)
+      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+      .frame(height: shown ? height : 0, alignment: .top)
+      .clipped()
+      .opacity(shown ? 1 : 0)
+      .allowsHitTesting(shown)
+      .accessibilityHidden(!shown)
+  }
+}
+
 /// A task's subtasks listed under its row, each checkable in place. Checking the last one
 /// completes the task (see `AppStore.toggleSubtask`).
 private struct InlineSubtasks: View {
@@ -382,6 +416,63 @@ private struct InlineSubtasks: View {
     }
   }
 }
+
+#endif
+
+#if os(iOS)
+/// One subtask as a list row of its own under its open task, lined up with the task's title.
+/// Tapping it checks it off; checking the last one completes the task (`AppStore.toggleSubtask`).
+private struct SubtaskRow: View {
+  @Environment(AppStore.self) private var store
+  @AppStorage("a1.density") private var densityRaw = AppDensity.comfortable.rawValue
+  let task: TaskItem
+  let subtask: Subtask
+  let grouped: Bool
+  let isLast: Bool
+
+  var body: some View {
+    let accent = store.projects[task.projectId]?.color?.color ?? Color.accentColor
+    let compact = densityRaw == AppDensity.compact.rawValue
+    let hPad: CGFloat = grouped ? 16 : 20
+    let vPad: CGFloat = compact ? 8 : 11
+    Button { store.toggleSubtask(subtask.id, in: task.id) } label: {
+      HStack(alignment: .firstTextBaseline, spacing: 10) {
+        Image(systemName: subtask.done ? "checkmark.circle.fill" : "circle")
+          .font(.system(size: 18))
+          .foregroundStyle(subtask.done ? accent : Color(.tertiaryLabel))
+          .contentTransition(.symbolEffect(.replace))
+        Text(subtask.title)
+          .font(.subheadline)
+          .strikethrough(subtask.done)
+          .foregroundStyle(subtask.done ? .secondary : .primary)
+          .multilineTextAlignment(.leading)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .padding(.top, 6)
+      .padding(.bottom, isLast ? vPad + 2 : 6)
+      .padding(.leading, hPad + 36)
+      .padding(.trailing, hPad)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .opacity(subtask.id < 0 ? 0.6 : 1)
+    .sensoryFeedback(.selection, trigger: subtask.done)
+    .accessibilityLabel(subtask.title)
+    .accessibilityValue(subtask.done ? "Completada" : "Pendiente")
+    .alignmentGuide(.listRowSeparatorLeading) { _ in hPad + 36 }
+    .listRowSeparator(.hidden, edges: .top)
+    .listRowSeparator(isLast ? .automatic : .hidden, edges: .bottom)
+    .listRowInsets(EdgeInsets())
+    .listRowBackground(grouped ? Color.a1CardBackground : Color.a1SurfaceBackground)
+    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+      Button(role: .destructive) { store.deleteSubtask(subtask.id, from: task.id) } label: {
+        Label("Eliminar", systemImage: "trash")
+      }
+      .tint(.red)
+    }
+  }
+}
+#endif
 
 /// The task menu (web: the ⋯ on each task): Editar, Nota, Fecha ▸, Asignar a ▸, Mover a ▸, Eliminar.
 struct TaskMenuItems: View {

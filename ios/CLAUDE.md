@@ -62,6 +62,16 @@ iPhone only: SwiftUI lays out the same code differently on the Mac. These rules 
   `NavigationSplitView` and Administración's `TabView` in `AppShell`). The window toolbar ends up broken: the
   title sits next to the traffic lights and the sidebar slides under the title bar. Swap them in one step.
 
+## Lists
+
+- Never grow or shrink a `List` row to show more content (an `if expanded { … }` inside the row, a height or
+  `.transition` animation). The list resizes the cell in one jump and the content animates inside it: it slides
+  in the middle of a tall empty cell when opening and draws over the rows above when closing. Show the extra
+  content as **rows of their own** instead (the list animates inserting and removing rows natively). `TaskRow`
+  shows the pattern: its body is the task row plus a `ForEach` of `SubtaskRow`s when open, so call sites don't change.
+- Check an animation in slow motion before shipping it: temporarily set its duration to ~3s, take a burst of
+  screenshots right after the tap in a UI test, and look at the frames.
+
 ## Text editing
 
 - The note editor is `NSTextView` on the Mac (`NoteEditor.swift`). Markdown styling goes through
