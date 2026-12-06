@@ -493,6 +493,22 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS links_owner ON links(owner_id);
 `);
 
+// Custom views: one person's own page that joins several projects (e.g. "Compras" = Súper + Verdulería).
+// Personal: other members never see them. project_ids is a JSON array of ids, in the order chosen; ids of
+// projects the person left or that were deleted stay stored and are filtered out when read.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS views (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    icon        TEXT,
+    project_ids TEXT NOT NULL,
+    position    REAL NOT NULL,
+    created_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS views_user ON views(user_id, position);
+`);
+
 // ---------- notes: Markdown pages in a project, or private to one person ----------
 
 // Exactly one of project_id / owner_id is set: a project note belongs to the project (deleted with it),

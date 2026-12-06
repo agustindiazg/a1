@@ -228,7 +228,9 @@ struct CaptureSheet: View {
         guard !ready else { return }
         ready = true
         // The project on screen: "+" inside a project starts there, for a task, a note or a link.
-        let here = nav.projectOnScreen ?? nav.currentProjectId
+        // In a view, its first project.
+        let viewProject = nav.viewOnScreen.flatMap { store.customView($0) }.flatMap { store.projects(in: $0).first?.id }
+        let here = nav.projectOnScreen ?? viewProject ?? nav.currentProjectId
         noteProjectId = here
         linkProjectId = here
         noteBody = UserDefaults.standard.string(forKey: noteDraftKey) ?? ""

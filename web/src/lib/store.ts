@@ -61,6 +61,7 @@ import {
   type StartView,
   type ServerEvents,
   type Snapshot,
+  type CustomView,
   type Subtask,
   type Task,
   type TaskPatchResponse,
@@ -77,6 +78,7 @@ export type ProjectDialog = { kind: "share" | "rename" | "settings" | "transfer-
 export type ActiveView =
   | "projects"
   | "project"
+  | "custom-view"
   | "today"
   | "upcoming"
   | "all"
@@ -96,7 +98,7 @@ export type Settling = "hold" | "leave";
 
 export type DetailFocusRequest = { taskId: number; field: "title" | "subtasks"; seq: number };
 
-const TASK_VIEWS: ReadonlySet<ActiveView> = new Set(["project", "today", "upcoming", "all", "assigned"]);
+const TASK_VIEWS: ReadonlySet<ActiveView> = new Set(["project", "custom-view", "today", "upcoming", "all", "assigned"]);
 
 export type State = {
   phase: "loading" | "signed-out" | "ready";
@@ -109,6 +111,10 @@ export type State = {
   linkComposer: { projectId: number | null } | null;
   /** The note open in the note view. */
   currentNoteId: number | null;
+  /** Your custom views (pages joining several projects), in order. */
+  customViews: readonly CustomView[];
+  /** The custom view open in the "custom-view" view. */
+  currentCustomViewId: number | null;
   /** This user's per-project display prefs. Projects without an entry use DEFAULT_PROJECT_PREFS. */
   prefs: ReadonlyMap<number, ProjectPrefs>;
   /** Known profiles by user id (includes former members). Never key anything on usernames. */
@@ -164,6 +170,8 @@ let state: State = {
   linkRevision: 0,
   linkComposer: null,
   currentNoteId: initialRoute.kind === "note" ? initialRoute.noteId : null,
+  customViews: [],
+  currentCustomViewId: initialRoute.kind === "custom-view" ? initialRoute.viewId : null,
   prefs: new Map(),
   users: new Map(),
   lastSeen: new Map(),
@@ -178,6 +186,7 @@ let state: State = {
     initialRoute.kind === "notes" ||
     initialRoute.kind === "links" ||
     initialRoute.kind === "note" ||
+    initialRoute.kind === "custom-view" ||
     initialRoute.kind === "admin" ||
     initialRoute.kind === "profile" ||
     initialRoute.kind === "settings" ||
@@ -223,6 +232,7 @@ function schedulePersistSnapshot(): void {
       prefs: Object.fromEntries([...state.prefs.entries()]),
       users: Object.fromEntries([...state.users.entries()]),
       lastSeen: Object.fromEntries([...state.lastSeen.entries()]),
+      views: [...state.customViews],
       onlineUserIds: [],
     };
     void saveCachedSnapshot(snap);
@@ -304,6 +314,7 @@ function currentRouteTarget(s: State): RouteTarget {
   if (s.view === "notes") return { kind: "notes" };
   if (s.view === "links") return { kind: "links" };
   if (s.view === "note" && s.currentNoteId !== null) return { kind: "note", noteId: s.currentNoteId };
+  if (s.view === "custom-view" && s.currentCustomViewId !== null) return { kind: "custom-view", viewId: s.currentCustomViewId };
   if (s.view === "admin") return { kind: "admin" };
   if (s.view === "profile") return { kind: "profile" };
   if (s.view === "settings") return { kind: "settings", section: s.settingsSection };
@@ -542,6 +553,8 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
                 ? "settings"
                 : route.kind === "note"
                   ? "note"
+                  : route.kind === "custom-view"
+                  ? "custom-view"
                   : route.kind === "links"
                     ? "links"
                     : s.view === "projects" ||
@@ -552,6 +565,7 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
                     s.view === "search" ||
                     s.view === "notes" ||
                     s.view === "note" ||
+                    s.view === "custom-view" ||
                     s.view === "settings"
                   ? s.view
                   : defaultView;
@@ -572,6 +586,9 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
       // Older caches have no notes.
       notes: new Map((snap.notes ?? []).map((n) => [n.id, n])),
       currentNoteId: route.kind === "note" ? route.noteId : s.currentNoteId,
+      // Older caches have no views.
+      customViews: snap.views ?? [],
+      currentCustomViewId: route.kind === "custom-view" ? route.viewId : s.currentCustomViewId,
       // JSON object keys arrive as strings.
       prefs: new Map(Object.entries(snap.prefs).map(([id, p]) => [Number(id), p])),
       users,
@@ -746,6 +763,7 @@ function connect(): void {
   on(source, "user", ({ user }) => set((s) => applyProfile(s, user)));
   on(source, "me", ({ me }) => applyMe(me));
   on(source, "links-changed", () => actions.invalidateLinks());
+  on(source, "views", ({ views }) => set({ customViews: views }));
   on(source, "note", ({ note }) => set((s) => ({ notes: withEntry(s.notes, note.id, note) })));
   on(source, "note-removed", ({ noteId }) => set((s) => ({ notes: without(s.notes, noteId) })));
   on(source, "reminder", (ev) => {
@@ -780,6 +798,8 @@ function signedOut(): void {
     linkRevision: 0,
     linkComposer: null,
     currentNoteId: null,
+    customViews: [],
+    currentCustomViewId: null,
     prefs: new Map(),
     users: new Map(),
     lastSeen: new Map(),
@@ -824,6 +844,8 @@ addEventListener("popstate", (event) => {
     target.kind === "profile"
   ) {
     commit(target.kind, state.currentProjectId, () => set({ view: target.kind, joinToken: null }));
+  } else if (target.kind === "custom-view") {
+    commit("custom-view", state.currentProjectId, () => set({ view: "custom-view", currentCustomViewId: target.viewId, joinToken: null }));
   } else if (target.kind === "note") {
     commit("note", state.currentProjectId, () => set({ view: "note", currentNoteId: target.noteId, joinToken: null }));
   } else if (target.kind === "settings") {
@@ -992,6 +1014,38 @@ export const actions = {
       set({ view, joinToken: null, selectedTaskId: null, detailFocus: null });
     });
     syncRouteUrl({ kind: view });
+  },
+
+  selectCustomView(id: number): void {
+    startViewPending = false;
+    const kind = classifyNavTransition(state.view, state.currentProjectId, "custom-view", state.currentProjectId);
+    runNavTransition(kind, () => {
+      set({ view: "custom-view", currentCustomViewId: id, joinToken: null, selectedTaskId: null, detailFocus: null });
+    });
+    syncRouteUrl({ kind: "custom-view", viewId: id });
+  },
+
+  /** Creates a view and opens it. Throws so the dialog can show why. */
+  async createCustomView(input: { name: string; icon: string | null; projectIds: number[] }): Promise<CustomView> {
+    const view = await api<CustomView>("POST", "/api/views", input);
+    set((s) => ({ customViews: [...s.customViews.filter((v) => v.id !== view.id), view] }));
+    actions.selectCustomView(view.id);
+    return view;
+  },
+
+  async updateCustomView(id: number, patch: { name?: string; icon?: string | null; projectIds?: number[] }): Promise<void> {
+    const view = await api<CustomView>("PATCH", `/api/views/${id}`, patch);
+    set((s) => ({ customViews: s.customViews.map((v) => (v.id === id ? view : v)) }));
+  },
+
+  async deleteCustomView(id: number): Promise<void> {
+    await api("DELETE", `/api/views/${id}`);
+    set((s) => ({ customViews: s.customViews.filter((v) => v.id !== id) }));
+    if (state.view === "custom-view" && state.currentCustomViewId === id) {
+      if (typeof matchMedia === "function" && matchMedia("(max-width: 767px)").matches) actions.selectView("projects");
+      else if (state.currentProjectId !== null && state.projects.has(state.currentProjectId)) actions.selectProject(state.currentProjectId);
+      else actions.selectView("today");
+    }
   },
 
   invalidateLinks(): void {

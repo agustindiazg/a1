@@ -346,15 +346,16 @@ export function LinksHomeView() {
   );
 }
 
-export function ProjectLinks({ projectId }: { projectId: number }) {
+/** The links of a project, or of all the projects a custom view joins (new ones go in the first). */
+export function ProjectLinks({ projectIds }: { projectIds: readonly number[] }) {
   const locale = useLocale();
   const { links } = useVisibleLinks();
-  const inProject = links?.filter((link) => link.projectId === projectId);
-  if (!inProject?.length) return null;
+  const inProject = links?.filter((link) => link.projectId !== null && projectIds.includes(link.projectId));
+  if (!inProject?.length || projectIds.length === 0) return null;
   return (
     <section className="flex flex-col gap-2" aria-label={t("nav.links", locale)}>
       <h2 className={groupHeading}>{t("nav.links", locale)}</h2>
-      <LinkList links={inProject} onCreate={() => actions.openLinkComposer(projectId)} />
+      <LinkList links={inProject} onCreate={() => actions.openLinkComposer(projectIds[0]!)} />
     </section>
   );
 }

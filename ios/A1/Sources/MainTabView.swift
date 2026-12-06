@@ -135,10 +135,11 @@ struct MainTabView: View {
     }
   }
 
-  /// The dock, minus pinned projects that are gone (deleted, left).
+  /// The dock, minus pinned projects and views that are gone (deleted, left).
   private var visibleDock: [Nav.AppTab] {
     nav.dockTabs.filter { tab in
       if case let .project(id) = tab { return store.projects[id] != nil }
+      if case let .view(id) = tab { return store.customView(id) != nil }
       return true
     }
   }
@@ -152,6 +153,18 @@ struct MainTabView: View {
           Image(uiImage: Self.emojiImage(icon))
         } else {
           Image(systemName: "list.bullet")
+        }
+      }
+      .labelStyle(.iconOnly)
+      .accessibilityIdentifier("tab.\(tab.key)")
+    } else if case let .view(id) = tab, let view = store.customView(id) {
+      Label {
+        Text(view.name)
+      } icon: {
+        if let icon = view.icon {
+          Image(uiImage: Self.emojiImage(icon))
+        } else {
+          Image(systemName: tab.symbol)
         }
       }
       .labelStyle(.iconOnly)
@@ -203,6 +216,10 @@ struct MainTabView: View {
       NavigationStack(path: Binding(get: { nav.projectTabPaths[id] ?? [] }, set: { nav.projectTabPaths[id] = $0 })) {
         ProjectDetailView(projectId: id).navigationDestination(for: Nav.Route.self, destination: RouteView.init)
       }
+    case let .view(id):
+      NavigationStack(path: Binding(get: { nav.viewTabPaths[id] ?? [] }, set: { nav.viewTabPaths[id] = $0 })) {
+        CustomViewDetailView(viewId: id).navigationDestination(for: Nav.Route.self, destination: RouteView.init)
+      }
     }
   }
 
@@ -230,6 +247,7 @@ struct RouteView: View {
   var body: some View {
     switch route {
     case let .project(id): ProjectDetailView(projectId: id)
+    case let .customView(id): CustomViewDetailView(viewId: id)
     case .today: SmartListView(kind: .today)
     case .upcoming: SmartListView(kind: .upcoming)
     case .all: SmartListView(kind: .all)
@@ -265,6 +283,8 @@ struct AppPresentations: ViewModifier {
           case .customizeHome: HomeCustomizeSheet()
           case let .newLink(projectId): NewLinkSheet(initialProjectId: projectId)
           case let .link(id): LinkDetailSheet(linkId: id)
+          case .newView: CustomViewSheet(viewId: nil)
+          case let .editView(id): CustomViewSheet(viewId: id)
           }
         }
         .presentationSizing(.form) // iPad: a centered form, not a full page
@@ -323,6 +343,7 @@ struct AppPresentations: ViewModifier {
   private var confirmTitle: String {
     switch nav.confirm {
     case let .deleteProject(id): "¿Eliminar “\(store.projects[id]?.name ?? "")”?"
+    case let .deleteView(id): "¿Eliminar la vista “\(store.customView(id)?.name ?? "")”?"
     case let .leaveProject(id): "¿Salir de “\(store.projects[id]?.name ?? "")”?"
     case let .clearCompleted(id):
       store.completedTasks(in: id).count == 1 ? "¿Limpiar 1 tarea completada?" : "¿Limpiar \(store.completedTasks(in: id).count) tareas completadas?"
@@ -337,6 +358,7 @@ struct AppPresentations: ViewModifier {
       (store.projects[id]?.members.count ?? 0) > 1
         ? "El proyecto y sus tareas se van a eliminar para todas las personas con las que está compartido."
         : "El proyecto y todas sus tareas se van a eliminar."
+    case .deleteView: "Solo se elimina la vista: sus proyectos, tareas y notas quedan como están."
     case .leaveProject: "Vas a perder el acceso hasta que alguien te la vuelva a compartir."
     case let .clearCompleted(id):
       (store.projects[id]?.members.count ?? 0) > 1
@@ -353,6 +375,11 @@ struct AppPresentations: ViewModifier {
       Button("Eliminar proyecto", role: .destructive) {
         nav.close(id)
         Task { await store.deleteProject(id) }
+      }
+    case let .deleteView(id):
+      Button("Eliminar vista", role: .destructive) {
+        nav.close(view: id)
+        store.deleteCustomView(id)
       }
     case let .leaveProject(id):
       Button("Salir del proyecto", role: .destructive) {

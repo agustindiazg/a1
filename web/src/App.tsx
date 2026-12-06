@@ -44,7 +44,7 @@ function isEditableElement(el: Element | null): boolean {
 }
 
 export function App() {
-  const { phase, projects, view, currentProjectId, currentNoteId, joinToken, user, onboardingOpen } = useStore();
+  const { phase, projects, view, currentProjectId, currentNoteId, currentCustomViewId, customViews, joinToken, user, onboardingOpen } = useStore();
   const locale = useLocale();
   const isMobile = useIsMobile();
   const sidebarCollapsed = useSidebarCollapsed();
@@ -65,7 +65,7 @@ export function App() {
 
   useEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0;
-  }, [view, currentProjectId, currentNoteId]);
+  }, [view, currentProjectId, currentNoteId, currentCustomViewId]);
 
   useShortcut(
     "mod+k",
@@ -109,8 +109,9 @@ export function App() {
   }, []);
 
   const project = currentProjectId === null ? undefined : projects.get(currentProjectId);
+  const customView = view === "custom-view" ? customViews.find((v) => v.id === currentCustomViewId) : undefined;
   const inProjectsStack =
-    view === "projects" || view === "project" || view === "upcoming" || view === "all" || view === "assigned" || view === "search";
+    view === "projects" || view === "project" || view === "custom-view" || view === "upcoming" || view === "all" || view === "assigned" || view === "search";
   const inProfileStack = view === "admin" || view === "profile" || view === "settings";
   const hasActiveProject = [...projects.values()].some((l) => !prefsOf(l.id).archived);
   const showMobileDock = view !== "note";
@@ -169,6 +170,8 @@ export function App() {
                   <Suspense fallback={<LoadingView />}>
                     <NoteView key={currentNoteId} noteId={currentNoteId} />
                   </Suspense>
+                ) : view === "custom-view" && customView ? (
+                  <SmartView key={`view:${customView.id}`} mode="custom" customView={customView} onOpenProjects={() => actions.selectView("projects")} />
                 ) : view === "today" || view === "upcoming" || view === "all" || view === "assigned" ? (
                   <SmartView key={view} mode={view} onOpenProjects={() => actions.selectView("projects")} />
                 ) : project ? (

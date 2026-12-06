@@ -97,6 +97,11 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/links": "session-only",
   "PATCH /api/links/:id": "session-only",
   "DELETE /api/links/:id": "session-only",
+  "GET /api/views": "session-only",
+  "POST /api/views": "session-only",
+  "PATCH /api/views/:id": "session-only",
+  "PATCH /api/views/order": "session-only",
+  "DELETE /api/views/:id": "session-only",
   "POST /api/notes": "notes:write",
   "GET /api/notes/search": "read",
   "GET /api/notes/:id": "read",
@@ -351,6 +356,16 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
         return { path: "/api/links/1", body: { projectId: null } };
       case "DELETE /api/links/:id":
         return { path: "/api/links/1" };
+      case "GET /api/views":
+        return { path: "/api/views" };
+      case "POST /api/views":
+        return { path: "/api/views", body: { name: "Token view", projectIds: [1] } };
+      case "PATCH /api/views/:id":
+        return { path: "/api/views/1", body: { name: "Renamed" } };
+      case "PATCH /api/views/order":
+        return { path: "/api/views/order", body: { viewIds: [] } };
+      case "DELETE /api/views/:id":
+        return { path: "/api/views/1" };
       case "POST /api/notes":
         return { path: "/api/notes", body: { title: "Token note" } };
       case "GET /api/notes/search":

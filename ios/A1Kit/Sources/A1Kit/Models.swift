@@ -395,6 +395,8 @@ public struct Snapshot: Codable, Sendable {
   public var users: [UserID: Profile]
   public var lastSeen: [ProjectID: Double]
   public var onlineUserIds: [UserID]
+  /// Your custom views (servers before views don't send it).
+  public var views: [CustomView]?
 
   /// The default "My tasks" project (the user's oldest non-archived owned project), used for quick capture and Siri.
   public var inboxProject: TaskProject? {
@@ -433,6 +435,8 @@ public enum ServerEvent: Sendable {
   case noteRemoved(noteId: NoteID)
   /// Links you can see changed (created, moved, deleted): reload them.
   case linksChanged
+  /// Your custom views changed (all of them, in order).
+  case views([CustomView])
 
   /// Decodes one SSE message. Unknown event names return nil so newer servers don't break old apps.
   public static func decode(name: String, data: Data) throws -> ServerEvent? {
@@ -491,6 +495,9 @@ public enum ServerEvent: Sendable {
       return .noteRemoved(noteId: try d.decode(P.self, from: data).noteId)
     case "links-changed":
       return .linksChanged
+    case "views":
+      struct P: Decodable { var views: [CustomView] }
+      return .views(try d.decode(P.self, from: data).views)
     default:
       return nil
     }

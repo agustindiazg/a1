@@ -24,6 +24,8 @@ public final class AppStore {
   /// The last load of `links` failed and there's nothing to show.
   public private(set) var linksFailed = false
   private var linksLoad: Task<Void, Never>?
+  /// Your custom views (pages joining several projects), in order.
+  public private(set) var customViews: [CustomView] = []
   public private(set) var prefs: [ProjectID: ProjectPrefs] = [:]
   public private(set) var users: [UserID: Profile] = [:]
   public private(set) var lastSeen: [ProjectID: Double] = [:]
@@ -248,6 +250,7 @@ public final class AppStore {
     me = nil
     projects = [:]; tasks = [:]; notes = [:]; prefs = [:]; users = [:]; lastSeen = [:]; onlineUsers = []
     linksLoad?.cancel(); links = nil; linksFailed = false
+    customViews = []
     pendingCreates = [:]
   }
 
@@ -732,6 +735,79 @@ public final class AppStore {
     }
   }
 
+  // MARK: custom views
+
+  public func customView(_ id: ViewID) -> CustomView? { customViews.first { $0.id == id } }
+
+  /// A view's projects you still have, in its order (archived ones included: you chose them).
+  public func projects(in view: CustomView) -> [TaskProject] {
+    view.projectIds.compactMap { projects[$0] }
+  }
+
+  /// Open tasks across a view's projects: its projects in order, each newest first (like a project).
+  public func openTasks(in view: CustomView) -> [TaskItem] {
+    projects(in: view).flatMap { openTasks(in: $0.id) }
+  }
+
+  /// Completed tasks across a view's projects, most recently completed first.
+  public func completedTasks(in view: CustomView) -> [TaskItem] {
+    let ids = Set(view.projectIds)
+    return tasks.values.filter { $0.done && ids.contains($0.projectId) }.sorted { $0.updatedAt > $1.updatedAt }
+  }
+
+  /// Creates a view. Throws so the form can show why.
+  @discardableResult
+  public func createCustomView(name: String, icon: String?, projectIds: [ProjectID]) async throws -> CustomView {
+    do {
+      let view = try await api.createCustomView(name: name, icon: icon, projectIds: projectIds)
+      customViews = customViews.filter { $0.id != view.id } + [view]
+      return view
+    } catch {
+      if case APIError.unauthorized = error { signedOutLocally() }
+      throw error
+    }
+  }
+
+  /// Saves a view's name, emoji and projects. Throws so the form can show why.
+  public func updateCustomView(_ id: ViewID, _ update: CustomViewUpdate) async throws {
+    do {
+      let view = try await api.updateCustomView(id: id, update)
+      if let i = customViews.firstIndex(where: { $0.id == id }) { customViews[i] = view }
+    } catch {
+      if case APIError.unauthorized = error { signedOutLocally() }
+      throw error
+    }
+  }
+
+  /// Deletes a view (only the view: its projects stay as they are).
+  public func deleteCustomView(_ id: ViewID) {
+    let before = customViews
+    customViews.removeAll { $0.id == id }
+    Task {
+      do { try await api.deleteCustomView(id: id) } catch {
+        customViews = before
+        fail(error)
+      }
+    }
+  }
+
+  /// Reorders views like `List.onMove` (offsets before the move).
+  public func moveCustomViews(from source: IndexSet, to destination: Int) {
+    let before = customViews
+    let moving = source.map { customViews[$0] }
+    var rest = customViews.enumerated().filter { !source.contains($0.offset) }.map(\.element)
+    let insertAt = destination - source.filter { $0 < destination }.count
+    rest.insert(contentsOf: moving, at: max(0, min(insertAt, rest.count)))
+    customViews = rest
+    let ids = customViews.map(\.id)
+    Task {
+      do { try await api.reorderCustomViews(ids) } catch {
+        customViews = before
+        fail(error)
+      }
+    }
+  }
+
   // MARK: links
 
   /// Reloads `links` (after connecting, and on every `links-changed`). A newer call replaces a running one.
@@ -898,6 +974,7 @@ public final class AppStore {
     for tempId in pendingCreates.keys { next[tempId] = tasks[tempId] }
     tasks = next
     notes = Dictionary(uniqueKeysWithValues: (s.notes ?? []).map { ($0.id, $0) })
+    customViews = s.views ?? []
     prefs = s.prefs
     lastSeen = s.lastSeen
     onlineUsers = Set(s.onlineUserIds)
@@ -953,6 +1030,8 @@ public final class AppStore {
       notes[noteId] = nil
     case .linksChanged:
       reloadLinks()
+    case let .views(views):
+      customViews = views
     }
   }
 

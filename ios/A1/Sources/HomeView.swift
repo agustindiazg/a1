@@ -1,7 +1,7 @@
 import A1Kit
 import SwiftUI
 
-/// "Inicio": tiles (Hoy, Próximos, Todas, Asignadas), recent notes, "Mis proyectos" with a ⋯ menu per
+/// "Inicio": tiles (Hoy, Próximos, Todas, Asignadas), recent notes, "Mis vistas", "Mis proyectos" with a ⋯ menu per
 /// project, and "Archivados" (web: ProjectsHomeView). Which ones show, and in what order, is up to the
 /// person ("Personalizar Inicio", the leading button).
 struct HomeView: View {
@@ -141,6 +141,34 @@ struct HomeView: View {
         }
       } header: {
         Text("Links recientes")
+      }
+    case .views:
+      Section {
+        ForEach(store.customViews) { view in
+          HomeCustomViewRow(view: view)
+        }
+        .onMove { store.moveCustomViews(from: $0, to: $1) }
+        Button { nav.sheet = .newView } label: {
+          HStack(spacing: 12) {
+            ZStack {
+              Circle().fill(Color.accentColor.opacity(0.14))
+              Image(systemName: "plus")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Color.accentColor)
+            }
+            .frame(width: 32, height: 32)
+            Text("Nueva vista")
+              .font(.body.weight(.medium))
+          }
+          .foregroundStyle(Color.accentColor)
+        }
+        .accessibilityIdentifier("home.newView")
+      } header: {
+        Text("Mis vistas")
+      } footer: {
+        if store.customViews.isEmpty {
+          Text("Uní varios proyectos en una sola lista, por ejemplo Súper y Verdulería en «Compras».")
+        }
       }
     case .projects:
       Section {

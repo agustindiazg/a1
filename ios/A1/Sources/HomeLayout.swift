@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A part of Inicio that can be shown, hidden and reordered ("Personalizar Inicio").
 enum HomeSection: String, CaseIterable, Codable, Identifiable {
-  case today, upcoming, all, assigned, notes, links, projects, archived
+  case today, upcoming, all, assigned, notes, links, views, projects, archived
 
   var id: String { rawValue }
 
@@ -15,6 +15,7 @@ enum HomeSection: String, CaseIterable, Codable, Identifiable {
     case .assigned: "Asignadas a mí"
     case .notes: "Notas recientes"
     case .links: "Links recientes"
+    case .views: "Mis vistas"
     case .projects: "Mis proyectos"
     case .archived: "Archivados"
     }
@@ -28,6 +29,7 @@ enum HomeSection: String, CaseIterable, Codable, Identifiable {
     case .assigned: "person.crop.circle.badge.checkmark"
     case .notes: "note.text"
     case .links: "link"
+    case .views: "square.stack"
     case .projects: "list.bullet"
     case .archived: "archivebox"
     }
@@ -66,6 +68,7 @@ enum HomeLayout {
     .init(section: .assigned, visible: true),
     .init(section: .notes, visible: false),
     .init(section: .links, visible: false),
+    .init(section: .views, visible: true),
     .init(section: .projects, visible: true),
     .init(section: .archived, visible: true),
   ]
@@ -163,6 +166,15 @@ struct HomeCustomizeSheet: View {
       ForEach(DockLayout.builtIns, id: \.self) { tab in
         dockToggle(tab) { Label(tab.title, systemImage: tab.symbol) }
       }
+      ForEach(store.customViews) { view in
+        dockToggle(.view(view.id)) {
+          Label {
+            Text(view.name)
+          } icon: {
+            CustomViewBadge(view: view, size: 22)
+          }
+        }
+      }
       ForEach(store.orderedProjects) { project in
         dockToggle(.project(project.id)) {
           Label {
@@ -177,7 +189,7 @@ struct HomeCustomizeSheet: View {
     } header: {
       Text("Barra inferior")
     } footer: {
-      Text("Inicio y Perfil siempre están. Elegí dos más: Hoy, Notas, Links o un proyecto. Lo que no esté en la barra sigue en Inicio.")
+      Text("Inicio y Perfil siempre están. Elegí dos más: Hoy, Notas, Links, una vista o un proyecto. Lo que no esté en la barra sigue en Inicio.")
     }
     .moveDisabled(true)
   }

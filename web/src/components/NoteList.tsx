@@ -64,15 +64,16 @@ export function NoteList({
 }
 
 /** The notes of one project, above its tasks. Shows nothing until the project has a note. */
-export function ProjectNotes({ projectId }: { projectId: number }) {
+/** The notes of a project, or of all the projects a custom view joins (new ones go in the first). */
+export function ProjectNotes({ projectIds }: { projectIds: readonly number[] }) {
   const { notes } = useStore();
   const locale = useLocale();
-  const inProject = [...notes.values()].filter((n) => n.projectId === projectId).sort(byRecent);
-  if (inProject.length === 0) return null;
+  const inProject = [...notes.values()].filter((n) => n.projectId !== null && projectIds.includes(n.projectId)).sort(byRecent);
+  if (inProject.length === 0 || projectIds.length === 0) return null;
   return (
     <section className="flex flex-col gap-2" aria-label={t("nav.notes", locale)}>
       <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">{t("nav.notes", locale)}</h2>
-      <NoteList notes={inProject} onCreate={() => void actions.createNote(projectId)} />
+      <NoteList notes={inProject} onCreate={() => void actions.createNote(projectIds[0]!)} />
     </section>
   );
 }

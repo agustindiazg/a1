@@ -1,4 +1,4 @@
-// Lightweight URL sync for /projects/:id, /notes[/:id], /today, /upcoming, /all, /assigned, /settings[/:section] and /join/:token.
+// Lightweight URL sync for /projects/:id, /views/:id, /notes[/:id], /today, /upcoming, /all, /assigned, /settings[/:section] and /join/:token.
 
 export const SETTINGS_SECTIONS = [
   "profile",
@@ -16,6 +16,7 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 export type RouteTarget =
   | { kind: "projects" }
   | { kind: "project"; projectId: number }
+  | { kind: "custom-view"; viewId: number }
   | { kind: "today" }
   | { kind: "upcoming" }
   | { kind: "all" }
@@ -33,6 +34,7 @@ export type RouteTarget =
 
 const PROJECT_PATH = /^\/projects\/(\d+)\/?$/;
 const NOTE_PATH = /^\/notes\/(\d+)\/?$/;
+const VIEW_PATH = /^\/views\/(\d+)\/?$/;
 const JOIN_PATH = /^\/join\/([a-zA-Z0-9_-]+)\/?$/;
 const SETTINGS_PATH = /^\/settings(?:\/([a-z]+))?\/?$/;
 
@@ -52,6 +54,8 @@ export function parseRoute(pathname = location.pathname): RouteTarget {
   if (pathname === "/profile" || pathname === "/profile/") return { kind: "profile" };
   if (pathname === "/notes" || pathname === "/notes/") return { kind: "notes" };
   if (pathname === "/links" || pathname === "/links/") return { kind: "links" };
+  const viewMatch = VIEW_PATH.exec(pathname);
+  if (viewMatch) return { kind: "custom-view", viewId: Number(viewMatch[1]) };
   const noteMatch = NOTE_PATH.exec(pathname);
   if (noteMatch) return { kind: "note", noteId: Number(noteMatch[1]) };
   const settingsMatch = SETTINGS_PATH.exec(pathname);
@@ -69,6 +73,8 @@ export function routeToPath(target: RouteTarget): string {
       return "/projects";
     case "project":
       return `/projects/${target.projectId}`;
+    case "custom-view":
+      return `/views/${target.viewId}`;
     case "today":
       return "/today";
     case "upcoming":
