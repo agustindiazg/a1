@@ -465,19 +465,31 @@ export function SmartView({
             </div>
           )}
         </div>
+        {/* The joined projects as overlapping icons (like a shared project's members); each opens its project. */}
         {isCustom && allProjects.length > 0 && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
-            {allProjects.map((l) => (
-              <button
-                key={l.id}
-                type="button"
-                onClick={() => actions.selectProject(l.id)}
-                className="inline-flex min-w-0 items-center gap-1.5 transition-colors hover:text-foreground"
-              >
-                <ProjectGlyph project={l} size="sm" />
-                <span className="truncate">{l.name}</span>
-              </button>
-            ))}
+          <div className="mt-1 flex items-center gap-2.5">
+            <div className="flex items-center -space-x-1.5">
+              {allProjects.slice(0, 6).map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  aria-label={l.name}
+                  title={l.name}
+                  onClick={() => actions.selectProject(l.id)}
+                  className="relative inline-flex size-7 items-center justify-center rounded-full ring-2 ring-[var(--app-canvas)] transition-transform outline-none hover:z-10 hover:scale-105 focus-visible:z-10 focus-visible:ring-ring md:ring-[var(--app-surface)]"
+                  style={l.icon ? { background: "var(--color-muted)" } : { background: l.color ? projectColorVar(l.color) : "var(--app-tint)", color: "#ffffff" }}
+                >
+                  {l.icon ? (
+                    <span aria-hidden="true" className="text-[14px] leading-none">{l.icon}</span>
+                  ) : (
+                    <ProjectGlyph project={{ ...l, color: null }} size="sm" className="text-white" />
+                  )}
+                </button>
+              ))}
+            </div>
+            <span className="text-[13px] text-muted-foreground">
+              {allProjects.length === 1 ? t("views.projectsOne", locale) : tf("views.projectsCount", { n: allProjects.length }, locale)}
+            </span>
           </div>
         )}
       </header>

@@ -423,27 +423,36 @@ struct CustomViewDetailView: View {
   }
   #endif
 
-  /// The joined projects, each opening its own page.
+  /// The joined projects as overlapping icons (like a shared project's members) and how many; each
+  /// icon opens its project.
   private func projectChips(_ projects: [TaskProject]) -> some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
-        ForEach(projects) { project in
+    HStack(spacing: 10) {
+      HStack(spacing: -6) {
+        ForEach(projects.prefix(6)) { project in
           Button { nav.push(.project(project.id)) } label: {
-            HStack(spacing: 5) {
-              ProjectBadge(project: project, size: 18)
-              Text(project.name).font(.footnote.weight(.medium)).lineLimit(1)
-            }
-            .padding(.leading, 4)
-            .padding(.trailing, 10)
-            .padding(.vertical, 4)
-            .background(Color.a1TertiaryFill, in: Capsule())
+            ProjectBadge(project: project, size: 28)
+              .overlay(Circle().stroke(chipRing, lineWidth: 2))
           }
           .buttonStyle(.plain)
           .accessibilityLabel("Abrir \(project.name)")
         }
       }
+      if !projects.isEmpty {
+        Text(projects.count == 1 ? "1 proyecto" : "\(projects.count) proyectos")
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 0)
     }
-    .scrollClipDisabled()
+  }
+
+  /// Separates the overlapping icons, in the page's background color.
+  private var chipRing: Color {
+    #if os(iOS)
+    Color.a1GroupedBackground
+    #else
+    Color(nsColor: .textBackgroundColor)
+    #endif
   }
 
   private func noProjects(_ view: CustomView) -> some View {
