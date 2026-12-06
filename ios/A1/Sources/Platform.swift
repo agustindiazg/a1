@@ -195,6 +195,16 @@ extension Color {
   }
 }
 
+/// Placeholder for a labeled form field: the Mac shows the label beside the field, so the placeholder can be a
+/// hint; iPhone and iPad show no label, so there it stays the field's name.
+func a1Prompt(_ ios: String, mac: String) -> Text {
+  #if os(macOS)
+  Text(mac)
+  #else
+  Text(ios)
+  #endif
+}
+
 extension ToolbarItemPlacement {
   static var a1Leading: ToolbarItemPlacement {
     #if os(macOS)
@@ -260,6 +270,16 @@ extension View {
     searchable(text: text, placement: .toolbar, prompt: prompt)
     #else
     searchable(text: text, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
+    #endif
+  }
+
+  /// For a form field whose title is really its placeholder (pass the same text as `prompt:`). A macOS grouped
+  /// Form otherwise shows the title as a label on the left and right-aligns what you type in a sliver beside it.
+  @ViewBuilder func a1PlaceholderField() -> some View {
+    #if os(macOS)
+    labelsHidden()
+    #else
+    self
     #endif
   }
 

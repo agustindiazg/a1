@@ -11,13 +11,92 @@ struct NotesListView: View {
   /// View options (the gear): one list newest first (default), or grouped by project. Saved on this device.
   @AppStorage("a1.notes.grouped") private var grouped = false
 
-  var body: some View {
-    let privateNotes = store.notes(in: nil)
-    let byProject = store.orderedProjects.compactMap { project -> (TaskProject, [NoteMeta])? in
+  private var byProject: [(TaskProject, [NoteMeta])] {
+    store.orderedProjects.compactMap { project -> (TaskProject, [NoteMeta])? in
       let notes = store.notes(in: project.id)
       return notes.isEmpty ? nil : (project, notes)
     }
-    List {
+  }
+
+  var body: some View {
+    Group {
+      #if os(macOS)
+      macContent
+      #else
+      listContent
+      #endif
+    }
+    .task(id: query) {
+      let q = query.trimmingCharacters(in: .whitespaces)
+      guard !q.isEmpty else { results = nil; return }
+      try? await Task.sleep(for: .milliseconds(180))
+      guard !Task.isCancelled else { return }
+      results = (try? await store.api.searchNotes(q)) ?? results
+    }
+    .toolbar {
+      ToolbarItem(placement: .a1Trailing) {
+        Menu {
+          Toggle(isOn: $grouped) { Label("Agrupar por proyecto", systemImage: "square.stack") }
+        } label: {
+          Image(systemName: "gearshape")
+        }
+        .menuIndicator(.hidden)
+        .help("Opciones de vista")
+        .accessibilityLabel("Opciones de vista")
+        .accessibilityIdentifier("notes.viewOptions")
+      }
+      // iPad/Mac, or pushed on Inicio when Notas isn't in the dock: the dock's main action makes tasks there.
+      if nav.split || !nav.dockTabs.contains(.notes) {
+        ToolbarSpacer(.fixed, placement: .a1Trailing)
+        ToolbarItem(placement: .a1Trailing) {
+          Button { create(in: nil) } label: { Image(systemName: "square.and.pencil") }
+            .a1PrimaryAction()
+            .help("Nueva nota")
+            .accessibilityLabel("Nueva nota")
+        }
+      }
+    }
+  }
+
+  #if os(macOS)
+  /// Laid out like Hoy and Todas: big title and count, the search beside it, rows with dividers.
+  private var macContent: some View {
+    MacPage("Notas", count: store.notes.count) {
+      MacFilterField(text: $query, prompt: "Buscar notas")
+    } content: {
+      if let results {
+        let visible = results.filter { store.notes[$0.note.id] != nil }
+        if visible.isEmpty {
+          MacPageEmpty("Ninguna nota coincide", systemImage: "magnifyingglass", message: "Probá con otras palabras.")
+        } else {
+          MacRowGroup(visible, id: \.note.id) { result in
+            NoteRowLink(note: store.notes[result.note.id] ?? result.note, preview: result.snippet, showPlace: true)
+          }
+        }
+      } else if store.notes.isEmpty {
+        MacPageEmpty("Sin notas", systemImage: "note.text", message: "Tus notas y páginas van a aparecer acá.") {
+          Button("Nueva nota") { create(in: nil) }
+        }
+      } else if !grouped {
+        MacRowGroup(store.orderedNotes, id: \.id) { NoteRowLink(note: $0, showPlace: true) } footer: {
+          MacAddRow("Nueva nota") { create(in: nil) }
+        }
+      } else {
+        MacRowGroup("Privadas", systemImage: "lock", store.notes(in: nil), id: \.id) { NoteRowLink(note: $0) } footer: {
+          MacAddRow("Nueva nota") { create(in: nil) }
+        }
+        ForEach(byProject, id: \.0.id) { project, notes in
+          MacRowGroup(project.displayName, notes, id: \.id) { NoteRowLink(note: $0) }
+        }
+      }
+    }
+    .navigationTitle("")
+  }
+  #else
+  private var listContent: some View {
+    let privateNotes = store.notes(in: nil)
+    let byProject = self.byProject
+    return List {
       if let results {
         let visible = results.filter { store.notes[$0.note.id] != nil }
         if visible.isEmpty {
@@ -69,37 +148,8 @@ struct NotesListView: View {
     }
     .navigationTitle("Notas")
     .a1Searchable(text: $query, prompt: "Buscar notas")
-    .task(id: query) {
-      let q = query.trimmingCharacters(in: .whitespaces)
-      guard !q.isEmpty else { results = nil; return }
-      try? await Task.sleep(for: .milliseconds(180))
-      guard !Task.isCancelled else { return }
-      results = (try? await store.api.searchNotes(q)) ?? results
-    }
-    .toolbar {
-      ToolbarItem(placement: .a1Trailing) {
-        Menu {
-          Toggle(isOn: $grouped) { Label("Agrupar por proyecto", systemImage: "square.stack") }
-        } label: {
-          Image(systemName: "gearshape")
-        }
-        .menuIndicator(.hidden)
-        .help("Opciones de vista")
-        .accessibilityLabel("Opciones de vista")
-        .accessibilityIdentifier("notes.viewOptions")
-      }
-      // iPad/Mac, or pushed on Inicio when Notas isn't in the dock: the dock's main action makes tasks there.
-      if nav.split || !nav.dockTabs.contains(.notes) {
-        ToolbarSpacer(.fixed, placement: .a1Trailing)
-        ToolbarItem(placement: .a1Trailing) {
-          Button { create(in: nil) } label: { Image(systemName: "square.and.pencil") }
-            .a1PrimaryAction()
-            .help("Nueva nota")
-            .accessibilityLabel("Nueva nota")
-        }
-      }
-    }
   }
+  #endif
 
   private func create(in projectId: ProjectID?) {
     Task {

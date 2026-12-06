@@ -45,7 +45,8 @@ struct CreateProjectSheet: View {
             .animation(.easeInOut(duration: 0.16), value: color)
             .animation(.easeInOut(duration: 0.16), value: icon)
 
-            TextField("Nombre del proyecto", text: $name)
+            TextField("Nombre del proyecto", text: $name, prompt: Text("Nombre del proyecto"))
+              .a1PlaceholderField()
               .font(.title3.weight(.semibold))
               .multilineTextAlignment(.center)
               .focused($nameFocused)
@@ -78,16 +79,12 @@ struct CreateProjectSheet: View {
       .inlineNavigationTitle()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button(role: .cancel) { dismiss() } label: { Image(systemName: "xmark") }
+          Button(role: .cancel) { dismiss() } label: { SheetButtonLabel("Cancelar", systemImage: "xmark") }
             .accessibilityLabel("Cancelar")
         }
         ToolbarItem(placement: .confirmationAction) {
           Button(role: .confirm, action: submit) {
-            if busy {
-              ProgressView()
-            } else {
-              Image(systemName: "checkmark")
-            }
+            SheetButtonLabel("Crear", systemImage: "checkmark", busy: busy)
           }
           .disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty)
           .accessibilityLabel("Crear proyecto")
@@ -151,7 +148,8 @@ struct ProjectEmojiPicker: View {
         Text("Otro emoji")
           .foregroundStyle(.secondary)
         Spacer()
-        TextField("Ej. 🥑", text: $icon)
+        TextField("Otro emoji", text: $icon, prompt: Text("Ej. 🥑"))
+          .a1PlaceholderField()
           .multilineTextAlignment(.trailing)
           .onChange(of: icon) { _, v in if v.count > 1 { icon = String(v.suffix(1)) } }
         if !icon.isEmpty {
@@ -184,7 +182,8 @@ struct ShareSheet: View {
         Form {
           if canInvite {
             Section {
-              TextField("Buscar por usuario", text: $query)
+              TextField("Buscar por usuario", text: $query, prompt: Text("Buscar por usuario"))
+                .a1PlaceholderField()
                 .noAutocapitalization()
                 .autocorrectionDisabled()
               ForEach(results) { person in
@@ -329,9 +328,11 @@ struct ProjectSettingsSheet: View {
         let isOwner = store.isOwner(projectId)
         Form {
           Section {
-            TextField("Nombre", text: $name)
-            TextField("Descripción (opcional)", text: $descriptionText, axis: .vertical)
+            TextField("Nombre", text: $name, prompt: Text("Nombre del proyecto"))
+              .a1PlaceholderField()
+            TextField("Descripción", text: $descriptionText, prompt: Text("Descripción (opcional)"), axis: .vertical)
               .lineLimit(2...5)
+              .a1PlaceholderField()
               .onChange(of: descriptionText) { _, v in
                 if v.count > 500 { descriptionText = String(v.prefix(500)) }
               }

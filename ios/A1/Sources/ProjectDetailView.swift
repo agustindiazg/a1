@@ -31,6 +31,9 @@ struct ProjectDetailView: View {
   #if os(macOS)
   @State private var draft = ""
   @State private var draftDue: String?
+  /// Height of the toolbar over the content: the cover runs up behind it, like on iOS.
+  @State private var topInset: CGFloat = 0
+  private let macCoverHeight: CGFloat = 150
   #endif
 
   init(projectId: ProjectID) {
@@ -144,29 +147,47 @@ struct ProjectDetailView: View {
     open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool
   ) -> some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 20) {
+      VStack(alignment: .leading, spacing: 0) {
+        // Full-width cover that runs up behind the toolbar (iOS: behind the status and navigation bars).
         if let cover = project.cover {
           Menu { CoverMenuItems(project: project) } label: {
             CoverFill(cover: cover)
               .frame(maxWidth: .infinity)
-              .frame(height: 120)
-              .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+              .frame(height: macCoverHeight + topInset)
+              .contentShape(Rectangle())
           }
           .menuStyle(.button)
           .buttonStyle(.plain)
           .menuIndicator(.hidden)
           .help("Cambiar portada")
+          .accessibilityLabel("Portada: \(cover.label). Cambiar portada")
+          .padding(.top, -topInset)
         }
 
-        // Header: large project title, count, and shared member avatars (like macOS Reminders + A1 web).
+      VStack(alignment: .leading, spacing: 20) {
+        // Header: the emoji (over the cover's edge when there is one), the big editable title, the count, and
+        // shared member avatars (like macOS Reminders + A1 web).
         VStack(alignment: .leading, spacing: 10) {
-          HStack(alignment: .center, spacing: 12) {
-            ProjectBadge(project: project, size: 32)
-            ProjectTitleField(project: project, font: .system(size: 26, weight: .bold))
+          if let icon = project.icon {
+            Text(icon)
+              .font(.system(size: 50))
+              .frame(width: 72, height: 72)
+              .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+              .padding(.top, project.cover != nil ? -36 : 0)
+              .padding(.bottom, -4)
+              .padding(.leading, -4)
+              .accessibilityHidden(true)
+          }
+          HStack(alignment: .firstTextBaseline, spacing: 12) {
+            if project.icon == nil {
+              ProjectBadge(project: project, size: 32)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 10 }
+            }
+            ProjectTitleField(project: project, font: .system(size: 30, weight: .bold))
             Spacer()
             if !open.isEmpty {
               Text("\(open.count)")
-                .font(.system(size: 22, weight: .medium))
+                .font(.system(size: 24, weight: .medium))
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
             }
@@ -280,10 +301,12 @@ struct ProjectDetailView: View {
       }
       .frame(maxWidth: nav.selectedTaskId != nil ? .infinity : 960, alignment: .leading)
       .padding(.horizontal, nav.selectedTaskId != nil ? 24 : 32)
-      .padding(.top, 20)
+      .padding(.top, project.cover != nil && project.icon != nil ? 0 : 20)
       .padding(.bottom, 40)
       .frame(maxWidth: .infinity)
+      }
     }
+    .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
     .background(Color(nsColor: .textBackgroundColor))
   }
 

@@ -140,7 +140,12 @@ private enum NoteStyle {
   }
 
   /// Restyles the whole note from its Markdown (notes are small; this keeps it simple and correct).
-  static func apply(to storage: NSTextStorage) {
+  ///
+  /// `live` (Mac) formats every line except the one being edited (`active`): headings, emphasis, code and link
+  /// markup are hidden, and list bullets and checkboxes are left blank for the view to draw a dot or a circle
+  /// over (the returned markers). The text itself never changes: on the active line the Markdown shows as typed.
+  @discardableResult
+  static func apply(to storage: NSTextStorage, live: Bool = false, active: NSRange? = nil) -> [NoteMarker] {
     let base = bodyFont
     let all = NSRange(location: 0, length: storage.length)
     let paragraph = NSMutableParagraphStyle()
@@ -185,7 +190,56 @@ private enum NoteStyle {
     for span in spans where span.kind == .syntax {
       storage.addAttribute(.foregroundColor, value: tertiary, range: span.range)
     }
+    guard live else { return [] }
+
+    let ns = storage.string as NSString
+    let hidden: [NSAttributedString.Key: Any] = [.font: PlatformFont.systemFont(ofSize: 0.01), .foregroundColor: PlatformColor.clear]
+    var markers: [NoteMarker] = []
+    func isActive(_ r: NSRange) -> Bool {
+      guard let active else { return false }
+      return NSIntersectionRange(active, r).length > 0 || NSLocationInRange(r.location, active)
+    }
+    func char(_ i: Int) -> unichar? { i >= 0 && i < ns.length ? ns.character(at: i) : nil }
+    for span in spans where !isActive(span.range) {
+      switch span.kind {
+      case let .checkbox(checked):
+        storage.addAttribute(.foregroundColor, value: PlatformColor.clear, range: span.range)
+        markers.append(NoteMarker(kind: .checkbox(checked: checked), range: span.range))
+      case .syntax:
+        let text = ns.substring(with: span.range)
+        let line = ns.lineRange(for: NSRange(location: span.range.location, length: 0))
+        let lead = ns.substring(with: NSRange(location: line.location, length: span.range.location - line.location))
+        let atLineStart = lead.allSatisfy { $0 == " " || $0 == "\t" }
+        if atLineStart && span.range.length == 1 && "-*+".contains(text) && char(NSMaxRange(span.range)) == 0x20 {
+          if char(NSMaxRange(span.range) + 1) == 0x5B /* [ */ {
+            // A task's "-": the checkbox stands in for it.
+            storage.addAttributes(hidden, range: NSRange(location: span.range.location, length: span.range.length + 1))
+          } else {
+            storage.addAttribute(.foregroundColor, value: PlatformColor.clear, range: span.range)
+            markers.append(NoteMarker(kind: .bullet, range: span.range))
+          }
+        } else {
+          // Numbers, quotes, code fences and rules stay as dimmed text; heading marks and inline ones
+          // (** _ ~~ ` and a link's brackets and URL) are hidden.
+          let trimmed = text.trimmingCharacters(in: .whitespaces)
+          let keep = atLineStart && (
+            trimmed.first?.isNumber == true || trimmed.hasPrefix(">") || trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~")
+              || (trimmed.count >= 3 && trimmed.allSatisfy { "-*_ ".contains($0) })
+          )
+          if !keep { storage.addAttributes(hidden, range: span.range) }
+        }
+      default: break
+      }
+    }
+    return markers
   }
+}
+
+/// Something the Mac editor draws over blanked-out Markdown (see `NoteStyle.apply(to:live:active:)`).
+struct NoteMarker: Equatable {
+  enum Kind: Equatable { case bullet, checkbox(checked: Bool) }
+  let kind: Kind
+  let range: NSRange
 }
 
 /// Shared text-storage bookkeeping: every character edit moves the task ids, restyles and reports.
@@ -205,7 +259,11 @@ private enum NoteStyle {
     nonisolated(unsafe) let storage = textStorage
     MainActor.assumeIsolated {
       model.tracker.edit(location: editedRange.location, oldLength: editedRange.length - delta, newLength: editedRange.length)
+      #if os(macOS)
+      if let view = model.textView { view.restyle(storage) } else { NoteStyle.apply(to: storage) }
+      #else
       NoteStyle.apply(to: storage)
+      #endif
       if !model.loading { onChange() }
     }
   }
@@ -302,8 +360,82 @@ struct NoteEditor: UIViewRepresentable {
   }
 }
 #else
-/// macOS: a click on a checkbox toggles it instead of moving the cursor.
+/// macOS: a click on a checkbox toggles it instead of moving the cursor. Lines read formatted, and the line
+/// with the cursor shows its Markdown so it can be edited (like Bear or Obsidian's live preview).
 final class NoteNSTextView: NSTextView {
+  private var markers: [NoteMarker] = []
+  /// The paragraph shown as raw Markdown: the one with the cursor, while editing.
+  private var activeLine: NSRange?
+
+  private var isEditing: Bool { window?.firstResponder === self }
+
+  private func currentActiveLine(in storage: NSTextStorage) -> NSRange? {
+    guard isEditing else { return nil }
+    let ns = storage.string as NSString
+    let sel = selectedRange()
+    let clamped = NSRange(location: min(sel.location, ns.length), length: min(sel.length, ns.length - min(sel.location, ns.length)))
+    return ns.paragraphRange(for: clamped)
+  }
+
+  /// Restyles the whole note for the current cursor line.
+  func restyle(_ storage: NSTextStorage) {
+    activeLine = currentActiveLine(in: storage)
+    markers = NoteStyle.apply(to: storage, live: true, active: activeLine)
+    needsDisplay = true
+  }
+
+  /// The cursor moved to another line (or editing started/ended): reveal that line, format the rest.
+  private func refreshLive() {
+    guard let storage = textStorage, currentActiveLine(in: storage) != activeLine else { return }
+    storage.beginEditing()
+    restyle(storage)
+    storage.endEditing()
+  }
+
+  override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+    super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+    if !stillSelecting { refreshLive() }
+  }
+
+  override func becomeFirstResponder() -> Bool {
+    let ok = super.becomeFirstResponder()
+    DispatchQueue.main.async { [weak self] in self?.refreshLive() }
+    return ok
+  }
+
+  override func resignFirstResponder() -> Bool {
+    let ok = super.resignFirstResponder()
+    DispatchQueue.main.async { [weak self] in self?.refreshLive() }
+    return ok
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
+    guard let window, !markers.isEmpty else { return }
+    let size = font?.pointSize ?? 14
+    for marker in markers {
+      var actual = NSRange()
+      let screen = firstRect(forCharacterRange: marker.range, actualRange: &actual)
+      guard screen.width > 0 || screen.height > 0 else { continue }
+      let rect = convert(window.convertFromScreen(screen), from: nil)
+      guard rect.insetBy(dx: -24, dy: -24).intersects(dirtyRect) else { continue }
+      switch marker.kind {
+      case .bullet:
+        let d: CGFloat = 5
+        NSColor.secondaryLabelColor.setFill()
+        NSBezierPath(ovalIn: NSRect(x: rect.midX - d / 2, y: rect.midY - d / 2, width: d, height: d)).fill()
+      case let .checkbox(checked):
+        let color: NSColor = checked ? .controlAccentColor : .tertiaryLabelColor
+        let config = NSImage.SymbolConfiguration(pointSize: size + 2, weight: checked ? .semibold : .regular)
+          .applying(NSImage.SymbolConfiguration(paletteColors: [checked ? .white : color, color]))
+        guard let image = NSImage(systemSymbolName: checked ? "checkmark.circle.fill" : "circle", accessibilityDescription: nil)?
+          .withSymbolConfiguration(config) else { continue }
+        let s = image.size
+        image.draw(in: NSRect(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2, width: s.width, height: s.height))
+      }
+    }
+  }
+
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
     let index = characterIndexForInsertion(at: point)

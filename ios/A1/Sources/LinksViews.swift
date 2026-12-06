@@ -9,18 +9,100 @@ struct LinksListView: View {
   @State private var query = ""
   @AppStorage("a1.links.grouped") private var grouped = false
 
-  var body: some View {
-    let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
-    let shown = store.visibleLinks.filter {
+  private var needle: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
+
+  private var shown: [SavedLink] {
+    let needle = needle
+    return store.visibleLinks.filter {
       needle.isEmpty || $0.title.lowercased().contains(needle) || $0.url.lowercased().contains(needle)
     }
-    let privateLinks = shown.filter { $0.projectId == nil }
-    let byProject = store.orderedProjects.compactMap { project -> (TaskProject, [SavedLink])? in
+  }
+
+  private func byProject(_ shown: [SavedLink]) -> [(TaskProject, [SavedLink])] {
+    store.orderedProjects.compactMap { project -> (TaskProject, [SavedLink])? in
       let links = shown.filter { $0.projectId == project.id }
       return links.isEmpty ? nil : (project, links)
     }
+  }
 
-    List {
+  var body: some View {
+    Group {
+      #if os(macOS)
+      macContent
+      #else
+      listContent
+      #endif
+    }
+    .refreshable { store.reloadLinks() }
+    .toolbar {
+      ToolbarItem(placement: .a1Trailing) {
+        Menu {
+          Toggle(isOn: $grouped) { Label("Agrupar por proyecto", systemImage: "square.stack") }
+        } label: {
+          Image(systemName: "gearshape")
+        }
+        .menuIndicator(.hidden)
+        .help("Opciones de vista")
+        .accessibilityLabel("Opciones de vista")
+        .accessibilityIdentifier("links.viewOptions")
+      }
+      // iPad/Mac, or pushed on Inicio when Links isn't in the dock: the dock's main action makes tasks there.
+      if nav.split || !nav.dockTabs.contains(.links) {
+        ToolbarSpacer(.fixed, placement: .a1Trailing)
+        ToolbarItem(placement: .a1Trailing) {
+          Button { nav.sheet = .newLink(nil) } label: { Image(systemName: "plus") }
+            .a1PrimaryAction()
+            .help("Nuevo link")
+            .accessibilityLabel("Nuevo link")
+        }
+      }
+    }
+  }
+
+  #if os(macOS)
+  /// Laid out like Hoy and Todas: big title and count, the search beside it, rows with dividers.
+  private var macContent: some View {
+    let shown = shown
+    return MacPage("Links", count: store.visibleLinks.count) {
+      if !store.visibleLinks.isEmpty {
+        MacFilterField(text: $query, prompt: "Buscar links")
+      }
+    } content: {
+      if store.links == nil && !store.linksFailed {
+        ProgressView().frame(maxWidth: .infinity).padding(.vertical, 64)
+      } else if store.links == nil {
+        MacPageEmpty("No se pudieron cargar los links", systemImage: "wifi.exclamationmark") {
+          Button("Reintentar") { store.reloadLinks() }
+        }
+      } else if store.visibleLinks.isEmpty {
+        MacPageEmpty("Todavía no hay links", systemImage: "link", message: "Guardá un link para vos o compartilo con un proyecto.") {
+          Button("Nuevo link") { nav.sheet = .newLink(nil) }
+        }
+      } else if shown.isEmpty {
+        MacPageEmpty("No hay links que coincidan", systemImage: "magnifyingglass", message: "Probá con otras palabras.")
+      } else if !grouped || !needle.isEmpty {
+        MacRowGroup(shown, id: \.id) { LinkRow(link: $0, showPlace: true) } footer: {
+          if needle.isEmpty { MacAddRow("Nuevo link") { nav.sheet = .newLink(nil) } }
+        }
+      } else {
+        MacRowGroup("Privados", systemImage: "lock", shown.filter { $0.projectId == nil }, id: \.id) { LinkRow(link: $0) } footer: {
+          MacAddRow("Nuevo link") { nav.sheet = .newLink(nil) }
+        }
+        ForEach(byProject(shown), id: \.0.id) { project, links in
+          MacRowGroup(project.displayName, links, id: \.id) { LinkRow(link: $0) }
+        }
+      }
+    }
+    .navigationTitle("")
+  }
+  #else
+  private var listContent: some View {
+    let needle = needle
+    let shown = shown
+    let privateLinks = shown.filter { $0.projectId == nil }
+    let byProject = byProject(shown)
+
+    return List {
       if !needle.isEmpty && shown.isEmpty && !store.visibleLinks.isEmpty {
         Text("No hay links que coincidan.").foregroundStyle(.secondary)
       }
@@ -71,31 +153,8 @@ struct LinksListView: View {
     }
     .navigationTitle("Links")
     .a1Searchable(text: $query, prompt: "Buscar links")
-    .refreshable { store.reloadLinks() }
-    .toolbar {
-      ToolbarItem(placement: .a1Trailing) {
-        Menu {
-          Toggle(isOn: $grouped) { Label("Agrupar por proyecto", systemImage: "square.stack") }
-        } label: {
-          Image(systemName: "gearshape")
-        }
-        .menuIndicator(.hidden)
-        .help("Opciones de vista")
-        .accessibilityLabel("Opciones de vista")
-        .accessibilityIdentifier("links.viewOptions")
-      }
-      // iPad/Mac, or pushed on Inicio when Links isn't in the dock: the dock's main action makes tasks there.
-      if nav.split || !nav.dockTabs.contains(.links) {
-        ToolbarSpacer(.fixed, placement: .a1Trailing)
-        ToolbarItem(placement: .a1Trailing) {
-          Button { nav.sheet = .newLink(nil) } label: { Image(systemName: "plus") }
-            .a1PrimaryAction()
-            .help("Nuevo link")
-            .accessibilityLabel("Nuevo link")
-        }
-      }
-    }
   }
+  #endif
 
   private var newLinkRow: some View {
     Button { nav.sheet = .newLink(nil) } label: { Label("Nuevo link", systemImage: "plus") }
@@ -212,8 +271,9 @@ struct LinkFormSections: View {
 
   var body: some View {
     Section {
-      TextField("https://…", text: $url)
+      TextField("URL", text: $url, prompt: Text("https://…"))
         .font(.body.weight(.medium))
+        .a1PlaceholderField()
         .focused(urlFocused)
         .autocorrectionDisabled()
         #if os(iOS)
@@ -223,7 +283,8 @@ struct LinkFormSections: View {
         .submitLabel(.done)
         .onSubmit(onSubmit)
         .accessibilityIdentifier("link.url")
-      TextField("Título (opcional)", text: $title)
+      TextField("Título", text: $title, prompt: Text("Título (opcional)"))
+        .a1PlaceholderField()
         .onChange(of: title) { _, v in if v.count > 200 { title = String(v.prefix(200)) } }
     } footer: {
       if let error { Text(error).foregroundStyle(.red) }
@@ -279,12 +340,12 @@ struct NewLinkSheet: View {
       .inlineNavigationTitle()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button(role: .cancel) { dismiss() } label: { Image(systemName: "xmark") }
+          Button(role: .cancel) { dismiss() } label: { SheetButtonLabel("Cancelar", systemImage: "xmark") }
             .accessibilityLabel("Cancelar")
         }
         ToolbarItem(placement: .confirmationAction) {
           Button(role: .confirm, action: submit) {
-            if busy { ProgressView() } else { Image(systemName: "checkmark") }
+            SheetButtonLabel("Guardar", systemImage: "checkmark", busy: busy)
           }
           .disabled(busy || normalizedLinkURL(url).isEmpty)
           .accessibilityLabel("Guardar link")
@@ -340,7 +401,7 @@ struct LinkDetailSheet: View {
       .inlineNavigationTitle()
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
-          Button(role: .confirm) { dismiss() } label: { Image(systemName: "checkmark") }
+          Button(role: .confirm) { dismiss() } label: { SheetButtonLabel("Listo", systemImage: "checkmark") }
             .accessibilityLabel("Listo")
         }
       }

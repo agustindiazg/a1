@@ -6,6 +6,10 @@ import SwiftUI
 struct SplitRootView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
+  /// What the detail column shows. It trails `nav.selection` by a moment when switching between Perfil and
+  /// anything else, see `selectionChanged`.
+  @State private var shown: Nav.Place?
+  @State private var switching = false
 
   var body: some View {
     @Bindable var nav = nav
@@ -25,7 +29,7 @@ struct SplitRootView: View {
         .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 320)
         #endif
     } detail: {
-      switch nav.selection {
+      switch shown {
       case .profile:
         NavigationStack(path: $nav.profilePath) { ProfileView() }
       case let place?:
@@ -44,14 +48,43 @@ struct SplitRootView: View {
           .inspectorColumnWidth(min: 320, ideal: 380, max: 520)
       }
     }
+    .onAppear { shown = nav.selection }
     .onChange(of: nav.selection) { old, next in
       guard old != next else { return }
+      selectionChanged(from: old, to: next)
       if case let .project(projectId) = next,
          let id = nav.selectedTaskId,
          store.tasks[id]?.projectId == projectId {
         return
       }
       nav.selectTask(nil)
+    }
+  }
+
+  /// Perfil's stack is bound to `[ProfileRoute]` and every other place's to `[Route]`. The split view keeps one
+  /// navigation state for the detail column, and swapping to a stack of the other type while either path is
+  /// non-empty crashes SwiftUI (`AnyNavigationPath.Error.comparisonTypeMismatch`), e.g. Perfil › Contraseña →
+  /// a project. So crossing that line pops the stack on screen to its root first, lets the column settle on
+  /// the empty path, and only then shows the new place (with the route it asked for, if any).
+  private func selectionChanged(from old: Nav.Place?, to next: Nav.Place?) {
+    let crossing = (old == .profile) != (next == .profile)
+    let leavingPath = old == .profile ? !nav.profilePath.isEmpty : !nav.detailPath.isEmpty
+    let arrivingPath = next == .profile ? !nav.profilePath.isEmpty : !nav.detailPath.isEmpty
+    guard crossing, leavingPath || arrivingPath || switching else {
+      shown = next
+      return
+    }
+    let pendingProfile = next == .profile ? nav.profilePath : []
+    let pendingDetail = next == .profile ? [] : nav.detailPath
+    nav.profilePath = []
+    nav.detailPath = []
+    switching = true
+    Task { @MainActor in
+      await Task.yield()
+      shown = nav.selection
+      try? await Task.sleep(for: .milliseconds(50))
+      if nav.selection == .profile { nav.profilePath = pendingProfile } else { nav.detailPath = pendingDetail }
+      switching = false
     }
   }
 }

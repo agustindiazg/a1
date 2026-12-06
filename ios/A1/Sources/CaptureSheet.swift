@@ -55,7 +55,12 @@ struct CaptureSheet: View {
       Form {
         #if os(macOS)
         Section {
-          kindPicker.labelsHidden()
+          // In a stack so the form doesn't keep an empty label column to its left.
+          HStack {
+            Spacer(minLength: 0)
+            kindPicker.labelsHidden()
+            Spacer(minLength: 0)
+          }
         }
         #endif
 
@@ -139,72 +144,43 @@ struct CaptureSheet: View {
             }
           }
 
+          #if os(macOS)
+          // A DisclosureGroup in a Mac form squeezes its rows under the header. Here the header is a row of its
+          // own and the options are ordinary form rows below it; the sheet grows to fit them.
+          Section {
+            Button {
+              withAnimation(.easeInOut(duration: 0.18)) { moreExpanded.toggle() }
+            } label: {
+              HStack(spacing: 8) {
+                Image(systemName: "chevron.right")
+                  .font(.caption.weight(.bold))
+                  .rotationEffect(.degrees(moreExpanded ? 90 : 0))
+                  .foregroundStyle(.secondary)
+                  .frame(width: 12)
+                moreOptionsLabel
+              }
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if moreExpanded { moreOptionsRows(today: today) }
+          }
+          #else
           Section {
             DisclosureGroup(isExpanded: $moreExpanded) {
-              Picker("Prioridad", selection: $priority) {
-                ForEach([TaskPriority.none, .low, .medium, .high], id: \.rawValue) { p in
-                  Text(p == .none ? "Ninguna" : p.label).tag(p)
-                }
-              }
-              Toggle("Hora", isOn: Binding(
-                get: { hasTime },
-                set: { on in
-                  hasTime = on
-                  if on {
-                    if date == nil { date = today }
-                    if reminderOffset == nil { reminderOffset = 0 }
-                  }
-                }
-              ))
-              if hasTime {
-                DatePicker("Horario", selection: $pickedTime, displayedComponents: .hourAndMinute)
-              }
-              Picker("Recordatorio", selection: Binding(
-                get: { reminderOffset ?? -1 },
-                set: { val in
-                  reminderOffset = val < 0 ? nil : val
-                  if reminderOffset != nil && date == nil { date = today }
-                }
-              )) {
-                Text("Ninguno").tag(-1)
-                Text("A la hora").tag(0)
-                Text("15 min antes").tag(15)
-                Text("1 hora antes").tag(60)
-              }
-              Picker("Repetir", selection: Binding(
-                get: { repeatChoice },
-                set: { val in
-                  repeatChoice = val
-                  if val != "none" && date == nil { date = today }
-                }
-              )) {
-                Text("No repetir").tag("none")
-                Text("Todos los días").tag("daily")
-                Text("Días hábiles (L–V)").tag("weekdays")
-                Text("Cada semana").tag("weekly")
-                Text("Cada mes").tag("monthly")
-              }
+              moreOptionsRows(today: today)
             } label: {
-              HStack {
-                Label("Más opciones", systemImage: "slider.horizontal.3")
-                  .foregroundStyle(Color.accentColor)
-                Spacer()
-                if !moreExpanded {
-                  Text("Prioridad · Hora · Repetir")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-              }
+              moreOptionsLabel
             }
           }
+          #endif
         }
       }
-      .a1SheetFrame(minWidth: 460, minHeight: 360)
+      .a1SheetFrame(minWidth: 460, minHeight: kind == .task && moreExpanded ? 600 : 420)
       .navigationTitle(kind == .task ? "Nueva tarea" : kind == .note ? "Nueva nota" : "Nuevo link")
       .inlineNavigationTitle()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button(role: .cancel) { dismiss() } label: { Image(systemName: "xmark") }
+          Button(role: .cancel) { dismiss() } label: { SheetButtonLabel("Cancelar", systemImage: "xmark") }
             .accessibilityLabel("Cancelar")
         }
         #if os(iOS)
@@ -218,7 +194,7 @@ struct CaptureSheet: View {
             case .link: submitLink()
             }
           } label: {
-            if linkBusy { ProgressView() } else { Image(systemName: "checkmark") }
+            SheetButtonLabel("Agregar", systemImage: "checkmark", busy: linkBusy)
           }
             .disabled(confirmDisabled(selected: selected))
             .accessibilityLabel("Agregar")
@@ -269,17 +245,80 @@ struct CaptureSheet: View {
     .presentationDetents([.medium, .large])
   }
 
+  private var moreOptionsLabel: some View {
+    HStack {
+      Label("Más opciones", systemImage: "slider.horizontal.3")
+        .foregroundStyle(Color.accentColor)
+      Spacer()
+      if !moreExpanded {
+        Text("Prioridad · Hora · Repetir")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  /// Prioridad, Hora, Recordatorio and Repetir.
+  @ViewBuilder private func moreOptionsRows(today: String) -> some View {
+    Picker("Prioridad", selection: $priority) {
+      ForEach([TaskPriority.none, .low, .medium, .high], id: \.rawValue) { p in
+        Text(p == .none ? "Ninguna" : p.label).tag(p)
+      }
+    }
+    Toggle("Hora", isOn: Binding(
+      get: { hasTime },
+      set: { on in
+        hasTime = on
+        if on {
+          if date == nil { date = today }
+          if reminderOffset == nil { reminderOffset = 0 }
+        }
+      }
+    ))
+    if hasTime {
+      DatePicker("Horario", selection: $pickedTime, displayedComponents: .hourAndMinute)
+    }
+    Picker("Recordatorio", selection: Binding(
+      get: { reminderOffset ?? -1 },
+      set: { val in
+        reminderOffset = val < 0 ? nil : val
+        if reminderOffset != nil && date == nil { date = today }
+      }
+    )) {
+      Text("Ninguno").tag(-1)
+      Text("A la hora").tag(0)
+      Text("15 min antes").tag(15)
+      Text("1 hora antes").tag(60)
+    }
+    Picker("Repetir", selection: Binding(
+      get: { repeatChoice },
+      set: { val in
+        repeatChoice = val
+        if val != "none" && date == nil { date = today }
+      }
+    )) {
+      Text("No repetir").tag("none")
+      Text("Todos los días").tag("daily")
+      Text("Días hábiles (L–V)").tag("weekdays")
+      Text("Cada semana").tag("weekly")
+      Text("Cada mes").tag("monthly")
+    }
+  }
+
   /// The task's title, or the note's title and text.
   private var titleSection: some View {
     Section {
-      TextField(kind == .task ? "¿Qué querés hacer?" : "Título", text: $title)
+      TextField(kind == .task ? "¿Qué querés hacer?" : "Título", text: $title,
+                prompt: Text(kind == .task ? "¿Qué querés hacer?" : "Título"))
         .font(.body.weight(.medium))
+        .a1PlaceholderField()
         .focused($titleFocused)
         .submitLabel(kind == .task ? .done : .next)
         .onSubmit { if kind == .task { submit() } else { bodyFocused = true } }
       if kind == .note {
-        TextField("Escribí tu nota…", text: $noteBody, axis: .vertical)
+        TextField("Nota", text: $noteBody, prompt: Text("Escribí tu nota…"), axis: .vertical)
           .lineLimit(5...12)
+          .a1PlaceholderField()
           .focused($bodyFocused)
           .accessibilityIdentifier("capture.noteBody")
       }

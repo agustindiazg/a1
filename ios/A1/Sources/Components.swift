@@ -156,3 +156,224 @@ struct ConnectionBadge: View {
 extension TaskProject {
   var displayName: String { [icon, name].compactMap { $0 }.joined(separator: " ") }
 }
+
+/// A sheet's Cancel / Done button: an icon in the iPhone and iPad top bar, a word on the Mac, where those buttons
+/// sit at the bottom of the sheet and a bare ✕ or ✓ reads as a broken button.
+struct SheetButtonLabel: View {
+  let title: String
+  let systemImage: String
+  var busy = false
+
+  init(_ title: String, systemImage: String, busy: Bool = false) {
+    self.title = title
+    self.systemImage = systemImage
+    self.busy = busy
+  }
+
+  var body: some View {
+    if busy {
+      ProgressView().controlSize(.small)
+    } else {
+      #if os(macOS)
+      Text(title)
+      #else
+      Image(systemName: systemImage).accessibilityLabel(title)
+      #endif
+    }
+  }
+}
+
+#if os(macOS)
+/// A Mac page laid out like Hoy and Todas: big title and count, an optional control beside them, and the content
+/// below, up to 960pt wide on the text background.
+struct MacPage<Accessory: View, Content: View>: View {
+  @Environment(Nav.self) private var nav
+  let title: String
+  var count: Int?
+  @ViewBuilder let accessory: () -> Accessory
+  @ViewBuilder let content: () -> Content
+
+  init(
+    _ title: String, count: Int? = nil,
+    @ViewBuilder accessory: @escaping () -> Accessory = { EmptyView() },
+    @ViewBuilder content: @escaping () -> Content
+  ) {
+    self.title = title
+    self.count = count
+    self.accessory = accessory
+    self.content = content
+  }
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 20) {
+        HStack(alignment: .center, spacing: 12) {
+          Text(title).font(.system(size: 26, weight: .bold))
+          if let count, count > 0 {
+            Text("\(count)")
+              .font(.system(size: 22, weight: .medium))
+              .foregroundStyle(.secondary)
+              .monospacedDigit()
+          }
+          Spacer()
+          accessory()
+        }
+        content()
+      }
+      .frame(maxWidth: nav.selectedTaskId != nil ? .infinity : 960, alignment: .leading)
+      .padding(.horizontal, nav.selectedTaskId != nil ? 24 : 32)
+      .padding(.top, 20)
+      .padding(.bottom, 40)
+      .frame(maxWidth: .infinity)
+    }
+    .background(Color(nsColor: .textBackgroundColor))
+  }
+}
+
+/// A group of rows on a `MacPage`: an optional small heading (like "Vencidas" in Hoy), then the rows with
+/// dividers between them.
+struct MacRowGroup<Data: RandomAccessCollection, ID: Hashable, Row: View, Footer: View>: View {
+  var title: String?
+  var systemImage: String?
+  let data: Data
+  let id: KeyPath<Data.Element, ID>
+  @ViewBuilder let row: (Data.Element) -> Row
+  @ViewBuilder let footer: () -> Footer
+
+  init(
+    _ data: Data, id: KeyPath<Data.Element, ID>,
+    @ViewBuilder row: @escaping (Data.Element) -> Row,
+    @ViewBuilder footer: @escaping () -> Footer = { EmptyView() }
+  ) {
+    self.init(nil, systemImage: nil, data, id: id, row: row, footer: footer)
+  }
+
+  init(
+    _ title: String?, systemImage: String? = nil, _ data: Data, id: KeyPath<Data.Element, ID>,
+    @ViewBuilder row: @escaping (Data.Element) -> Row,
+    @ViewBuilder footer: @escaping () -> Footer = { EmptyView() }
+  ) {
+    self.title = title
+    self.systemImage = systemImage
+    self.data = data
+    self.id = id
+    self.row = row
+    self.footer = footer
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if let title {
+        Group {
+          if let systemImage { Label(title, systemImage: systemImage) } else { Text(title) }
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 4)
+      }
+      LazyVStack(spacing: 0) {
+        let items = Array(data)
+        ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+          row(item)
+            .modifier(MacHoverRow())
+          if index < items.count - 1 {
+            Divider().padding(.leading, 50)
+          }
+        }
+      }
+      footer()
+    }
+  }
+}
+
+/// Row padding and a highlight under the pointer, for list rows on a `MacPage`.
+struct MacHoverRow: ViewModifier {
+  @State private var hovering = false
+
+  func body(content: Content) -> some View {
+    content
+      .padding(.horizontal, 8)
+      .padding(.vertical, 8)
+      .background(hovering ? Color.primary.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+      .onHover { hovering = $0 }
+  }
+}
+
+/// A "+ Nueva …" line under a group of rows.
+struct MacAddRow: View {
+  let title: String
+  let action: () -> Void
+
+  init(_ title: String, action: @escaping () -> Void) {
+    self.title = title
+    self.action = action
+  }
+
+  var body: some View {
+    Button(action: action) {
+      Label(title, systemImage: "plus")
+        .foregroundStyle(Color.accentColor)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+}
+
+/// A compact filter field for a `MacPage` header.
+struct MacFilterField: View {
+  @Binding var text: String
+  let prompt: String
+  @FocusState private var focused: Bool
+
+  var body: some View {
+    HStack(spacing: 6) {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      TextField(prompt, text: $text, prompt: Text(prompt))
+        .textFieldStyle(.plain)
+        .labelsHidden()
+        .focused($focused)
+      if !text.isEmpty {
+        Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Borrar")
+      }
+    }
+    .padding(.horizontal, 10)
+    .frame(width: 260, height: 30)
+    .background(Color.a1TertiaryFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .strokeBorder(focused ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1.5)
+    )
+  }
+}
+
+/// The empty state of a `MacPage`, placed like Hoy's.
+struct MacPageEmpty<Actions: View>: View {
+  let title: String
+  let systemImage: String
+  var message: String?
+  @ViewBuilder var actions: () -> Actions
+
+  init(_ title: String, systemImage: String, message: String? = nil, @ViewBuilder actions: @escaping () -> Actions = { EmptyView() }) {
+    self.title = title
+    self.systemImage = systemImage
+    self.message = message
+    self.actions = actions
+  }
+
+  var body: some View {
+    ContentUnavailableView {
+      Label(title, systemImage: systemImage)
+    } description: {
+      if let message { Text(message) }
+    } actions: {
+      actions()
+    }
+    .frame(maxWidth: .infinity)
+    .padding(.vertical, 64)
+  }
+}
+#endif
