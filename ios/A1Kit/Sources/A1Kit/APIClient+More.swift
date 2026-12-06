@@ -309,6 +309,12 @@ extension APIClient {
     try await sendIgnoringBody("DELETE", "/api/projects/\(id)")
   }
 
+  /// PATCH /api/projects/order: this person's projects in their new order (only their own positions change).
+  public func reorderProjects(_ ids: [ProjectID]) async throws {
+    struct Body: Encodable { var projectIds: [ProjectID] }
+    try await sendIgnoringBody("PATCH", "/api/projects/order", body: Body(projectIds: ids))
+  }
+
   public func setProjectPrefs(id: ProjectID, _ patch: ProjectPrefsPatch) async throws -> ProjectPrefs {
     try await send("PATCH", "/api/projects/\(id)/prefs", body: patch)
   }

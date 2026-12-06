@@ -809,6 +809,25 @@ public final class AppStore {
     }
   }
 
+  /// Reorders `orderedProjects` like `List.onMove` (offsets before the move); archived ones keep their
+  /// place after them, as on the web. Positions are this person's own, so other members don't see it.
+  public func moveProjects(from source: IndexSet, to destination: Int) {
+    var visible = orderedProjects.map(\.id)
+    let moving = source.map { visible[$0] }
+    let insertAt = destination - source.filter { $0 < destination }.count
+    visible = visible.enumerated().filter { !source.contains($0.offset) }.map(\.element)
+    visible.insert(contentsOf: moving, at: max(0, min(insertAt, visible.count)))
+    let ids = visible + archivedProjects.map(\.id)
+    let before = ids.compactMap { id in projects[id].map { (id, $0.position) } }
+    for (i, id) in ids.enumerated() { projects[id]?.position = Double(i + 1) * 1024 }
+    Task {
+      do { try await api.reorderProjects(ids) } catch {
+        for (id, position) in before { projects[id]?.position = position }
+        fail(error)
+      }
+    }
+  }
+
   /// Reorders views like `List.onMove` (offsets before the move).
   public func moveCustomViews(from source: IndexSet, to destination: Int) {
     let before = customViews

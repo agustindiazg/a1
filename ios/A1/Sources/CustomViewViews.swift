@@ -33,6 +33,12 @@ func customViewSubtitle(_ view: CustomView, store: AppStore) -> String {
 struct HomeCustomViewRow: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
+  #if os(iOS)
+  @Environment(\.editMode) private var editMode
+  private var ordering: Bool { editMode?.wrappedValue.isEditing ?? false }
+  #else
+  private let ordering = false
+  #endif
   let view: CustomView
 
   var body: some View {
@@ -48,10 +54,12 @@ struct HomeCustomViewRow: View {
       Spacer(minLength: 4)
       let count = store.openTasks(in: view).count
       if count > 0 { Text("\(count)").foregroundStyle(.secondary).monospacedDigit() }
-      Image(systemName: "chevron.right")
-        .font(.footnote.weight(.semibold))
-        .foregroundStyle(.tertiary)
-        .accessibilityHidden(true)
+      if !ordering {
+        Image(systemName: "chevron.right")
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(.tertiary)
+          .accessibilityHidden(true)
+      }
     }
     .contentShape(Rectangle())
     .onTapGesture { nav.homePath.append(.customView(view.id)) }

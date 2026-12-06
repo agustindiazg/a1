@@ -9,6 +9,10 @@ struct HomeView: View {
   @Environment(Nav.self) private var nav
   @AppStorage(HomeLayout.key) private var layoutRaw = ""
   @State private var archivedOpen = false
+  #if os(iOS)
+  /// "Ordenar": drag handles on views and projects (long-press and drag works without it too).
+  @State private var editMode: EditMode = .inactive
+  #endif
 
   /// Consecutive tiles share one grid; every other section stands alone.
   private enum Block: Identifiable {
@@ -56,6 +60,7 @@ struct HomeView: View {
     .a1ListStyle()
     #if os(iOS)
     .listSectionSpacing(.compact)
+    .environment(\.editMode, $editMode)
     #endif
     .navigationTitle("Inicio")
     .toolbar {
@@ -75,6 +80,25 @@ struct HomeView: View {
         ToolbarSpacer(.fixed, placement: .a1Trailing)
         NewTaskToolbarItem()
       }
+    }
+  }
+
+  /// A section title with "Ordenar" / "Listo" on the right (Apple's Edit button, like Health's
+  /// "Editar" next to Favoritos): shows drag handles on the lists you can reorder.
+  @ViewBuilder private func orderHeader(_ title: String, canOrder: Bool) -> some View {
+    HStack {
+      Text(title)
+      Spacer()
+      #if os(iOS)
+      if canOrder || editMode.isEditing {
+        Button(editMode.isEditing ? "Listo" : "Ordenar") {
+          withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+        }
+        .font(.subheadline.weight(editMode.isEditing ? .semibold : .regular))
+        .textCase(nil)
+        .accessibilityHint("Arrastrá las filas para cambiar el orden")
+      }
+      #endif
     }
   }
 
@@ -148,6 +172,7 @@ struct HomeView: View {
           HomeCustomViewRow(view: view)
         }
         .onMove { store.moveCustomViews(from: $0, to: $1) }
+        .moveDisabled(store.customViews.count < 2)
         Button { nav.sheet = .newView } label: {
           HStack(spacing: 12) {
             ZStack {
@@ -164,7 +189,7 @@ struct HomeView: View {
         }
         .accessibilityIdentifier("home.newView")
       } header: {
-        Text("Mis vistas")
+        orderHeader("Mis vistas", canOrder: store.customViews.count > 1)
       } footer: {
         if store.customViews.isEmpty {
           Text("Uní varios proyectos en una sola lista, por ejemplo Súper y Verdulería en «Compras».")
@@ -175,6 +200,7 @@ struct HomeView: View {
         ForEach(store.orderedProjects) { project in
           HomeProjectRow(project: project, unread: store.hasUnread(project.id))
         }
+        .onMove { store.moveProjects(from: $0, to: $1) }
         Button { nav.creatingProject = true } label: {
           HStack(spacing: 12) {
             ZStack {
@@ -190,7 +216,7 @@ struct HomeView: View {
           .foregroundStyle(Color.accentColor)
         }
       } header: {
-        Text("Mis proyectos")
+        orderHeader("Mis proyectos", canOrder: store.orderedProjects.count > 1)
       }
     case .archived:
       Section(isExpanded: $archivedOpen) {
@@ -270,6 +296,12 @@ struct HomeProjectRow: View {
   @Environment(Nav.self) private var nav
   let project: TaskProject
   let unread: Bool
+  #if os(iOS)
+  @Environment(\.editMode) private var editMode
+  private var ordering: Bool { editMode?.wrappedValue.isEditing ?? false }
+  #else
+  private let ordering = false
+  #endif
 
   var body: some View {
     HStack(spacing: 8) {
@@ -290,22 +322,25 @@ struct HomeProjectRow: View {
       .accessibilityElement(children: .combine)
       .accessibilityAddTraits(.isButton)
 
-      Menu {
-        ProjectMenuItems(projectId: project.id)
-      } label: {
-        Image(systemName: "ellipsis")
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
-          .frame(width: 28, height: 28)
-          .contentShape(Rectangle())
-      }
-      .tint(.secondary)
-      .accessibilityLabel("Opciones de \(project.name)")
+      // While ordering, only the drag handle sits on the right (like Recordatorios).
+      if !ordering {
+        Menu {
+          ProjectMenuItems(projectId: project.id)
+        } label: {
+          Image(systemName: "ellipsis")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .frame(width: 28, height: 28)
+            .contentShape(Rectangle())
+        }
+        .tint(.secondary)
+        .accessibilityLabel("Opciones de \(project.name)")
 
-      Image(systemName: "chevron.right")
-        .font(.footnote.weight(.semibold))
-        .foregroundStyle(.tertiary)
-        .accessibilityHidden(true)
+        Image(systemName: "chevron.right")
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(.tertiary)
+          .accessibilityHidden(true)
+      }
     }
     .contextMenu { ProjectMenuItems(projectId: project.id) }
     // Explicit, like task rows: with the default background the swiped row turns gray.

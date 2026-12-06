@@ -176,6 +176,26 @@ import Testing
     await laptop.logout()
   }
 
+  @Test func projectOrderSyncsToOtherDevices() async throws {
+    let username = "order_\(UUID().uuidString.prefix(8).lowercased())"
+    let phone = device(), laptop = device()
+    try await phone.signup(username: username, password: "correct horse")
+    try await laptop.login(username: username, password: "correct horse")
+    try await eventually("both live") { phone.connection == .live && laptop.connection == .live }
+    for name in ["Súper", "Verdulería", "Farmacia"] { _ = try #require(await phone.createProject(name: name)) }
+    try await eventually("projects reach laptop") { laptop.orderedProjects.count == phone.orderedProjects.count }
+
+    let names = phone.orderedProjects.map(\.name)
+    // Drag the last one to the top, like List.onMove.
+    phone.moveProjects(from: [names.count - 1], to: 0)
+    let expected = [names.last!] + names.dropLast()
+    #expect(phone.orderedProjects.map(\.name) == expected)
+    try await eventually("order reaches laptop") { laptop.orderedProjects.map(\.name) == expected }
+
+    await phone.logout()
+    await laptop.logout()
+  }
+
   @Test func quickAddCreatesTaskInInboxAndRequiresAuth() async throws {
     let unauthenticated = APIClient(baseURL: base, configuration: .ephemeral)
     await #expect(throws: APIError.unauthorized) {

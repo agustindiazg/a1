@@ -138,6 +138,7 @@ private struct Sidebar: View {
         ForEach(store.orderedProjects) { project in
           SidebarProjectRow(project: project, unread: store.hasUnread(project.id))
         }
+        .onMove { store.moveProjects(from: $0, to: $1) }
         Button { nav.creatingProject = true } label: {
           #if os(macOS)
           HStack(spacing: 8) {
