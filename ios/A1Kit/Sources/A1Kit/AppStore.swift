@@ -887,6 +887,26 @@ public final class AppStore {
     }
   }
 
+  /// Sends links the Share extension couldn't (it was offline). One whose project is gone is saved
+  /// privately instead; one the server refuses outright is dropped. Returns those still waiting on the network.
+  public func sendPendingLinks(_ pending: [PendingLink]) async -> [PendingLink] {
+    var waiting: [PendingLink] = []
+    for link in pending {
+      do {
+        try await createLink(url: link.url, title: link.title, projectId: link.projectId)
+      } catch APIError.unauthorized {
+        return waiting + pending.drop { $0.id != link.id }
+      } catch APIError.http(let status, _) where link.projectId != nil && (status == 403 || status == 404) {
+        _ = try? await createLink(url: link.url, title: link.title, projectId: nil)
+      } catch APIError.http {
+        continue
+      } catch {
+        waiting.append(link)
+      }
+    }
+    return waiting
+  }
+
   public func moveLink(_ id: LinkID, to projectId: ProjectID?) {
     guard let i = links?.firstIndex(where: { $0.id == id }), links?[i].projectId != projectId else { return }
     let before = links

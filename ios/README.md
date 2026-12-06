@@ -59,6 +59,7 @@ The `A1Kit` live tests sign in two "devices" as the same user, each with its own
 - **Live sync:** `AppStore` keeps `/api/events` open. Each time it connects, it loads `/api/state` first, the same as the web client. iOS suspends sockets in the background, so the stream closes when the app goes to the background and reconnects, with a fresh snapshot, when it comes back.
 - **Writes** are optimistic and roll back on error. A new task gets a negative temporary id plus a `clientOpId`, so retries are idempotent and the SSE echo doesn't create duplicates.
 - **Wire types** in `A1Kit/Sources/A1Kit/Models.swift` mirror `shared/types.ts`. Change both together.
+- **Share extension** (`A1Share`, iPhone and iPad): "A1" in any app's share sheet saves the link privately or in a project, without opening the app. The app leaves the session cookie and its project list in a keychain group both targets share (`$(AppIdentifierPrefix)<bundle id>.shared`, A1Kit `ShareBridge`), and clears it on sign-out. A link saved offline waits there, and the app sends it the next time it becomes active. The extension's bundle id is `<A1_BUNDLE_ID>.share`; automatic signing registers it on the first archive.
 
 ## Not done yet
 

@@ -237,6 +237,42 @@ final class A1UITests: XCTestCase {
   }
 
   /// Home: swiping a project left offers Eliminar, which asks before deleting.
+  /// Share extension: share a saved link from its detail, pick "A1" in the share sheet, save it to
+  /// "My tasks" without opening the app, and see it arrive back in the app.
+  func testShareExtensionSavesLink() throws {
+    try skipOnPad()
+    signInAsGuest()
+
+    tabBarButton("Links").tap()
+    app.buttons["Nuevo link"].firstMatch.tap()
+    waitFor(app.textFields["link.url"])
+    app.textFields["link.url"].typeText("https://example.com/compartido")
+    app.buttons["Guardar link"].tap()
+    let saved = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "example.com")).firstMatch
+    waitFor(saved)
+    saved.tap()
+    waitFor(app.buttons["Compartir"])
+    app.buttons["Compartir"].tap()
+
+    // The share sheet's app row: "A1" is our extension.
+    let a1 = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "A1")).firstMatch
+    waitFor(a1, 15)
+    shot("share-01-sheet")
+    a1.tap()
+
+    waitFor(app.navigationBars["Guardar link"], 15)
+    waitFor(app.staticTexts["example.com"])
+    app.buttons["My tasks"].firstMatch.tap()
+    shot("share-02-extension")
+    app.buttons["Guardar"].tap()
+
+    // The sheet closes by itself; back in the app the link is in "My tasks" (live, over the event stream).
+    XCTAssertTrue(app.navigationBars["Guardar link"].waitForNonExistence(timeout: 10))
+    let inProject = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "example.com", "My tasks")
+    waitFor(app.descendants(matching: .any).matching(inProject).firstMatch)
+    shot("share-03-saved")
+  }
+
   func testSwipeDeleteProjectFromHome() throws {
     try skipOnPad()
     signInAsGuest()

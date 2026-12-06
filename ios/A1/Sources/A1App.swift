@@ -178,7 +178,16 @@ final class A1AppDelegate: NSObject, UIApplicationDelegate {
 struct RootView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
+  @Environment(\.scenePhase) private var scenePhase
   @State private var appliedStartView = false
+
+  #if os(iOS)
+  /// Changes whenever what the Share extension shows changes (signed in or out, project names and order).
+  private var shareSignature: String {
+    guard store.phase == .ready, let me = store.me else { return store.phase == .signedOut ? "out" : "" }
+    return "\(me.id)|" + store.orderedProjects.map { "\($0.id):\($0.icon ?? ""):\($0.name)" }.joined(separator: "|")
+  }
+  #endif
   private var coordinator: QuickCaptureCoordinator { .shared }
 
   var body: some View {
@@ -220,6 +229,13 @@ struct RootView: View {
         consumePendingCaptureIfReady()
       }
     }
+    #if os(iOS)
+    // The Share extension saves as you and offers your projects: keep what it needs up to date.
+    .task(id: shareSignature) { ShareExtensionSync.update(store) }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { Task { await ShareExtensionSync.sendPending(store) } }
+    }
+    #endif
     .onAppear { consumePendingCaptureIfReady() }
     .onChange(of: coordinator.captureRequestID) { _, _ in
       consumePendingCaptureIfReady()

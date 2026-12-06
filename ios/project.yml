@@ -30,6 +30,9 @@ targets:
       Release: Config/App.xcconfig
     dependencies:
       - package: A1Kit
+      # "A1" in the share sheet (iPhone and iPad only).
+      - target: A1Share
+        destinationFilters: [iOS]
     info:
       path: A1/Info.plist
       properties:
@@ -39,6 +42,8 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         # Which server the app talks to; set per configuration below.
         A1ServerURL: $(A1_SERVER_URL)
+        # Keychain group shared with the Share extension (A1Kit ShareBridge).
+        A1KeychainGroup: $(AppIdentifierPrefix)$(A1_BUNDLE_ID).shared
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor
             CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
@@ -68,6 +73,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2" # iPhone and iPad
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: A1/A1.macOS.entitlements
+        CODE_SIGN_ENTITLEMENTS[sdk=iphone*]: A1/A1.iOS.entitlements
         ENABLE_HARDENED_RUNTIME[sdk=macosx*]: YES
       configs:
         Debug:
@@ -77,6 +83,44 @@ targets:
           # Production (A1_DOMAIN on the droplet).
           A1_SERVER_URL: https://$(A1_PROD_HOST)
           ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  # Share extension: save a link from Safari (or any app's share sheet) to A1 without opening it. Uses the
+  # session the app leaves in the shared keychain group; links saved offline wait there for the app.
+  A1Share:
+    type: app-extension
+    platform: iOS
+    sources:
+      - A1Share
+    configFiles:
+      Debug: Config/App.xcconfig
+      Release: Config/App.xcconfig
+    dependencies:
+      - package: A1Kit
+    info:
+      path: A1Share/Info.plist
+      properties:
+        CFBundleDisplayName: A1
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        A1KeychainGroup: $(AppIdentifierPrefix)$(A1_BUNDLE_ID).shared
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              # Text with a link in it (many apps share "title + URL" as text).
+              NSExtensionActivationSupportsText: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(A1_BUNDLE_ID).share
+        DEVELOPMENT_TEAM: $(A1_TEAM_ID)
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: A1Share/A1Share.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SKIP_INSTALL: YES
   A1UITests:
     type: bundle.ui-testing
     platform: iOS
