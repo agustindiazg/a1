@@ -51,21 +51,34 @@ struct CoverMenuItems: View {
   let project: TaskProject
 
   var body: some View {
+    let id = project.id
+    CoverChoices(current: project.cover) { cover in
+      Task { await store.updateProject(id, ProjectUpdate(cover: .some(cover))) }
+    }
+  }
+}
+
+/// The covers as menu items (the current one checked), then "Quitar portada" when there is one.
+struct CoverChoices: View {
+  let current: ProjectCover?
+  let choose: (ProjectCover?) -> Void
+
+  var body: some View {
     ForEach(ProjectCover.allCases, id: \.self) { c in
       Button {
-        Task { await store.updateProject(project.id, ProjectUpdate(cover: .some(c))) }
+        choose(c)
       } label: {
-        if project.cover == c {
+        if current == c {
           Label(c.label, systemImage: "checkmark")
         } else {
           Text(c.label)
         }
       }
     }
-    if project.cover != nil {
+    if current != nil {
       Divider()
       Button(role: .destructive) {
-        Task { await store.updateProject(project.id, ProjectUpdate(cover: .some(nil))) }
+        choose(nil)
       } label: {
         Label("Quitar portada", systemImage: "xmark")
       }

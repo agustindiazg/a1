@@ -757,9 +757,11 @@ public final class AppStore {
 
   /// Creates a view. Throws so the form can show why.
   @discardableResult
-  public func createCustomView(name: String, icon: String?, projectIds: [ProjectID]) async throws -> CustomView {
+  public func createCustomView(
+    name: String, icon: String?, cover: ProjectCover? = nil, projectIds: [ProjectID]
+  ) async throws -> CustomView {
     do {
-      let view = try await api.createCustomView(name: name, icon: icon, projectIds: projectIds)
+      let view = try await api.createCustomView(name: name, icon: icon, cover: cover, projectIds: projectIds)
       customViews = customViews.filter { $0.id != view.id } + [view]
       return view
     } catch {
@@ -776,6 +778,22 @@ public final class AppStore {
     } catch {
       if case APIError.unauthorized = error { signedOutLocally() }
       throw error
+    }
+  }
+
+  /// Changes or removes a view's cover right away (the header's "Portada" menu); undone if the server says no.
+  public func setCover(_ cover: ProjectCover?, ofView id: ViewID) {
+    guard let i = customViews.firstIndex(where: { $0.id == id }) else { return }
+    let before = customViews[i]
+    customViews[i].cover = cover
+    Task {
+      do {
+        let view = try await api.updateCustomView(id: id, CustomViewUpdate(cover: .some(cover)))
+        if let j = customViews.firstIndex(where: { $0.id == id }) { customViews[j] = view }
+      } catch {
+        if let j = customViews.firstIndex(where: { $0.id == id }) { customViews[j] = before }
+        fail(error)
+      }
     }
   }
 

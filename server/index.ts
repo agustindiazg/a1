@@ -3806,15 +3806,17 @@ route("DELETE", "/api/links/:id", (_req, res, { user, params }) => {
 
 // ---------- Custom views: one person's page joining several projects (web/app sessions only) ----------
 
-type ViewRow = { id: number; user_id: number; name: string; icon: string | null; project_ids: string; position: number; created_at: number };
+type ViewRow = { id: number; user_id: number; name: string; icon: string | null; cover: ProjectCover | null; project_ids: string; position: number; created_at: number };
 
 const qViews = {
   byUser: db.prepare("SELECT * FROM views WHERE user_id = ? ORDER BY position, id"),
   byId: db.prepare("SELECT * FROM views WHERE id = ? AND user_id = ?"),
   count: db.prepare("SELECT COUNT(*) AS n FROM views WHERE user_id = ?"),
   lastPosition: db.prepare("SELECT MAX(position) AS p FROM views WHERE user_id = ?"),
-  insert: db.prepare("INSERT INTO views (user_id, name, icon, project_ids, position, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *"),
-  update: db.prepare("UPDATE views SET name = ?, icon = ?, project_ids = ? WHERE id = ? RETURNING *"),
+  insert: db.prepare(
+    "INSERT INTO views (user_id, name, icon, cover, project_ids, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *",
+  ),
+  update: db.prepare("UPDATE views SET name = ?, icon = ?, cover = ?, project_ids = ? WHERE id = ? RETURNING *"),
   setPosition: db.prepare("UPDATE views SET position = ? WHERE id = ? AND user_id = ?"),
   remove: db.prepare("DELETE FROM views WHERE id = ?"),
 };
@@ -3822,7 +3824,7 @@ const qViews = {
 /** A view as its owner sees it: only the projects they still belong to. */
 function toCustomView(row: ViewRow): CustomView {
   const ids = (JSON.parse(row.project_ids) as number[]).filter((id) => q.isMember.get(id, row.user_id));
-  return { id: row.id, name: row.name, icon: row.icon, projectIds: ids, position: row.position, createdAt: row.created_at };
+  return { id: row.id, name: row.name, icon: row.icon, cover: row.cover ?? null, projectIds: ids, position: row.position, createdAt: row.created_at };
 }
 
 function viewsOf(userId: number): CustomView[] {
@@ -3859,10 +3861,11 @@ route("POST", "/api/views", async (req, res, { user }) => {
   const body = await readJson(req);
   const name = text(body.name, "name", VIEW_NAME_MAX);
   const icon = body.icon === undefined ? null : parseIcon(body.icon);
+  const cover = body.cover === undefined ? null : parseCover(body.cover);
   const projectIds = parseViewProjects(user, body.projectIds);
   if ((one<{ n: number }>(qViews.count, user.id)?.n ?? 0) >= VIEWS_MAX) throw new HttpError(400, `You can have at most ${VIEWS_MAX} views`);
   const position = (one<{ p: number | null }>(qViews.lastPosition, user.id)?.p ?? 0) + 1;
-  const row = one<ViewRow>(qViews.insert, user.id, name, icon, JSON.stringify(projectIds), position, Date.now())!;
+  const row = one<ViewRow>(qViews.insert, user.id, name, icon, cover, JSON.stringify(projectIds), position, Date.now())!;
   sendViews(user.id);
   json(res, 201, toCustomView(row));
 });
@@ -3872,8 +3875,9 @@ route("PATCH", "/api/views/:id", async (req, res, { user, params }) => {
   const before = requireView(user, Number(params.id));
   const name = body.name === undefined ? before.name : text(body.name, "name", VIEW_NAME_MAX);
   const icon = body.icon === undefined ? before.icon : parseIcon(body.icon);
+  const cover = body.cover === undefined ? before.cover : parseCover(body.cover);
   const projectIds = body.projectIds === undefined ? null : parseViewProjects(user, body.projectIds);
-  const row = one<ViewRow>(qViews.update, name, icon, projectIds ? JSON.stringify(projectIds) : before.project_ids, before.id)!;
+  const row = one<ViewRow>(qViews.update, name, icon, cover, projectIds ? JSON.stringify(projectIds) : before.project_ids, before.id)!;
   sendViews(user.id);
   json(res, 200, toCustomView(row));
 });

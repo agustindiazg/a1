@@ -434,6 +434,8 @@ export type CustomView = {
   id: number;
   name: string;
   icon: string | null;
+  /** A header cover from PROJECT_COVERS, like a project's, or null. */
+  cover: ProjectCover | null;
   projectIds: number[];
   position: number;
   createdAt: number;

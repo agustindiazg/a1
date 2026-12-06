@@ -94,13 +94,19 @@ struct SidebarCustomViewRow: View {
   }
 }
 
-/// Edit / delete a view (its ⋯, long-press and right-click).
+/// Edit / cover / delete a view (its ⋯, long-press and right-click).
 struct CustomViewMenuItems: View {
+  @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   let view: CustomView
 
   var body: some View {
     Button("Editar vista", systemImage: "pencil") { nav.sheet = .editView(view.id) }
+    Menu {
+      CoverChoices(current: view.cover) { store.setCover($0, ofView: view.id) }
+    } label: {
+      Label(view.cover == nil ? "Agregar portada" : "Portada", systemImage: "photo")
+    }
     Divider()
     Button("Eliminar vista", systemImage: "trash", role: .destructive) { nav.confirm = .deleteView(view.id) }
   }
@@ -118,6 +124,16 @@ struct CustomViewDetailView: View {
   @AppStorage private var notesCollapsed: Bool
   @AppStorage private var linksCollapsed: Bool
   @State private var completedOpen = false
+  #if os(iOS)
+  private struct ScrollMetrics: Equatable {
+    var offset: CGFloat = 0
+    var topInset: CGFloat = 0
+  }
+  @State private var scroll = ScrollMetrics()
+  /// With a cover, the big title lives in the header; the bar shows it only once that scrolls away.
+  @State private var headerScrolledAway = false
+  private let visibleCoverHeight: CGFloat = 116
+  #endif
 
   init(viewId: ViewID) {
     self.viewId = viewId
@@ -129,9 +145,11 @@ struct CustomViewDetailView: View {
   var body: some View {
     if let view = store.customView(viewId) {
       content(view)
-        .navigationTitle(view.name)
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationTitle(headerScrolledAway ? [view.icon, view.name].compactMap { $0 }.joined(separator: " ") : "")
+        .navigationBarTitleDisplayMode(.inline)
+        #else
+        .navigationTitle(view.name)
         #endif
         .toolbar {
           ToolbarItem(placement: .a1Trailing) {
@@ -186,6 +204,8 @@ struct CustomViewDetailView: View {
   }
 
   #if os(iOS)
+  /// Laid out like a project page: the cover behind the top, the emoji and big title, the joined
+  /// projects' icons, then notes, links, tasks and Completadas as plain rows.
   private func content(_ view: CustomView) -> some View {
     let open = store.openTasks(in: view)
     let done = store.completedTasks(in: view)
@@ -193,88 +213,98 @@ struct CustomViewDetailView: View {
     let links = links(view)
     let projects = store.projects(in: view)
     return List {
-      Section {
-        // Insets are inside the grouped card, whose edge already lines up with the title.
-        projectChips(projects)
-          .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
-          .listRowBackground(Color.clear)
-      }
-      .listSectionSeparator(.hidden)
-      .listSectionSpacing(4)
+      CustomViewCoverHeader(view: view, coverHeight: visibleCoverHeight)
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
 
       if projects.isEmpty {
-        noProjects(view).listRowBackground(Color.clear)
+        noProjects(view)
+          .padding(.vertical, 32)
+          .listRowSeparator(.hidden)
+          .listRowBackground(Color.a1SurfaceBackground)
       } else {
+        projectChips(projects)
+          .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 10, trailing: 20))
+          .listRowSeparator(.hidden)
+          .listRowBackground(Color.a1SurfaceBackground)
+
         if !notes.isEmpty {
           Section {
-            if !notesCollapsed {
-              ForEach(notes) { NoteRowLink(note: $0, showPlace: true) }
-            }
-          } header: {
-            ProjectSectionHeader("Notas · \(notes.count)", collapsed: $notesCollapsed) {
+            sectionHeader("Notas · \(notes.count)", collapsed: $notesCollapsed) {
               addButton("Nueva nota") { newNote(view) }
             }
-            .textCase(nil)
+            if !notesCollapsed {
+              ForEach(notes) { note in
+                NoteRowLink(note: note, showPlace: true)
+                  .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                  .listRowBackground(Color.a1SurfaceBackground)
+              }
+            }
           }
+          .listSectionSeparator(.hidden)
         }
 
         if !links.isEmpty {
           Section {
-            if !linksCollapsed {
-              ForEach(links) { LinkRow(link: $0, showPlace: true) }
-            }
-          } header: {
-            ProjectSectionHeader("Links · \(links.count)", collapsed: $linksCollapsed) {
+            sectionHeader("Links · \(links.count)", collapsed: $linksCollapsed) {
               addButton("Nuevo link") { newLink(view) }
             }
-            .textCase(nil)
+            if !linksCollapsed {
+              ForEach(links) { link in
+                LinkRow(link: link, showPlace: true)
+                  .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                  .listRowBackground(Color.a1SurfaceBackground)
+              }
+            }
           }
+          .listSectionSeparator(.hidden)
         }
 
-        if open.isEmpty && done.isEmpty {
-          Section {
-            ContentUnavailableView {
-              Label("Sin tareas", systemImage: "tray")
-            } description: {
+        if open.isEmpty {
+          VStack(spacing: 6) {
+            if done.isEmpty {
+              Text("Todavía no hay tareas acá.").font(.headline)
               Text("Acá aparecen las tareas de \(projects.map(\.name).formatted(.list(type: .and))).")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            } else {
+              Text("Todo listo.").font(.subheadline).foregroundStyle(.secondary)
             }
-            .listRowBackground(Color.clear)
           }
-        } else if open.isEmpty {
-          Section {
-            ContentUnavailableView {
-              Label("Todo listo", systemImage: "checkmark.circle")
-            } description: {
-              Text("No quedan tareas abiertas en esta vista.")
-            }
-            .listRowBackground(Color.clear)
-          }
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, done.isEmpty ? 48 : 24)
+          .listRowInsets(EdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 24))
+          .listRowSeparator(.hidden)
+          .listRowBackground(Color.a1SurfaceBackground)
         } else {
           ForEach(taskGroups(view, open), id: \.project?.id) { group in
             Section {
-              ForEach(group.tasks) { TaskRow(task: $0, showProject: !groupByProject, grouped: true) }
-            } header: {
               if let project = group.project {
                 Button { nav.push(.project(project.id)) } label: {
                   HStack(spacing: 6) {
                     ProjectBadge(project: project, size: 18)
-                    Text(project.name)
-                    Text("\(group.tasks.count)").foregroundStyle(.tertiary)
+                    Text(project.name).font(.subheadline.weight(.semibold))
+                    Text("\(group.tasks.count)").font(.subheadline).foregroundStyle(.tertiary)
+                    Spacer(minLength: 0)
                   }
+                  .foregroundStyle(.secondary)
+                  .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .textCase(nil)
+                .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 4, trailing: 20))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.a1SurfaceBackground)
               }
+              ForEach(group.tasks) { TaskRow(task: $0, showProject: !groupByProject) }
             }
+            .listSectionSeparator(.hidden)
           }
         }
 
         if !done.isEmpty {
           Section {
-            if completedOpen {
-              ForEach(done) { TaskRow(task: $0, showProject: true, grouped: true).opacity(0.75) }
-            }
-          } header: {
             Button {
               withAnimation(.easeInOut(duration: 0.2)) { completedOpen.toggle() }
             } label: {
@@ -283,18 +313,60 @@ struct CustomViewDetailView: View {
                   .font(.caption.weight(.semibold))
                   .frame(width: 12)
                 Text("Completadas · \(done.count)")
+                  .font(.subheadline.weight(.semibold))
                 Spacer()
               }
+              .foregroundStyle(.secondary)
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .textCase(nil)
+            .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 6, trailing: 20))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.a1SurfaceBackground)
+
+            if completedOpen {
+              ForEach(done) { TaskRow(task: $0, showProject: true) }
+            }
           }
+          .listSectionSeparator(.hidden)
         }
       }
     }
-    .listStyle(.insetGrouped)
+    .listStyle(.plain)
+    .environment(\.defaultMinListRowHeight, 0)
+    .scrollContentBackground(.hidden)
     .contentMargins(.bottom, 100, for: .scrollContent)
+    .background {
+      GeometryReader { proxy in
+        let topInset = scroll.topInset > 0 ? scroll.topInset : proxy.safeAreaInsets.top
+        ZStack(alignment: .top) {
+          Color.a1SurfaceBackground
+          if let cover = view.cover {
+            let height = topInset + visibleCoverHeight + max(0, -scroll.offset)
+            CoverFill(cover: cover)
+              .frame(height: height + 16)
+              .offset(y: scroll.offset > 0 ? -scroll.offset : 0)
+          }
+        }
+        .ignoresSafeArea()
+      }
+    }
+    .onScrollGeometryChange(for: ScrollMetrics.self) { geo in
+      ScrollMetrics(offset: geo.contentOffset.y + geo.contentInsets.top, topInset: geo.contentInsets.top)
+    } action: { _, metrics in
+      scroll = metrics
+      // Past the big title (taller with a cover): the bar shows the name.
+      headerScrolledAway = metrics.offset > (view.cover == nil ? 56 : visibleCoverHeight + 48)
+    }
+  }
+
+  private func sectionHeader<Trailing: View>(
+    _ title: String, collapsed: Binding<Bool>, @ViewBuilder trailing: @escaping () -> Trailing
+  ) -> some View {
+    ProjectSectionHeader(title, collapsed: collapsed, trailing: trailing)
+      .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 4, trailing: 20))
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.a1SurfaceBackground)
   }
   #endif
 
@@ -307,6 +379,19 @@ struct CustomViewDetailView: View {
     let projects = store.projects(in: view)
     return ScrollView {
       VStack(alignment: .leading, spacing: 20) {
+        if let cover = view.cover {
+          Menu { CoverChoices(current: cover) { store.setCover($0, ofView: view.id) } } label: {
+            CoverFill(cover: cover)
+              .frame(maxWidth: .infinity)
+              .frame(height: 120)
+              .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+          }
+          .menuStyle(.button)
+          .buttonStyle(.plain)
+          .menuIndicator(.hidden)
+          .help("Cambiar portada")
+        }
+
         VStack(alignment: .leading, spacing: 6) {
           HStack(alignment: .firstTextBaseline, spacing: 10) {
             if let icon = view.icon { Text(icon).font(.system(size: 24)) }
@@ -451,7 +536,7 @@ struct CustomViewDetailView: View {
   /// Separates the overlapping icons, in the page's background color.
   private var chipRing: Color {
     #if os(iOS)
-    Color.a1GroupedBackground
+    Color.a1SurfaceBackground
     #else
     Color(nsColor: .textBackgroundColor)
     #endif
@@ -490,6 +575,7 @@ struct CustomViewSheet: View {
 
   @State private var name = ""
   @State private var icon = ""
+  @State private var cover: ProjectCover?
   @State private var picked: [ProjectID] = []
   @State private var busy = false
   @State private var error: String?
@@ -534,6 +620,10 @@ struct CustomViewSheet: View {
 
         Section("Ícono") {
           ProjectEmojiPicker(icon: $icon)
+        }
+
+        Section("Portada") {
+          CoverPicker(cover: $cover)
         }
 
         Section {
@@ -593,6 +683,7 @@ struct CustomViewSheet: View {
         if let existing {
           name = existing.name
           icon = existing.icon ?? ""
+          cover = existing.cover
           picked = existing.projectIds
         } else {
           // From a project's screen, start with it picked.
@@ -611,10 +702,10 @@ struct CustomViewSheet: View {
     Task {
       do {
         if let viewId {
-          try await store.updateCustomView(viewId, CustomViewUpdate(name: trimmed, icon: .some(chosenIcon), projectIds: picked))
+          try await store.updateCustomView(viewId, CustomViewUpdate(name: trimmed, icon: .some(chosenIcon), cover: .some(cover), projectIds: picked))
           dismiss()
         } else {
-          let view = try await store.createCustomView(name: trimmed, icon: chosenIcon, projectIds: picked)
+          let view = try await store.createCustomView(name: trimmed, icon: chosenIcon, cover: cover, projectIds: picked)
           dismiss()
           nav.go(.customView(view.id))
         }
@@ -625,3 +716,49 @@ struct CustomViewSheet: View {
     }
   }
 }
+
+#if os(iOS)
+/// Top of a view's page, like `ProjectCoverHeader`: the cover (tap to change it), the emoji overlapping
+/// its bottom edge, and the view's name as the big title.
+struct CustomViewCoverHeader: View {
+  @Environment(AppStore.self) private var store
+  let view: CustomView
+  var coverHeight: CGFloat = 116
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      if let cover = view.cover {
+        Menu {
+          CoverChoices(current: cover) { store.setCover($0, ofView: view.id) }
+        } label: {
+          Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: coverHeight)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Portada: \(cover.label). Cambiar portada")
+      }
+
+      VStack(alignment: .leading, spacing: 6) {
+        if let icon = view.icon {
+          Text(icon)
+            .font(.system(size: 54))
+            .frame(width: 76, height: 76)
+            .background(Color.a1SurfaceBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(.top, view.cover != nil ? -38 : 8)
+            .accessibilityHidden(true)
+        }
+        Text(view.name)
+          .font(.largeTitle.weight(.bold))
+          .lineLimit(3)
+          .padding(.top, view.icon == nil ? (view.cover == nil ? 4 : 16) : 0)
+          .accessibilityAddTraits(.isHeader)
+      }
+      .padding(.horizontal, 20)
+      .padding(.bottom, 10)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Color.a1SurfaceBackground)
+    }
+  }
+}
+#endif

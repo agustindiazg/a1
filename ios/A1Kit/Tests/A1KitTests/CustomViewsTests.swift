@@ -4,13 +4,15 @@ import Testing
 
 @Suite struct CustomViewsTests {
   @Test func decodesViewsInSnapshotsAndEvents() throws {
-    let json = #"{"views":[{"id":3,"name":"Compras","icon":"🛒","projectIds":[1,2],"position":1,"createdAt":5}]}"#
+    let json = #"{"views":[{"id":3,"name":"Compras","icon":"🛒","cover":"ocean","projectIds":[1,2],"position":1,"createdAt":5},"#
+      + #"{"id":4,"name":"Nueva","icon":null,"cover":"neon","projectIds":[1],"position":2,"createdAt":6}]}"#
     guard case let .views(views) = try ServerEvent.decode(name: "views", data: Data(json.utf8)) else {
       Issue.record("views should decode")
       return
     }
     #expect(views.first?.projectIds == [1, 2])
     #expect(views.first?.icon == "🛒")
+    #expect(views.map(\.cover) == [.ocean, nil])
   }
 
   @Test func updateSendsOnlyWhatChanged() throws {
@@ -18,6 +20,8 @@ import Testing
     #expect(rename?.keys.sorted() == ["name"])
     let clear = String(decoding: try JSONEncoder().encode(CustomViewUpdate(icon: .some(nil))), as: UTF8.self)
     #expect(clear == #"{"icon":null}"#)
+    let noCover = String(decoding: try JSONEncoder().encode(CustomViewUpdate(cover: .some(nil))), as: UTF8.self)
+    #expect(noCover == #"{"cover":null}"#)
   }
 }
 
@@ -58,6 +62,9 @@ import Testing
       phone.customView(view.id).map { ($0.name, $0.icon, $0.projectIds) == ("Mercado", nil, [verduleria.id]) } ?? false
     }
     #expect(phone.openTasks(in: phone.customView(view.id)!).map(\.title) == ["Tomate"])
+
+    phone.setCover(.forest, ofView: view.id)
+    try await eventually("cover reaches laptop") { laptop.customView(view.id)?.cover == .forest }
 
     await #expect(throws: APIError.self) { try await phone.createCustomView(name: "Vacía", icon: nil, projectIds: []) }
 

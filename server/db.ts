@@ -508,6 +508,10 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS views_user ON views(user_id, position);
 `);
+// views.cover: a header cover from PROJECT_COVERS, like a project's.
+if (!hasColumn("views", "cover")) {
+  db.exec("ALTER TABLE views ADD COLUMN cover TEXT");
+}
 
 // ---------- notes: Markdown pages in a project, or private to one person ----------
 

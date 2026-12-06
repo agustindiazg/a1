@@ -31,10 +31,11 @@ test("a view joins projects for its owner only, and syncs to their other devices
   assert.equal((await alice.c("POST", "/api/views", { name: "Compras", projectIds: [] })).status, 400);
   assert.equal((await alice.c("POST", "/api/views", { name: " ", projectIds: [super_.id] })).status, 400);
 
-  const created = await alice.c<CustomView>("POST", "/api/views", { name: "Compras", icon: "🛒", projectIds: [super_.id, verduleria.id, super_.id] });
+  const created = await alice.c<CustomView>("POST", "/api/views", { name: "Compras", icon: "🛒", cover: "ocean", projectIds: [super_.id, verduleria.id, super_.id] });
   assert.equal(created.status, 201);
   assert.deepEqual(created.body.projectIds, [super_.id, verduleria.id]);
   assert.equal(created.body.icon, "🛒");
+  assert.equal(created.body.cover, "ocean");
   assert.deepEqual((await aliceStream.next("views")).views, [created.body]);
   await bobStream.none("views");
 
@@ -46,8 +47,11 @@ test("a view joins projects for its owner only, and syncs to their other devices
 
   const renamed = await alice.c<CustomView>("PATCH", `/api/views/${created.body.id}`, { name: "Mercado", icon: null, projectIds: [verduleria.id] });
   assert.equal(renamed.status, 200);
-  assert.deepEqual([renamed.body.name, renamed.body.icon, renamed.body.projectIds], ["Mercado", null, [verduleria.id]]);
+  assert.deepEqual([renamed.body.name, renamed.body.icon, renamed.body.cover, renamed.body.projectIds], ["Mercado", null, "ocean", [verduleria.id]]);
   await aliceStream.next("views");
+  assert.equal((await alice.c<CustomView>("PATCH", `/api/views/${created.body.id}`, { cover: null })).body.cover, null);
+  await aliceStream.next("views");
+  assert.equal((await alice.c("PATCH", `/api/views/${created.body.id}`, { cover: "neon" })).status, 400);
 
   const second = (await alice.c<CustomView>("POST", "/api/views", { name: "Todo", projectIds: [super_.id, verduleria.id] })).body;
   await aliceStream.next("views");
