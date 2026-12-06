@@ -478,6 +478,41 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS reminders_task_user ON task_reminders(task_id, user_id);
 `);
 
+// Links follow the same ownership invariant as notes.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS links (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+    owner_id   INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    url        TEXT NOT NULL,
+    title      TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    CHECK ((project_id IS NULL) <> (owner_id IS NULL))
+  );
+  CREATE INDEX IF NOT EXISTS links_project ON links(project_id);
+  CREATE INDEX IF NOT EXISTS links_owner ON links(owner_id);
+`);
+
+// Custom views: one person's own page that joins several projects (e.g. "Compras" = Súper + Verdulería).
+// Personal: other members never see them. project_ids is a JSON array of ids, in the order chosen; ids of
+// projects the person left or that were deleted stay stored and are filtered out when read.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS views (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    icon        TEXT,
+    project_ids TEXT NOT NULL,
+    position    REAL NOT NULL,
+    created_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS views_user ON views(user_id, position);
+`);
+// views.cover: a header cover from PROJECT_COVERS, like a project's.
+if (!hasColumn("views", "cover")) {
+  db.exec("ALTER TABLE views ADD COLUMN cover TEXT");
+}
+
 // ---------- notes: Markdown pages in a project, or private to one person ----------
 
 // Exactly one of project_id / owner_id is set: a project note belongs to the project (deleted with it),

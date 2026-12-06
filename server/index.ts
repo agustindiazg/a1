@@ -37,6 +37,7 @@ import {
   revokeOAuthApp,
   type OAuthDeps,
 } from "./oauth.ts";
+import { createUatGate } from "./uat.ts";
 import { getVapidPublicKey, notifyProjectPush, notifyReminderPush } from "./push.ts";
 import {
   computeNextOccurrence,
@@ -47,11 +48,11 @@ import {
 } from "../shared/recurrence.ts";
 import {
   AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_PROJECT_PREFS, DISPLAY_NAME_MAX, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX, INVITE_POLICIES,
-  DEFAULT_COMPLETED_MODE, NOTE_BODY_MAX_BYTES, NOTE_TITLE_MAX, PROJECT_COLORS, PROJECT_COVERS, PROJECT_DESCRIPTION_MAX_LENGTH, PROJECT_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES, normalizeScopes, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
+  DEFAULT_COMPLETED_MODE, NOTE_BODY_MAX_BYTES, NOTE_TITLE_MAX, PROJECT_COLORS, PROJECT_COVERS, PROJECT_DESCRIPTION_MAX_LENGTH, PROJECT_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, VIEW_NAME_MAX, VIEW_PROJECTS_MAX, VIEWS_MAX, TASK_PRIORITIES, TOKEN_SCOPES, normalizeScopes, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
 } from "../shared/types.ts";
 import type {
   AccountExport, AdminAction, AdminAuditEntry, AdminBulkResult, AdminUser, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Note, NoteEdit, NoteMeta, NoteRevision, NoteRevisionInfo,
-  NoteSearchResult, Project, ProjectColor, ProjectCover, ProjectPrefs, Me, Profile,
+  NoteSearchResult, Project, ProjectColor, ProjectCover, ProjectPrefs, Me, Profile, SavedLink, CustomView,
   RecurrenceRule, ReminderInput, ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Subtask, Task, TaskPatchResponse,
   TaskPriority, TaskReminder, TokenScope, UserSearchResponse, UserSearchResult,
 } from "../shared/types.ts";
@@ -59,6 +60,7 @@ import type {
 const scrypt = promisify(scryptCb) as (password: BinaryLike, salt: BinaryLike, keylen: number) => Promise<Buffer>;
 const PORT = Number(process.env.PORT ?? 3000);
 const STATIC_DIR = join(import.meta.dirname, "..", "dist");
+const uatAllows = createUatGate(process.env.A1_UAT === "1", process.env.A1_UAT_KEY);
 const SESSION_DAYS = 30;
 const SESSION_TOUCH_MS = 60_000;
 
@@ -681,6 +683,7 @@ type ProjectAction =
   | "view" // see the project, its tasks and its invite link; per-user state (prefs, seen); leave it
   | "edit-tasks" // add, edit, move, delete, restore tasks
   | "edit-notes" // create, edit, move, delete, restore the project's notes
+  | "edit-links" // create, move, delete the project's links
   | "edit-settings" // rename, icon, color, cover
   | "invite" // add people by username (POST /members); depends on the project's invitePolicy
   | "manage-invite-links" // create, rotate or disable the invite link
@@ -707,6 +710,7 @@ const ROLE_ALLOWS: Record<ProjectAction, (a: ProjectAccess) => boolean> = {
   "view": () => true,
   "edit-tasks": (a) => a.role === "owner" || a.role === "member",
   "edit-notes": (a) => a.role === "owner" || a.role === "member",
+  "edit-links": (a) => a.role === "owner" || a.role === "member",
   "edit-settings": (a) => a.role === "owner" || a.role === "member",
   "invite": (a) => a.role === "owner" || (a.role === "member" && a.invitePolicy === "members"),
   "manage-invite-links": (a) => a.role === "owner",
@@ -721,6 +725,7 @@ const DENIED: Record<ProjectAction, string> = {
   "view": "You can't view this project",
   "edit-tasks": "You can't edit tasks in this project",
   "edit-notes": "You can't edit notes in this project",
+  "edit-links": "You can't edit links in this project",
   "edit-settings": "You can't change this project's settings",
   "invite": "Only the owner can invite people to this project",
   "manage-invite-links": "Only the owner can manage invite links",
@@ -835,7 +840,8 @@ function projectIdOfEvent<K extends ServerEventName>(type: K, data: ServerEvents
   return null;
 }
 
-function eventAllowedForStream(s: { allowedProjectIds: ReadonlySet<number> | null }, type: ServerEventName, projectId: number | null): boolean {
+function eventAllowedForStream(s: { allowedProjectIds: ReadonlySet<number> | null; tokenId: number | null }, type: ServerEventName, projectId: number | null): boolean {
+  if (type === "links-changed" || type === "views") return s.tokenId === null;
   if (!s.allowedProjectIds) return true;
   if (type === "projects-order") return false;
   // Private notes belong to no project, so a token restricted to some projects never sees them.
@@ -1593,6 +1599,7 @@ route("GET", "/api/state", (_req, res, { user }) => {
     ),
     users,
     lastSeen,
+    views: user.via === "session" ? viewsOf(user.id) : [],
     onlineUserIds,
   };
   json(res, 200, snapshot);
@@ -2171,6 +2178,8 @@ route("GET", "/api/me/export", (_req, res, { user }) => {
       tasks: tasksOf(l.id, user.id),
     })),
     notes: all<NoteRow>(qNotes.fullForUser, user.id).map(toNote),
+    links: all<LinkRow>(linksByUser, user.id, user.id).map(toSavedLink),
+    views: viewsOf(user.id),
     apiTokens: all<ApiTokenRow>(q.tokensForUser, user.id).map((t) => ({ name: t.name, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
   };
   // Usernames match USERNAME_PATTERN (letters, digits, _ . -), so they're safe inside the quoted filename.
@@ -3711,6 +3720,179 @@ function revertNote(actor: NoteActor, id: number, revision: number): NoteRow {
   return updateNote(actor, existing, { title: r.title, icon: r.icon, body: r.body, baseRevision: existing.revision }, { separateRevision: true });
 }
 
+// ---------- Links (web sessions only for this prototype) ----------
+
+type LinkRow = { id: number; project_id: number | null; owner_id: number | null; url: string; title: string; created_at: number };
+
+const linksByUser = db.prepare(`
+  SELECT l.* FROM links l
+  WHERE l.owner_id = ? OR l.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?)
+  ORDER BY l.created_at DESC, l.id DESC
+`);
+const linkById = db.prepare("SELECT * FROM links WHERE id = ?");
+const insertLink = db.prepare("INSERT INTO links (project_id, owner_id, url, title, created_at) VALUES (?, ?, ?, ?, ?) RETURNING *");
+const moveLink = db.prepare("UPDATE links SET project_id = ?, owner_id = ? WHERE id = ? RETURNING *");
+const deleteLink = db.prepare("DELETE FROM links WHERE id = ?");
+
+function toSavedLink(link: LinkRow): SavedLink {
+  return { id: link.id, projectId: link.project_id, ownerId: link.owner_id, url: link.url, title: link.title, createdAt: link.created_at };
+}
+
+function requireEditableLink(user: SessionUser, id: number): LinkRow {
+  const link = one<LinkRow>(linkById, id);
+  if (!link || (link.project_id === null && link.owner_id !== user.id)) throw new HttpError(404, "Link not found");
+  if (link.project_id !== null) requireCan(user, link.project_id, "edit-links");
+  return link;
+}
+
+function linkAudience(link: LinkRow): number[] {
+  return link.project_id === null ? [link.owner_id!] : memberIds(link.project_id);
+}
+
+function parseSavedUrl(input: unknown): URL {
+  const value = text(input, "url", 4096);
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new HttpError(400, "Enter a valid HTTP or HTTPS URL");
+  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) {
+    throw new HttpError(400, "Enter an HTTP or HTTPS URL without embedded credentials");
+  }
+  return url;
+}
+
+route("GET", "/api/links", (_req, res, { user }) => {
+  json(res, 200, all<LinkRow>(linksByUser, user.id, user.id).map(toSavedLink), { "Cache-Control": "no-store" });
+});
+
+route("POST", "/api/links", async (req, res, { user }) => {
+  const body = await readJson(req);
+  const url = parseSavedUrl(body.url);
+  const title = body.title === undefined || body.title === "" ? url.hostname : text(body.title, "title", 200);
+  const projectId = parseOptionalId(body.projectId, "projectId");
+  if (projectId !== null) requireCan(user, projectId, "edit-links");
+  const link = one<LinkRow>(insertLink, projectId, projectId === null ? user.id : null, url.href, title, Date.now())!;
+  sendTo(linkAudience(link), "links-changed", {});
+  json(res, 201, toSavedLink(link));
+});
+
+route("PATCH", "/api/links/:id", async (req, res, { user, params }) => {
+  const body = await readJson(req);
+  if (body.projectId === undefined) throw new HttpError(400, "projectId is required");
+  const projectId = parseOptionalId(body.projectId, "projectId");
+  const before = requireEditableLink(user, Number(params.id));
+  if (projectId !== null) requireCan(user, projectId, "edit-links");
+  if (projectId === before.project_id) return json(res, 200, toSavedLink(before));
+  const link = one<LinkRow>(moveLink, projectId, projectId === null ? user.id : null, before.id)!;
+  sendTo([...new Set([...linkAudience(before), ...linkAudience(link)])], "links-changed", {});
+  json(res, 200, toSavedLink(link));
+});
+
+route("DELETE", "/api/links/:id", (_req, res, { user, params }) => {
+  const link = requireEditableLink(user, Number(params.id));
+  deleteLink.run(link.id);
+  sendTo(linkAudience(link), "links-changed", {});
+  json(res, 200, { ok: true });
+});
+
+// ---------- Custom views: one person's page joining several projects (web/app sessions only) ----------
+
+type ViewRow = { id: number; user_id: number; name: string; icon: string | null; cover: ProjectCover | null; project_ids: string; position: number; created_at: number };
+
+const qViews = {
+  byUser: db.prepare("SELECT * FROM views WHERE user_id = ? ORDER BY position, id"),
+  byId: db.prepare("SELECT * FROM views WHERE id = ? AND user_id = ?"),
+  count: db.prepare("SELECT COUNT(*) AS n FROM views WHERE user_id = ?"),
+  lastPosition: db.prepare("SELECT MAX(position) AS p FROM views WHERE user_id = ?"),
+  insert: db.prepare(
+    "INSERT INTO views (user_id, name, icon, cover, project_ids, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *",
+  ),
+  update: db.prepare("UPDATE views SET name = ?, icon = ?, cover = ?, project_ids = ? WHERE id = ? RETURNING *"),
+  setPosition: db.prepare("UPDATE views SET position = ? WHERE id = ? AND user_id = ?"),
+  remove: db.prepare("DELETE FROM views WHERE id = ?"),
+};
+
+/** A view as its owner sees it: only the projects they still belong to. */
+function toCustomView(row: ViewRow): CustomView {
+  const ids = (JSON.parse(row.project_ids) as number[]).filter((id) => q.isMember.get(id, row.user_id));
+  return { id: row.id, name: row.name, icon: row.icon, cover: row.cover ?? null, projectIds: ids, position: row.position, createdAt: row.created_at };
+}
+
+function viewsOf(userId: number): CustomView[] {
+  return all<ViewRow>(qViews.byUser, userId).map(toCustomView);
+}
+
+function requireView(user: SessionUser, id: number): ViewRow {
+  const row = one<ViewRow>(qViews.byId, id, user.id);
+  if (!row) throw new HttpError(404, "View not found");
+  return row;
+}
+
+/** 1–VIEW_PROJECTS_MAX distinct projects the user belongs to, in the order given. */
+function parseViewProjects(user: SessionUser, value: unknown): number[] {
+  if (!Array.isArray(value) || value.length === 0) throw new HttpError(400, "Choose at least one project");
+  const ids = [...new Set(value)];
+  if (ids.length > VIEW_PROJECTS_MAX) throw new HttpError(400, `A view can join at most ${VIEW_PROJECTS_MAX} projects`);
+  for (const id of ids) {
+    if (typeof id !== "number" || !Number.isInteger(id) || id <= 0) throw new HttpError(400, "projectIds must be project ids");
+    if (!q.isMember.get(id, user.id)) throw new HttpError(404, "Project not found");
+  }
+  return ids as number[];
+}
+
+function sendViews(userId: number): void {
+  sendTo([userId], "views", { views: viewsOf(userId) });
+}
+
+route("GET", "/api/views", (_req, res, { user }) => {
+  json(res, 200, viewsOf(user.id), { "Cache-Control": "no-store" });
+});
+
+route("POST", "/api/views", async (req, res, { user }) => {
+  const body = await readJson(req);
+  const name = text(body.name, "name", VIEW_NAME_MAX);
+  const icon = body.icon === undefined ? null : parseIcon(body.icon);
+  const cover = body.cover === undefined ? null : parseCover(body.cover);
+  const projectIds = parseViewProjects(user, body.projectIds);
+  if ((one<{ n: number }>(qViews.count, user.id)?.n ?? 0) >= VIEWS_MAX) throw new HttpError(400, `You can have at most ${VIEWS_MAX} views`);
+  const position = (one<{ p: number | null }>(qViews.lastPosition, user.id)?.p ?? 0) + 1;
+  const row = one<ViewRow>(qViews.insert, user.id, name, icon, cover, JSON.stringify(projectIds), position, Date.now())!;
+  sendViews(user.id);
+  json(res, 201, toCustomView(row));
+});
+
+route("PATCH", "/api/views/:id", async (req, res, { user, params }) => {
+  const body = await readJson(req);
+  const before = requireView(user, Number(params.id));
+  const name = body.name === undefined ? before.name : text(body.name, "name", VIEW_NAME_MAX);
+  const icon = body.icon === undefined ? before.icon : parseIcon(body.icon);
+  const cover = body.cover === undefined ? before.cover : parseCover(body.cover);
+  const projectIds = body.projectIds === undefined ? null : parseViewProjects(user, body.projectIds);
+  const row = one<ViewRow>(qViews.update, name, icon, cover, projectIds ? JSON.stringify(projectIds) : before.project_ids, before.id)!;
+  sendViews(user.id);
+  json(res, 200, toCustomView(row));
+});
+
+/** body: { viewIds: number[] } — the user's views in their new order. */
+route("PATCH", "/api/views/order", async (req, res, { user }) => {
+  const body = await readJson(req);
+  if (!Array.isArray(body.viewIds)) throw new HttpError(400, "viewIds is required");
+  const ids = body.viewIds.map(Number);
+  if (ids.some((id) => !Number.isInteger(id))) throw new HttpError(400, "Invalid viewId");
+  tx(() => ids.forEach((id, i) => qViews.setPosition.run(i + 1, id, user.id)));
+  sendViews(user.id);
+  json(res, 200, viewsOf(user.id));
+});
+
+route("DELETE", "/api/views/:id", (_req, res, { user, params }) => {
+  const row = requireView(user, Number(params.id));
+  qViews.remove.run(row.id);
+  sendViews(user.id);
+  json(res, 200, { ok: true });
+});
+
 route("POST", "/api/notes", async (req, res, { user }) => {
   const body = await readJson(req);
   const row = createNote(user, {
@@ -4698,6 +4880,12 @@ const server = createServer((req, res) => requestActor.run({ actor: null }, () =
 async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<unknown> {
   const { pathname, searchParams } = new URL(req.url ?? "/", "http://x");
   try {
+    if (!uatAllows(req.method, pathname, req.headers.authorization)) {
+      return json(res, 401, { error: "UAT access required" }, {
+        "WWW-Authenticate": 'Basic realm="A1 UAT", charset="UTF-8"',
+        "Cache-Control": "no-store",
+      });
+    }
     if (await dispatchPublicOAuth(req, res, pathname, oauthDeps)) return;
     if (pathname === "/mcp" || pathname === "/mcp/readonly") {
       const origin = publicOrigin(req, TRUST_PROXY);

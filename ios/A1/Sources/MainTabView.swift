@@ -48,7 +48,7 @@ struct AppShell: View {
 }
 
 #if os(iOS)
-/// iPhone layout: native iOS Liquid Glass `TabView` (Inicio · Hoy · Notas · Perfil) with the primary action
+/// iPhone layout: native iOS Liquid Glass `TabView` (Inicio · Hoy · Notas · Perfil by default; see `DockLayout`) with the primary action
 /// ("+" or compose on Notas) rendered in the system's detached trailing Liquid Glass circle at the same level,
 /// matching T3 Code while preserving full native Liquid Glass lensing, drag magnification, and scroll-edge effects.
 struct MainTabView: View {
@@ -89,6 +89,9 @@ struct MainTabView: View {
     if nav.onNotesRoot {
       return ("Nueva nota", "square.and.pencil")
     }
+    if nav.onLinksRoot {
+      return ("Nuevo link", "link.badge.plus")
+    }
     return ("Nueva tarea", "plus")
   }
 
@@ -101,40 +104,12 @@ struct MainTabView: View {
     let action = actionMeta
 
     TabView(selection: selection) {
-      Tab(value: DockTab.app(.home)) {
-        NavigationStack(path: $nav.homePath) {
-          HomeView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
+      ForEach(visibleDock, id: \.self) { tab in
+        Tab(value: DockTab.app(tab)) {
+          tabRoot(tab)
+        } label: {
+          tabLabel(tab)
         }
-      } label: {
-        Label("Inicio", systemImage: nav.tab == .home ? "house.fill" : "house")
-          .labelStyle(.iconOnly)
-      }
-
-      Tab(value: DockTab.app(.today)) {
-        NavigationStack(path: $nav.todayPath) {
-          SmartListView(kind: .today).navigationDestination(for: Nav.Route.self, destination: RouteView.init)
-        }
-      } label: {
-        Label("Hoy", systemImage: "calendar")
-          .labelStyle(.iconOnly)
-      }
-
-      Tab(value: DockTab.app(.notes)) {
-        NavigationStack(path: $nav.notesPath) {
-          NotesListView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
-        }
-      } label: {
-        Label("Notas", systemImage: "note.text")
-          .labelStyle(.iconOnly)
-      }
-
-      Tab(value: DockTab.app(.profile)) {
-        NavigationStack(path: $nav.profilePath) {
-          ProfileView()
-        }
-      } label: {
-        Label("Perfil", systemImage: nav.tab == .profile ? "person.crop.circle.fill" : "person.crop.circle")
-          .labelStyle(.iconOnly)
       }
 
       Tab(value: DockTab.action, role: actionRole) {
@@ -160,6 +135,94 @@ struct MainTabView: View {
     }
   }
 
+  /// The dock, minus pinned projects and views that are gone (deleted, left).
+  private var visibleDock: [Nav.AppTab] {
+    nav.dockTabs.filter { tab in
+      if case let .project(id) = tab { return store.projects[id] != nil }
+      if case let .view(id) = tab { return store.customView(id) != nil }
+      return true
+    }
+  }
+
+  @ViewBuilder private func tabLabel(_ tab: Nav.AppTab) -> some View {
+    if case let .project(id) = tab, let project = store.projects[id] {
+      Label {
+        Text(project.name)
+      } icon: {
+        if let icon = project.icon {
+          Image(uiImage: Self.emojiImage(icon))
+        } else {
+          Image(systemName: "list.bullet")
+        }
+      }
+      .labelStyle(.iconOnly)
+      .accessibilityIdentifier("tab.\(tab.key)")
+    } else if case let .view(id) = tab, let view = store.customView(id) {
+      Label {
+        Text(view.name)
+      } icon: {
+        if let icon = view.icon {
+          Image(uiImage: Self.emojiImage(icon))
+        } else {
+          Image(systemName: tab.symbol)
+        }
+      }
+      .labelStyle(.iconOnly)
+      .accessibilityIdentifier("tab.\(tab.key)")
+    } else {
+      Label(tab.title, systemImage: nav.tab == tab ? tab.selectedSymbol : tab.symbol)
+        .labelStyle(.iconOnly)
+        .accessibilityIdentifier("tab.\(tab.key)")
+    }
+  }
+
+  /// A project's emoji as a tab icon (tab bars take images, kept in color).
+  private static func emojiImage(_ emoji: String) -> UIImage {
+    let size = CGSize(width: 28, height: 28)
+    let text = emoji as NSString
+    let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 22)]
+    let measured = text.size(withAttributes: attributes)
+    return UIGraphicsImageRenderer(size: size).image { _ in
+      text.draw(at: CGPoint(x: (size.width - measured.width) / 2, y: (size.height - measured.height) / 2), withAttributes: attributes)
+    }
+    .withRenderingMode(.alwaysOriginal)
+  }
+
+  /// Each tab's own navigation stack.
+  @ViewBuilder private func tabRoot(_ tab: Nav.AppTab) -> some View {
+    @Bindable var nav = nav
+    switch tab {
+    case .home:
+      NavigationStack(path: $nav.homePath) {
+        HomeView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
+      }
+    case .today:
+      NavigationStack(path: $nav.todayPath) {
+        SmartListView(kind: .today).navigationDestination(for: Nav.Route.self, destination: RouteView.init)
+      }
+    case .notes:
+      NavigationStack(path: $nav.notesPath) {
+        NotesListView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
+      }
+    case .links:
+      NavigationStack(path: $nav.linksPath) {
+        LinksListView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
+      }
+    case .profile:
+      NavigationStack(path: $nav.profilePath) {
+        ProfileView()
+      }
+    case let .project(id):
+      NavigationStack(path: Binding(get: { nav.projectTabPaths[id] ?? [] }, set: { nav.projectTabPaths[id] = $0 })) {
+        ProjectDetailView(projectId: id).navigationDestination(for: Nav.Route.self, destination: RouteView.init)
+      }
+    case let .view(id):
+      NavigationStack(path: Binding(get: { nav.viewTabPaths[id] ?? [] }, set: { nav.viewTabPaths[id] = $0 })) {
+        CustomViewDetailView(viewId: id).navigationDestination(for: Nav.Route.self, destination: RouteView.init)
+      }
+    }
+  }
+
   private func triggerMainAction() {
     if nav.tab == .profile {
       if nav.profilePath.last != .settings {
@@ -169,6 +232,8 @@ struct MainTabView: View {
       Task {
         if let note = await store.createNote(in: nil) { nav.openNote(note.id) }
       }
+    } else if nav.onLinksRoot {
+      nav.sheet = .newLink(nil)
     } else if !store.orderedProjects.isEmpty {
       nav.sheet = .capture
     }
@@ -182,12 +247,15 @@ struct RouteView: View {
   var body: some View {
     switch route {
     case let .project(id): ProjectDetailView(projectId: id)
+    case let .customView(id): CustomViewDetailView(viewId: id)
     case .today: SmartListView(kind: .today)
     case .upcoming: SmartListView(kind: .upcoming)
     case .all: SmartListView(kind: .all)
     case .assigned: SmartListView(kind: .assigned)
     case let .note(id): NoteDetailView(noteId: id)
     case .search: SearchView()
+    case .notesList: NotesListView()
+    case .links: LinksListView()
     }
   }
 }
@@ -213,6 +281,10 @@ struct AppPresentations: ViewModifier {
           case let .editTask(id): EditTaskSheet(taskId: id)
           case let .dueDate(id): DueDateSheet(taskId: id)
           case .customizeHome: HomeCustomizeSheet()
+          case let .newLink(projectId): NewLinkSheet(initialProjectId: projectId)
+          case let .link(id): LinkDetailSheet(linkId: id)
+          case .newView: CustomViewSheet(viewId: nil)
+          case let .editView(id): CustomViewSheet(viewId: id)
           }
         }
         .presentationSizing(.form) // iPad: a centered form, not a full page
@@ -271,6 +343,7 @@ struct AppPresentations: ViewModifier {
   private var confirmTitle: String {
     switch nav.confirm {
     case let .deleteProject(id): "¿Eliminar “\(store.projects[id]?.name ?? "")”?"
+    case let .deleteView(id): "¿Eliminar la vista “\(store.customView(id)?.name ?? "")”?"
     case let .leaveProject(id): "¿Salir de “\(store.projects[id]?.name ?? "")”?"
     case let .clearCompleted(id):
       store.completedTasks(in: id).count == 1 ? "¿Limpiar 1 tarea completada?" : "¿Limpiar \(store.completedTasks(in: id).count) tareas completadas?"
@@ -285,6 +358,7 @@ struct AppPresentations: ViewModifier {
       (store.projects[id]?.members.count ?? 0) > 1
         ? "El proyecto y sus tareas se van a eliminar para todas las personas con las que está compartido."
         : "El proyecto y todas sus tareas se van a eliminar."
+    case .deleteView: "Solo se elimina la vista: sus proyectos, tareas y notas quedan como están."
     case .leaveProject: "Vas a perder el acceso hasta que alguien te la vuelva a compartir."
     case let .clearCompleted(id):
       (store.projects[id]?.members.count ?? 0) > 1
@@ -301,6 +375,11 @@ struct AppPresentations: ViewModifier {
       Button("Eliminar proyecto", role: .destructive) {
         nav.close(id)
         Task { await store.deleteProject(id) }
+      }
+    case let .deleteView(id):
+      Button("Eliminar vista", role: .destructive) {
+        nav.close(view: id)
+        store.deleteCustomView(id)
       }
     case let .leaveProject(id):
       Button("Salir del proyecto", role: .destructive) {

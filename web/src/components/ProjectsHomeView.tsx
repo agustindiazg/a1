@@ -7,6 +7,7 @@ import {
   CalendarIcon,
   ChevronRightIcon,
   InboxIcon,
+  LayersIcon,
   MoreHorizontalIcon,
   LogOutIcon,
   PlusIcon,
@@ -18,6 +19,7 @@ import {
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
+import { CustomViewDialog } from "@/components/CustomViewDialog";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
@@ -28,8 +30,9 @@ import type { Project } from "../../../shared/types.ts";
 
 /** Full-page iOS Reminders-style Home view: smart tiles, grouped projects, and archived projects. */
 export function ProjectsHomeView() {
-  const { projects, tasks, prefs, lastSeen, view, currentProjectId, user, status, pendingOps } = useStore();
+  const { projects, tasks, prefs, lastSeen, view, currentProjectId, user, status, pendingOps, customViews } = useStore();
   const locale = useLocale();
+  const [creatingView, setCreatingView] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [creatingProject, setCreatingProject] = useState(false);
   const [projectMenu] = useState(() => createMenuController<Project>());
@@ -179,6 +182,50 @@ export function ProjectsHomeView() {
         )}
       </div>
 
+      {/* My views: pages joining several projects */}
+      <section className="flex flex-col gap-2.5">
+        <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
+          {t("views.section", locale)}
+        </h2>
+        <div className="ios-grouped-card">
+          {customViews.map((v) => {
+            const names = v.projectIds.map((id) => projects.get(id)?.name).filter(Boolean).join(" · ");
+            const count = v.projectIds.reduce((sum, id) => sum + (openCounts.get(id) ?? 0), 0);
+            return (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => actions.selectCustomView(v.id)}
+                className="ios-grouped-row flex min-h-[52px] w-full items-center gap-3 py-2.5 pr-3.5 pl-3.5 text-left active:bg-muted/50"
+              >
+                <span
+                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-full"
+                  style={v.icon ? { background: "var(--color-muted)" } : { background: "var(--app-tint)", color: "#ffffff" }}
+                >
+                  {v.icon ? <span aria-hidden="true" className="text-[16px] leading-none">{v.icon}</span> : <LayersIcon aria-hidden="true" className="size-4 stroke-[2.2]" />}
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-[16px]">{v.name}</span>
+                  {names && <span className="truncate text-xs text-muted-foreground">{names}</span>}
+                </span>
+                {count > 0 && <span className="text-[15px] text-muted-foreground tabular-nums">{count}</span>}
+                <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/45" />
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setCreatingView(true)}
+            className="ios-grouped-row flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left text-[16px] font-semibold text-[var(--app-tint)] active:bg-muted/50"
+          >
+            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--app-accent-soft)] text-[var(--app-tint)]">
+              <PlusIcon aria-hidden="true" className="size-4.5 stroke-[2.35]" />
+            </span>
+            <span>{t("views.new", locale)}</span>
+          </button>
+        </div>
+      </section>
+
       {/* My projects inset grouped card + dedicated New Project CTA */}
       <section className="flex flex-col gap-2.5">
         <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
@@ -254,6 +301,7 @@ export function ProjectsHomeView() {
         </MenuContent>
       </Menu>
       <CreateProjectDialog open={creatingProject} onOpenChange={setCreatingProject} />
+      <CustomViewDialog open={creatingView} onOpenChange={setCreatingView} />
     </div>
   );
 }

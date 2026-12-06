@@ -66,7 +66,9 @@ private struct PlaceView: View {
     case .all: SmartListView(kind: .all)
     case .assigned: SmartListView(kind: .assigned)
     case let .project(id): ProjectDetailView(projectId: id)
+    case let .customView(id): CustomViewDetailView(viewId: id)
     case .notes: NotesListView()
+    case .links: LinksListView()
     case .search: SearchView()
     case .profile: ProfileView()
     }
@@ -104,12 +106,39 @@ private struct Sidebar: View {
         Label("Notas", systemImage: "note.text")
           .tag(Nav.Place.notes)
           .accessibilityIdentifier("sidebar.notes")
+        Label("Links", systemImage: "link")
+          .tag(Nav.Place.links)
+          .accessibilityIdentifier("sidebar.links")
+      }
+
+      Section("Mis vistas") {
+        ForEach(store.customViews) { view in
+          SidebarCustomViewRow(view: view)
+        }
+        .onMove { store.moveCustomViews(from: $0, to: $1) }
+        Button { nav.sheet = .newView } label: {
+          #if os(macOS)
+          HStack(spacing: 8) {
+            Image(systemName: "plus.circle")
+              .font(.system(size: 16))
+              .frame(width: 20, height: 20)
+            Text("Nueva vista")
+          }
+          .padding(.vertical, 2)
+          #else
+          Label("Nueva vista", systemImage: "plus.circle")
+          #endif
+        }
+        .a1PlainListButtons()
+        .foregroundStyle(Color.accentColor)
+        .accessibilityIdentifier("sidebar.newView")
       }
 
       Section("Mis proyectos") {
         ForEach(store.orderedProjects) { project in
           SidebarProjectRow(project: project, unread: store.hasUnread(project.id))
         }
+        .onMove { store.moveProjects(from: $0, to: $1) }
         Button { nav.creatingProject = true } label: {
           #if os(macOS)
           HStack(spacing: 8) {

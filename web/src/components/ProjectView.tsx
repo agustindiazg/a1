@@ -59,6 +59,7 @@ import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
 import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
+import { ProjectLinks } from "@/components/LinksView";
 import { ProjectNotes } from "@/components/NoteList";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, formatDueDate, localTimezone, todayIso } from "@/lib/dates";
@@ -628,7 +629,8 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         </div>
       )}
 
-      <ProjectNotes projectId={project.id} />
+      <ProjectNotes projectIds={[project.id]} />
+      <ProjectLinks projectIds={[project.id]} />
 
       {/* Desktop-only inline composer (mobile uses the floating circular + button so capture is never duplicated) */}
       <div className="hidden flex-col gap-2 md:flex">

@@ -34,7 +34,7 @@ type CaptureStep = "form" | "project" | "assignee";
  * Mounted per account (`key={user.id}`) so drafts never cross account boundaries.
  */
 export function MobileCapture({ userId }: { userId: number }) {
-  const { projects, currentProjectId, view, captureOpen, smartCapture } = useStore();
+  const { projects, currentProjectId, view, captureOpen, smartCapture, customViews, currentCustomViewId } = useStore();
   const locale = useLocale();
   const es = locale === "es";
   const key = `capture:${userId}`;
@@ -55,8 +55,11 @@ export function MobileCapture({ userId }: { userId: number }) {
   const sending = useRef(false);
 
   const available = [...projects.values()].filter((l) => !prefsOf(l.id).archived);
+  // In a custom view, its first project (the one listed first when it was set up).
+  const viewProjectIds = view === "custom-view" ? (customViews.find((v) => v.id === currentCustomViewId)?.projectIds ?? []) : [];
   const defaultProject =
     (view === "project" && currentProjectId !== null ? available.find((l) => l.id === currentProjectId) : undefined) ??
+    viewProjectIds.map((id) => available.find((l) => l.id === id)).find((l) => l !== undefined) ??
     available.find((l) => l.id === currentProjectId) ??
     available[0];
   const selected = (projectId !== null ? available.find((l) => l.id === projectId) : undefined) ?? defaultProject;

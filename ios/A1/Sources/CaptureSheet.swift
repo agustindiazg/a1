@@ -2,11 +2,11 @@ import A1Kit
 import SwiftUI
 import UserNotifications
 
-/// "Nueva tarea" (web: MobileCapture): × | Tarea · Nota | ✓, title, then List, Date chips and
-/// "Asignar a" for shared projects. Starts on the project on screen, and with today's date from "Hoy".
+/// "Nueva tarea" (web: MobileCapture): × | Tarea · Nota · Link | ✓, title, then List, Date chips,
+/// "Asignar a" for shared projects. "Link" saves a URL (the same fields as "Nuevo link"). Starts on the project on screen, and with today's date from "Hoy".
 /// "Nota" turns the same sheet into a quick note: title, text and project (or none: private).
 struct CaptureSheet: View {
-  enum Kind: Hashable { case task, note }
+  enum Kind: Hashable { case task, note, link }
 
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -29,6 +29,11 @@ struct CaptureSheet: View {
   @State private var reminderOffset: Int? = nil
   @State private var repeatChoice = "none"
   @State private var assignee: UserID?
+  @State private var linkURL = ""
+  @State private var linkProjectId: ProjectID?
+  @State private var linkError: String?
+  @State private var linkBusy = false
+  @FocusState private var linkURLFocused: Bool
   @State private var ready = false
   @FocusState private var titleFocused: Bool
 
@@ -54,23 +59,18 @@ struct CaptureSheet: View {
         }
         #endif
 
-        Section {
-          TextField(kind == .task ? "¿Qué querés hacer?" : "Título", text: $title)
-            .font(.body.weight(.medium))
-            .focused($titleFocused)
-            .submitLabel(kind == .task ? .done : .next)
-            .onSubmit { if kind == .task { submit() } else { bodyFocused = true } }
-          if kind == .note {
-            TextField("Escribí tu nota…", text: $noteBody, axis: .vertical)
-              .lineLimit(5...12)
-              .focused($bodyFocused)
-              .accessibilityIdentifier("capture.noteBody")
-          }
+        if kind == .link {
+          LinkFormSections(
+            url: $linkURL, title: $title, projectId: $linkProjectId,
+            error: linkError, urlFocused: $linkURLFocused, onSubmit: submitLink
+          )
+        } else {
+          titleSection
         }
 
         if kind == .note {
           noteProjectSection
-        } else {
+        } else if kind == .task {
           Section {
             if let selected {
               NavigationLink {
@@ -200,7 +200,7 @@ struct CaptureSheet: View {
         }
       }
       .a1SheetFrame(minWidth: 460, minHeight: 360)
-      .navigationTitle(kind == .task ? "Nueva tarea" : "Nueva nota")
+      .navigationTitle(kind == .task ? "Nueva tarea" : kind == .note ? "Nueva nota" : "Nuevo link")
       .inlineNavigationTitle()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -212,16 +212,27 @@ struct CaptureSheet: View {
         #endif
         ToolbarItem(placement: .confirmationAction) {
           Button(role: .confirm) {
-            if kind == .task { submit() } else { submitNote() }
-          } label: { Image(systemName: "checkmark") }
-            .disabled(kind == .task ? title.trimmingCharacters(in: .whitespaces).isEmpty || selected == nil : !canSubmitNote)
+            switch kind {
+            case .task: submit()
+            case .note: submitNote()
+            case .link: submitLink()
+            }
+          } label: {
+            if linkBusy { ProgressView() } else { Image(systemName: "checkmark") }
+          }
+            .disabled(confirmDisabled(selected: selected))
             .accessibilityLabel("Agregar")
         }
       }
       .onAppear {
         guard !ready else { return }
         ready = true
-        noteProjectId = nav.currentProjectId
+        // The project on screen: "+" inside a project starts there, for a task, a note or a link.
+        // In a view, its first project.
+        let viewProject = nav.viewOnScreen.flatMap { store.customView($0) }.flatMap { store.projects(in: $0).first?.id }
+        let here = nav.projectOnScreen ?? viewProject ?? nav.currentProjectId
+        noteProjectId = here
+        linkProjectId = here
         noteBody = UserDefaults.standard.string(forKey: noteDraftKey) ?? ""
         if let prefill = nav.capturePrefill {
           nav.capturePrefill = nil
@@ -234,7 +245,7 @@ struct CaptureSheet: View {
             title = UserDefaults.standard.string(forKey: draftKey) ?? ""
           }
         } else {
-          projectId = nav.currentProjectId ?? store.inboxProjectId
+          projectId = here ?? store.inboxProjectId
           date = nav.onToday ? today : nil
           title = UserDefaults.standard.string(forKey: draftKey) ?? ""
         }
@@ -249,21 +260,42 @@ struct CaptureSheet: View {
         if let d = prefill.dueDate { date = d }
         titleFocused = true
       }
-      .onChange(of: title) { _, t in UserDefaults.standard.set(t, forKey: draftKey) }
+      .onChange(of: title) { _, t in if kind != .link { UserDefaults.standard.set(t, forKey: draftKey) } }
+      .onChange(of: kind) { _, next in
+        if next == .link { linkURLFocused = true } else { titleFocused = true }
+      }
       .onChange(of: noteBody) { _, t in UserDefaults.standard.set(t, forKey: noteDraftKey) }
     }
     .presentationDetents([.medium, .large])
   }
 
-  /// "Tarea | Nota": in the top bar on iPhone and iPad (like Calendar's "Evento | Recordatorio"),
+  /// The task's title, or the note's title and text.
+  private var titleSection: some View {
+    Section {
+      TextField(kind == .task ? "¿Qué querés hacer?" : "Título", text: $title)
+        .font(.body.weight(.medium))
+        .focused($titleFocused)
+        .submitLabel(kind == .task ? .done : .next)
+        .onSubmit { if kind == .task { submit() } else { bodyFocused = true } }
+      if kind == .note {
+        TextField("Escribí tu nota…", text: $noteBody, axis: .vertical)
+          .lineLimit(5...12)
+          .focused($bodyFocused)
+          .accessibilityIdentifier("capture.noteBody")
+      }
+    }
+  }
+
+  /// "Tarea | Nota | Link": in the top bar on iPhone and iPad (like Calendar's "Evento | Recordatorio"),
   /// first in the form on Mac.
   private var kindPicker: some View {
     Picker("Crear", selection: $kind) {
       Text("Tarea").tag(Kind.task)
       Text("Nota").tag(Kind.note)
+      Text("Link").tag(Kind.link)
     }
     .pickerStyle(.segmented)
-    .frame(width: 200) // roomy segments, not hugging "Tarea" and "Nota"
+    .frame(width: 250) // roomy segments, not hugging the labels
     .accessibilityIdentifier("capture.kind")
   }
 
@@ -288,6 +320,35 @@ struct CaptureSheet: View {
         }
       }
       .accessibilityIdentifier("capture.noteProject")
+    }
+  }
+
+  private func confirmDisabled(selected: TaskProject?) -> Bool {
+    switch kind {
+    case .task: title.trimmingCharacters(in: .whitespaces).isEmpty || selected == nil
+    case .note: !canSubmitNote
+    case .link: linkBusy || normalizedLinkURL(linkURL).isEmpty
+    }
+  }
+
+  /// Saves the link and closes the sheet; an invalid URL keeps it open with the reason.
+  private func submitLink() {
+    let url = normalizedLinkURL(linkURL)
+    guard !linkBusy, !url.isEmpty else { return }
+    linkBusy = true
+    linkError = nil
+    let linkTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let projectId = linkProjectId.flatMap { store.projects[$0] }?.id
+    Task {
+      do {
+        try await store.createLink(url: url, title: linkTitle.isEmpty ? nil : linkTitle, projectId: projectId)
+        nav.show("Link guardado")
+        title = ""
+        dismiss()
+      } catch {
+        linkError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        linkBusy = false
+      }
     }
   }
 

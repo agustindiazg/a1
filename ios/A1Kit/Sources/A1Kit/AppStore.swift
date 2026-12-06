@@ -19,6 +19,13 @@ public final class AppStore {
   public private(set) var tasks: [TaskID: TaskItem] = [:]
   /// Notes you can see (metadata; an open note loads its body).
   public private(set) var notes: [NoteID: NoteMeta] = [:]
+  /// Links you can see (private and in your projects), newest first. nil until the first load.
+  public private(set) var links: [SavedLink]?
+  /// The last load of `links` failed and there's nothing to show.
+  public private(set) var linksFailed = false
+  private var linksLoad: Task<Void, Never>?
+  /// Your custom views (pages joining several projects), in order.
+  public private(set) var customViews: [CustomView] = []
   public private(set) var prefs: [ProjectID: ProjectPrefs] = [:]
   public private(set) var users: [UserID: Profile] = [:]
   public private(set) var lastSeen: [ProjectID: Double] = [:]
@@ -193,6 +200,7 @@ public final class AppStore {
             switch message {
             case .open:
               self.apply(try await self.api.state())
+              self.reloadLinks()
               self.connection = .live
               delay = .seconds(1)
             case let .event(event):
@@ -241,6 +249,8 @@ public final class AppStore {
     phase = .signedOut
     me = nil
     projects = [:]; tasks = [:]; notes = [:]; prefs = [:]; users = [:]; lastSeen = [:]; onlineUsers = []
+    linksLoad?.cancel(); links = nil; linksFailed = false
+    customViews = []
     pendingCreates = [:]
   }
 
@@ -725,6 +735,186 @@ public final class AppStore {
     }
   }
 
+  // MARK: custom views
+
+  public func customView(_ id: ViewID) -> CustomView? { customViews.first { $0.id == id } }
+
+  /// A view's projects you still have, in its order (archived ones included: you chose them).
+  public func projects(in view: CustomView) -> [TaskProject] {
+    view.projectIds.compactMap { projects[$0] }
+  }
+
+  /// Open tasks across a view's projects: its projects in order, each newest first (like a project).
+  public func openTasks(in view: CustomView) -> [TaskItem] {
+    projects(in: view).flatMap { openTasks(in: $0.id) }
+  }
+
+  /// Completed tasks across a view's projects, most recently completed first.
+  public func completedTasks(in view: CustomView) -> [TaskItem] {
+    let ids = Set(view.projectIds)
+    return tasks.values.filter { $0.done && ids.contains($0.projectId) }.sorted { $0.updatedAt > $1.updatedAt }
+  }
+
+  /// Creates a view. Throws so the form can show why.
+  @discardableResult
+  public func createCustomView(
+    name: String, icon: String?, cover: ProjectCover? = nil, projectIds: [ProjectID]
+  ) async throws -> CustomView {
+    do {
+      let view = try await api.createCustomView(name: name, icon: icon, cover: cover, projectIds: projectIds)
+      customViews = customViews.filter { $0.id != view.id } + [view]
+      return view
+    } catch {
+      if case APIError.unauthorized = error { signedOutLocally() }
+      throw error
+    }
+  }
+
+  /// Saves a view's name, emoji and projects. Throws so the form can show why.
+  public func updateCustomView(_ id: ViewID, _ update: CustomViewUpdate) async throws {
+    do {
+      let view = try await api.updateCustomView(id: id, update)
+      if let i = customViews.firstIndex(where: { $0.id == id }) { customViews[i] = view }
+    } catch {
+      if case APIError.unauthorized = error { signedOutLocally() }
+      throw error
+    }
+  }
+
+  /// Changes or removes a view's cover right away (the header's "Portada" menu); undone if the server says no.
+  public func setCover(_ cover: ProjectCover?, ofView id: ViewID) {
+    guard let i = customViews.firstIndex(where: { $0.id == id }) else { return }
+    let before = customViews[i]
+    customViews[i].cover = cover
+    Task {
+      do {
+        let view = try await api.updateCustomView(id: id, CustomViewUpdate(cover: .some(cover)))
+        if let j = customViews.firstIndex(where: { $0.id == id }) { customViews[j] = view }
+      } catch {
+        if let j = customViews.firstIndex(where: { $0.id == id }) { customViews[j] = before }
+        fail(error)
+      }
+    }
+  }
+
+  /// Deletes a view (only the view: its projects stay as they are).
+  public func deleteCustomView(_ id: ViewID) {
+    let before = customViews
+    customViews.removeAll { $0.id == id }
+    Task {
+      do { try await api.deleteCustomView(id: id) } catch {
+        customViews = before
+        fail(error)
+      }
+    }
+  }
+
+  /// Reorders `orderedProjects` like `List.onMove` (offsets before the move); archived ones keep their
+  /// place after them, as on the web. Positions are this person's own, so other members don't see it.
+  public func moveProjects(from source: IndexSet, to destination: Int) {
+    var visible = orderedProjects.map(\.id)
+    let moving = source.map { visible[$0] }
+    let insertAt = destination - source.filter { $0 < destination }.count
+    visible = visible.enumerated().filter { !source.contains($0.offset) }.map(\.element)
+    visible.insert(contentsOf: moving, at: max(0, min(insertAt, visible.count)))
+    let ids = visible + archivedProjects.map(\.id)
+    let before = ids.compactMap { id in projects[id].map { (id, $0.position) } }
+    for (i, id) in ids.enumerated() { projects[id]?.position = Double(i + 1) * 1024 }
+    Task {
+      do { try await api.reorderProjects(ids) } catch {
+        for (id, position) in before { projects[id]?.position = position }
+        fail(error)
+      }
+    }
+  }
+
+  /// Reorders views like `List.onMove` (offsets before the move).
+  public func moveCustomViews(from source: IndexSet, to destination: Int) {
+    let before = customViews
+    let moving = source.map { customViews[$0] }
+    var rest = customViews.enumerated().filter { !source.contains($0.offset) }.map(\.element)
+    let insertAt = destination - source.filter { $0 < destination }.count
+    rest.insert(contentsOf: moving, at: max(0, min(insertAt, rest.count)))
+    customViews = rest
+    let ids = customViews.map(\.id)
+    Task {
+      do { try await api.reorderCustomViews(ids) } catch {
+        customViews = before
+        fail(error)
+      }
+    }
+  }
+
+  // MARK: links
+
+  /// Reloads `links` (after connecting, and on every `links-changed`). A newer call replaces a running one.
+  public func reloadLinks() {
+    linksLoad?.cancel()
+    linksLoad = Task {
+      do {
+        let fresh = try await api.links()
+        guard !Task.isCancelled else { return }
+        links = fresh
+        linksFailed = false
+      } catch {
+        if !Task.isCancelled, links == nil { linksFailed = true }
+      }
+    }
+  }
+
+  /// Links in projects you still have, plus your private ones.
+  public var visibleLinks: [SavedLink] {
+    (links ?? []).filter { link in link.projectId.map { projects[$0] != nil } ?? true }
+  }
+
+  /// One project's links, or your private ones (`projectId` nil).
+  public func links(in projectId: ProjectID?) -> [SavedLink] {
+    visibleLinks.filter { $0.projectId == projectId }
+  }
+
+  public func link(_ id: LinkID) -> SavedLink? { links?.first { $0.id == id } }
+
+  /// Saves a URL privately or in a project. Throws so the form can show why (an invalid URL, say).
+  @discardableResult
+  public func createLink(url: String, title: String?, projectId: ProjectID?) async throws -> SavedLink {
+    do {
+      let link = try await api.createLink(url: url, title: title, projectId: projectId)
+      links = [link] + (links ?? []).filter { $0.id != link.id }
+      return link
+    } catch {
+      if case APIError.unauthorized = error { signedOutLocally() }
+      throw error
+    }
+  }
+
+  public func moveLink(_ id: LinkID, to projectId: ProjectID?) {
+    guard let i = links?.firstIndex(where: { $0.id == id }), links?[i].projectId != projectId else { return }
+    let before = links
+    links?[i].projectId = projectId
+    links?[i].ownerId = projectId == nil ? me?.id : nil
+    Task {
+      do {
+        let moved = try await api.moveLink(id: id, projectId: projectId)
+        if let j = links?.firstIndex(where: { $0.id == id }) { links?[j] = moved }
+      } catch {
+        links = before
+        fail(error)
+      }
+    }
+  }
+
+  /// Deletes a link for everyone who can see it.
+  public func deleteLink(_ id: LinkID) {
+    let before = links
+    links?.removeAll { $0.id == id }
+    Task {
+      do { try await api.deleteLink(id: id) } catch {
+        links = before
+        fail(error)
+      }
+    }
+  }
+
   // MARK: notes
 
   /// Newest first.
@@ -821,6 +1011,7 @@ public final class AppStore {
     for tempId in pendingCreates.keys { next[tempId] = tasks[tempId] }
     tasks = next
     notes = Dictionary(uniqueKeysWithValues: (s.notes ?? []).map { ($0.id, $0) })
+    customViews = s.views ?? []
     prefs = s.prefs
     lastSeen = s.lastSeen
     onlineUsers = Set(s.onlineUserIds)
@@ -874,6 +1065,10 @@ public final class AppStore {
       notes[meta.id] = meta
     case let .noteRemoved(noteId):
       notes[noteId] = nil
+    case .linksChanged:
+      reloadLinks()
+    case let .views(views):
+      customViews = views
     }
   }
 

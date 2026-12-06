@@ -12,6 +12,7 @@ struct ProjectDetailView: View {
   @AppStorage private var notesStyleOverrideRaw: String
   @AppStorage private var notesCollapsed: Bool
   @AppStorage private var tasksCollapsed: Bool
+  @AppStorage private var linksCollapsed: Bool
 
   @State private var filter: UserID?
   @State private var completedOpen = false
@@ -37,6 +38,7 @@ struct ProjectDetailView: View {
     _notesStyleOverrideRaw = AppStorage(wrappedValue: "", ProjectNotesStyle.overrideKey(for: projectId))
     _notesCollapsed = AppStorage(wrappedValue: false, "a1.notesCollapsed.\(projectId)")
     _tasksCollapsed = AppStorage(wrappedValue: false, "a1.tasksCollapsed.\(projectId)")
+    _linksCollapsed = AppStorage(wrappedValue: false, "a1.linksCollapsed.\(projectId)")
   }
 
   private var notesStyle: ProjectNotesStyle {
@@ -204,6 +206,7 @@ struct ProjectDetailView: View {
 
         let hasNotes = !store.notes(in: projectId).isEmpty
         ProjectNotesStack(projectId: projectId, style: notesStyle, collapsed: $notesCollapsed)
+        ProjectLinksStack(projectId: projectId, collapsed: $linksCollapsed)
 
         VStack(alignment: .leading, spacing: 14) {
           if hasNotes {
@@ -415,6 +418,7 @@ struct ProjectDetailView: View {
 
       let hasNotes = !store.notes(in: projectId).isEmpty
       ProjectNotesSection(projectId: projectId, style: notesStyle, collapsed: $notesCollapsed)
+      ProjectLinksSection(projectId: projectId, collapsed: $linksCollapsed)
 
       Section {
         if hasNotes {

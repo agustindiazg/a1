@@ -132,6 +132,8 @@ export type AccountExport = {
   projects: (Project & { myPrefs: ProjectPrefs; tasks: Task[] })[];
   /** Every note you can see (yours and those in your projects), with its Markdown body. */
   notes: Note[];
+  links: SavedLink[];
+  views: CustomView[];
   /** Names only, never secrets. */
   apiTokens: { name: string; createdAt: number; lastUsedAt: number | null }[];
 };
@@ -405,6 +407,8 @@ export type Snapshot = {
   /** Per-project timestamp of when this user last viewed the project (for unread activity dots). */
   lastSeen: Record<number, number>;
   /** Peers currently connected with an active SSE stream. */
+  /** Your custom views (empty for API tokens: views are for the apps). */
+  views: CustomView[];
   onlineUserIds: number[];
 };
 
@@ -421,6 +425,35 @@ export type UserSearchResult = Profile & { sharedProjects: number };
 export type UserSearchResponse = { users: UserSearchResult[] };
 
 /** PATCH /api/projects/:id/prefs  body: Partial<ProjectPrefs>  → ProjectPrefs */
+
+/** Exactly one container is set: a project, or a private owner. */
+export type SavedLink = {
+  id: number;
+  projectId: number | null;
+  ownerId: number | null;
+  url: string;
+  title: string;
+  createdAt: number;
+};
+
+/**
+ * A custom view: one person's page joining several projects' tasks, notes and links, as if they were one
+ * project. Personal (only its owner sees it). `projectIds` only lists projects the owner still belongs to.
+ */
+export type CustomView = {
+  id: number;
+  name: string;
+  icon: string | null;
+  /** A header cover from PROJECT_COVERS, like a project's, or null. */
+  cover: ProjectCover | null;
+  projectIds: number[];
+  position: number;
+  createdAt: number;
+};
+
+export const VIEW_NAME_MAX = 100;
+export const VIEW_PROJECTS_MAX = 20;
+export const VIEWS_MAX = 50;
 
 /** Events pushed over Server-Sent Events at /api/events, keyed by event name. */
 export type ServerEvents = {
@@ -450,6 +483,10 @@ export type ServerEvents = {
   note: { note: NoteMeta };
   /** A note was deleted, or the receiver can no longer see it. */
   "note-removed": { noteId: number; projectId: number | null };
+  /** Invalidate links; never put saved URLs in the event history. */
+  "links-changed": Record<string, never>;
+  /** The user's custom views changed (all of them, in order). Sent only to their own browser/app sessions. */
+  views: { views: CustomView[] };
   /** A personal task reminder fired. Sent only to the reminder owner's connected devices. */
   reminder: {
     reminderId: number;

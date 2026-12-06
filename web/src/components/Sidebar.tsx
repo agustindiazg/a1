@@ -20,8 +20,10 @@ import {
   CalendarDaysIcon,
   CalendarIcon,
   NotebookTextIcon,
+  LinkIcon,
   GripVerticalIcon,
   InboxIcon,
+  LayersIcon,
   LogOutIcon,
   MoreHorizontalIcon,
   PanelLeftCloseIcon,
@@ -37,13 +39,14 @@ import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
+import { CustomViewDialog } from "@/components/CustomViewDialog";
 import { isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
 import { APP_ICON_URL } from "@/lib/env";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { toggleSidebarKeepingFocus } from "@/lib/sidebar";
 import { actions, displayName, prefsOf, useStore, type ConnectionStatus } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import type { Project } from "../../../shared/types.ts";
+import type { CustomView, Project } from "../../../shared/types.ts";
 
 export function ConnectionBadge({
   status,
@@ -87,7 +90,8 @@ export function ConnectionBadge({
 
 /** Projects navigation. Rendered in the desktop sidebar and inside the mobile drawer. */
 export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () => void; collapsible?: boolean }) {
-  const { projects, tasks, prefs, lastSeen, view, currentProjectId, user, status, pendingOps } = useStore();
+  const { projects, tasks, prefs, lastSeen, view, currentProjectId, user, status, pendingOps, customViews, currentCustomViewId } = useStore();
+  const [creatingView, setCreatingView] = useState(false);
   const locale = useLocale();
   const [creating, setCreating] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
@@ -266,6 +270,16 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
               onNavigate?.();
             }}
           />
+          <SmartViewRow
+            icon={LinkIcon}
+            label={t("nav.links", locale)}
+            active={view === "links"}
+            count={0}
+            onSelect={() => {
+              actions.selectView("links");
+              onNavigate?.();
+            }}
+          />
           {hasSharedProject && (
             <SmartViewRow
               icon={UserCheckIcon}
@@ -277,6 +291,37 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
                 onNavigate?.();
               }}
             />
+          )}
+        </div>
+
+        <div className="flex items-center justify-between px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase">
+          {t("views.section", locale)}
+          <Button variant="ghost" size="icon-sm" className="size-6" aria-label={t("views.new", locale)} onClick={() => setCreatingView(true)}>
+            <PlusIcon />
+          </Button>
+        </div>
+        <div className="mb-3 flex flex-col gap-0.5">
+          {customViews.map((v) => (
+            <CustomViewRow
+              key={v.id}
+              view={v}
+              active={view === "custom-view" && currentCustomViewId === v.id}
+              count={v.projectIds.reduce((sum, id) => sum + (openCounts.get(id) ?? 0), 0)}
+              onSelect={() => {
+                actions.selectCustomView(v.id);
+                onNavigate?.();
+              }}
+            />
+          ))}
+          {customViews.length === 0 && (
+            <button
+              type="button"
+              onClick={() => setCreatingView(true)}
+              className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13.5px] text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
+            >
+              <LayersIcon className="size-4 shrink-0" aria-hidden="true" />
+              <span className="flex-1 truncate">{t("views.new", locale)}</span>
+            </button>
           )}
         </div>
 
@@ -365,12 +410,39 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
         <AccountFooter onNavigate={onNavigate} />
       )}
 
+      <CustomViewDialog open={creatingView} onOpenChange={setCreatingView} />
+
       <CreateProjectDialog
         open={creating}
         onOpenChange={setCreating}
         onCreated={() => onNavigate?.()}
       />
     </div>
+  );
+}
+
+/** A custom view in the sidebar: its emoji (or a stack icon), name and open tasks across its projects. */
+function CustomViewRow({ view, active, count, onSelect }: { view: CustomView; active: boolean; count: number; onSelect: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-current={active ? "page" : undefined}
+      onClick={onSelect}
+      className={cn(
+        "flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13.5px] transition-colors outline-none hover:bg-muted/80 focus-visible:ring-[3px] focus-visible:ring-ring",
+        active ? "sidebar-nav-active hover:bg-[var(--app-accent-soft)]" : "text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {view.icon ? (
+        <span className="inline-flex size-4 shrink-0 items-center justify-center text-[14px] leading-none" aria-hidden="true">
+          {view.icon}
+        </span>
+      ) : (
+        <LayersIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      )}
+      <span className="flex-1 truncate">{view.name}</span>
+      {count > 0 && <span className="pr-1 text-xs text-muted-foreground tabular-nums">{count}</span>}
+    </button>
   );
 }
 

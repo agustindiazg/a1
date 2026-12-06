@@ -13,6 +13,7 @@ import {
   MenuSub,
   MenuSubContent,
   MenuSubTrigger,
+  MenuTrigger,
 } from "@ui-sdk/react/menu";
 import {
   CalendarIcon,
@@ -20,10 +21,12 @@ import {
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  EllipsisIcon,
   FileTextIcon,
   FlagIcon,
   FolderInputIcon,
   InboxIcon,
+  LayersIcon,
   PanelLeftOpenIcon,
   PanelRightIcon,
   PencilIcon,
@@ -34,7 +37,11 @@ import {
   XIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toaster";
+import { CustomViewDialog } from "@/components/CustomViewDialog";
+import { ProjectLinks } from "@/components/LinksView";
+import { ProjectNotes } from "@/components/NoteList";
 import { DueDateDialog } from "@/components/DueDateDialog";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { SortMenu } from "@/components/SortMenu";
@@ -52,9 +59,21 @@ import { actions, useStore } from "@/lib/store";
 import { compareBySort } from "@/lib/task-sort";
 import { cn } from "@/lib/utils";
 import { parseQuickInput } from "../../../shared/quick-parse.ts";
-import type { ProjectSortMode, Task, TaskPriority } from "../../../shared/types.ts";
+import type { CustomView, ProjectSortMode, Task, TaskPriority } from "../../../shared/types.ts";
 
-export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming" | "all" | "assigned"; onOpenProjects: () => void }) {
+/**
+ * Today, Upcoming, All and Assigned, plus custom views ("custom"): one person's page joining several
+ * projects' tasks, notes and links as if they were one project (All, scoped to those projects).
+ */
+export function SmartView({
+  mode,
+  customView,
+  onOpenProjects,
+}: {
+  mode: "today" | "upcoming" | "all" | "assigned" | "custom";
+  customView?: CustomView;
+  onOpenProjects: () => void;
+}) {
   const { projects, tasks, user, flashing, settling, density, smartCapture, status, pendingOps, selectedTaskId, quickActions } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
@@ -67,39 +86,57 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
   const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
   const [dueDateTaskId, setDueDateTaskId] = useState<number | null>(null);
   const [taskMenu] = useState(() => createMenuController<Task>());
+  const isCustom = mode === "custom";
+  /** All and custom views list every open task (optionally grouped by project). */
+  const listsAll = mode === "all" || isCustom;
+  const [editingView, setEditingView] = useState(false);
 
   // Today, All and Assigned get their own Manual / Priority / Time-or-Due order (default: due/time).
-  const sortable = mode === "today" || mode === "all" || mode === "assigned";
-  const sortKey = `smartSort:${mode}`;
+  const sortable = mode === "today" || listsAll || mode === "assigned";
+  const sortKey = isCustom ? `viewSort:${customView?.id}` : `smartSort:${mode}`;
+  // A custom view reads like a project: its own manual order by default (projects as listed in the view).
+  const defaultSort: ProjectSortMode = isCustom ? "manual" : "due";
   const [sortMode, setSortMode] = useState<ProjectSortMode>(() => {
     const saved = storageGet(sortKey);
-    return saved === "manual" || saved === "priority" ? saved : "due";
+    return saved === "manual" || saved === "priority" || saved === "due" ? saved : defaultSort;
   });
   function changeSortMode(next: ProjectSortMode) {
     setSortMode(next);
-    storageSet(sortKey, next === "due" ? "" : next);
+    storageSet(sortKey, next === defaultSort ? "" : next);
   }
 
-  // All: grouped by project with no per-task project label by default; both can be switched in the sort menu.
-  const [groupByProject, setGroupByProject] = useState(() => storageGet("smartAll:group") !== "0");
-  const [showProjectBadge, setShowProjectBadge] = useState(() => storageGet("smartAll:showProject") === "1");
+  // All: grouped by project with no per-task project label by default. A custom view: one mixed list
+  // with each task's project shown. Both can be switched in the sort menu.
+  const groupKey = isCustom ? `view:${customView?.id}:group` : "smartAll:group";
+  const badgeKey = isCustom ? `view:${customView?.id}:showProject` : "smartAll:showProject";
+  const [groupByProject, setGroupByProject] = useState(() => (isCustom ? storageGet(groupKey) === "1" : storageGet(groupKey) !== "0"));
+  const [showProjectBadge, setShowProjectBadge] = useState(() => (isCustom ? storageGet(badgeKey) !== "0" : storageGet(badgeKey) === "1"));
   function toggleViewOption(value: string) {
     if (value === "group") {
       setGroupByProject((v) => {
-        storageSet("smartAll:group", v ? "0" : "");
+        storageSet(groupKey, isCustom ? (v ? "" : "1") : v ? "0" : "");
         return !v;
       });
     } else if (value === "showProject") {
       setShowProjectBadge((v) => {
-        storageSet("smartAll:showProject", v ? "" : "1");
+        storageSet(badgeKey, isCustom ? (v ? "0" : "") : v ? "" : "1");
         return !v;
       });
     }
   }
 
-  const allProjects = useMemo(() => [...projects.values()], [projects]);
+  // A custom view's projects, in its order (projects you left are already gone from it).
+  const viewProjectIds = useMemo(
+    () => (isCustom ? (customView?.projectIds ?? []).filter((id) => projects.has(id)) : null),
+    [isCustom, customView, projects],
+  );
+  const allProjects = useMemo(
+    () => (viewProjectIds ? viewProjectIds.map((id) => projects.get(id)!) : [...projects.values()]),
+    [projects, viewProjectIds],
+  );
   const defaultProject = useMemo(() => {
     if (targetProjectId !== null && projects.has(targetProjectId)) return projects.get(targetProjectId)!;
+    if (isCustom) return allProjects[0] ?? null;
     return allProjects.find((l) => l.name.toLowerCase() === "my tasks") ?? allProjects[0] ?? null;
   }, [allProjects, projects, targetProjectId]);
 
@@ -108,16 +145,18 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
   const todaySubtitle = useMemo(() => formatTodaySubtitle(locale), [locale, today]);
 
   const { overdue, todayTasks, groupedDays, laterTasks, assignedTasks, allOpenTasks, allDoneTasks } = useMemo(() => {
-    const open = [...tasks.values()].filter((task) => !task.done || settling.has(task.id));
-    // "Manual" across projects: projects in sidebar order, then each project's own manual order.
-    const projectOrder = new Map([...projects.keys()].map((id, i) => [id, i]));
+    const scope = viewProjectIds ? new Set(viewProjectIds) : null;
+    const inScope = [...tasks.values()].filter((task) => !scope || scope.has(task.projectId));
+    const open = inScope.filter((task) => !task.done || settling.has(task.id));
+    // "Manual" across projects: projects in sidebar order (a view's own order), then each project's manual order.
+    const projectOrder = new Map((viewProjectIds ?? [...projects.keys()]).map((id, i) => [id, i]));
     const byProjectThenPos = (a: Task, b: Task) =>
       (projectOrder.get(a.projectId) ?? Infinity) - (projectOrder.get(b.projectId) ?? Infinity) ||
       b.position - a.position ||
       b.createdAt - a.createdAt;
     const bySelectedSort = compareBySort(sortMode, byProjectThenPos);
     const allOpen = open.toSorted(bySelectedSort);
-    const allDone = [...tasks.values()]
+    const allDone = inScope
       .filter((task) => task.done && !settling.has(task.id))
       .sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id);
 
@@ -172,7 +211,7 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
       allOpenTasks: allOpen,
       allDoneTasks: allDone,
     };
-  }, [mode, tasks, settling, today, weekEnd, user, projects, sortMode]);
+  }, [mode, tasks, settling, today, weekEnd, user, projects, sortMode, viewProjectIds]);
 
   async function addSmartTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -256,7 +295,7 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
     }
     const byProject = new Map<number, Task[]>();
     for (const task of items) byProject.set(task.projectId, [...(byProject.get(task.projectId) ?? []), task]);
-    const groups = [...projects.values()].filter((l) => byProject.has(l.id));
+    const groups = allProjects.filter((l) => byProject.has(l.id));
     return (
       <div className="flex flex-col gap-5">
         {groups.map((l) => (
@@ -300,7 +339,7 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
         onStopEdit={() => setEditingTaskId((cur) => (cur === task.id ? null : cur))}
         onOpenDueDate={() => setDueDateTaskId(task.id)}
         onAction={quickActions ? (value) => runTaskAction(task, value) : undefined}
-        projectBadge={mode === "all" && !showProjectBadge ? undefined : parent}
+        projectBadge={listsAll && !showProjectBadge ? undefined : parent}
       />
     );
   };
@@ -309,8 +348,9 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
   const hasAnyUpcoming = overdue.length > 0 || groupedDays.length > 0 || laterTasks.length > 0;
   const dueDateTask = dueDateTaskId !== null ? (tasks.get(dueDateTaskId) ?? null) : null;
 
-  const heading =
-    mode === "today"
+  const heading = isCustom
+    ? (customView?.name ?? "")
+    : mode === "today"
       ? t("nav.today", locale)
       : mode === "upcoming"
         ? t("nav.upcoming", locale)
@@ -343,25 +383,30 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
             )
           )}
         </div>
-        {sortable && (
-          <SortMenu
-            value={sortMode}
-            onChange={changeSortMode}
-            defaultMode="due"
-            dueLabel={mode === "today" ? t("time.label", locale) : undefined}
-            iconOnly
-            triggerClassName="ios-glass-circle-btn liquid-glass"
-            options={
-              mode === "all"
-                ? [
-                    { value: "group", label: t("view.groupByProject", locale), checked: groupByProject },
-                    { value: "showProject", label: t("view.showProject", locale), checked: showProjectBadge },
-                  ]
-                : undefined
-            }
-            onToggleOption={toggleViewOption}
-          />
-        )}
+        <div className="flex items-center gap-2">
+          {sortable && (
+            <SortMenu
+              value={sortMode}
+              onChange={changeSortMode}
+              defaultMode={defaultSort}
+              dueLabel={mode === "today" ? t("time.label", locale) : undefined}
+              iconOnly
+              triggerClassName="ios-glass-circle-btn liquid-glass"
+              options={
+                listsAll
+                  ? [
+                      { value: "group", label: t("view.groupByProject", locale), checked: groupByProject },
+                      { value: "showProject", label: t("view.showProject", locale), checked: showProjectBadge },
+                    ]
+                  : undefined
+              }
+              onToggleOption={toggleViewOption}
+            />
+          )}
+          {isCustom && customView && (
+            <ViewOptionsMenu view={customView} onEdit={() => setEditingView(true)} triggerClassName="ios-glass-circle-btn liquid-glass" />
+          )}
+        </div>
       </div>
 
       <header className="flex flex-col gap-1">
@@ -392,6 +437,7 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
               data-list-heading
               className="truncate text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
             >
+              {isCustom && customView?.icon && <span className="mr-2" aria-hidden="true">{customView.icon}</span>}
               {heading}
             </h1>
             {mode === "today" && (
@@ -399,14 +445,14 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
             )}
           </div>
           {sortable && (
-            <div className="hidden items-center md:flex">
+            <div className="hidden items-center gap-1 md:flex">
               <SortMenu
                 value={sortMode}
                 onChange={changeSortMode}
-                defaultMode="due"
+                defaultMode={defaultSort}
                 dueLabel={mode === "today" ? t("time.label", locale) : undefined}
                 options={
-                  mode === "all"
+                  listsAll
                     ? [
                         { value: "group", label: t("view.groupByProject", locale), checked: groupByProject },
                         { value: "showProject", label: t("view.showProject", locale), checked: showProjectBadge },
@@ -415,13 +461,41 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
                 }
                 onToggleOption={toggleViewOption}
               />
+              {isCustom && customView && <ViewOptionsMenu view={customView} onEdit={() => setEditingView(true)} />}
             </div>
           )}
         </div>
+        {/* The joined projects as overlapping icons (like a shared project's members); each opens its project. */}
+        {isCustom && allProjects.length > 0 && (
+          <div className="mt-1 flex items-center gap-2.5">
+            <div className="flex items-center -space-x-1.5">
+              {allProjects.slice(0, 6).map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  aria-label={l.name}
+                  title={l.name}
+                  onClick={() => actions.selectProject(l.id)}
+                  className="relative inline-flex size-7 items-center justify-center rounded-full ring-2 ring-[var(--app-canvas)] transition-transform outline-none hover:z-10 hover:scale-105 focus-visible:z-10 focus-visible:ring-ring md:ring-[var(--app-surface)]"
+                  style={l.icon ? { background: "var(--color-muted)" } : { background: l.color ? projectColorVar(l.color) : "var(--app-tint)", color: "#ffffff" }}
+                >
+                  {l.icon ? (
+                    <span aria-hidden="true" className="text-[14px] leading-none">{l.icon}</span>
+                  ) : (
+                    <ProjectGlyph project={{ ...l, color: null }} size="sm" className="text-white" />
+                  )}
+                </button>
+              ))}
+            </div>
+            <span className="text-[13px] text-muted-foreground">
+              {allProjects.length === 1 ? t("views.projectsOne", locale) : tf("views.projectsCount", { n: allProjects.length }, locale)}
+            </span>
+          </div>
+        )}
       </header>
 
       {/* Desktop-only inline composer (mobile uses the floating circular + button so capture is never duplicated) */}
-      {(mode === "today" || mode === "all") && defaultProject && (
+      {(mode === "today" || listsAll) && defaultProject && (
         <form onSubmit={addSmartTask} className="hidden flex-col gap-2 md:flex">
           <div className="relative">
             <PlusIcon
@@ -477,11 +551,28 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
         </form>
       )}
 
-      {mode === "all" ? (
+      {isCustom && viewProjectIds && viewProjectIds.length > 0 && (
+        <>
+          <ProjectNotes projectIds={viewProjectIds} />
+          <ProjectLinks projectIds={viewProjectIds} />
+        </>
+      )}
+
+      {isCustom && viewProjectIds?.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
+          <LayersIcon aria-hidden="true" className="mb-1 size-10 stroke-[1.5] text-muted-foreground/70" />
+          <p className="text-[17px] font-semibold text-foreground">{t("views.noProjects", locale)}</p>
+          <p className="max-w-xs text-[14px] text-muted-foreground">{t("views.noProjectsHint", locale)}</p>
+          <Button variant="outline" size="sm" className="mt-2" onClick={() => setEditingView(true)}>
+            <PencilIcon />
+            {t("views.edit", locale)}
+          </Button>
+        </div>
+      ) : listsAll ? (
         allOpenTasks.length > 0 || allDoneTasks.length > 0 ? (
           <div className="flex flex-col gap-6">
             {allOpenTasks.length > 0 ? (
-              allTaskGroups(allOpenTasks, t("nav.all", locale))
+              allTaskGroups(allOpenTasks, heading)
             ) : (
               <p className="py-6 text-center text-[15px] text-muted-foreground">{t("task.allDone", locale)}</p>
             )}
@@ -505,7 +596,7 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
           <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
             <InboxIcon aria-hidden="true" className="mb-1 size-10 stroke-[1.5] text-muted-foreground/70" />
             <p className="text-[17px] font-semibold text-foreground">{t("smart.emptyAll", locale)}</p>
-            <p className="max-w-xs text-[14px] text-muted-foreground">{t("smart.emptyAllHint", locale)}</p>
+            <p className="max-w-xs text-[14px] text-muted-foreground">{t(isCustom ? "views.emptyHint" : "smart.emptyAllHint", locale)}</p>
           </div>
         )
       ) : mode === "assigned" ? (
@@ -776,6 +867,54 @@ export function SmartView({ mode, onOpenProjects }: { mode: "today" | "upcoming"
       </Menu>
 
       <DueDateDialog task={dueDateTask} onClose={() => setDueDateTaskId(null)} />
+      {isCustom && customView && <CustomViewDialog open={editingView} onOpenChange={setEditingView} view={customView} />}
     </div>
+  );
+}
+
+/** ⋯ on a custom view: edit it (name, emoji, projects) or delete it. */
+function ViewOptionsMenu({ view, onEdit, triggerClassName }: { view: CustomView; onEdit: () => void; triggerClassName?: string }) {
+  const locale = useLocale();
+  async function run(value: string) {
+    if (value === "edit") return onEdit();
+    if (value === "delete") {
+      const ok = await confirm({
+        title: tf("views.deleteConfirm", { name: view.name }, locale),
+        description: t("views.deleteDescription", locale),
+        action: t("views.delete", locale),
+        destructive: true,
+      });
+      if (!ok) return;
+      try {
+        await actions.deleteCustomView(view.id);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : t("common.saveError", locale));
+      }
+    }
+  }
+  return (
+    <Menu presentation="auto" onAction={(value) => void run(value)}>
+      <MenuTrigger
+        aria-label={t("views.options", locale)}
+        className={triggerClassName ?? "inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"}
+      >
+        <EllipsisIcon className="size-4" />
+      </MenuTrigger>
+      <MenuContent align="end" collisionPadding={8}>
+        <MenuItem value="edit">
+          <MenuItemIcon>
+            <PencilIcon />
+          </MenuItemIcon>
+          {t("views.edit", locale)}
+        </MenuItem>
+        <MenuSeparator />
+        <MenuItem value="delete" destructive>
+          <MenuItemIcon>
+            <Trash2Icon />
+          </MenuItemIcon>
+          {t("views.delete", locale)}
+        </MenuItem>
+      </MenuContent>
+    </Menu>
   );
 }

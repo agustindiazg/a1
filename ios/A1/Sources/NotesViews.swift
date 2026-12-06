@@ -88,7 +88,8 @@ struct NotesListView: View {
         .accessibilityLabel("Opciones de vista")
         .accessibilityIdentifier("notes.viewOptions")
       }
-      if nav.split {
+      // iPad/Mac, or pushed on Inicio when Notas isn't in the dock: the dock's main action makes tasks there.
+      if nav.split || !nav.dockTabs.contains(.notes) {
         ToolbarSpacer(.fixed, placement: .a1Trailing)
         ToolbarItem(placement: .a1Trailing) {
           Button { create(in: nil) } label: { Image(systemName: "square.and.pencil") }
