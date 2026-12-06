@@ -149,8 +149,6 @@ struct ProjectCoverHeader: View {
           ProjectDescriptionField(project: project)
             .padding(.top, 2)
         }
-        ProjectHeaderTags(project: project)
-          .padding(.top, 4)
       }
       .padding(.horizontal, 20)
       .padding(.bottom, bottomPadding)
@@ -160,21 +158,6 @@ struct ProjectCoverHeader: View {
   }
 }
 #endif
-
-/// The project's tags under its title, editable in place (same menu as the note header's chip). Only
-/// when it has some: adding the first one is in the project's settings, so headers don't all get a pill.
-struct ProjectHeaderTags: View {
-  @Environment(AppStore.self) private var store
-  let project: TaskProject
-
-  var body: some View {
-    if !project.tags.isEmpty {
-      TagsChip(tags: project.tags, projectId: project.id) { tag, add in
-        store.setTag(.project(project.id), tag, add: add)
-      }
-    }
-  }
-}
 
 /// A project's name, edited in place (like a note's title). Saved a moment after you stop typing, on
 /// Return, when it loses focus, and when you leave the screen; an empty name goes back to the current

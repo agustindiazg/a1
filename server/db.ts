@@ -610,13 +610,7 @@ export type UserRow = {
   start_view: StartView;
   timezone: string | null;
 };
-// Labels belong to their entity. Moves, deletes and visibility use the existing lifecycle.
-for (const table of ["projects", "tasks", "notes", "links"]) {
-  if (!hasColumn(table, "tags")) db.exec(`ALTER TABLE ${table} ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'`);
-}
-
 export type ProjectRow = {
-  tags: string;
   id: number;
   name: string;
   description: string | null;
@@ -713,7 +707,6 @@ export type TaskReminderRow = {
   created_at: number;
 };
 export type NoteRow = {
-  tags: string;
   id: number;
   project_id: number | null;
   owner_id: number | null;
@@ -745,7 +738,6 @@ export type NoteRevisionRow = {
   updated_at: number;
 };
 export type TaskRow = {
-  tags: string;
   id: number;
   project_id: number;
   title: string;

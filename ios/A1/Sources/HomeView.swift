@@ -9,8 +9,6 @@ struct HomeView: View {
   @Environment(Nav.self) private var nav
   @AppStorage(HomeLayout.key) private var layoutRaw = ""
   @State private var archivedOpen = false
-  /// "Mis proyectos" shows only projects with this tag (`Tags.key`).
-  @State private var tagFilter: String?
 
   /// Consecutive tiles share one grid; every other section stands alone.
   private enum Block: Identifiable {
@@ -145,15 +143,8 @@ struct HomeView: View {
         Text("Links recientes")
       }
     case .projects:
-      let projectTags = filterTags(store.orderedProjects.flatMap(\.tags))
-      let tagKey = tagFilter.flatMap { key in projectTags.contains { Tags.key($0) == key } ? key : nil }
       Section {
-        if let tagKey, let tag = projectTags.first(where: { Tags.key($0) == tagKey }) {
-          TagFilterBanner(tag: tag) { tagFilter = nil }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
-        }
-        ForEach(store.orderedProjects.filter { Tags.matches($0.tags, tagKey) }) { project in
+        ForEach(store.orderedProjects) { project in
           HomeProjectRow(project: project, unread: store.hasUnread(project.id))
         }
         Button { nav.creatingProject = true } label: {
@@ -171,14 +162,7 @@ struct HomeView: View {
           .foregroundStyle(Color.accentColor)
         }
       } header: {
-        HStack {
-          Text("Mis proyectos")
-          Spacer()
-          if !projectTags.isEmpty {
-            TagFilterMenu(tags: projectTags, active: $tagFilter)
-              .textCase(nil)
-          }
-        }
+        Text("Mis proyectos")
       }
     case .archived:
       Section(isExpanded: $archivedOpen) {
@@ -264,12 +248,7 @@ struct HomeProjectRow: View {
       // A tap gesture, not a Button: a Button makes the List highlight the whole row gray while it's swiped.
       HStack(spacing: 12) {
         ProjectBadge(project: project)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(project.name).lineLimit(1)
-          if !project.tags.isEmpty {
-            ProjectTagsLine(tags: project.tags)
-          }
-        }
+        Text(project.name).lineLimit(1)
         if project.members.count > 1 {
           Image(systemName: "person.2.fill").font(.caption).foregroundStyle(.secondary)
         }

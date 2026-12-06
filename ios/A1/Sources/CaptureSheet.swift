@@ -3,7 +3,7 @@ import SwiftUI
 import UserNotifications
 
 /// "Nueva tarea" (web: MobileCapture): × | Tarea · Nota · Link | ✓, title, then List, Date chips,
-/// "Asignar a" for shared projects, and Tags. "Link" saves a URL (the same fields as "Nuevo link"). Starts on the project on screen, and with today's date from "Hoy".
+/// "Asignar a" for shared projects. "Link" saves a URL (the same fields as "Nuevo link"). Starts on the project on screen, and with today's date from "Hoy".
 /// "Nota" turns the same sheet into a quick note: title, text and project (or none: private).
 struct CaptureSheet: View {
   enum Kind: Hashable { case task, note, link }
@@ -17,7 +17,6 @@ struct CaptureSheet: View {
   @State private var noteBody = ""
   /// The note's project: the one on screen, else none (a private note).
   @State private var noteProjectId: ProjectID?
-  @State private var noteTags: [String] = []
   @FocusState private var bodyFocused: Bool
   @State private var title = ""
   @State private var projectId: ProjectID?
@@ -30,10 +29,8 @@ struct CaptureSheet: View {
   @State private var reminderOffset: Int? = nil
   @State private var repeatChoice = "none"
   @State private var assignee: UserID?
-  @State private var tags: [String] = []
   @State private var linkURL = ""
   @State private var linkProjectId: ProjectID?
-  @State private var linkTags: [String] = []
   @State private var linkError: String?
   @State private var linkBusy = false
   @FocusState private var linkURLFocused: Bool
@@ -64,7 +61,7 @@ struct CaptureSheet: View {
 
         if kind == .link {
           LinkFormSections(
-            url: $linkURL, title: $title, projectId: $linkProjectId, tags: $linkTags,
+            url: $linkURL, title: $title, projectId: $linkProjectId,
             error: linkError, urlFocused: $linkURLFocused, onSubmit: submitLink
           )
         } else {
@@ -140,8 +137,6 @@ struct CaptureSheet: View {
                 }
               }
             }
-
-            TagsRow(draft: $tags, projectId: selected?.id)
           }
 
           Section {
@@ -323,7 +318,6 @@ struct CaptureSheet: View {
         }
       }
       .accessibilityIdentifier("capture.noteProject")
-      TagsRow(draft: $noteTags, projectId: noteProjectId)
     }
   }
 
@@ -345,7 +339,7 @@ struct CaptureSheet: View {
     let projectId = linkProjectId.flatMap { store.projects[$0] }?.id
     Task {
       do {
-        try await store.createLink(url: url, title: linkTitle.isEmpty ? nil : linkTitle, projectId: projectId, tags: linkTags)
+        try await store.createLink(url: url, title: linkTitle.isEmpty ? nil : linkTitle, projectId: projectId)
         nav.show("Link guardado")
         title = ""
         dismiss()
@@ -362,10 +356,9 @@ struct CaptureSheet: View {
     let body = noteBody.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !noteTitle.isEmpty || !body.isEmpty else { return }
     let projectId = noteProjectId.flatMap { store.projects[$0] }?.id
-    let tags = noteTags
     let store = store, nav = nav
     Task {
-      guard let note = await store.createNote(in: projectId, title: noteTitle.isEmpty ? "Sin título" : noteTitle, body: body, tags: tags)
+      guard let note = await store.createNote(in: projectId, title: noteTitle.isEmpty ? "Sin título" : noteTitle, body: body)
       else { return }
       nav.show("Nota creada", actionTitle: "Abrir") { nav.openNote(note.id) }
     }
@@ -405,8 +398,7 @@ struct CaptureSheet: View {
       priority: priority,
       recurrence: rule,
       reminders: reminders,
-      assignedTo: shared ? assignee : nil,
-      tags: tags
+      assignedTo: shared ? assignee : nil
     )
     UserDefaults.standard.removeObject(forKey: draftKey)
     title = ""

@@ -1251,7 +1251,6 @@ export const actions = {
       subtasks?: string[];
       reminders?: ReminderInput[];
       assignedTo?: number | null;
-      tags?: string[];
     } = {},
   ): Promise<boolean> {
     const tempId = nextTempId--;
@@ -1283,7 +1282,6 @@ export const actions = {
       priority,
       recurrence,
       subtasks: optimisticSubtasks,
-      ...(opts.tags?.length ? { tags: opts.tags } : {}),
       reminders: [],
       assignedTo,
       noteId: null,
@@ -1303,7 +1301,6 @@ export const actions = {
       ...(recurrence ? { recurrence } : {}),
       ...(opts.subtasks && opts.subtasks.length > 0 ? { subtasks: opts.subtasks } : {}),
       ...(opts.reminders && opts.reminders.length > 0 ? { reminders: opts.reminders } : {}),
-      ...(opts.tags?.length ? { tags: opts.tags } : {}),
       ...(assignedTo !== null ? { assignedTo } : {}),
       clientOpId: opId,
     };
@@ -1795,8 +1792,8 @@ export const actions = {
     }
   },
 
-  async createProject(name: string, opts?: { icon?: string | null; color?: Project["color"]; tags?: string[] }): Promise<void> {
-    let project = normalizeProject(await api<Project>("POST", "/api/projects", { name, tags: opts?.tags }));
+  async createProject(name: string, opts?: { icon?: string | null; color?: Project["color"] }): Promise<void> {
+    let project = normalizeProject(await api<Project>("POST", "/api/projects", { name }));
     const patch: ProjectUpdate = {};
     if (opts?.icon) patch.icon = opts.icon;
     if (opts?.color) patch.color = opts.color;
