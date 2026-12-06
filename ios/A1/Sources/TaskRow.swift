@@ -1,7 +1,8 @@
 import A1Kit
 import SwiftUI
 
-/// One task. On iOS: tapping the checkbox (a wide, full-height target) completes it, tapping
+/// One task. On iOS: tapping the checkbox (a wide, full-height target) completes it (a task with
+/// subtasks has a chevron there that shows them instead), tapping
 /// anywhere else opens the task detail, swiping left deletes, and long-press opens the task menu.
 struct TaskRow: View {
   @Environment(AppStore.self) private var store
@@ -11,6 +12,9 @@ struct TaskRow: View {
   let showProject: Bool
   var hideTodayDue = false
   var grouped = false
+  /// Subtasks shown inline under the row (tap the "0/5" chip), so they can be checked off
+  /// without opening the task.
+  @State private var expanded = false
   #if os(macOS)
   @State private var hovering = false
   #endif
@@ -30,6 +34,7 @@ struct TaskRow: View {
     let selected = nav.selectedTaskId == task.id
     let accent = store.projects[task.projectId]?.color?.color ?? Color.accentColor
 
+    VStack(alignment: .leading, spacing: 0) {
     HStack(alignment: .firstTextBaseline, spacing: 11) {
       Button { store.toggle(task.id) } label: {
         Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
@@ -81,6 +86,11 @@ struct TaskRow: View {
       }
       .opacity(hovering || selected ? 1 : 0)
     }
+    if expanded && !task.subtasks.isEmpty {
+      InlineSubtasks(task: task, accent: Color.accentColor, leading: 28, trailing: 0)
+        .padding(.top, 4)
+    }
+    }
     .padding(.horizontal, 10)
     .padding(.vertical, compact ? 5 : 9)
     .background(
@@ -117,19 +127,35 @@ struct TaskRow: View {
     let vPad: CGFloat = compact ? 8 : 11
     let hPad: CGFloat = grouped ? 16 : 20
 
+    VStack(alignment: .leading, spacing: 0) {
     HStack(alignment: .top, spacing: 0) {
       // Checkbox: its own wide, full-height tap target (the whole leading gutter), so completing
       // never needs precision and never opens the detail by accident.
-      Button { store.toggle(task.id) } label: {
-        checkboxGlyph(accent: accent)
-          .padding(.leading, hPad)
-          .padding(.trailing, 12)
-          .padding(.vertical, vPad)
-          .frame(maxHeight: .infinity, alignment: .top)
-          .contentShape(Rectangle())
+      // A task with subtasks has a chevron there instead: it opens its subtasks in place, and the
+      // task completes itself when the last one is checked (see `AppStore.toggleSubtask`).
+      let hasSubtasks = !task.subtasks.isEmpty
+      Button {
+        if hasSubtasks {
+          withAnimation(.snappy(duration: 0.25)) { expanded.toggle() }
+        } else {
+          store.toggle(task.id)
+        }
+      } label: {
+        Group {
+          if hasSubtasks { chevronGlyph } else { checkboxGlyph(accent: accent) }
+        }
+        .padding(.leading, hPad)
+        .padding(.trailing, 12)
+        .padding(.vertical, vPad)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .contentShape(Rectangle())
       }
       .buttonStyle(.borderless)
-      .accessibilityLabel(task.done ? "Reabrir \(task.title)" : "Completar \(task.title)")
+      .accessibilityLabel(
+        hasSubtasks
+          ? (expanded ? "Ocultar subtareas de \(task.title)" : "Mostrar subtareas de \(task.title)")
+          : (task.done ? "Reabrir \(task.title)" : "Completar \(task.title)")
+      )
 
       // The rest of the row opens the task detail.
       HStack(alignment: .top, spacing: 8) {
@@ -161,6 +187,14 @@ struct TaskRow: View {
       .accessibilityHint("Abrir detalles")
     }
     .fixedSize(horizontal: false, vertical: true)
+
+    if expanded && !task.subtasks.isEmpty {
+      InlineSubtasks(task: task, accent: accent, leading: hPad + 36, trailing: hPad)
+        .padding(.top, -vPad + 2)
+        .padding(.bottom, vPad - 2)
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+    }
     .opacity(task.id < 0 ? 0.6 : 1) // not confirmed by the server yet
     .listRowInsets(EdgeInsets())
     .listRowBackground(
@@ -193,6 +227,14 @@ struct TaskRow: View {
       .tint(.red)
     }
     .contextMenu { TaskMenuItems(task: task) }
+  }
+
+  private var chevronGlyph: some View {
+    Image(systemName: "chevron.right")
+      .font(.system(size: 15, weight: .semibold))
+      .foregroundStyle(task.done ? Color(.tertiaryLabel) : Color.secondary)
+      .rotationEffect(.degrees(expanded ? 90 : 0))
+      .frame(width: 24, height: 24)
   }
 
   private func checkboxGlyph(accent: Color) -> some View {
@@ -235,13 +277,31 @@ struct TaskRow: View {
           if showDue || showPriority {
             Text("·").font(.caption).foregroundStyle(.tertiary)
           }
-          HStack(spacing: 3) {
-            Image(systemName: "checklist")
-              .font(.system(size: 10))
-            Text("\(subDone)/\(subTotal)")
-              .font(.caption.monospacedDigit())
+          Button {
+            withAnimation(.snappy(duration: 0.25)) { expanded.toggle() }
+          } label: {
+            HStack(spacing: 3) {
+              Image(systemName: "checklist")
+                .font(.system(size: 10))
+              Text("\(subDone)/\(subTotal)")
+                .font(.caption.monospacedDigit())
+              #if os(macOS)
+              Image(systemName: "chevron.down")
+                .font(.system(size: 8, weight: .semibold))
+                .rotationEffect(.degrees(expanded ? 180 : 0))
+              #endif
+            }
+            .foregroundStyle(Color.secondary)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 6)
+            .contentShape(Rectangle())
+            .padding(.vertical, -6)
+            .padding(.horizontal, -6)
           }
-          .foregroundStyle(.secondary)
+          .buttonStyle(.plain)
+          .accessibilityLabel(expanded ? "Ocultar subtareas" : "Mostrar subtareas")
+          .accessibilityIdentifier("task.subtasks.count")
+          .accessibilityValue("\(subDone) de \(subTotal) completadas")
         }
         if let project {
           if showDue || showPriority || subTotal > 0 {
@@ -278,6 +338,46 @@ struct TaskRow: View {
           }
           Text("Completada por \(doneBy.name)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
+      }
+    }
+  }
+}
+
+/// A task's subtasks listed under its row, each checkable in place. Checking the last one
+/// completes the task (see `AppStore.toggleSubtask`).
+private struct InlineSubtasks: View {
+  @Environment(AppStore.self) private var store
+  let task: TaskItem
+  let accent: Color
+  let leading: CGFloat
+  let trailing: CGFloat
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      ForEach(task.subtasks) { sub in
+        Button { store.toggleSubtask(sub.id, in: task.id) } label: {
+          HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: sub.done ? "checkmark.circle.fill" : "circle")
+              .font(.system(size: 17))
+              .foregroundStyle(sub.done ? accent : Color.secondary.opacity(0.6))
+              .contentTransition(.symbolEffect(.replace))
+            Text(sub.title)
+              .font(.subheadline)
+              .strikethrough(sub.done)
+              .foregroundStyle(sub.done ? .secondary : .primary)
+              .multilineTextAlignment(.leading)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .padding(.vertical, 7)
+          .padding(.leading, leading)
+          .padding(.trailing, trailing)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(sub.id < 0 ? 0.6 : 1)
+        .sensoryFeedback(.selection, trigger: sub.done)
+        .accessibilityLabel(sub.title)
+        .accessibilityValue(sub.done ? "Completada" : "Pendiente")
       }
     }
   }

@@ -424,7 +424,17 @@ public final class AppStore {
     task.subtasks[idx].done = nextDone
     tasks[taskId] = task
     Task {
-      do { tasks[taskId] = try await api.updateSubtask(id: subtaskId, done: nextDone) } catch {
+      do {
+        let saved = try await api.updateSubtask(id: subtaskId, done: nextDone)
+        tasks[taskId] = saved
+        // A task with subtasks is done exactly when all of them are: checking the last one
+        // completes it, unchecking one reopens it (through `toggle`, so recurrence still applies).
+        if nextDone, !saved.done, saved.subtasks.allSatisfy(\.done) {
+          toggle(taskId)
+        } else if !nextDone, saved.done {
+          toggle(taskId)
+        }
+      } catch {
         tasks[taskId] = before
         fail(error)
       }

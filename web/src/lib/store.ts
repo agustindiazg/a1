@@ -1579,14 +1579,12 @@ export const actions = {
       const res = await api<{ task: Task }>("PATCH", `/api/subtasks/${subtaskId}`, patch);
       const saved = normalizeTask(res.task);
       set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      // A task with subtasks is done exactly when all of them are: checking the last one completes it,
+      // unchecking one reopens it.
       if (patch.done === true && !saved.done && saved.subtasks.length > 0 && saved.subtasks.every((st) => st.done)) {
-        toast(t("subtask.allDone"), {
-          description: saved.title,
-          action: {
-            label: t("subtask.completeParent"),
-            onAction: () => actions.checkTask(saved.id, true),
-          },
-        });
+        actions.checkTask(saved.id, true);
+      } else if (patch.done === false && saved.done) {
+        actions.checkTask(saved.id, false);
       }
       return true;
     } catch (err) {
