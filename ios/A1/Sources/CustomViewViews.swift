@@ -194,11 +194,13 @@ struct CustomViewDetailView: View {
     let projects = store.projects(in: view)
     return List {
       Section {
+        // Insets are inside the grouped card, whose edge already lines up with the title.
         projectChips(projects)
-          .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 6, trailing: 20))
+          .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
           .listRowBackground(Color.clear)
       }
       .listSectionSeparator(.hidden)
+      .listSectionSpacing(4)
 
       if projects.isEmpty {
         noProjects(view).listRowBackground(Color.clear)
@@ -439,7 +441,7 @@ struct CustomViewDetailView: View {
       }
       if !projects.isEmpty {
         Text(projects.count == 1 ? "1 proyecto" : "\(projects.count) proyectos")
-          .font(.subheadline)
+          .font(.footnote)
           .foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)
