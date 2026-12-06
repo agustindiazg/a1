@@ -1,4 +1,4 @@
-# Every push to main: test, build the image here, ship it to the droplet over SSH and restart.
+# Every push to main: test, build the image here, ship it to the droplet over SSH, back up the database and restart.
 # Repository secrets: DEPLOY_HOST (droplet IP), DEPLOY_SSH_KEY (private key of the `deploy` user),
 # DEPLOY_KNOWN_HOSTS (output of `ssh-keyscan -t ed25519 <ip>`).
 name: Deploy
@@ -43,7 +43,11 @@ jobs:
         env:
           HOST: deploy@${{ secrets.DEPLOY_HOST }}
         run: |
+          ssh "$HOST" "cd /srv/a1 && sh backup.sh pre-deploy-${GITHUB_SHA::7}"
           ssh "$HOST" 'cd /srv/a1 && docker compose up -d --remove-orphans && docker image prune -f >/dev/null'
+          # `up` doesn't restart Caddy when only the mounted Caddyfile changed; reload it (retried in case
+          # Caddy itself was just recreated and its admin API isn't up yet).
+          ssh "$HOST" 'cd /srv/a1 && for i in 1 2 3 4 5; do docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile && exit 0; sleep 2; done; exit 1'
           for i in $(seq 1 30); do
             curl -fsS "http://${{ secrets.DEPLOY_HOST }}/api/health" && exit 0
             sleep 2

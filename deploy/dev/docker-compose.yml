@@ -1,0 +1,28 @@
+# Dev environment on the prod droplet: the same image, a copy of the prod database, served by prod's
+# Caddy on A1_DEV_DOMAIN over the shared `a1-edge` network. Lives in /srv/a1/dev; see deploy/dev/deploy-dev.sh.
+name: a1-dev
+
+services:
+  # Not `app`: a service's name is its DNS name on every network it joins, and Caddy sits on both this
+  # shared network and prod's, where `app` must only ever mean prod.
+  a1-dev-app:
+    image: a1-todo:dev
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      A1_ENV: development
+      DATABASE_PATH: /data/todo.db
+      TRUST_PROXY: "1"
+    volumes:
+      - /srv/a1/dev/data:/data
+    # Keep a runaway dev build from starving prod on the 1 GB droplet.
+    mem_limit: 384m
+    networks: [edge]
+    logging:
+      driver: local
+      options: { max-size: 10m, max-file: "2" }
+
+networks:
+  edge:
+    name: a1-edge
+    external: true

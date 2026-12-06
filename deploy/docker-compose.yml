@@ -30,7 +30,13 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    # `edge` reaches the dev environment (deploy/dev/), a separate compose project on the same droplet.
+    networks: [default, edge]
     logging: *logging
+
+networks:
+  edge:
+    name: a1-edge
 
 volumes:
   caddy_data:

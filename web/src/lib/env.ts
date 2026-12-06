@@ -15,6 +15,8 @@ function isLocalHostname(hostname: string): boolean {
 }
 
 function detectAppEnv(): AppEnv {
+  // The dev deployment (A1_ENV=development) tags the served page; see server/app-env.ts.
+  if (typeof document !== "undefined" && document.documentElement.dataset.env === "dev") return "dev";
   const forced = import.meta.env.VITE_APP_ENV?.toLowerCase();
   if (forced === "dev" || forced === "development") return "dev";
   if (forced === "prod" || forced === "production") return "prod";

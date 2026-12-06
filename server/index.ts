@@ -38,6 +38,7 @@ import {
   type OAuthDeps,
 } from "./oauth.ts";
 import { createUatGate } from "./uat.ts";
+import { IS_DEV_DEPLOY, devIndexHtml, devManifest } from "./app-env.ts";
 import { getVapidPublicKey, notifyProjectPush, notifyReminderPush } from "./push.ts";
 import {
   computeNextOccurrence,
@@ -4855,7 +4856,9 @@ async function serveStatic(res: ServerResponse, pathname: string): Promise<void>
   const file = join(STATIC_DIR, rel);
   if (!file.startsWith(STATIC_DIR)) return json(res, 404, { error: "Not found" });
   try {
-    const body = await readFile(file);
+    let body: Buffer | string = await readFile(file);
+    if (IS_DEV_DEPLOY && rel === "/index.html") body = devIndexHtml(body.toString("utf8"));
+    if (IS_DEV_DEPLOY && rel === "/manifest.webmanifest") body = devManifest(body.toString("utf8"));
     const cacheControl = rel.startsWith("/assets/")
       ? "public, max-age=31536000, immutable"
       : rel === "/version.json" || rel === "/sw.js"

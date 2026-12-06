@@ -1,0 +1,59 @@
+# Dev environment: every push to env/development (or a manual run, from any branch) tests, builds the image
+# here and deploys it next to prod on the droplet, served on A1_DEV_DOMAIN. See deploy/dev/deploy-dev.sh.
+# Dev keeps its own data, unless a pushed commit has `[refresh-db]` in its message or the manual run checks
+# "refresh_data": then it starts from a fresh, scrubbed copy of prod, and a migration that loses rows fails the run.
+# Uses the same secrets as deploy.yml.
+name: Deploy dev
+on:
+  push:
+    branches: [env/development]
+  workflow_dispatch:
+    inputs:
+      refresh_data:
+        description: Replace dev's data with a fresh copy of prod
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build image
+        run: docker build -t a1-todo:dev -t a1-todo:dev-${GITHUB_SHA::7} .
+
+      - name: Set up SSH
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+
+      - name: Ship image and config
+        env:
+          HOST: deploy@${{ secrets.DEPLOY_HOST }}
+        run: |
+          docker save a1-todo:dev a1-todo:dev-${GITHUB_SHA::7} | gzip | ssh "$HOST" 'gunzip | docker load'
+          ssh "$HOST" 'mkdir -p /srv/a1/dev'
+          scp deploy/dev/docker-compose.yml deploy/dev/deploy-dev.sh "$HOST":/srv/a1/dev/
+
+      - name: Deploy and check the data
+        env:
+          HOST: deploy@${{ secrets.DEPLOY_HOST }}
+          REFRESH: ${{ (github.event_name == 'workflow_dispatch' && inputs.refresh_data) || contains(toJSON(github.event.commits.*.message), '[refresh-db]') || contains(github.event.head_commit.message, '[refresh-db]') }}
+        run: |
+          set +e
+          ssh "$HOST" "sh /srv/a1/dev/deploy-dev.sh ${GITHUB_SHA::7} $([ "$REFRESH" = true ] && echo 1 || echo 0)" > report.md
+          status=$?
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          cat report.md
+          exit $status
