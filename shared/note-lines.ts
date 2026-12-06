@@ -1,5 +1,6 @@
-// Checkbox lines in notes ("- [ ] Title 📅 2026-12-05 ^t123"): parsing shared by the server, which
-// keeps them in step with real tasks, and the web editor, which hides the ids while you type.
+// Checkbox lines ("- [ ] Title 📅 2026-12-05 ^t123") and link lines ("- 🔗 [Title](https://…) ^l45")
+// in notes: parsing shared by the server, which keeps them in step with real tasks and saved links,
+// and the web editor, which hides the ids while you type.
 
 /**
  * A checkbox line in a note is a real task. Its hidden id (`^t123`) ties it to the task; a line
@@ -88,36 +89,108 @@ export function renderTaskLine(l: { indent: string; bullet: string; done: boolea
 }
 
 
+// ---------- link lines: "- 🔗 [Title](https://…) ^l45" ----------
+
 /**
- * Splits a body into the text people edit (ids removed) and the task id of each line, so an editor
- * can keep ids out of sight and put them back with `withTaskIds`.
+ * A `🔗` bullet in a note is a real saved link (the ones in Links). Its hidden id (`^l45`) ties it
+ * to the link; a line without one becomes a new link when the note is saved. Three spellings are
+ * understood: `- 🔗 [Title](https://…)`, `- 🔗 <https://…>` and `- 🔗 https://…` (titled after the
+ * site). Anything else after the 🔗 (other text, other schemes) is left alone as ordinary Markdown.
  */
-export function withoutTaskIds(body: string): { text: string; ids: (number | null)[] } {
-  const ids: (number | null)[] = body.split("\n").map(() => null);
+export type LinkLine = {
+  /** Line number (0-based) in the body. */
+  index: number;
+  indent: string;
+  bullet: string;
+  /** null when the line is a bare URL. */
+  title: string | null;
+  url: string;
+  id: number | null;
+};
+
+export const LINK_LINE = /^(\s*)([-*+])[ \t]+🔗\uFE0F?[ \t]*(.*)$/u;
+const TRAILING_LINK_ID = /[ \t]*\^l(\d+)[ \t]*$/;
+const MD_LINK = /^\[(.*)\]\((.+)\)$/;
+const HTTP_URL = /^https?:\/\/\S+$/i;
+
+function unescapeTitle(s: string): string {
+  return s.replace(/\\([\\[\]])/g, "$1");
+}
+
+export function parseLinkLines(body: string): LinkLine[] {
+  const found: LinkLine[] = [];
+  scanLines(body).forEach(({ line, inFence }, index) => {
+    if (inFence) return;
+    const m = LINK_LINE.exec(line);
+    if (!m) return;
+    let rest = m[3]!;
+    let id: number | null = null;
+    const idM = TRAILING_LINK_ID.exec(rest);
+    if (idM) {
+      id = Number(idM[1]);
+      rest = rest.slice(0, idM.index);
+    }
+    rest = rest.trim();
+    let title: string | null = null;
+    let url = rest;
+    const md = MD_LINK.exec(rest);
+    if (md) {
+      title = unescapeTitle(md[1]!).trim() || null;
+      url = md[2]!.trim();
+    }
+    if (url.startsWith("<") && url.endsWith(">")) url = url.slice(1, -1).trim();
+    if (!HTTP_URL.test(url)) return;
+    found.push({ index, indent: m[1]!, bullet: m[2]!, title, url, id });
+  });
+  return found;
+}
+
+export function renderLinkLine(l: { indent: string; bullet: string; title: string; url: string; id: number }): string {
+  const title = l.title.replace(/[\\[\]]/g, "\\$&").replace(/\s+/g, " ");
+  const url = /[\s()<>]/.test(l.url) ? `<${l.url}>` : l.url;
+  return `${l.indent}${l.bullet} 🔗 [${title}](${url}) ^l${l.id}`;
+}
+
+// ---------- ids kept out of sight while editing ----------
+
+/** The hidden id at the end of a task line (`t123`) or a link line (`l45`), without its caret. */
+export type LineId = `t${number}` | `l${number}`;
+
+/**
+ * Splits a body into the text people edit (ids removed) and the id of each line (`t123` for a
+ * task, `l45` for a link), so an editor can keep ids out of sight and put them back with `withLineIds`.
+ */
+export function withoutLineIds(body: string): { text: string; ids: (LineId | null)[] } {
   const lines = body.split("\n");
-  for (const line of parseTaskLines(body)) {
-    if (line.id === null) continue;
-    ids[line.index] = line.id;
-    const text = lines[line.index]!;
-    const at = text.lastIndexOf(`^t${line.id}`);
+  const ids: (LineId | null)[] = lines.map(() => null);
+  const found: { index: number; id: LineId }[] = [
+    ...parseTaskLines(body).flatMap((l) => (l.id === null ? [] : [{ index: l.index, id: `t${l.id}` as LineId }])),
+    ...parseLinkLines(body).flatMap((l) => (l.id === null ? [] : [{ index: l.index, id: `l${l.id}` as LineId }])),
+  ];
+  for (const { index, id } of found) {
+    ids[index] = id;
+    const text = lines[index]!;
+    const at = text.lastIndexOf(`^${id}`);
     let from = at;
     while (from > 0 && (text[from - 1] === " " || text[from - 1] === "\t")) from--;
-    lines[line.index] = text.slice(0, from) + text.slice(at + `^t${line.id}`.length);
+    lines[index] = text.slice(0, from) + text.slice(at + id.length + 1);
   }
   return { text: lines.join("\n"), ids };
 }
 
-/** Puts task ids back at the end of the checkbox lines they belong to (others are dropped). */
-export function withTaskIds(text: string, ids: readonly (number | null)[]): string {
+/** Puts ids back at the end of the lines they belong to (task ids on checkbox lines, link ids on 🔗 lines; others are dropped). */
+export function withLineIds(text: string, ids: readonly (LineId | null)[]): string {
   const lines = text.split("\n");
   const taskLines = new Set(parseTaskLines(text).map((l) => l.index));
-  const used = new Set<number>();
+  const linkLines = new Set(parseLinkLines(text).map((l) => l.index));
+  const used = new Set<LineId>();
   return lines
     .map((line, i) => {
       const id = ids[i] ?? null;
-      if (id === null || !taskLines.has(i) || used.has(id)) return line;
+      if (id === null || used.has(id)) return line;
+      if (!(id.startsWith("t") ? taskLines : linkLines).has(i)) return line;
       used.add(id);
-      return `${line.replace(/[ \t]+$/, "")} ^t${id}`;
+      return `${line.replace(/[ \t]+$/, "")} ^${id}`;
     })
     .join("\n");
 }

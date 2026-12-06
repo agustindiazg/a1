@@ -1,7 +1,7 @@
 // Line-based three-way merge (diff3) for note bodies: what you typed and what someone else (or an
 // agent, or a task changed elsewhere) wrote since the version you both started from.
 
-import { parseTaskLines } from "./note-lines.ts";
+import { parseLinkLines, parseTaskLines } from "./note-lines.ts";
 
 /** A task title as the server keeps it: trimmed, single spaces, no trailing @assignee, any case. */
 function sameTitle(title: string): string {
@@ -58,8 +58,8 @@ function same(a: readonly string[], b: readonly string[]): boolean {
 /**
  * Merges `mine` and `theirs`, both edited from `base`. Changes to different lines combine; where
  * both changed the same lines differently, `mine` wins and it counts as a conflict (the other
- * version stays in the note's history). Task lines only `theirs` has (`^t123` new since `base`) are
- * kept even then, above mine: dropping one would trash that task on the next save.
+ * version stays in the note's history). Task and link lines only `theirs` has (`^t123` / `^l45` new
+ * since `base`) are kept even then, above mine: dropping one would trash that task or link on the next save.
  */
 export function mergeText(base: string, mine: string, theirs: string): { text: string; conflicts: number } {
   if (mine === theirs || theirs === base) return { text: mine, conflicts: 0 };
@@ -68,12 +68,18 @@ export function mergeText(base: string, mine: string, theirs: string): { text: s
   const a = mine.split("\n");
   const b = theirs.split("\n");
   const known = new Set([...parseTaskLines(base), ...parseTaskLines(mine)].map((l) => l.id));
-  /** Their new task lines in a conflicting region, unless the line is just one of ours given its id. */
-  const theirNewTasks = (part: string[], original: string[]) => {
-    const stamped = new Set(parseTaskLines(original.join("\n")).filter((l) => l.id === null).map((l) => sameTitle(l.title)));
-    return parseTaskLines(part.join("\n"))
-      .filter((l) => l.id !== null && !known.has(l.id) && !stamped.has(sameTitle(l.title)))
-      .map((l) => part[l.index]!);
+  const knownLinks = new Set([...parseLinkLines(base), ...parseLinkLines(mine)].map((l) => l.id));
+  /** Their new task and link lines in a conflicting region, unless the line is just one of ours given its id. */
+  const theirNewLines = (part: string[], original: string[]) => {
+    const was = original.join("\n");
+    const now = part.join("\n");
+    const stamped = new Set(parseTaskLines(was).filter((l) => l.id === null).map((l) => sameTitle(l.title)));
+    const stampedUrls = new Set(parseLinkLines(was).filter((l) => l.id === null).map((l) => l.url));
+    const keep = new Set([
+      ...parseTaskLines(now).filter((l) => l.id !== null && !known.has(l.id) && !stamped.has(sameTitle(l.title))).map((l) => l.index),
+      ...parseLinkLines(now).filter((l) => l.id !== null && !knownLinks.has(l.id) && !stampedUrls.has(l.url)).map((l) => l.index),
+    ]);
+    return part.filter((_, i) => keep.has(i));
   };
   const toA = matchLines(o, a);
   const toB = matchLines(o, b);
@@ -95,7 +101,7 @@ export function mergeText(base: string, mine: string, theirs: string): { text: s
     if (same(ours, original)) out.push(...theirsPart);
     else if (same(theirsPart, original) || same(ours, theirsPart)) out.push(...ours);
     else {
-      out.push(...theirNewTasks(theirsPart, original), ...ours); // above ours: never inside a fence we opened
+      out.push(...theirNewLines(theirsPart, original), ...ours); // above ours: never inside a fence we opened
       conflicts++;
     }
     if (!stable) break;

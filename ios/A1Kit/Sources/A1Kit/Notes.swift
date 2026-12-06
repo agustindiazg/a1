@@ -59,7 +59,7 @@ public struct NoteConflict: Error, Sendable {
   public var current: Note
 }
 
-// MARK: - checkbox lines (shared/note-lines.ts)
+// MARK: - checkbox and link lines (shared/note-lines.ts)
 
 /// A checkbox line in a note: "- [ ] Title 📅 2026-12-05 ^t123". The `^t123` id ties it to its task.
 public struct TaskLine: Equatable, Sendable {
@@ -70,7 +70,20 @@ public struct TaskLine: Equatable, Sendable {
   public var id: TaskID?
 }
 
+/// A link line in a note: "- 🔗 [Title](https://…) ^l45". The `^l45` id ties it to its saved link.
+/// Also "- 🔗 <https://…>" and "- 🔗 https://…" (title nil).
+public struct LinkLine: Equatable, Sendable {
+  public var index: Int
+  public var title: String?
+  public var url: String
+  public var id: LinkID?
+}
+
 public enum NoteLines {
+  nonisolated(unsafe) static let linkLine = try! NSRegularExpression(pattern: #"^(\s*)([-*+])[ \t]+🔗\x{FE0F}?[ \t]*(.*)$"#)
+  nonisolated(unsafe) static let trailingLinkId = try! NSRegularExpression(pattern: #"[ \t]*\^l(\d+)[ \t]*$"#)
+  nonisolated(unsafe) static let markdownLink = try! NSRegularExpression(pattern: #"^\[(.*)\]\((.+)\)$"#)
+  nonisolated(unsafe) static let httpURL = try! NSRegularExpression(pattern: #"^https?://\S+$"#, options: .caseInsensitive)
   nonisolated(unsafe) static let taskLine = try! NSRegularExpression(pattern: #"^(\s*)([-*+])[ \t]+\[([ xX])\][ \t]+(.*)$"#)
   nonisolated(unsafe) static let trailingId = try! NSRegularExpression(pattern: #"[ \t]*\^t(\d+)[ \t]*$"#)
   nonisolated(unsafe) static let trailingDue = try! NSRegularExpression(pattern: #"[ \t]+📅[ \t]*(\d{4}-\d{2}-\d{2})[ \t]*$"#)
@@ -131,6 +144,35 @@ public enum NoteLines {
     return found
   }
 
+  public static func parseLinks(_ body: String) -> [LinkLine] {
+    var found: [LinkLine] = []
+    for (index, entry) in scan(body).enumerated() where !entry.inFence {
+      let ns = entry.line as NSString
+      guard let m = linkLine.firstMatch(in: entry.line, range: NSRange(location: 0, length: ns.length)) else { continue }
+      var rest = ns.substring(with: m.range(at: 3))
+      var id: LinkID?
+      if let mm = trailingLinkId.firstMatch(in: rest, range: NSRange(location: 0, length: (rest as NSString).length)) {
+        id = Int((rest as NSString).substring(with: mm.range(at: 1)))
+        rest = (rest as NSString).substring(to: mm.range.location)
+      }
+      rest = rest.trimmingCharacters(in: .whitespaces)
+      var title: String?
+      var url = rest
+      let r = rest as NSString
+      if let md = markdownLink.firstMatch(in: rest, range: NSRange(location: 0, length: r.length)) {
+        let raw = r.substring(with: md.range(at: 1))
+          .replacingOccurrences(of: #"\\([\\\[\]])"#, with: "$1", options: .regularExpression)
+          .trimmingCharacters(in: .whitespaces)
+        title = raw.isEmpty ? nil : raw
+        url = r.substring(with: md.range(at: 2)).trimmingCharacters(in: .whitespaces)
+      }
+      if url.hasPrefix("<"), url.hasSuffix(">") { url = String(url.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces) }
+      guard httpURL.firstMatch(in: url, range: NSRange(location: 0, length: (url as NSString).length)) != nil else { continue }
+      found.append(LinkLine(index: index, title: title, url: url, id: id))
+    }
+    return found
+  }
+
   static func isCalendarDate(_ s: String) -> Bool {
     let f = DateFormatter()
     f.calendar = Calendar(identifier: .gregorian)
@@ -140,61 +182,64 @@ public enum NoteLines {
     return f.string(from: d) == s
   }
 
-  /// The text people edit (ids removed) and the task id of each line.
-  public static func withoutTaskIds(_ body: String) -> (text: String, ids: [TaskID?]) {
+  /// The text people edit (ids removed) and the id of each line: "t123" for a task, "l45" for a link.
+  public static func withoutLineIds(_ body: String) -> (text: String, ids: [String?]) {
     var lines = body.components(separatedBy: "\n")
-    var ids = [TaskID?](repeating: nil, count: lines.count)
-    for line in parse(body) {
-      guard let id = line.id else { continue }
-      ids[line.index] = id
-      let text = lines[line.index] as NSString
-      let token = "^t\(id)"
-      let at = text.range(of: token, options: .backwards)
+    var ids = [String?](repeating: nil, count: lines.count)
+    let found = parse(body).compactMap { l in l.id.map { (l.index, "t\($0)") } }
+      + parseLinks(body).compactMap { l in l.id.map { (l.index, "l\($0)") } }
+    for (index, id) in found {
+      ids[index] = id
+      let text = lines[index] as NSString
+      let at = text.range(of: "^\(id)", options: .backwards)
       guard at.location != NSNotFound else { continue }
       var from = at.location
       while from > 0, [" ", "\t"].contains(text.substring(with: NSRange(location: from - 1, length: 1))) { from -= 1 }
-      lines[line.index] = text.substring(to: from) + text.substring(from: at.location + at.length)
+      lines[index] = text.substring(to: from) + text.substring(from: at.location + at.length)
     }
     return (lines.joined(separator: "\n"), ids)
   }
 
-  /// Puts ids back at the end of the checkbox lines they belong to (lines that aren't tasks drop them).
-  public static func withTaskIds(_ text: String, ids: [TaskID?]) -> String {
+  /// Puts ids back at the end of the lines they belong to: task ids on checkbox lines, link ids on
+  /// 🔗 lines (others drop them, and no id is used twice).
+  public static func withLineIds(_ text: String, ids: [String?]) -> String {
     let lines = text.components(separatedBy: "\n")
     let taskLines = Set(parse(text).map(\.index))
-    var used = Set<TaskID>()
+    let linkLines = Set(parseLinks(text).map(\.index))
+    var used = Set<String>()
     return lines.enumerated().map { i, line in
-      guard i < ids.count, let id = ids[i], taskLines.contains(i), !used.contains(id) else { return line }
+      guard i < ids.count, let id = ids[i], !used.contains(id) else { return line }
+      guard (id.hasPrefix("t") ? taskLines : linkLines).contains(i) else { return line }
       used.insert(id)
       var trimmed = line
       while trimmed.hasSuffix(" ") || trimmed.hasSuffix("\t") { trimmed.removeLast() }
-      return "\(trimmed) ^t\(id)"
+      return "\(trimmed) ^\(id)"
     }.joined(separator: "\n")
   }
 }
 
-// MARK: - task ids kept out of the editor's text
+// MARK: - task and link ids kept out of the editor's text
 
-/// Task ids attached to positions (UTF-16 offsets at the start of their lines), moved along with
-/// edits the way the web editor's markers are: typing at the very start of a line keeps the id on
-/// it, deleting the line drops it.
-public struct TaskIdTracker: Sendable {
-  public private(set) var markers: [(position: Int, id: TaskID)]
+/// Task and link ids ("t123", "l45") attached to positions (UTF-16 offsets at the start of their
+/// lines), moved along with edits the way the web editor's markers are: typing at the very start of
+/// a line keeps the id on it, deleting the line drops it.
+public struct LineIdTracker: Sendable {
+  public private(set) var markers: [(position: Int, id: String)]
 
-  public init(markers: [(position: Int, id: TaskID)] = []) {
+  public init(markers: [(position: Int, id: String)] = []) {
     self.markers = markers
   }
 
   /// Loads a stored body: the text to show, and the ids at the start of their lines.
-  public static func load(_ body: String) -> (text: String, tracker: TaskIdTracker) {
-    let (text, ids) = NoteLines.withoutTaskIds(body)
-    var markers: [(Int, TaskID)] = []
+  public static func load(_ body: String) -> (text: String, tracker: LineIdTracker) {
+    let (text, ids) = NoteLines.withoutLineIds(body)
+    var markers: [(Int, String)] = []
     var offset = 0
     for (i, line) in text.components(separatedBy: "\n").enumerated() {
       if i < ids.count, let id = ids[i] { markers.append((offset, id)) }
       offset += (line as NSString).length + 1
     }
-    return (text, TaskIdTracker(markers: markers))
+    return (text, LineIdTracker(markers: markers))
   }
 
   /// An edit replaced `oldLength` UTF-16 units at `location` with `newLength` units.
@@ -216,7 +261,7 @@ public struct TaskIdTracker: Sendable {
       starts.append(offset)
       offset += (line as NSString).length + 1
     }
-    var ids = [TaskID?](repeating: nil, count: lines.count)
+    var ids = [String?](repeating: nil, count: lines.count)
     for marker in markers.sorted(by: { $0.position < $1.position }) {
       var lo = 0
       var hi = starts.count - 1
@@ -226,7 +271,7 @@ public struct TaskIdTracker: Sendable {
       }
       if ids[lo] == nil { ids[lo] = marker.id }
     }
-    return NoteLines.withTaskIds(text, ids: ids)
+    return NoteLines.withLineIds(text, ids: ids)
   }
 }
 
@@ -276,24 +321,30 @@ public enum TextMerge {
   }
 
   /// Merges `mine` and `theirs`, both edited from `base`. Same lines changed differently: mine wins
-  /// and it counts as a conflict (the other version stays in the note's history). Task lines only
-  /// `theirs` has (`^t123` new since `base`) are kept even then, above mine: dropping one would trash that task.
+  /// and it counts as a conflict (the other version stays in the note's history). Task and link lines
+  /// only `theirs` has (`^t123` / `^l45` new since `base`) are kept even then, above mine: dropping one
+  /// would trash that task or link.
   public static func merge(base: String, mine: String, theirs: String) -> (text: String, conflicts: Int) {
     if mine == theirs || theirs == base { return (mine, 0) }
     if mine == base { return (theirs, 0) }
     let known = Set((NoteLines.parse(base) + NoteLines.parse(mine)).compactMap(\.id))
+    let knownLinks = Set((NoteLines.parseLinks(base) + NoteLines.parseLinks(mine)).compactMap(\.id))
     /// A task title as the server keeps it: trimmed, single spaces, no trailing @assignee, any case.
     func sameTitle(_ title: String) -> String {
       title.replacingOccurrences(of: #"\s+@[A-Za-z0-9_.-]+$"#, with: "", options: .regularExpression)
         .split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
     }
-    /// Their new task lines in a conflicting region, unless the line is just one of ours given its id.
-    func theirNewTasks(_ part: [String], _ original: [String]) -> [String] {
-      let stamped = Set(NoteLines.parse(original.joined(separator: "\n")).filter { $0.id == nil }.map { sameTitle($0.title) })
-      return NoteLines.parse(part.joined(separator: "\n")).compactMap { l in
-        guard let id = l.id, !known.contains(id), !stamped.contains(sameTitle(l.title)) else { return nil }
-        return part[l.index]
-      }
+    /// Their new task and link lines in a conflicting region, unless the line is just one of ours given its id.
+    func theirNewLines(_ part: [String], _ original: [String]) -> [String] {
+      let was = original.joined(separator: "\n")
+      let now = part.joined(separator: "\n")
+      let stamped = Set(NoteLines.parse(was).filter { $0.id == nil }.map { sameTitle($0.title) })
+      let stampedURLs = Set(NoteLines.parseLinks(was).filter { $0.id == nil }.map(\.url))
+      let keep = Set(
+        NoteLines.parse(now).filter { l in l.id.map { !known.contains($0) } == true && !stamped.contains(sameTitle(l.title)) }.map(\.index)
+          + NoteLines.parseLinks(now).filter { l in l.id.map { !knownLinks.contains($0) } == true && !stampedURLs.contains(l.url) }.map(\.index)
+      )
+      return part.indices.filter { keep.contains($0) }.map { part[$0] }
     }
     let o = base.components(separatedBy: "\n")
     let a = mine.components(separatedBy: "\n")
@@ -317,7 +368,7 @@ public enum TextMerge {
       if ours == original { out += theirsPart }
       else if theirsPart == original || ours == theirsPart { out += ours }
       else {
-        out += theirNewTasks(theirsPart, original) + ours // above ours: never inside a fence we opened
+        out += theirNewLines(theirsPart, original) + ours // above ours: never inside a fence we opened
         conflicts += 1
       }
       if !stable { break }

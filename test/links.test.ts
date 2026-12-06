@@ -74,14 +74,41 @@ test("links can be assigned on creation; project membership governs visibility a
   assert.deepEqual((await owner.c<SavedLink[]>("GET", "/api/links")).body, []);
 });
 
-test("links require a session and an HTTP(S) URL", async () => {
+test("links require sign-in and an HTTP(S) URL; API tokens read with read and write with notes:write", async () => {
   assert.equal((await client(server.base)("GET", "/api/links")).status, 401);
   const { c } = await signup("links_validation");
   assert.equal((await c("POST", "/api/links", { url: "just text" })).status, 400);
   assert.equal((await c("POST", "/api/links", { url: "mailto:person@example.test" })).status, 400);
-  const issued = await c<{ secret: string }>("POST", "/api/tokens", { name: "Test", scopes: ["read"] });
-  assert.equal(issued.status, 201);
-  const response = await fetch(server.base + "/api/links", { headers: { Authorization: `Bearer ${issued.body.secret}` } });
-  assert.equal(response.status, 403);
-  await response.body?.cancel();
+  assert.equal((await c("POST", "/api/links", { url: "https://user:pass@example.test" })).status, 400);
+  const saved = (await c<SavedLink>("POST", "/api/links", { url: "https://example.test/doc" })).body;
+  const bearer = async (secret: string, method: string, path: string, body?: unknown) => {
+    const res = await fetch(server.base + path, {
+      method,
+      headers: { Authorization: `Bearer ${secret}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: res.status, body: (await res.json()) as unknown };
+  };
+  const reader = (await c<{ secret: string }>("POST", "/api/tokens", { name: "Reader", scopes: ["read"] })).body.secret;
+  const writer = (await c<{ secret: string }>("POST", "/api/tokens", { name: "Writer", scopes: ["read", "notes:write"] })).body.secret;
+  const listed = await bearer(reader, "GET", "/api/links");
+  assert.equal(listed.status, 200);
+  assert.deepEqual(listed.body, [saved]);
+  assert.equal((await bearer(reader, "POST", "/api/links", { url: "https://example.test/x" })).status, 403);
+  const renamed = await bearer(writer, "PATCH", `/api/links/${saved.id}`, { title: "Spec" });
+  assert.equal(renamed.status, 200);
+  assert.equal((renamed.body as SavedLink).title, "Spec");
+  assert.equal((await bearer(writer, "PATCH", `/api/links/${saved.id}`, {})).status, 400);
+});
+
+test("deleted links go to the trash for 24 hours and come back with restore", async () => {
+  const { c } = await signup("links_trash");
+  const saved = (await c<SavedLink>("POST", "/api/links", { url: "https://example.test/keep" })).body;
+  assert.equal((await c("DELETE", `/api/links/${saved.id}`)).status, 200);
+  assert.deepEqual((await c<SavedLink[]>("GET", "/api/links")).body, []);
+  assert.equal((await c("DELETE", `/api/links/${saved.id}`)).status, 404);
+  const restored = await c<SavedLink>("POST", `/api/links/${saved.id}/restore`);
+  assert.equal(restored.status, 200);
+  assert.deepEqual((await c<SavedLink[]>("GET", "/api/links")).body, [restored.body]);
+  assert.equal((await c("POST", `/api/links/${saved.id}/restore`)).status, 409);
 });

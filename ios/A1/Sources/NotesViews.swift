@@ -727,7 +727,7 @@ struct NoteDetailView: View {
 
   private func markdownForExport() -> String {
     let body = editor.body() ?? loaded?.body ?? ""
-    let plain = body.replacingOccurrences(of: #" \^t\d+(?=\s*$)"#, with: "", options: .regularExpression)
+    let plain = body.replacingOccurrences(of: #" \^[tl]\d+(?=\s*$)"#, with: "", options: .regularExpression)
     return "# \(title)\n\n\(plain)"
   }
 

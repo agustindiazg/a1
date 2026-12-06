@@ -21,7 +21,7 @@ typealias TextStorageEditActions = NSTextStorageEditActions
   #else
   fileprivate weak var textView: NoteNSTextView?
   #endif
-  fileprivate var tracker = TaskIdTracker()
+  fileprivate var tracker = LineIdTracker()
   /// Set while loading someone else's text, so it isn't reported as a local edit.
   fileprivate var loading = false
 
@@ -34,7 +34,7 @@ typealias TextStorageEditActions = NSTextStorageEditActions
   /// Puts `body` in the editor, changing only what differs so the cursor stays put.
   func load(_ body: String) {
     guard let storage else { return }
-    let (text, next) = TaskIdTracker.load(body)
+    let (text, next) = LineIdTracker.load(body)
     let current = storage.string as NSString
     let target = text as NSString
     var start = 0
@@ -296,7 +296,7 @@ struct NoteEditor: UIViewRepresentable {
     view.smartDashesType = .no // "- [ ]" must stay a hyphen
     view.smartQuotesType = .no
     view.delegate = context.coordinator
-    let (text, tracker) = TaskIdTracker.load(initialBody)
+    let (text, tracker) = LineIdTracker.load(initialBody)
     model.tracker = tracker
     model.textView = view
     view.textStorage.delegate = context.coordinator.storageDelegate
@@ -474,7 +474,7 @@ struct NoteEditor: NSViewRepresentable {
     view.textContainer?.widthTracksTextView = true
     view.setAccessibilityLabel(placeholder)
     scroll.documentView = view
-    let (text, tracker) = TaskIdTracker.load(initialBody)
+    let (text, tracker) = LineIdTracker.load(initialBody)
     model.tracker = tracker
     model.textView = view
     view.textStorage?.delegate = context.coordinator.delegate

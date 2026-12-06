@@ -426,13 +426,27 @@ export type UserSearchResponse = { users: UserSearchResult[] };
 
 /** PATCH /api/projects/:id/prefs  body: Partial<ProjectPrefs>  → ProjectPrefs */
 
-/** Exactly one container is set: a project, or a private owner. */
+/**
+ * A saved URL. Exactly one container is set: a project, or a private owner.
+ * A `🔗` line in a note ("- 🔗 [Title](https://…) ^l45") is a saved link too (`noteId` is that note):
+ * saving the note saves the link in the note's place, and changing the link anywhere rewrites the line.
+ * Deleted links stay in the trash for 24 hours.
+ *
+ * REST (writes need the `notes:write` scope on API tokens; agents use the MCP tools *_link(s)):
+ *   GET    /api/links              → SavedLink[]
+ *   POST   /api/links              { url, title?, projectId? } → SavedLink
+ *   PATCH  /api/links/:id          { projectId?, title?, url? } → SavedLink
+ *   DELETE /api/links/:id          soft delete, restorable for 24 hours
+ *   POST   /api/links/:id/restore  → SavedLink
+ */
 export type SavedLink = {
   id: number;
   projectId: number | null;
   ownerId: number | null;
   url: string;
   title: string;
+  /** The note this link is a 🔗 line of, or null. */
+  noteId: number | null;
   createdAt: number;
 };
 
@@ -516,7 +530,8 @@ export type ApiError = { error: string };
  * owner's first project for a private note), updates tasks whose line changed (title, done, date) and
  * moves tasks whose line is gone to the trash. Changing such a task anywhere else rewrites its line.
  * `@username` at the end of a new line assigns the task (and is dropped from the line).
- * Deleting a note deletes its tasks; restoring it brings them back.
+ * Likewise a `- 🔗 [Title](https://…) ^l45` line is saved link 45 (see SavedLink).
+ * Deleting a note deletes its tasks and links; restoring it brings them back.
  * `revision` grows on every write and guards whole-body replaces (optimistic concurrency).
  *
  * REST (writes need the `notes:write` scope on API tokens):

@@ -28,3 +28,11 @@ test("ids follow their lines through typing, new lines, joins and deletions", ()
   state = state.update({ changes: { from: hotel.from, to: hotel.from + 6 } }).state;
   assert.equal(serializeNote(state), "# Trip\nBook the Shinjuku hotel 📅 2026-12-05\n- [ ] Buy adapter\nNotes");
 });
+
+test("link lines hide their ids too, and keep them through edits to the title", () => {
+  let state = createNoteState("Sources\n- 🔗 [Docs](https://example.test/docs) ^l45\n- [ ] Read them ^t7");
+  assert.equal(state.doc.toString(), "Sources\n- 🔗 [Docs](https://example.test/docs)\n- [ ] Read them");
+  const at = state.doc.toString().indexOf("Docs");
+  state = state.update({ changes: { from: at, to: at + 4, insert: "API docs" } }).state;
+  assert.equal(serializeNote(state), "Sources\n- 🔗 [API docs](https://example.test/docs) ^l45\n- [ ] Read them ^t7");
+});

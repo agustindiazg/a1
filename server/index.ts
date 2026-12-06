@@ -11,12 +11,14 @@ import {
   type ApiTokenRow, type NoteRevisionRow, type NoteRow, type ProjectPrefsRow, type ProjectRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow,
 } from "./db.ts";
 import {
-  NoteOpError, appendMarkdown, applyEdits, cleanSnippet, excerptOf, ftsQuery, parseTaskLines, renderTaskLine, rewriteLines, type TaskLine,
+  NoteOpError, appendMarkdown, applyEdits, cleanSnippet, excerptOf, ftsQuery, parseLinkLines, parseTaskLines, renderLinkLine, renderTaskLine,
+  rewriteLines, type LinkLine, type TaskLine,
 } from "./notes.ts";
 import {
   dispatchMcpRequest,
   type McpProjectSummary,
   type McpPerson,
+  type McpLink,
   type McpNote,
   type McpNoteSummary,
   type McpNoteUpdateInput,
@@ -129,6 +131,7 @@ function purgeDeletedTasks(): void {
   const cutoff = Date.now() - SOFT_DELETE_TTL_MS;
   db.prepare("DELETE FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM notes WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
+  db.prepare("DELETE FROM links WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").run(cutoff);
   db.prepare("DELETE FROM mcp_idempotency_keys WHERE created_at < ?").run(cutoff);
   purgeExpiredOAuthArtifacts();
@@ -842,7 +845,7 @@ function projectIdOfEvent<K extends ServerEventName>(type: K, data: ServerEvents
 }
 
 function eventAllowedForStream(s: { allowedProjectIds: ReadonlySet<number> | null; tokenId: number | null }, type: ServerEventName, projectId: number | null): boolean {
-  if (type === "links-changed" || type === "views") return s.tokenId === null;
+  if (type === "views") return s.tokenId === null;
   if (!s.allowedProjectIds) return true;
   if (type === "projects-order") return false;
   // Private notes belong to no project, so a token restricted to some projects never sees them.
@@ -2179,7 +2182,7 @@ route("GET", "/api/me/export", (_req, res, { user }) => {
       tasks: tasksOf(l.id, user.id),
     })),
     notes: all<NoteRow>(qNotes.fullForUser, user.id).map(toNote),
-    links: all<LinkRow>(linksByUser, user.id, user.id).map(toSavedLink),
+    links: all<LinkRow>(qLinks.visibleTo, user.id).map(toSavedLink),
     views: viewsOf(user.id),
     apiTokens: all<ApiTokenRow>(q.tokensForUser, user.id).map((t) => ({ name: t.name, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
   };
@@ -3508,9 +3511,12 @@ function syncNoteLines(noteId: number): void {
   }
   for (const id of unlink) qNotes.unlinkTask.run(id);
   if (changes.size === 0 && insertAfter.size === 0 && append.length === 0) return;
+  saveSyncedNoteBody(note, rewriteLines(note.body, changes, insertAfter, append));
+}
 
+/** Writes a body brought in step with its tasks or links, credited to whoever made the request. */
+function saveSyncedNoteBody(note: NoteRow, body: string): void {
   const actor = requestActor.getStore()?.actor ?? null;
-  const body = rewriteLines(note.body, changes, insertAfter, append);
   const row = tx(() => {
     const now = Date.now();
     qNotes.update.run(
@@ -3531,6 +3537,7 @@ function createNote(actor: NoteActor, input: NoteCreateInput): NoteRow {
   const ownerId = input.projectId === null ? actor.id : null;
   checkNoteParent(actor, input.parentId, { project_id: input.projectId, owner_id: ownerId });
   let taskChanges: NoteTaskChanges | null = null;
+  let linksChanged = false;
   const row = tx(() => {
     const now = Date.now();
     const { lastInsertRowid } = qNotes.insert.run(
@@ -3538,17 +3545,21 @@ function createNote(actor: NoteActor, input: NoteCreateInput): NoteRow {
       actor.id, actor.id, actor.tokenId, actor.tokenName, now, now,
     );
     const id = Number(lastInsertRowid);
+    const place = { project_id: input.projectId, owner_id: ownerId };
     const hasTasks = parseTaskLines(input.body).length > 0;
-    const taskProject = hasTasks ? noteTaskProject({ project_id: input.projectId, owner_id: ownerId }, true) : null;
+    const taskProject = hasTasks ? noteTaskProject(place, true) : null;
     const reconciled = reconcileNoteTasks(actor, id, taskProject, input.body, now);
     taskChanges = reconciled.changes;
-    if (reconciled.body !== input.body) qNotes.setBody.run(checkNoteSize(reconciled.body), id);
+    const withLinks = reconcileNoteLinks(actor, id, place, reconciled.body, now);
+    linksChanged = withLinks.changed;
+    if (withLinks.body !== input.body) qNotes.setBody.run(checkNoteSize(withLinks.body), id);
     const created = one<NoteRow>(qNotes.any, id)!;
     recordNoteRevision(created, actor, now, true);
     return created;
   });
   announceNote(row);
   announceNoteTaskChanges(taskChanges, actor.id);
+  if (linksChanged) sendTo(noteAudience(row), "links-changed", {});
   return row;
 }
 
@@ -3611,6 +3622,7 @@ function updateNote(actor: NoteActor, existing: NoteRow, change: NoteChange, opt
 
   let taskChanges: NoteTaskChanges | null = null;
   let moved: NoteTaskUpdate[] = [];
+  let linksChanged = false;
   const row = tx(() => {
     const now = Date.now();
     const container = { project_id: projectId, owner_id: ownerId };
@@ -3623,7 +3635,9 @@ function updateNote(actor: NoteActor, existing: NoteRow, change: NoteChange, opt
     if (body !== existing.body || moving) {
       const reconciled = reconcileNoteTasks(actor, existing.id, taskProject, body, now);
       taskChanges = reconciled.changes;
-      body = checkNoteSize(reconciled.body);
+      const withLinks = reconcileNoteLinks(actor, existing.id, container, reconciled.body, now);
+      linksChanged = withLinks.changed;
+      body = checkNoteSize(withLinks.body);
     }
     qNotes.update.run(projectId, ownerId, parentId, title, icon, body, existing.revision + 1, actor.id, actor.tokenId, actor.tokenName, now, existing.id);
     const saved = one<NoteRow>(qNotes.any, existing.id)!;
@@ -3633,20 +3647,25 @@ function updateNote(actor: NoteActor, existing: NoteRow, change: NoteChange, opt
   announceNote(row, existing);
   announceMovedTasks(moved);
   announceNoteTaskChanges(taskChanges, actor.id);
+  if (linksChanged) sendTo([...new Set([...noteAudience(existing), ...noteAudience(row)])], "links-changed", {});
   return row;
 }
 
-/** Trashes a note and the tasks in it, all with the same timestamp so restoring brings back exactly those. */
+/** Trashes a note with the tasks and links in it, all with the same timestamp so restoring brings back exactly those. */
 function deleteNote(actor: NoteActor, id: number): NoteRow {
   const row = requireNote(actor, id, "edit");
   const now = Date.now();
   const tasks = all<TaskRow>(qNotes.liveTasks, row.id);
+  const links = all<LinkRow>(qLinks.ofNote, row.id);
   tx(() => {
     if (tasks.length > 0) requireNoteTaskWrite(actor, tasks[0]!.project_id);
+    if (links.length > 0) requireLinkContainer(actor, row.project_id);
     qNotes.softDelete.run(now, now, row.id);
     for (const t of tasks) qNotes.trashTask.run(now, now, t.id);
+    for (const l of links) qLinks.trash.run(now, l.id);
   });
   sendTo(noteAudience(row), "note-removed", { noteId: row.id, projectId: row.project_id });
+  if (links.length > 0) sendTo(noteAudience(row), "links-changed", {});
   for (const [projectId, ids] of groupBy(tasks, (t) => t.project_id)) {
     broadcast(projectId, "tasks-removed", { projectId, taskIds: ids.map((t) => t.id) });
   }
@@ -3659,14 +3678,18 @@ function restoreNote(actor: NoteActor, id: number): NoteRow {
   if (noteAccess(actor, existing) !== "edit") throw new HttpError(403, "You can't edit this note");
   if (existing.deleted_at === null) throw new HttpError(409, "Note is not deleted");
   const tasks = all<TaskRow>(qNotes.tasksTrashedWith, existing.id, existing.deleted_at);
+  const links = all<LinkRow>(qLinks.trashedWith, existing.id, existing.deleted_at);
   tx(() => {
     if (tasks.length > 0) requireNoteTaskWrite(actor, tasks[0]!.project_id);
+    if (links.length > 0) requireLinkContainer(actor, existing.project_id);
     const now = Date.now();
     qNotes.restore.run(now, existing.id);
     for (const t of tasks) qNotes.untrashTask.run(now, t.id);
+    for (const l of links) qLinks.untrash.run(l.id);
   });
   const row = one<NoteRow>(qNotes.any, existing.id)!;
   announceNote(row);
+  if (links.length > 0) sendTo(noteAudience(row), "links-changed", {});
   for (const [projectId, rows] of groupBy(tasks, (t) => t.project_id)) {
     broadcastTaskRows(projectId, rows.map((t) => getTask(t.id)));
   }
@@ -3721,82 +3744,320 @@ function revertNote(actor: NoteActor, id: number, revision: number): NoteRow {
   return updateNote(actor, existing, { title: r.title, icon: r.icon, body: r.body, baseRevision: existing.revision }, { separateRevision: true });
 }
 
-// ---------- Links (web sessions only for this prototype) ----------
+// ---------- Links: saved URLs, private or in a project. A note's 🔗 lines are links too ----------
 
-type LinkRow = { id: number; project_id: number | null; owner_id: number | null; url: string; title: string; created_at: number };
+type LinkRow = {
+  id: number; project_id: number | null; owner_id: number | null; url: string; title: string;
+  note_id: number | null; created_at: number; deleted_at: number | null;
+};
 
-const linksByUser = db.prepare(`
-  SELECT l.* FROM links l
-  WHERE l.owner_id = ? OR l.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?)
-  ORDER BY l.created_at DESC, l.id DESC
-`);
-const linkById = db.prepare("SELECT * FROM links WHERE id = ?");
-const insertLink = db.prepare("INSERT INTO links (project_id, owner_id, url, title, created_at) VALUES (?, ?, ?, ?, ?) RETURNING *");
-const moveLink = db.prepare("UPDATE links SET project_id = ?, owner_id = ? WHERE id = ? RETURNING *");
-const deleteLink = db.prepare("DELETE FROM links WHERE id = ?");
+const LINK_TITLE_MAX = 200;
+
+const qLinks = {
+  visibleTo: db.prepare(`
+    SELECT l.* FROM links l
+    WHERE l.deleted_at IS NULL AND (l.owner_id = ?1 OR l.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?1))
+    ORDER BY l.created_at DESC, l.id DESC`),
+  any: db.prepare("SELECT * FROM links WHERE id = ?"),
+  live: db.prepare("SELECT * FROM links WHERE id = ? AND deleted_at IS NULL"),
+  /** A live link to this URL in this place, preferring one that isn't a line of some note. */
+  sameUrl: db.prepare(`
+    SELECT * FROM links WHERE url = ? AND project_id IS ? AND owner_id IS ? AND deleted_at IS NULL
+    ORDER BY note_id IS NOT NULL, id LIMIT 1`),
+  insert: db.prepare("INSERT INTO links (project_id, owner_id, url, title, note_id, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *"),
+  update: db.prepare("UPDATE links SET project_id = ?, owner_id = ?, url = ?, title = ?, note_id = ? WHERE id = ? RETURNING *"),
+  trash: db.prepare("UPDATE links SET deleted_at = ? WHERE id = ?"),
+  untrash: db.prepare("UPDATE links SET deleted_at = NULL WHERE id = ?"),
+  unlink: db.prepare("UPDATE links SET note_id = NULL WHERE id = ?"),
+  ofNote: db.prepare("SELECT * FROM links WHERE note_id = ? AND deleted_at IS NULL ORDER BY id"),
+  allOfNote: db.prepare("SELECT * FROM links WHERE note_id = ? ORDER BY id"),
+  trashedWith: db.prepare("SELECT * FROM links WHERE note_id = ? AND deleted_at = ? ORDER BY id"),
+};
 
 function toSavedLink(link: LinkRow): SavedLink {
-  return { id: link.id, projectId: link.project_id, ownerId: link.owner_id, url: link.url, title: link.title, createdAt: link.created_at };
+  return {
+    id: link.id, projectId: link.project_id, ownerId: link.owner_id, url: link.url, title: link.title,
+    noteId: link.note_id, createdAt: link.created_at,
+  };
 }
 
-function requireEditableLink(user: SessionUser, id: number): LinkRow {
-  const link = one<LinkRow>(linkById, id);
-  if (!link || (link.project_id === null && link.owner_id !== user.id)) throw new HttpError(404, "Link not found");
-  if (link.project_id !== null) requireCan(user, link.project_id, "edit-links");
-  return link;
+/**
+ * What this person may do with a link, as with notes: project links follow the project's
+ * permissions; a private link is its owner's alone, and tokens restricted to some projects never see it.
+ */
+function linkAccess(actor: Pick<NoteActor, "id" | "allowedProjectIds">, l: Pick<LinkRow, "project_id" | "owner_id">): "edit" | "view" | null {
+  if (l.project_id !== null) {
+    if (can(actor, l.project_id, "edit-links")) return "edit";
+    return can(actor, l.project_id, "view") ? "view" : null;
+  }
+  if (l.owner_id !== actor.id || actor.allowedProjectIds) return null;
+  return "edit";
 }
 
-function linkAudience(link: LinkRow): number[] {
+/** A live link this person can see (404 otherwise), and may edit when `need` is "edit" (403 otherwise). */
+function requireLink(actor: NoteActor, id: number, need: "view" | "edit"): LinkRow {
+  const row = one<LinkRow>(qLinks.live, id);
+  const access = row ? linkAccess(actor, row) : null;
+  if (!row || !access) throw new HttpError(404, "Link not found");
+  if (need === "edit" && access !== "edit") throw new HttpError(403, DENIED["edit-links"]);
+  return row;
+}
+
+/** Where a link may be saved: a project the actor can edit links in, or (null) their private links. */
+function requireLinkContainer(actor: NoteActor, projectId: number | null): void {
+  if (projectId !== null) {
+    requireCan(actor, projectId, "edit-links");
+  } else if (actor.allowedProjectIds) {
+    throw new HttpError(403, "This token is limited to specific projects, so it can't use private links");
+  }
+}
+
+function linkAudience(link: Pick<LinkRow, "project_id" | "owner_id">): number[] {
   return link.project_id === null ? [link.owner_id!] : memberIds(link.project_id);
 }
 
-function parseSavedUrl(input: unknown): URL {
-  const value = text(input, "url", 4096);
+function linksVisibleTo(actor: Pick<NoteActor, "id" | "allowedProjectIds">): LinkRow[] {
+  return all<LinkRow>(qLinks.visibleTo, actor.id).filter((l) => linkAccess(actor, l) !== null);
+}
+
+/** The URL as stored (normalized by the URL parser), or null if it isn't an HTTP(S) URL without credentials. */
+function canonicalUrl(value: string): string | null {
   let url: URL;
   try {
-    url = new URL(value);
+    url = new URL(value.trim());
   } catch {
-    throw new HttpError(400, "Enter a valid HTTP or HTTPS URL");
+    return null;
   }
-  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) {
-    throw new HttpError(400, "Enter an HTTP or HTTPS URL without embedded credentials");
-  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) return null;
+  return url.href.length > 4096 ? null : url.href;
+}
+
+function parseSavedUrl(input: unknown): string {
+  const url = canonicalUrl(text(input, "url", 4096));
+  if (!url) throw new HttpError(400, "Enter an HTTP or HTTPS URL without embedded credentials");
   return url;
 }
 
+/** A title to store: what was given, or the site's name when there's none. Long ones are cut. */
+function linkTitle(value: unknown, url: string): string {
+  if (value === undefined || value === null || (typeof value === "string" && !value.trim())) return new URL(url).hostname;
+  if (typeof value !== "string") throw new HttpError(400, "title must be a string");
+  const title = value.trim().replace(/\s+/g, " ");
+  return title.length > LINK_TITLE_MAX ? `${title.slice(0, LINK_TITLE_MAX - 1)}…` : title;
+}
+
+/** Tells everyone who could see the link before or can now, and brings the notes it's a line of up to date. */
+function announceLinkChange(before: LinkRow | null, after: LinkRow | null): void {
+  const audience = new Set([...(before ? linkAudience(before) : []), ...(after ? linkAudience(after) : [])]);
+  sendTo([...audience], "links-changed", {});
+  const notes = new Set([before?.note_id, after?.note_id].filter((id): id is number => id != null));
+  for (const noteId of notes) syncNoteLinks(noteId);
+}
+
+/**
+ * Saves a URL privately (projectId null) or in a project. With `reuse`, a live link to the same URL
+ * in the same place is returned instead of saving it twice (agents retry; the app doesn't ask).
+ */
+function saveLink(actor: NoteActor, input: { url: unknown; title?: unknown; projectId: number | null }, opts: { reuse?: boolean } = {}): { link: LinkRow; existed: boolean } {
+  requireLinkContainer(actor, input.projectId);
+  const url = parseSavedUrl(input.url);
+  const ownerId = input.projectId === null ? actor.id : null;
+  if (opts.reuse) {
+    const existing = one<LinkRow>(qLinks.sameUrl, url, input.projectId, ownerId);
+    if (existing) return { link: existing, existed: true };
+  }
+  const link = one<LinkRow>(qLinks.insert, input.projectId, ownerId, url, linkTitle(input.title, url), null, Date.now())!;
+  announceLinkChange(null, link);
+  return { link, existed: false };
+}
+
+type LinkChange = { projectId?: number | null; title?: unknown; url?: unknown };
+
+/**
+ * Renames, re-points or moves a link (projectId null: private to the actor). A link that's a line of a
+ * note keeps its line in step; moved out of the note's place, it leaves the note.
+ */
+function changeLink(actor: NoteActor, id: number, change: LinkChange): LinkRow {
+  const before = requireLink(actor, id, "edit");
+  let projectId = before.project_id;
+  let ownerId = before.owner_id;
+  if (change.projectId !== undefined && change.projectId !== before.project_id) {
+    requireLinkContainer(actor, change.projectId);
+    projectId = change.projectId;
+    ownerId = projectId === null ? actor.id : null;
+  }
+  const url = change.url !== undefined ? parseSavedUrl(change.url) : before.url;
+  const title = change.title !== undefined ? linkTitle(change.title, url) : before.title;
+  if (projectId === before.project_id && ownerId === before.owner_id && url === before.url && title === before.title) return before;
+  const after = one<LinkRow>(qLinks.update, projectId, ownerId, url, title, before.note_id, before.id)!;
+  announceLinkChange(before, after);
+  return after;
+}
+
+/** Moves a link to the trash for 24 hours (its note line goes away); restoreLink brings it back. */
+function trashLink(actor: NoteActor, id: number): LinkRow {
+  const link = requireLink(actor, id, "edit");
+  qLinks.trash.run(Date.now(), link.id);
+  announceLinkChange(link, null);
+  return link;
+}
+
+function restoreLink(actor: NoteActor, id: number): LinkRow {
+  const existing = one<LinkRow>(qLinks.any, id);
+  const access = existing ? linkAccess(actor, existing) : null;
+  if (!existing || !access) throw new HttpError(404, "Link not found");
+  if (access !== "edit") throw new HttpError(403, DENIED["edit-links"]);
+  if (existing.deleted_at === null) throw new HttpError(409, "Link is not deleted");
+  qLinks.untrash.run(existing.id);
+  const row = one<LinkRow>(qLinks.any, existing.id)!;
+  announceLinkChange(null, row);
+  return row;
+}
+
+// ----- 🔗 lines in notes (see shared/note-lines.ts) -----
+
+/**
+ * Note → links, inside the note's write transaction: saves a link for each new 🔗 line (or adopts a
+ * saved link to the same URL that isn't in a note yet), updates links whose line changed, and trashes
+ * links whose line is gone. A note's links live where the note does: its project, or its owner's
+ * private links. Returns the body with the ids of new lines added (`^l45`), and whether links changed.
+ */
+function reconcileNoteLinks(actor: NoteActor, noteId: number, place: Pick<LinkRow, "project_id" | "owner_id">, body: string, now: number): { body: string; changed: boolean } {
+  const lines = parseLinkLines(body).flatMap((l) => {
+    const url = canonicalUrl(l.url);
+    return url ? [{ ...l, url }] : [];
+  });
+  const linked = all<LinkRow>(qLinks.ofNote, noteId);
+  if (lines.length === 0 && linked.length === 0) return { body, changed: false };
+  const inPlace = (l: LinkRow) => l.project_id === place.project_id && l.owner_id === place.owner_id;
+
+  const byId = new Map(linked.map((l) => [l.id, l]));
+  const claimed = new Map<number, LinkLine>();
+  const fresh: LinkLine[] = [];
+  for (const line of lines) {
+    let link = line.id !== null && !claimed.has(line.id) ? byId.get(line.id) : undefined;
+    if (!link && line.id !== null && !claimed.has(line.id)) {
+      // A saved link written in by its id (say, from list_links), or one of this note's links still in
+      // the trash (its line went away for a moment), is taken back: same URL, same place only.
+      const other = one<LinkRow>(qLinks.any, line.id);
+      const loose = other?.deleted_at === null && other.note_id === null;
+      const ours = other?.deleted_at != null && other.note_id === noteId;
+      if (other && inPlace(other) && other.url === line.url && (loose || ours)) link = other;
+    }
+    if (link) claimed.set(link.id, line);
+    else fresh.push(line);
+  }
+  const removed = linked.filter((l) => !claimed.has(l.id));
+  // A line retyped without its id (an agent rewriting the list) keeps its link when the URL matches,
+  // and so does one whose link went to the trash with its line minutes ago (the latest one first).
+  const trashed = all<LinkRow>(qLinks.allOfNote, noteId)
+    .filter((l) => l.deleted_at !== null && l.deleted_at > now - 10 * 60_000 && inPlace(l) && !claimed.has(l.id))
+    .sort((a, b) => b.deleted_at! - a.deleted_at! || b.id - a.id);
+  for (const line of [...fresh]) {
+    for (const candidates of [removed, trashed]) {
+      const i = candidates.findIndex((l) => l.url === line.url);
+      if (i < 0) continue;
+      claimed.set(candidates[i]!.id, line);
+      candidates.splice(i, 1);
+      fresh.splice(fresh.indexOf(line), 1);
+      break;
+    }
+  }
+
+  let changed = false;
+  let allowed = false;
+  const allow = () => {
+    if (!allowed) requireLinkContainer(actor, place.project_id);
+    allowed = true;
+    changed = true;
+  };
+  const lineEdits = new Map<number, string>();
+  for (const [linkId, line] of claimed) {
+    const link = byId.get(linkId) ?? one<LinkRow>(qLinks.any, linkId)!;
+    const title = line.title === null ? link.title : linkTitle(line.title, line.url);
+    if (link.url !== line.url || link.title !== title || link.note_id !== noteId || link.deleted_at !== null || !inPlace(link)) {
+      allow();
+      if (!inPlace(link)) requireLinkContainer(actor, link.project_id); // the note moved and takes it along
+      qLinks.update.run(place.project_id, place.owner_id, line.url, title, noteId, linkId);
+      if (link.deleted_at !== null) qLinks.untrash.run(linkId);
+    }
+    if (line.id !== linkId || line.title === null) lineEdits.set(line.index, renderLinkLine({ ...line, title, id: linkId }));
+  }
+  for (const line of fresh) {
+    allow();
+    const adopted = one<LinkRow>(qLinks.sameUrl, line.url, place.project_id, place.owner_id);
+    let link: LinkRow;
+    if (adopted && adopted.note_id === null) {
+      link = one<LinkRow>(qLinks.update, place.project_id, place.owner_id, adopted.url, line.title === null ? adopted.title : linkTitle(line.title, line.url), noteId, adopted.id)!;
+    } else {
+      link = one<LinkRow>(qLinks.insert, place.project_id, place.owner_id, line.url, linkTitle(line.title, line.url), noteId, now)!;
+    }
+    lineEdits.set(line.index, renderLinkLine({ ...line, title: link.title, id: link.id }));
+  }
+  for (const l of removed) {
+    allow();
+    qLinks.trash.run(now, l.id);
+  }
+  return { body: lineEdits.size > 0 ? rewriteLines(body, lineEdits) : body, changed };
+}
+
+/**
+ * Links → note: after links change anywhere (Links, another device, MCP), rewrites their 🔗 lines so
+ * the note shows the truth. Links moved out of the note's place are unlinked; trashed ones lose their
+ * line; one brought back from the trash gets its line again at the end. A note already in step isn't written.
+ */
+function syncNoteLinks(noteId: number): void {
+  const note = one<NoteRow>(qNotes.live, noteId);
+  if (!note) return; // a trashed note keeps its lines for when it's restored
+  const lineOf = new Map<number, LinkLine>();
+  for (const l of parseLinkLines(note.body)) if (l.id !== null && !lineOf.has(l.id)) lineOf.set(l.id, l);
+  const changes = new Map<number, string | null>();
+  const append: string[] = [];
+  for (const link of all<LinkRow>(qLinks.allOfNote, noteId)) {
+    const line = lineOf.get(link.id);
+    const elsewhere = link.project_id !== note.project_id || link.owner_id !== note.owner_id;
+    if (link.deleted_at !== null || elsewhere) {
+      if (line) changes.set(line.index, null);
+      if (link.deleted_at === null) qLinks.unlink.run(link.id);
+      continue;
+    }
+    if (!line) append.push(renderLinkLine({ indent: "", bullet: "-", title: link.title, url: link.url, id: link.id }));
+    else if (canonicalUrl(line.url) !== link.url || (line.title ?? link.title) !== link.title) {
+      changes.set(line.index, renderLinkLine({ ...line, title: link.title, url: link.url, id: link.id }));
+    }
+  }
+  if (changes.size === 0 && append.length === 0) return;
+  saveSyncedNoteBody(note, rewriteLines(note.body, changes, new Map(), append));
+}
+
 route("GET", "/api/links", (_req, res, { user }) => {
-  json(res, 200, all<LinkRow>(linksByUser, user.id, user.id).map(toSavedLink), { "Cache-Control": "no-store" });
-});
+  json(res, 200, linksVisibleTo(user).map(toSavedLink), { "Cache-Control": "no-store" });
+}, { scope: "read" });
 
 route("POST", "/api/links", async (req, res, { user }) => {
   const body = await readJson(req);
-  const url = parseSavedUrl(body.url);
-  const title = body.title === undefined || body.title === "" ? url.hostname : text(body.title, "title", 200);
-  const projectId = parseOptionalId(body.projectId, "projectId");
-  if (projectId !== null) requireCan(user, projectId, "edit-links");
-  const link = one<LinkRow>(insertLink, projectId, projectId === null ? user.id : null, url.href, title, Date.now())!;
-  sendTo(linkAudience(link), "links-changed", {});
+  const { link } = saveLink(user, { url: body.url, title: body.title, projectId: parseOptionalId(body.projectId, "projectId") });
   json(res, 201, toSavedLink(link));
-});
+}, { scope: "notes:write" });
 
 route("PATCH", "/api/links/:id", async (req, res, { user, params }) => {
   const body = await readJson(req);
-  if (body.projectId === undefined) throw new HttpError(400, "projectId is required");
-  const projectId = parseOptionalId(body.projectId, "projectId");
-  const before = requireEditableLink(user, Number(params.id));
-  if (projectId !== null) requireCan(user, projectId, "edit-links");
-  if (projectId === before.project_id) return json(res, 200, toSavedLink(before));
-  const link = one<LinkRow>(moveLink, projectId, projectId === null ? user.id : null, before.id)!;
-  sendTo([...new Set([...linkAudience(before), ...linkAudience(link)])], "links-changed", {});
-  json(res, 200, toSavedLink(link));
-});
+  const change: LinkChange = {};
+  if (body.projectId !== undefined) change.projectId = parseOptionalId(body.projectId, "projectId");
+  if (body.title !== undefined) change.title = body.title;
+  if (body.url !== undefined) change.url = body.url;
+  if (Object.keys(change).length === 0) throw new HttpError(400, "Send projectId, title or url");
+  json(res, 200, toSavedLink(changeLink(user, Number(params.id), change)));
+}, { scope: "notes:write" });
 
 route("DELETE", "/api/links/:id", (_req, res, { user, params }) => {
-  const link = requireEditableLink(user, Number(params.id));
-  deleteLink.run(link.id);
-  sendTo(linkAudience(link), "links-changed", {});
+  trashLink(user, Number(params.id));
   json(res, 200, { ok: true });
-});
+}, { scope: "notes:write" });
+
+route("POST", "/api/links/:id/restore", (_req, res, { user, params }) => {
+  json(res, 200, toSavedLink(restoreLink(user, Number(params.id))));
+}, { scope: "notes:write" });
 
 // ---------- Custom views: one person's page joining several projects (web/app sessions only) ----------
 
@@ -4062,6 +4323,7 @@ function toMcpNote(row: NoteRow, opts: { withLineNumbers?: boolean; withTasks?: 
   const tasks = opts.withTasks === false
     ? []
     : all<TaskRow>(qNotes.liveTasks, row.id).map((t) => ({ id: t.id, title: t.title, done: t.done === 1, dueDate: t.due_date }));
+  const links = opts.withTasks === false ? [] : all<LinkRow>(qLinks.ofNote, row.id).map((l) => ({ id: l.id, title: l.title, url: l.url }));
   const width = String(row.body.split("\n").length).length;
   return {
     ...summary,
@@ -4071,7 +4333,32 @@ function toMcpNote(row: NoteRow, opts: { withLineNumbers?: boolean; withTasks?: 
       : {}),
     createdBy,
     tasks,
+    links,
   };
+}
+
+function toMcpLinks(rows: LinkRow[]): McpLink[] {
+  const projectNames = new Map<number, string>();
+  const noteTitles = new Map<number, string | null>();
+  for (const r of rows) {
+    if (r.project_id !== null && !projectNames.has(r.project_id)) projectNames.set(r.project_id, one<ProjectRow>(q.project, r.project_id)?.name ?? "");
+    if (r.note_id !== null && !noteTitles.has(r.note_id)) noteTitles.set(r.note_id, one<NoteRow>(qNotes.live, r.note_id)?.title ?? null);
+  }
+  return rows.map((r) => ({
+    id: r.id,
+    url: r.url,
+    title: r.title,
+    projectId: r.project_id,
+    projectName: r.project_id !== null ? projectNames.get(r.project_id) ?? null : null,
+    noteId: r.note_id,
+    noteTitle: r.note_id !== null ? noteTitles.get(r.note_id) ?? null : null,
+    createdAt: new Date(r.created_at).toISOString(),
+  }));
+}
+
+/** Lowercase without accents, for matching typed words against titles and URLs. */
+function foldForSearch(value: string): string {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
 /** A clearer conflict for agents: they can't see the 409 body, so the message says what to do. */
@@ -4840,6 +5127,56 @@ const mcpService: McpService = {
 
   revertNote(user, noteId, revision) {
     return toMcpNote(revertNote(user, noteId, revision));
+  },
+
+  listLinks(user, { projectId, private: onlyPrivate, query, limit, offset }) {
+    if (projectId !== undefined) requireCan(user, projectId, "view");
+    const words = query === undefined ? [] : foldForSearch(query).split(/\s+/).filter(Boolean);
+    const rows = linksVisibleTo(user).filter((l) => {
+      if (projectId !== undefined && l.project_id !== projectId) return false;
+      if (onlyPrivate !== undefined && (l.project_id === null) !== onlyPrivate) return false;
+      const haystack = foldForSearch(`${l.title} ${l.url}`);
+      return words.every((w) => haystack.includes(w));
+    });
+    const page = rows.slice(offset, offset + limit);
+    return {
+      links: toMcpLinks(page),
+      total: rows.length,
+      offset,
+      nextOffset: offset + page.length < rows.length ? offset + page.length : null,
+    };
+  },
+
+  saveLinks(user, { projectId, links }) {
+    const saved = tx(() => links.map((l) => saveLink(user, { url: l.url, title: l.title, projectId }, { reuse: true })));
+    return {
+      links: toMcpLinks(saved.map((s) => s.link)),
+      alreadySavedIds: saved.filter((s) => s.existed).map((s) => s.link.id),
+    };
+  },
+
+  updateLink(user, { linkId, title, url, projectId }) {
+    const change: LinkChange = {};
+    if (title !== undefined) change.title = title;
+    if (url !== undefined) change.url = url;
+    if (projectId !== undefined) change.projectId = projectId;
+    return toMcpLinks([changeLink(user, linkId, change)])[0]!;
+  },
+
+  deleteLink(user, linkId) {
+    const link = trashLink(user, linkId);
+    return {
+      deleted: true,
+      linkId: link.id,
+      title: link.title,
+      url: link.url,
+      undo: { tool: "restore_link", arguments: { linkId: link.id } },
+      restoreHint: "Deleted links stay in the trash for 24 hours; restore_link brings this one back.",
+    };
+  },
+
+  restoreLink(user, linkId) {
+    return toMcpLinks([restoreLink(user, linkId)])[0]!;
   },
 };
 
