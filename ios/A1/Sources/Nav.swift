@@ -131,6 +131,8 @@ final class Nav {
     /// "Nueva vista", or editing one.
     case newView
     case editView(ViewID)
+    /// "Abrir con agente…" on a project or a view.
+    case agent(AgentTarget)
 
     var id: String {
       switch self {
@@ -145,6 +147,8 @@ final class Nav {
       case let .link(id): "link-\(id)"
       case .newView: "new-view"
       case let .editView(id): "edit-view-\(id)"
+      case let .agent(.project(id)): "agent-project-\(id)"
+      case let .agent(.view(id)): "agent-view-\(id)"
       }
     }
   }

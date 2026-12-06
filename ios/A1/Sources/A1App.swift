@@ -70,6 +70,17 @@ struct A1App: App {
         Button("Nuevo proyecto") { nav.creatingProject = true }
           .keyboardShortcut("n", modifiers: [.command, .shift])
           .disabled(store.phase != .ready)
+        Divider()
+        // On the project or view on screen.
+        Button("Abrir con agente…") {
+          if let id = nav.projectOnScreen {
+            nav.sheet = .agent(.project(id))
+          } else if let id = nav.viewOnScreen {
+            nav.sheet = .agent(.view(id))
+          }
+        }
+        .keyboardShortcut("k", modifiers: [.command, .shift])
+        .disabled(store.phase != .ready || (nav.projectOnScreen == nil && nav.viewOnScreen == nil))
       }
       #if os(macOS)
       CommandGroup(replacing: .appSettings) {

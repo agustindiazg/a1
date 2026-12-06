@@ -285,6 +285,7 @@ struct AppPresentations: ViewModifier {
           case let .link(id): LinkDetailSheet(linkId: id)
           case .newView: CustomViewSheet(viewId: nil)
           case let .editView(id): CustomViewSheet(viewId: id)
+          case let .agent(target): AgentSheet(target: target)
           }
         }
         .presentationSizing(.form) // iPad: a centered form, not a full page

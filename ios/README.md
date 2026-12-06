@@ -61,6 +61,8 @@ The `A1Kit` live tests sign in two "devices" as the same user, each with its own
 - **Wire types** in `A1Kit/Sources/A1Kit/Models.swift` mirror `shared/types.ts`. Change both together.
 - **Share extension** (`A1Share`, iPhone and iPad): "A1" in any app's share sheet saves the link privately or in a project, without opening the app. The app leaves the session cookie and its project list in a keychain group both targets share (`$(AppIdentifierPrefix)<bundle id>.shared`, A1Kit `ShareBridge`), and clears it on sign-out. A link saved offline waits there, and the app sends it the next time it becomes active. The extension's bundle id is `<A1_BUNDLE_ID>.share`; automatic signing registers it on the first archive.
 
+- **Abrir con agente** (✨ in a project's or view's top bar, their menus elsewhere, ⇧⌘K on the Mac): opens a new chat in Claude, ChatGPT or Codex (Mac only) with a prompt that names the project(s) by id and says which A1 MCP tools load them (`get_tasks`, `list_notes`, `get_note`), plus whatever the person typed. The agent reads the data itself through its own A1 connector, so nothing is pasted in. Claude opens `claude://claude.ai/new?q=` on the Mac, `https://claude.ai/new?q=` otherwise. ChatGPT opens `https://chatgpt.com/?q=` and Codex opens `codex://threads/new?prompt=`. Each agent shows whether it's connected (from the OAuth apps in Asistentes de IA). The prompt and links live in A1Kit `AgentHandoff`.
+
 ## Not done yet
 
 - Native push (APNs). The server only sends Web Push (VAPID) today. It needs a device-token table, a registration endpoint and an APNs sender (`node:http2` + ES256 JWT, still dependency-free).

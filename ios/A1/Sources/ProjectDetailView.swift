@@ -100,6 +100,7 @@ struct ProjectDetailView: View {
     #endif
     .toolbar {
       ToolbarItemGroup(placement: .a1Trailing) {
+        AgentToolbarButton(target: .project(projectId))
         Button { nav.sheet = .share(projectId) } label: { Image(systemName: "square.and.arrow.up") }
           .help("Compartir")
           .accessibilityLabel("Compartir")

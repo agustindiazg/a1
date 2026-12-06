@@ -273,6 +273,29 @@ final class A1UITests: XCTestCase {
     shot("share-03-saved")
   }
 
+  /// "Abrir con agente" from the ✨ on the project's top bar: the agents to open, and copying the prompt instead.
+  /// Opening an agent leaves the app, so the test stops at the sheet.
+  func testOpenWithAgent() throws {
+    try skipOnPad()
+    signInAsGuest()
+    row("My tasks").tap()
+    waitFor(row("Check me off ✓"))
+    waitFor(app.buttons["action.agent"])
+    shot("agent-toolbar")
+    app.buttons["action.agent"].tap()
+    waitFor(app.navigationBars["Abrir con agente"])
+    waitFor(app.buttons["agent.claude"])
+    XCTAssertTrue(app.buttons["agent.chatgpt"].exists)
+    XCTAssertFalse(app.buttons["agent.codex"].exists) // Mac only
+    // A guest has no agents connected.
+    waitFor(app.staticTexts["Sin conectar"].firstMatch)
+    app.descendants(matching: .any)["agent.request"].firstMatch.tap()
+    app.typeText("Ordená las tareas por prioridad")
+    shot("agent-sheet")
+    app.buttons["agent.copy"].tap()
+    waitFor(app.staticTexts["Prompt copiado"])
+  }
+
   func testSwipeDeleteProjectFromHome() throws {
     try skipOnPad()
     signInAsGuest()

@@ -107,9 +107,14 @@ struct CustomViewMenuItems: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   let view: CustomView
+  /// Inside the view's own screen, where "Abrir con agente" is a toolbar button.
+  var inView = false
 
   var body: some View {
     Button("Editar vista", systemImage: "pencil") { nav.sheet = .editView(view.id) }
+    if !inView {
+      Button("Abrir con agente…", systemImage: "sparkles") { nav.sheet = .agent(.view(view.id)) }
+    }
     Menu {
       CoverChoices(current: view.cover) { store.setCover($0, ofView: view.id) }
     } label: {
@@ -160,11 +165,12 @@ struct CustomViewDetailView: View {
         .navigationTitle(view.name)
         #endif
         .toolbar {
-          ToolbarItem(placement: .a1Trailing) {
+          ToolbarItemGroup(placement: .a1Trailing) {
+            AgentToolbarButton(target: .view(viewId))
             Menu {
               Toggle("Agrupar por proyecto", systemImage: "rectangle.3.group", isOn: $groupByProject)
               Divider()
-              CustomViewMenuItems(view: view)
+              CustomViewMenuItems(view: view, inView: true)
             } label: {
               Image(systemName: "ellipsis")
             }

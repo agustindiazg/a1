@@ -7,7 +7,7 @@ struct ProjectMenuItems: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   let projectId: ProjectID
-  /// Inside the project's own screen: share and settings are toolbar buttons, the title is edited in
+  /// Inside the project's own screen: share, settings and "Abrir con agente" are toolbar buttons, the title is edited in
   /// place and "+" makes notes too, so the menu leaves them out.
   var inProject = false
 
@@ -35,6 +35,11 @@ struct ProjectMenuItems: View {
         }
         if !inProject {
           Button { nav.sheet = .projectSettings(projectId) } label: { Label("Ajustes…", systemImage: "slider.horizontal.3") }
+        }
+        if !inProject {
+          Button { nav.sheet = .agent(.project(projectId)) } label: {
+            Label("Abrir con agente…", systemImage: "sparkles")
+          }
         }
         Button {
           Pasteboard.copy(store.markdown(for: projectId))
