@@ -19,14 +19,14 @@ struct AppShell: View {
     #if os(iOS)
     app.fullScreenCover(isPresented: admin) { AdminRootView() }
     #else
-    ZStack {
-      if admin.wrappedValue {
-        AdminRootView().transition(.opacity)
-      } else {
-        app.transition(.opacity)
-      }
+    // Swapped in one step, no crossfade: animating between this sidebar TabView and the app's
+    // NavigationSplitView leaves the window toolbar broken on return (the title lands by the traffic lights
+    // and the sidebar list slides under the title bar).
+    if admin.wrappedValue {
+      AdminRootView()
+    } else {
+      app
     }
-    .animation(.easeInOut(duration: 0.2), value: admin.wrappedValue)
     #endif
   }
 
