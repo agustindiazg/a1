@@ -453,6 +453,8 @@ const q = {
   deleteInvite: db.prepare("DELETE FROM project_invites WHERE project_id = ?"),
   idempotency: db.prepare("SELECT task_id FROM idempotency_keys WHERE user_id = ? AND op_key = ?"),
   insertIdempotency: db.prepare("INSERT OR IGNORE INTO idempotency_keys (op_key, user_id, task_id, created_at) VALUES (?, ?, ?, ?)"),
+  trashTask: db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?"),
+  untrashTask: db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?"),
   insertTask: db.prepare(
     `INSERT INTO tasks
       (project_id, title, position, due_date, due_time, due_tz, priority, recurrence, assigned_to,
@@ -2714,36 +2716,12 @@ route("DELETE", "/api/projects/:id/tasks", (_req, res, { user, params, query }) 
   const projectId = Number(params["id"]);
   requireCan(user, projectId, "edit-tasks");
   if (query.get("done") !== "1") throw new HttpError(400, "Only done=1 bulk deletion is supported");
-  const now = Date.now();
-  const taskIds = tx(() => {
-    const rows = all<{ id: number }>(
-      db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL"),
-      projectId,
-    );
-    if (rows.length > 0) {
-      db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL")
-        .run(now, now, projectId);
-    }
-    return rows.map((r) => r.id);
-  });
-  if (taskIds.length > 0) broadcast(projectId, "tasks-removed", { projectId, taskIds });
-  json(res, 200, { taskIds });
+  json(res, 200, { taskIds: clearCompletedTasks(user, projectId) });
 }, { scope: "tasks:write" });
 
 route("POST", "/api/projects/:id/uncheck-all", (_req, res, { user, params }) => {
   const projectId = Number(params["id"]);
-  requireCan(user, projectId, "edit-tasks");
-  const now = Date.now();
-  const tasks = tx(() => {
-    const ids = all<{ id: number }>(
-      db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL"),
-      projectId,
-    ).map((r) => r.id);
-    if (ids.length === 0) return [];
-    db.prepare("UPDATE tasks SET done = 0, completed_by = NULL, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL")
-      .run(now, projectId);
-    return ids.map((id) => toTask(getTask(id)));
-  });
+  const tasks = uncheckDoneTasks(user, projectId).map((row) => toTask(row));
   if (tasks.length > 0) broadcast(projectId, "tasks-batch", { projectId, tasks });
   json(res, 200, { tasks });
 }, { scope: "tasks:write" });
@@ -2774,7 +2752,7 @@ route("POST", "/api/tasks/:id/undo-recurrence", async (req, res, { user, params 
       const spawned = one<TaskRow>(q.task, nextTaskId);
       if (spawned && spawned.project_id === existing.project_id) {
         // Trashed, not deleted: a note showing it drops its line, and its id isn't handed to a new task.
-        db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?").run(now, now, spawned.id);
+        q.trashTask.run(now, now, spawned.id);
         removedId = spawned.id;
       }
     }
@@ -2939,26 +2917,72 @@ route("POST", "/api/reminders/:id/snooze", async (req, res, { user, params }) =>
   json(res, 200, { task, reminder });
 }, { scope: "tasks:write" });
 
-route("DELETE", "/api/tasks/:id", (_req, res, { user, params }) => {
-  const existing = getTask(Number(params["id"]));
+// Task lifecycle: one implementation each for REST (web, iOS) and MCP (agents).
+type TaskActor = { id: number; allowedProjectIds?: ReadonlySet<number> | null };
+
+/** Soft-deletes a task (restorable for 24 hours) and tells the project. */
+function trashTask(user: TaskActor, taskId: number): TaskRow {
+  const existing = getTask(taskId);
   requireCan(user, existing.project_id, "edit-tasks");
   const now = Date.now();
-  db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?").run(now, now, existing.id);
+  q.trashTask.run(now, now, existing.id);
   broadcast(existing.project_id, "task-removed", { taskId: existing.id, projectId: existing.project_id });
+  return existing;
+}
+
+function restoreTrashedTask(user: TaskActor, taskId: number): TaskRow {
+  const existing = one<TaskRow>(q.taskAny, taskId);
+  if (!existing) throw new HttpError(404, "Task not found");
+  requireCan(user, existing.project_id, "edit-tasks");
+  if (existing.deleted_at === null) throw new HttpError(409, "Task is not deleted");
+  q.untrashTask.run(Date.now(), existing.id);
+  const row = getTask(existing.id);
+  broadcastTaskRow(row.project_id, row);
+  return row;
+}
+
+/** Soft-deletes a project's completed tasks (note-linked ones stay: their note owns them). */
+function clearCompletedTasks(user: TaskActor, projectId: number): number[] {
+  requireCan(user, projectId, "edit-tasks");
+  const now = Date.now();
+  const taskIds = tx(() => {
+    const rows = all<{ id: number }>(
+      db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL"),
+      projectId,
+    );
+    if (rows.length > 0) {
+      db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL")
+        .run(now, now, projectId);
+    }
+    return rows.map((r) => r.id);
+  });
+  if (taskIds.length > 0) broadcast(projectId, "tasks-removed", { projectId, taskIds });
+  return taskIds;
+}
+
+/** Unchecks every done task in a project; the caller sends the rows (REST and MCP shape them differently). */
+function uncheckDoneTasks(user: TaskActor, projectId: number): TaskRow[] {
+  requireCan(user, projectId, "edit-tasks");
+  const now = Date.now();
+  return tx(() => {
+    const ids = all<{ id: number }>(
+      db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL"),
+      projectId,
+    ).map((r) => r.id);
+    if (ids.length === 0) return [];
+    db.prepare("UPDATE tasks SET done = 0, completed_by = NULL, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL")
+      .run(now, projectId);
+    return ids.map((id) => getTask(id));
+  });
+}
+
+route("DELETE", "/api/tasks/:id", (_req, res, { user, params }) => {
+  trashTask(user, Number(params["id"]));
   json(res, 204);
 }, { scope: "tasks:write" });
 
 route("POST", "/api/tasks/:id/restore", (_req, res, { user, params }) => {
-  const existing = one<TaskRow>(q.taskAny, Number(params["id"]));
-  if (!existing) throw new HttpError(404, "Task not found");
-  requireCan(user, existing.project_id, "edit-tasks");
-  if (existing.deleted_at === null) throw new HttpError(409, "Task is not deleted");
-  const now = Date.now();
-  db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?").run(now, existing.id);
-  const row = getTask(existing.id);
-  const task = toTask(row, user.id);
-  broadcastTaskRow(task.projectId, row);
-  json(res, 200, task);
+  json(res, 200, toTask(restoreTrashedTask(user, Number(params["id"])), user.id));
 }, { scope: "tasks:write" });
 
 // ---------- notes: Markdown pages in a project, or private (see shared/types.ts) ----------
@@ -3013,8 +3037,6 @@ const qNotes = {
   taskNote: db.prepare("SELECT note_id FROM tasks WHERE id = ?"),
   linkTask: db.prepare("UPDATE tasks SET note_id = ? WHERE id = ?"),
   unlinkTask: db.prepare("UPDATE tasks SET note_id = NULL WHERE id = ?"),
-  trashTask: db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?"),
-  untrashTask: db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?"),
   insertTask: db.prepare(`
     INSERT INTO tasks (project_id, title, done, position, due_date, assigned_to, note_id,
       created_by, completed_by, created_via_token_id, created_via_name, created_at, updated_at)
@@ -3292,7 +3314,7 @@ function reconcileNoteTasks(actor: NoteActor, noteId: number, taskProjectId: num
       allow();
       if (title.length > 500) throw new HttpError(400, `Task title is too long: "${title.slice(0, 40)}…"`);
       if (relink) qNotes.linkTask.run(noteId, taskId);
-      if (restore) qNotes.untrashTask.run(now, taskId);
+      if (restore) q.untrashTask.run(now, taskId);
       changes.updated.push(applyTaskUpdate(actor, input, "mcp", now));
     }
     if (line.id !== taskId) lineEdits.set(line.index, renderTaskLine({ ...line, title, id: taskId }));
@@ -3319,7 +3341,7 @@ function reconcileNoteTasks(actor: NoteActor, noteId: number, taskProjectId: num
 
   for (const t of removed) {
     allow();
-    qNotes.trashTask.run(now, now, t.id);
+    q.trashTask.run(now, now, t.id);
     changes.deletedIds.push(t.id);
   }
 
@@ -3590,7 +3612,7 @@ function deleteNote(actor: NoteActor, id: number): NoteRow {
     if (tasks.length > 0) requireNoteTaskWrite(actor, tasks[0]!.project_id);
     if (links.length > 0) requireLinkContainer(actor, row.project_id);
     qNotes.softDelete.run(now, now, row.id);
-    for (const t of tasks) qNotes.trashTask.run(now, now, t.id);
+    for (const t of tasks) q.trashTask.run(now, now, t.id);
     for (const l of links) qLinks.trash.run(now, l.id);
   });
   sendTo(noteAudience(row), "note-removed", { noteId: row.id, projectId: row.project_id });
@@ -3613,7 +3635,7 @@ function restoreNote(actor: NoteActor, id: number): NoteRow {
     if (links.length > 0) requireLinkContainer(actor, existing.project_id);
     const now = Date.now();
     qNotes.restore.run(now, existing.id);
-    for (const t of tasks) qNotes.untrashTask.run(now, t.id);
+    for (const t of tasks) q.untrashTask.run(now, t.id);
     for (const l of links) qLinks.untrash.run(l.id);
   });
   const row = one<NoteRow>(qNotes.any, existing.id)!;
@@ -4750,11 +4772,7 @@ const mcpService: McpService = {
   },
 
   deleteTask(user, taskId) {
-    const existing = getTask(taskId);
-    requireCan(user, existing.project_id, "edit-tasks");
-    const now = Date.now();
-    db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?").run(now, now, existing.id);
-    broadcast(existing.project_id, "task-removed", { taskId: existing.id, projectId: existing.project_id });
+    const existing = trashTask(user, taskId);
     return {
       deleted: true,
       taskId: existing.id,
@@ -4769,11 +4787,10 @@ const mcpService: McpService = {
     const now = Date.now();
     const byProject = tx(() => {
       const grouped = new Map<number, number[]>();
-      const stmt = db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?");
       for (const id of taskIds) {
         const existing = getTask(id);
         requireCan(user, existing.project_id, "edit-tasks");
-        stmt.run(now, now, existing.id);
+        q.trashTask.run(now, now, existing.id);
         const arr = grouped.get(existing.project_id) ?? [];
         arr.push(existing.id);
         grouped.set(existing.project_id, arr);
@@ -4793,31 +4810,13 @@ const mcpService: McpService = {
   },
 
   restoreTask(user, taskId) {
-    const existing = one<TaskRow>(q.taskAny, taskId);
-    if (!existing) throw new HttpError(404, "Task not found");
-    requireCan(user, existing.project_id, "edit-tasks");
-    if (existing.deleted_at === null) throw new HttpError(409, "Task is not deleted");
-    const now = Date.now();
-    db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?").run(now, existing.id);
-    const restoredRow = getTask(existing.id);
-    broadcastTaskRow(restoredRow.project_id, restoredRow);
+    const restoredRow = restoreTrashedTask(user, taskId);
     const projectRow = one<ProjectRow>(q.project, restoredRow.project_id);
     return toMcpTasks([restoredRow], new Map([[restoredRow.project_id, projectRow?.name ?? ""]]), user.id)[0]!;
   },
 
   uncheckAllTasks(user, projectId) {
-    requireCan(user, projectId, "edit-tasks");
-    const now = Date.now();
-    const rows = tx(() => {
-      const ids = all<{ id: number }>(
-        db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL"),
-        projectId,
-      ).map((r) => r.id);
-      if (ids.length === 0) return [];
-      db.prepare("UPDATE tasks SET done = 0, completed_by = NULL, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL")
-        .run(now, projectId);
-      return ids.map((id) => getTask(id));
-    });
+    const rows = uncheckDoneTasks(user, projectId);
     if (rows.length > 0) broadcastTaskRows(projectId, rows);
     const projectRow = one<ProjectRow>(q.project, projectId);
     const mcpTasks = toMcpTasks(rows, new Map([[projectId, projectRow?.name ?? ""]]), user.id);
@@ -4825,20 +4824,7 @@ const mcpService: McpService = {
   },
 
   clearCompleted(user, projectId) {
-    requireCan(user, projectId, "edit-tasks");
-    const now = Date.now();
-    const taskIds = tx(() => {
-      const rows = all<{ id: number }>(
-        db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL"),
-        projectId,
-      );
-      if (rows.length > 0) {
-        db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL")
-          .run(now, now, projectId);
-      }
-      return rows.map((r) => r.id);
-    });
-    if (taskIds.length > 0) broadcast(projectId, "tasks-removed", { projectId, taskIds });
+    const taskIds = clearCompletedTasks(user, projectId);
     return {
       projectId,
       count: taskIds.length,
