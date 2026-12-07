@@ -56,7 +56,6 @@ export type McpProjectSummary = {
   openCount: number;
   completedCount: number;
   members: McpPerson[];
-  tags: string[];
 };
 
 export type McpSubtask = {
@@ -197,7 +196,7 @@ export type McpTaskUpdateInput = {
 export type McpService = {
   checkWriteRateLimit: (tokenId: number) => void;
   whoami: (user: McpPrincipal) => McpWhoamiResult;
-  listProjects: (user: McpPrincipal, opts: { includeArchived: boolean; tag?: string }) => McpProjectSummary[];
+  listProjects: (user: McpPrincipal, opts: { includeArchived: boolean }) => McpProjectSummary[];
   getTask: (user: McpPrincipal, taskId: number) => McpTask;
   getTasks: (
     user: McpPrincipal,
@@ -281,7 +280,7 @@ export type McpService = {
   ) => { projectId: number; count: number; taskIds: number[]; restoreHint: string };
   createProject: (
     user: McpPrincipal,
-    input: { name: unknown; description?: unknown; icon?: unknown; color?: unknown; tags?: unknown },
+    input: { name: unknown; description?: unknown; icon?: unknown; color?: unknown },
   ) => McpProjectSummary;
   renameProject: (user: McpPrincipal, input: { projectId: number; name: unknown }) => McpProjectSummary;
   updateProject: (
@@ -294,8 +293,6 @@ export type McpService = {
       color?: unknown;
       archived?: boolean;
       muted?: boolean;
-      addTags?: unknown;
-      removeTags?: unknown;
     },
   ) => McpProjectSummary;
   listPeople: (user: McpPrincipal, opts: { excludeProjectId?: number }) => (McpPerson & { sharedProjects: number })[];
@@ -534,10 +531,9 @@ const PROJECT_SUMMARY_SCHEMA = {
     openCount: { type: "integer" },
     completedCount: { type: "integer" },
     members: { type: "array", items: PERSON_SCHEMA },
-    tags: TAGS_SCHEMA,
     tagColors: { type: "object", additionalProperties: { type: "string", enum: [...TAG_COLORS] }, description: "Colors picked for this project's tags, by lowercase tag name; others use their default (see list_tags)." },
   },
-  required: ["id", "name", "description", "icon", "color", "role", "invitePolicy", "archived", "muted", "openCount", "completedCount", "members", "tags"],
+  required: ["id", "name", "description", "icon", "color", "role", "invitePolicy", "archived", "muted", "openCount", "completedCount", "members"],
 };
 
 const RECURRENCE_SCHEMA = {
@@ -802,7 +798,6 @@ const TOOLS: readonly ToolDef[] = [
           type: "boolean",
           description: "Include projects archived by this user (default false).",
         },
-        tag: TAG_FILTER_INPUT,
       },
       additionalProperties: false,
     },
@@ -814,7 +809,7 @@ const TOOLS: readonly ToolDef[] = [
       required: ["projects"],
     },
     run: (user, args, svc) => ({
-      projects: svc.listProjects(user, { includeArchived: optBool(args.includeArchived, "includeArchived", false), ...optTagFilter(args.tag) }),
+      projects: svc.listProjects(user, { includeArchived: optBool(args.includeArchived, "includeArchived", false) }),
     }),
   },
   {
@@ -1324,7 +1319,6 @@ const TOOLS: readonly ToolDef[] = [
         },
         icon: { type: ["string", "null"], description: "Optional single emoji icon." },
         color: { type: ["string", "null"], enum: [...PROJECT_COLORS, null], description: "Optional named project color." },
-        tags: NEW_TAGS_INPUT,
       },
       required: ["name"],
       additionalProperties: false,
@@ -1340,7 +1334,6 @@ const TOOLS: readonly ToolDef[] = [
         ...(args.description !== undefined ? { description: args.description } : {}),
         ...(args.icon !== undefined ? { icon: args.icon } : {}),
         ...(args.color !== undefined ? { color: args.color } : {}),
-        ...(args.tags !== undefined ? { tags: args.tags } : {}),
       }),
     }),
   },
@@ -1373,7 +1366,7 @@ const TOOLS: readonly ToolDef[] = [
     title: "Update project settings",
     scope: "projects:write",
     description:
-      "Update a project's shared settings (name, description, icon, color, tags via addTags/removeTags) and/or the current user's personal preferences (archived, muted). Omitted fields stay unchanged.",
+      "Update a project's shared settings (name, description, icon, color) and/or the current user's personal preferences (archived, muted). Omitted fields stay unchanged.",
     annotations: UPDATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
@@ -1389,8 +1382,6 @@ const TOOLS: readonly ToolDef[] = [
         color: { type: ["string", "null"], enum: [...PROJECT_COLORS, null], description: "Named color, or null to clear." },
         archived: { type: "boolean", description: "Archive or unarchive this project for the current user." },
         muted: { type: "boolean", description: "Mute or unmute live alerts for the current user." },
-        addTags: ADD_TAGS_INPUT,
-        removeTags: REMOVE_TAGS_INPUT,
       },
       required: ["projectId"],
       additionalProperties: false,
@@ -1409,7 +1400,6 @@ const TOOLS: readonly ToolDef[] = [
         ...(args.color !== undefined ? { color: args.color } : {}),
         ...(args.archived !== undefined ? { archived: optBool(args.archived, "archived", false) } : {}),
         ...(args.muted !== undefined ? { muted: optBool(args.muted, "muted", false) } : {}),
-        ...optTagArgs(args),
       }),
     }),
   },
@@ -2048,7 +2038,7 @@ const TOOLS: readonly ToolDef[] = [
     title: "List tags in use",
     scope: "read",
     description:
-      `List the tags already used on projects, tasks, notes and links, with their color, A→Z per place: in one project (projectId), only on your private notes and links (private: true), or everywhere you can see (one entry per place; projectId null = private). Check it before tagging so you reuse a label ("viaje") instead of adding a near-duplicate ("Viajes"). Filter by a tag with the tag argument of list_projects, get_tasks, list_notes and list_links. ${UNTRUSTED_DATA_NOTE}`,
+      `List the tags already used on tasks, notes and links, with their color, A→Z per place: in one project (projectId), only on your private notes and links (private: true), or everywhere you can see (one entry per place; projectId null = private). Check it before tagging so you reuse a label ("viaje") instead of adding a near-duplicate ("Viajes"). Filter by a tag with the tag argument of get_tasks, list_notes and list_links. ${UNTRUSTED_DATA_NOTE}`,
     annotations: READ_ANNOTATIONS,
     inputSchema: {
       type: "object",
@@ -2485,9 +2475,9 @@ Use this playbook whenever working with the user's A1 Todo projects and tasks.
 - URLs that belong with a note's context (sources of research, references for a plan) go in the note as \`- 🔗 [Title](https://…)\` lines: each one becomes a saved link too. Use \`list_links\` to find what's already saved.
 
 ## 5. Tags group things across kinds
-- Projects, tasks, notes and links can carry tags (free-form labels like "viaje" or "al llegar"). They are how the user groups related items of different kinds; a tag on a task, a note and a link shows all three together in the app.
-- Set them when creating (\`tags\` on \`add_tasks\` items, \`create_note\`, \`save_links\` items, \`create_project\`) or later with \`addTags\`/\`removeTags\` on \`update_task\`, \`update_tasks\`, \`update_note\`, \`update_link\` and \`update_project\`. Only the tags you name change.
-- Call \`list_tags\` first and reuse the user's existing labels; don't invent near-duplicates. Filter with \`tag\` on \`list_projects\`, \`get_tasks\`, \`list_notes\` and \`list_links\`.
+- Tasks, notes and links can carry tags (free-form labels like "viaje" or "al llegar"). They group related items of different kinds inside a project (or among private notes and links); a tag on a task, a note and a link shows all three together in the app. Projects themselves have no tags.
+- Set them when creating (\`tags\` on \`add_tasks\` items, \`create_note\`, \`save_links\` items) or later with \`addTags\`/\`removeTags\` on \`update_task\`, \`update_tasks\`, \`update_note\` and \`update_link\`. Only the tags you name change.
+- Call \`list_tags\` first and reuse the user's existing labels; don't invent near-duplicates. Filter with \`tag\` on \`get_tasks\`, \`list_notes\` and \`list_links\`.
 - Each tag has a color per place (a project, or the user's private notes and links): a default one from its name until someone picks another with \`set_tag_color\`. Change colors only when asked.
 
 ## 6. Shared projects & safety
@@ -2803,7 +2793,7 @@ function handleMessage(
           },
         },
         serverInfo: SERVER_INFO,
-        instructions: `Access the authenticated user's A1 Todo projects, tasks, notes (Markdown pages whose checkbox lines are real tasks and whose 🔗 lines are saved links; see the a1-notes skill before writing notes) and links (saved URLs: save them with save_links, never as task titles). Any of them can carry tags, labels that group items across kinds (list_tags shows the ones in use). ${UNTRUSTED_DATA_NOTE}`,
+        instructions: `Access the authenticated user's A1 Todo projects, tasks, notes (Markdown pages whose checkbox lines are real tasks and whose 🔗 lines are saved links; see the a1-notes skill before writing notes) and links (saved URLs: save them with save_links, never as task titles). Tasks, notes and links can carry tags, labels that group items across kinds (list_tags shows the ones in use). ${UNTRUSTED_DATA_NOTE}`,
       },
     };
   }

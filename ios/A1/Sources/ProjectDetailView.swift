@@ -218,8 +218,6 @@ struct ProjectDetailView: View {
             ProjectDescriptionField(project: project)
           }
 
-          ProjectHeaderTags(project: project)
-
           if shared {
             HStack(spacing: 10) {
               MemberFilter(project: project, filter: $filter)

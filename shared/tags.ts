@@ -4,7 +4,7 @@ export const TAG_MAX_LENGTH = 64;
 export const TAG_LIMIT = 100;
 /** How many tags of one place (a project, or your private notes and links) can have a chosen color. */
 export const TAG_COLOR_LIMIT = 500;
-export type TagEntity = "projects" | "tasks" | "notes" | "links";
+export type TagEntity = "tasks" | "notes" | "links";
 /** Tags use the project palette. */
 export const TAG_COLORS = PROJECT_COLORS;
 export type TagColor = ProjectColor;

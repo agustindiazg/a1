@@ -99,7 +99,6 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "PATCH /api/links/:id": "notes:write",
   "DELETE /api/links/:id": "notes:write",
   "POST /api/links/:id/restore": "notes:write",
-  "PATCH /api/projects/:id/tags": "projects:write",
   "PATCH /api/tasks/:id/tags": "tasks:write",
   "PATCH /api/notes/:id/tags": "notes:write",
   "PATCH /api/links/:id/tags": "notes:write",
@@ -366,8 +365,6 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
         return { path: `/api/projects/${alice.projectId}/tag-colors`, body: { tag: "sample", color: "green" } };
       case "PATCH /api/me/tag-colors":
         return { path: "/api/me/tag-colors", body: { tag: "sample", color: "green" } };
-      case "PATCH /api/projects/:id/tags":
-        return { path: `/api/projects/${alice.projectId}/tags`, body: { tag: "sample", action: "add" } };
       case "PATCH /api/tasks/:id/tags":
         return { path: `/api/tasks/${task1.id}/tags`, body: { add: ["sample"] } };
       case "PATCH /api/notes/:id/tags":

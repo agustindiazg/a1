@@ -505,9 +505,9 @@ public final class AppStore {
     }
   }
 
-  public func createProject(name: String, icon: String? = nil, color: ProjectColor? = nil, tags: [String] = []) async -> TaskProject? {
+  public func createProject(name: String, icon: String? = nil, color: ProjectColor? = nil) async -> TaskProject? {
     do {
-      var project = try await api.createProject(name: name, tags: tags)
+      var project = try await api.createProject(name: name)
       let cleanIcon = icon?.trimmingCharacters(in: .whitespacesAndNewlines)
       let finalIcon = (cleanIcon?.isEmpty ?? true) ? nil : cleanIcon
       if finalIcon != nil || color != nil {
@@ -860,7 +860,6 @@ public final class AppStore {
 
   public func tags(of target: TagTarget) -> [String] {
     switch target {
-    case let .project(id): projects[id]?.tags ?? []
     case let .task(id): tasks[id]?.tags ?? []
     case let .note(id): notes[id]?.tags ?? []
     case let .link(id): links?.first { $0.id == id }?.tags ?? []
@@ -885,12 +884,11 @@ public final class AppStore {
     }
   }
 
-  /// Tags already used where an item lives, known locally: a project's own, its tasks' and its notes'
-  /// (`projectId` nil: your private notes'). The menu adds the server's list (which also has links).
+  /// Tags already used where an item lives, known locally: its tasks', notes' and links'
+  /// (`projectId` nil: your private notes' and links'). The menu adds the server's list.
   public func localTagOptions(projectId: ProjectID?) -> [String] {
     var all: [String] = []
     if let projectId {
-      all += projects[projectId]?.tags ?? []
       for task in tasks.values where task.projectId == projectId { all += task.tags }
     }
     for note in notes.values where note.projectId == projectId { all += note.tags ?? [] }
@@ -938,7 +936,6 @@ public final class AppStore {
 
   private func writeTags(_ target: TagTarget, _ next: [String]) {
     switch target {
-    case let .project(id): projects[id]?.tags = next
     case let .task(id): tasks[id]?.tags = next
     case let .note(id): notes[id]?.tags = next.isEmpty ? nil : next
     case let .link(id):

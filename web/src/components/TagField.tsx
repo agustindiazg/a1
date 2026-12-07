@@ -1,8 +1,9 @@
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ListFilterIcon, PaletteIcon, PlusIcon, RotateCcwIcon, TagIcon, XIcon } from "lucide-react";
-import { NameDialog } from "@/components/NameDialog";
-import { buttonVariants } from "@/components/ui/button";
+import { CheckIcon, ChevronRightIcon, ListFilterIcon, PaletteIcon, PlusIcon, RotateCcwIcon, TagIcon, XIcon } from "lucide-react";
+import { Field, FieldLabel } from "@ui-sdk/react/field";
+import { Input } from "@ui-sdk/react/input";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { toast } from "@/components/ui/toaster";
 import { api } from "@/lib/api";
@@ -20,9 +21,8 @@ type Scope = number | null | undefined;
  * How the tags trigger sits among its neighbours, so it matches them:
  * - `chip`: a metadata pill next to Due date / Priority / Assignee (task detail, note header).
  * - `row`: an inset grouped-card row with a value and chevron (mobile capture).
- * - `field`: a labelled outline control in a settings form (project dialogs).
  */
-export type TagVariant = "chip" | "row" | "field";
+export type TagVariant = "chip" | "row";
 
 /**
  * Where a tag's color comes from: a project (`projectId`), your private notes and links (null), or
@@ -92,23 +92,6 @@ function TagTrigger({ variant, tags, colors }: { variant: TagVariant; tags: read
     );
   }
 
-  if (variant === "field") {
-    return (
-      <MenuTrigger
-        aria-label={label}
-        className={buttonVariants({ variant: "outline", className: "h-9 w-full min-w-0 justify-start gap-2 px-2.5" })}
-      >
-        <TagIcon aria-hidden="true" className="text-muted-foreground" />
-        {tags.length ? (
-          <TagPills tags={tags} colors={colors} size="sm" className="flex-nowrap overflow-hidden" />
-        ) : (
-          <span className="min-w-0 truncate text-sm text-muted-foreground">{t("tags.none", locale)}</span>
-        )}
-        <ChevronDownIcon aria-hidden="true" className="ml-auto text-muted-foreground" />
-      </MenuTrigger>
-    );
-  }
-
   return (
     <MenuTrigger
       aria-label={label}
@@ -124,7 +107,7 @@ function TagTrigger({ variant, tags, colors }: { variant: TagVariant; tags: read
   );
 }
 
-/** Same shape as the Due date chip: a menu of the tags already in use (checked when applied), then "New tag…" opens a dialog. */
+/** Same shape as the Due date chip: a menu of the tags already in use (checked when applied), then "New tag…" asks for a name and a color. */
 function TagField({ tags, projectId, change, variant }: { tags: readonly string[]; projectId: Scope; change: Operation; variant: TagVariant }) {
   const locale = useLocale();
   const [available, setAvailable] = useState<{ scope: Scope; labels: string[] }>();
@@ -172,16 +155,24 @@ function TagField({ tags, projectId, change, variant }: { tags: readonly string[
     }
   }
 
-  async function create(name: string) {
+  async function create(name: string, color: TagColor | null) {
     const label = cleanTag(name);
     if (!label) throw new Error(t("tags.invalid", locale));
-    if (selected.has(tagKey(label))) return;
-    if (full) throw new Error(t("tags.full", locale));
-    const existing = others.find((tag) => tagKey(tag) === tagKey(label));
+    // Typing an existing tag in another case reuses its spelling.
+    const tag = others.find((value) => tagKey(value) === tagKey(label)) ?? label;
+    if (!selected.has(tagKey(label))) {
+      if (full) throw new Error(t("tags.full", locale));
+      try {
+        await change(tag, "add");
+      } catch {
+        throw new Error(t("tags.error", locale));
+      }
+    }
+    if (color === null || projectId === undefined) return;
     try {
-      await change(existing ?? label, "add");
+      await saveTagColor(projectId, tag, color);
     } catch {
-      throw new Error(t("tags.error", locale));
+      toast.error(t("tags.colorError", locale)); // The tag is there; only its color didn't stick.
     }
   }
 
@@ -231,22 +222,8 @@ function TagField({ tags, projectId, change, variant }: { tags: readonly string[
 
   return (
     <>
-      {variant === "field" ? (
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium">{t("tags.label", locale)}</span>
-          {menu}
-        </div>
-      ) : menu}
-      <NameDialog
-        open={creating}
-        onOpenChange={setCreating}
-        title={t("tags.newTitle", locale)}
-        submitLabel={t("tags.create", locale)}
-        fieldLabel={t("tags.label", locale)}
-        placeholder={t("tags.placeholder", locale)}
-        maxLength={TAG_MAX_LENGTH}
-        onSubmit={create}
-      />
+      {menu}
+      <NewTagDialog open={creating} onOpenChange={setCreating} projectId={projectId} onSubmit={create} />
       {projectId !== undefined && <TagColorsDialog open={coloring} onOpenChange={setColoring} projectId={projectId} tags={options} />}
     </>
   );
@@ -293,23 +270,7 @@ export function TagColorsDialog({ open, onOpenChange, projectId, tags }: { open:
           return (
             <li key={key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-lg px-1 py-1.5">
               <TagPill tag={tag} color={current} className="max-w-[45%]" />
-              <span role="radiogroup" aria-label={tf("tags.colorOf", { tag }, locale)} className="flex items-center gap-1">
-                {TAG_COLORS.map((color) => (
-                  <button
-                    key={color}
-                    type="button"
-                    role="radio"
-                    aria-checked={current === color}
-                    aria-label={t(projectColorKey[color], locale)}
-                    title={t(projectColorKey[color], locale)}
-                    onClick={() => void pick(tag, color)}
-                    className={cn(
-                      "inline-flex size-6 items-center justify-center rounded-full outline-offset-2 transition-transform active:scale-90",
-                      current === color && "ring-2 ring-foreground/70 ring-offset-2 ring-offset-background",
-                    )}
-                    style={{ background: projectColorVar(color) }}
-                  />
-                ))}
+              <TagSwatches label={tf("tags.colorOf", { tag }, locale)} current={current} onPick={(color) => void pick(tag, color)}>
                 <button
                   type="button"
                   disabled={custom === undefined}
@@ -320,11 +281,120 @@ export function TagColorsDialog({ open, onOpenChange, projectId, tags }: { open:
                 >
                   <RotateCcwIcon aria-hidden="true" className="size-3.5" />
                 </button>
-              </span>
+              </TagSwatches>
             </li>
           );
         })}
       </ul>
+    </ResponsiveSheet>
+  );
+}
+
+/** The palette as a radio group of round swatches; `children` go after the last one. */
+function TagSwatches({ label, current, onPick, children }: { label: string; current: TagColor; onPick: (color: TagColor) => void; children?: ReactNode }) {
+  const locale = useLocale();
+  return (
+    <span role="radiogroup" aria-label={label} className="flex items-center gap-1">
+      {TAG_COLORS.map((color) => (
+        <button
+          key={color}
+          type="button"
+          role="radio"
+          aria-checked={current === color}
+          aria-label={t(projectColorKey[color], locale)}
+          title={t(projectColorKey[color], locale)}
+          onClick={() => onPick(color)}
+          className={cn(
+            "inline-flex size-6 items-center justify-center rounded-full outline-offset-2 transition-transform active:scale-90",
+            current === color && "ring-2 ring-foreground/70 ring-offset-2 ring-offset-background",
+          )}
+          style={{ background: projectColorVar(color) }}
+        />
+      ))}
+      {children}
+    </span>
+  );
+}
+
+/**
+ * "New tag": its name and, like Notion, its color, previewed as a pill while typing. The color stays at the
+ * tag's current one (its default, or the one already picked where it lives) unless a swatch is clicked;
+ * without a place (`projectId` undefined) there is nowhere to keep a color, so only the name is asked.
+ */
+function NewTagDialog({ open, onOpenChange, projectId, onSubmit }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  projectId: Scope;
+  onSubmit: (name: string, color: TagColor | null) => Promise<void>;
+}) {
+  const locale = useLocale();
+  const colors = useTagColors(projectId);
+  const [name, setName] = useState("");
+  const [picked, setPicked] = useState<TagColor | null>(null);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const label = cleanTag(name);
+  const current = picked ?? tagColor(label, colors);
+
+  function handleOpenChange(next: boolean) {
+    onOpenChange(next);
+    if (!next) return;
+    setName("");
+    setPicked(null);
+    setError("");
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    // React bubbles submit through portals; keep it from reaching a form this dialog was opened from.
+    event.stopPropagation();
+    if (!label) return;
+    setPending(true);
+    try {
+      await onSubmit(label, picked);
+      onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("tags.error", locale));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <ResponsiveSheet open={open} onOpenChange={handleOpenChange} title={t("tags.newTitle", locale)} closeLabel={t("common.cancel", locale)} footer={null}>
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <Field name="name">
+          <FieldLabel className="sr-only">{t("tags.label", locale)}</FieldLabel>
+          <Input
+            value={name}
+            onChange={(event) => { setName(event.target.value); setError(""); }}
+            required
+            maxLength={TAG_MAX_LENGTH}
+            placeholder={t("tags.placeholder", locale)}
+            autoComplete="off"
+            className="h-11 rounded-xl bg-[var(--app-surface)] text-base md:h-9 md:rounded-md md:bg-background md:text-sm"
+          />
+        </Field>
+        {projectId !== undefined && (
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <TagPill tag={label || t("tags.newTitle", locale)} color={current} className={cn("max-w-[45%]", !label && "opacity-60")} />
+            <TagSwatches label={t("tags.color", locale)} current={current} onPick={setPicked} />
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button type="button" variant="outline" className="hidden sm:inline-flex" onClick={() => onOpenChange(false)}>
+            {t("common.cancel", locale)}
+          </Button>
+          <Button type="submit" disabled={pending || !label} focusableWhenDisabled className="h-11 rounded-xl md:h-9 md:rounded-md">
+            {t("tags.create", locale)}
+          </Button>
+        </div>
+      </form>
     </ResponsiveSheet>
   );
 }

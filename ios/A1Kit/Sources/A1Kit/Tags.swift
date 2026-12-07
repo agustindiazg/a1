@@ -1,6 +1,6 @@
 import Foundation
 
-/// Optional labels on projects, tasks and notes (web: shared/tags.ts). A tag keeps the spelling it
+/// Optional labels on tasks, notes and links (web: shared/tags.ts). A tag keeps the spelling it
 /// was first written with; comparisons ignore case.
 public enum Tags {
   public static let maxLength = 64
@@ -54,14 +54,12 @@ public enum Tags {
 
 /// Something that carries tags, for `AppStore.setTag`.
 public enum TagTarget: Hashable, Sendable {
-  case project(ProjectID)
   case task(TaskID)
   case note(NoteID)
   case link(LinkID)
 
   var path: String {
     switch self {
-    case let .project(id): "/api/projects/\(id)/tags"
     case let .task(id): "/api/tasks/\(id)/tags"
     case let .note(id): "/api/notes/\(id)/tags"
     case let .link(id): "/api/links/\(id)/tags"
@@ -97,7 +95,7 @@ extension APIClient {
     return r.tagColors
   }
 
-  /// Tags already used in a project (its own, its tasks', notes' and links'), or across your private items when nil.
+  /// Tags already used in a project (its tasks', notes' and links'), or across your private items when nil.
   public func tagSuggestions(projectId: ProjectID?) async throws -> [String] {
     try await send("GET", projectId.map { "/api/tag-suggestions?projectId=\($0)" } ?? "/api/tag-suggestions")
   }

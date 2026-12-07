@@ -118,7 +118,7 @@ struct TagColorsSheet: View {
 }
 
 /// Tags, built like the due date row (web: TagField): a menu of the tags already used where the item
-/// lives, ✓ on the applied ones (tap to remove), then "Nuevo tag…" asks for a name.
+/// lives, ✓ on the applied ones (tap to remove), then "Nuevo tag…" asks for a name and a color.
 struct TagsMenu<MenuLabel: View>: View {
   @Environment(AppStore.self) private var store
   let tags: [String]
@@ -133,7 +133,6 @@ struct TagsMenu<MenuLabel: View>: View {
   @State private var remote: [String] = []
   @State private var creating = false
   @State private var coloring = false
-  @State private var draft = ""
 
   var body: some View {
     let applied = Set(tags.map(Tags.key))
@@ -155,10 +154,7 @@ struct TagsMenu<MenuLabel: View>: View {
         .disabled(full)
       }
       if !tags.isEmpty || !others.isEmpty { Divider() }
-      Button("Nuevo tag…", systemImage: "plus") {
-        draft = ""
-        creating = true
-      }
+      Button("Nuevo tag…", systemImage: "plus") { creating = true }
       .disabled(full)
       if !tags.isEmpty {
         Button("Quitar tags", systemImage: "xmark", role: .destructive) {
@@ -175,20 +171,88 @@ struct TagsMenu<MenuLabel: View>: View {
     .sheet(isPresented: $coloring) {
       TagColorsSheet(projectId: projectId, tags: Tags.unique(tags + others))
     }
-    .alert("Nuevo tag", isPresented: $creating) {
-      TextField("Nombre del tag", text: $draft)
-      Button("Cancelar", role: .cancel) {}
-      Button("Crear") { create(matching: others) }
+    .sheet(isPresented: $creating) {
+      NewTagSheet(projectId: projectId) { label, color in create(label, color: color, matching: others) }
     }
   }
 
-  private func create(matching others: [String]) {
-    let label = String(Tags.clean(draft).prefix(Tags.maxLength))
-    guard !label.isEmpty else { return }
+  private func create(_ label: String, color: ProjectColor?, matching others: [String]) {
     let key = Tags.key(label)
-    guard !tags.contains(where: { Tags.key($0) == key }) else { return }
     // Typing an existing tag in another case reuses its spelling.
-    change(others.first { Tags.key($0) == key } ?? label, true)
+    let tag = others.first { Tags.key($0) == key } ?? label
+    if !tags.contains(where: { Tags.key($0) == key }) { change(tag, true) }
+    if let color { store.setTagColor(tag, projectId: projectId, color: color) }
+  }
+}
+
+/// "Nuevo tag": its name and, like Notion, its color. The color is where the item lives, and stays at
+/// the tag's current one (its default, or the one already picked there) unless a swatch is tapped.
+struct NewTagSheet: View {
+  @Environment(AppStore.self) private var store
+  @Environment(\.dismiss) private var dismiss
+  let projectId: ProjectID?
+  let create: (_ tag: String, _ color: ProjectColor?) -> Void
+  @State private var name = ""
+  @State private var picked: ProjectColor?
+  @FocusState private var focused: Bool
+
+  var body: some View {
+    let label = String(Tags.clean(name).prefix(Tags.maxLength))
+    let current = picked ?? Tags.color(label, in: store.tagColors(projectId: projectId))
+    NavigationStack {
+      Form {
+        Section {
+          TextField("Nombre", text: $name, prompt: Text("Nombre del tag"))
+            .a1PlaceholderField()
+            .focused($focused)
+            .submitLabel(.done)
+            .onSubmit(submit)
+            .accessibilityIdentifier("tags.newName")
+        }
+        Section {
+          VStack(alignment: .leading, spacing: 10) {
+            TagPill(tag: label.isEmpty ? "Nuevo tag" : label, color: current, small: false)
+              .opacity(label.isEmpty ? 0.6 : 1)
+              .accessibilityHidden(true)
+            HStack(spacing: 0) {
+              ForEach(ProjectColor.allCases, id: \.self) { color in
+                Swatch(color: color, selected: current == color) { picked = color }
+                  .frame(maxWidth: .infinity)
+              }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Color")
+          }
+          .buttonStyle(.borderless)
+          .padding(.vertical, 4)
+        } header: {
+          Text("Color")
+        }
+      }
+      .a1SheetFrame(minWidth: 400, minHeight: 280)
+      .navigationTitle("Nuevo tag")
+      .inlineNavigationTitle()
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button { dismiss() } label: { SheetButtonLabel("Cancelar", systemImage: "xmark") }
+            .accessibilityLabel("Cancelar")
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button(action: submit) { SheetButtonLabel("Crear", systemImage: "checkmark") }
+            .accessibilityLabel("Crear")
+            .disabled(label.isEmpty)
+        }
+      }
+    }
+    .presentationDetents([.medium])
+    .onAppear { focused = true }
+  }
+
+  private func submit() {
+    let label = String(Tags.clean(name).prefix(Tags.maxLength))
+    guard !label.isEmpty else { return }
+    create(label, picked)
+    dismiss()
   }
 }
 
@@ -206,7 +270,7 @@ struct TagsRow: View {
     self.change = change
   }
 
-  /// Tags kept in a form until it's saved (new task, new project, new link).
+  /// Tags kept in a form until it's saved (new task, note or link).
   init(draft: Binding<[String]>, projectId: ProjectID?) {
     self.init(tags: draft.wrappedValue, projectId: projectId, editsColors: false) { tag, add in
       if add {
@@ -279,15 +343,6 @@ struct TagsChip: View {
     .fixedSize()
     .accessibilityLabel(tags.isEmpty ? "Tags" : "Tags: \(tags.joined(separator: ", "))")
     .accessibilityIdentifier("tags.chip")
-  }
-}
-
-/// A project's tags under its name in a list row: small pills in its colors, one line.
-struct ProjectTagsLine: View {
-  let project: TaskProject
-
-  var body: some View {
-    TagPills(tags: project.tags, projectId: project.id)
   }
 }
 

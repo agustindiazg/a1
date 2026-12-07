@@ -192,8 +192,7 @@ export type ProjectUpdate = {
 };
 
 export type Project = {
-  tags?: string[];
-  /** Colors picked for the tags used in this project (its own, its tasks', notes' and links'), by tag key. */
+  /** Colors picked for the tags used in this project's tasks, notes and links, by tag key. */
   tagColors?: Partial<Record<string, ProjectColor>>;
   id: number;
   name: string;

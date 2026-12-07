@@ -61,7 +61,7 @@ import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { ProjectLinks, useVisibleLinks } from "@/components/LinksView";
 import { ProjectNotes } from "@/components/NoteList";
-import { TagFilterBanner, TagLabels } from "@/components/TagField";
+import { TagFilterBanner } from "@/components/TagField";
 import { matchesTag, tagKey, uniqueTags } from "../../../shared/tags.ts";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, formatDueDate, localTimezone, todayIso } from "@/lib/dates";
@@ -648,7 +648,6 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         </div>
       )}
 
-      <TagLabels tags={project.tags} projectId={project.id} />
       <TagFilterBanner tags={filterTags} active={activeTag} onClear={() => setTagFilter(null)} projectId={project.id} />
 
       <ProjectNotes projectIds={[project.id]} tag={activeTag} />

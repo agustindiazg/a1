@@ -1847,8 +1847,8 @@ export const actions = {
     }
   },
 
-  async createProject(name: string, opts?: { icon?: string | null; color?: Project["color"]; tags?: string[] }): Promise<void> {
-    let project = normalizeProject(await api<Project>("POST", "/api/projects", { name, tags: opts?.tags }));
+  async createProject(name: string, opts?: { icon?: string | null; color?: Project["color"] }): Promise<void> {
+    let project = normalizeProject(await api<Project>("POST", "/api/projects", { name }));
     const patch: ProjectUpdate = {};
     if (opts?.icon) patch.icon = opts.icon;
     if (opts?.color) patch.color = opts.color;

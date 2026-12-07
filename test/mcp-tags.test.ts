@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { TOKEN_SCOPE_PRESETS, type ApiToken, type Project, type SavedLink, type Snapshot, type TokenScope } from "../shared/types.ts";
-import type { McpLink, McpNote, McpNoteSummary, McpProjectSummary, McpTask } from "../server/mcp.ts";
+import type { McpLink, McpNote, McpNoteSummary, McpTask } from "../server/mcp.ts";
 import { client, startServer, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
@@ -36,7 +36,7 @@ async function agent(c: ReturnType<typeof client>, scopes: readonly TokenScope[]
   };
 }
 
-test("an agent tags tasks, notes, links and projects, and finds them again by tag", async () => {
+test("an agent tags tasks, notes and links, and finds them again by tag", async () => {
   const alice = await signup("mt_tagger");
   const project = (await alice.c<Project>("POST", "/api/projects", { name: "Viaje" })).body;
   const call = await agent(alice.c, TOKEN_SCOPE_PRESETS.full);
@@ -65,8 +65,9 @@ test("an agent tags tasks, notes, links and projects, and finds them again by ta
   assert.deepEqual(again.data.alreadySavedIds, [links.data.links[1]!.id]);
   assert.deepEqual(again.data.links[0]!.tags, ["reservas"]);
 
-  const projectTag = await call<{ project: McpProjectSummary }>("update_project", { projectId: project.id, addTags: ["2027"] });
-  assert.deepEqual(projectTag.data.project.tags, ["2027"]);
+  // Projects have no tags of their own: update_project has no tag arguments.
+  await call("update_project", { projectId: project.id, addTags: ["2027"] });
+  assert.equal("tags" in (await alice.c<Snapshot>("GET", "/api/state")).body.projects.find((p) => p.id === project.id)!, false);
 
   // Only the named tags change.
   const pasaportes = added.data.tasks[1]!;
@@ -85,11 +86,9 @@ test("an agent tags tasks, notes, links and projects, and finds them again by ta
   assert.deepEqual(notes.data.notes.map((n) => n.title), ["Check-in"]);
   const tagged = await call<{ links: McpLink[] }>("list_links", { tag: "reservas" });
   assert.deepEqual(tagged.data.links.map((l) => l.url), ["https://example.test/vuelos"]);
-  const projects = await call<{ projects: McpProjectSummary[] }>("list_projects", { tag: "2027" });
-  assert.deepEqual(projects.data.projects.map((p) => p.name), ["Viaje"]);
 
   const inUse = await call<{ tags: { name: string; color: string; projectId: number | null }[] }>("list_tags", { projectId: project.id });
-  assert.deepEqual(inUse.data.tags.map((t) => t.name), ["2027", "Al llegar", "hotel", "reservas"]);
+  assert.deepEqual(inUse.data.tags.map((t) => t.name), ["Al llegar", "hotel", "reservas"]);
   assert.ok(inUse.data.tags.every((t) => t.projectId === project.id && typeof t.color === "string"));
 
   // Colors: a default one from the name, until someone picks another; everyone in the project sees it.
@@ -125,7 +124,7 @@ test("tags follow the same permissions as editing, and tokens limited to project
   assert.deepEqual((await limited<{ tags: unknown[] }>("list_tags")).data.tags, []);
   assert.deepEqual((await limited<{ tags: unknown[] }>("list_tags", { private: true })).data.tags, []);
   assert.equal((await limited("set_tag_color", { projectId: null, tag: "secreto", color: "red" })).isError, true);
-  assert.equal((await limited("update_project", { projectId: other.id, addTags: ["x"] })).isError, true);
+  assert.equal((await limited("set_tag_color", { projectId: other.id, tag: "x", color: "red" })).isError, true);
 
   const bad = await limited("update_task", { taskId: task.id, addTags: ["a".repeat(65)], title: "Cambiado" });
   assert.equal(bad.isError, true);

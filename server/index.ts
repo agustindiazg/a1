@@ -648,7 +648,7 @@ function toTask(
 function toProject(l: ProjectRow, position: number, members: Profile[]): Project {
   return {
     id: l.id, name: l.name, description: l.description ?? null, icon: l.icon, color: l.color, cover: l.cover ?? null, invitePolicy: l.invite_policy,
-    ownerId: l.owner_id, position, members, ...tagFields(l.tags), ...tagColorFields(l.tag_colors),
+    ownerId: l.owner_id, position, members, ...tagColorFields(l.tag_colors),
   };
 }
 
@@ -814,13 +814,12 @@ function createProject(
   icon: string | null = null,
   color: ProjectColor | null = null,
   description: string | null = null,
-  tags: string[] = [],
 ): number {
   return tx(() => {
     const now = Date.now();
     const { lastInsertRowid } = db
-      .prepare("INSERT INTO projects (name, description, icon, color, owner_id, created_at, tags) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(name, description, icon, color, userId, now, JSON.stringify(tags));
+      .prepare("INSERT INTO projects (name, description, icon, color, owner_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(name, description, icon, color, userId, now);
     const id = Number(lastInsertRowid);
     q.addMember.run(id, userId, now, nextProjectPosition(userId), now);
     return id;
@@ -2324,7 +2323,7 @@ route("POST", "/api/projects", async (req, res, { user }) => {
   const body = await readJson(req);
   const name = text(body.name, "Name", 100);
   const description = body.description === undefined ? null : parseDescription(body.description);
-  const project = getProject(createProject(user.id, name, null, null, description, parseTags(body.tags)), user.id);
+  const project = getProject(createProject(user.id, name, null, null, description), user.id);
   broadcast(project.id, "project", { project, tasks: [] });
   json(res, 201, project);
 }, { scope: "projects:write" });
@@ -4237,7 +4236,6 @@ function setTagColor(actor: NoteActor, projectId: number | null, tag: unknown, c
 }
 
 const setEntityTags = {
-  projects: db.prepare("UPDATE projects SET tags = ? WHERE id = ?"),
   tasks: db.prepare("UPDATE tasks SET tags = ? WHERE id = ?"),
   notes: db.prepare("UPDATE notes SET tags = ? WHERE id = ?"),
   links: db.prepare("UPDATE links SET tags = ? WHERE id = ?"),
@@ -4247,8 +4245,7 @@ const privateTagSources = db.prepare(`
   SELECT tags FROM notes WHERE owner_id = ?1 AND deleted_at IS NULL AND tags != '[]'
   UNION ALL SELECT tags FROM links WHERE owner_id = ?1 AND deleted_at IS NULL AND tags != '[]'`);
 const projectTagSources = db.prepare(`
-  SELECT tags FROM projects WHERE id = ?1 AND tags != '[]'
-  UNION ALL SELECT tags FROM tasks WHERE project_id = ?1 AND deleted_at IS NULL AND tags != '[]'
+  SELECT tags FROM tasks WHERE project_id = ?1 AND deleted_at IS NULL AND tags != '[]'
   UNION ALL SELECT tags FROM notes WHERE project_id = ?1 AND deleted_at IS NULL AND tags != '[]'
   UNION ALL SELECT tags FROM links WHERE project_id = ?1 AND deleted_at IS NULL AND tags != '[]'`);
 
@@ -4260,7 +4257,7 @@ function tagsInUse(actor: NoteActor, projectId: number | null): string[] {
   return uniqueTags(rows.flatMap((row) => storedTags(row.tags)));
 }
 
-type TagEntity = "projects" | "tasks" | "notes" | "links";
+type TagEntity = "tasks" | "notes" | "links";
 
 /**
  * Adds and removes labels on one item, checking the same permission as editing it. Only the labels
@@ -4271,11 +4268,6 @@ function changeTags(actor: NoteActor, entity: TagEntity, id: number, change: { a
   let raw: string;
   let announce: () => void;
   switch (entity) {
-    case "projects":
-      requireCan(actor, id, "edit-settings");
-      raw = one<ProjectRow>(q.project, id)!.tags;
-      announce = () => broadcast(id, "project", { project: getProject(id) });
-      break;
     case "tasks": {
       const task = getTask(id);
       requireCan(actor, task.project_id, "edit-tasks");
@@ -4339,8 +4331,8 @@ route("GET", "/api/tag-suggestions", (_req, res, { user, query }) => {
 }, { scope: "read" });
 
 // One label at a time from the apps ({ tag, action }); several at once with { add, remove }.
-const TAG_ROUTE_SCOPES = { projects: "projects:write", tasks: "tasks:write", notes: "notes:write", links: "notes:write" } as const;
-for (const entity of ["projects", "tasks", "notes", "links"] as const) {
+const TAG_ROUTE_SCOPES = { tasks: "tasks:write", notes: "notes:write", links: "notes:write" } as const;
+for (const entity of ["tasks", "notes", "links"] as const) {
   route("PATCH", `/api/${entity}/:id/tags`, async (req, res, { user, params }) => {
     const body = await readJson(req);
     let change: { add?: unknown; remove?: unknown };
@@ -4613,7 +4605,6 @@ function buildMcpProjectSummary(userId: number, projectId: number): McpProjectSu
     openCount: counts?.open_count ?? 0,
     completedCount: counts?.completed_count ?? 0,
     members: project.members.map(toMcpPerson),
-    tags: project.tags ?? [],
   };
 }
 
@@ -4750,8 +4741,7 @@ const mcpService: McpService = {
     };
   },
 
-  listProjects(user, { includeArchived, tag: rawTag }) {
-    const tag = rawTag === undefined ? null : tagKey(parseTag(rawTag));
+  listProjects(user, { includeArchived }) {
     const projectRows = all<ProjectRow & { position: number; last_seen_at: number }>(q.stateProjects, user.id)
       .filter((l) => isProjectAllowed(user, l.id));
     const prefsByProject = new Map(all<ProjectPrefsRow>(q.prefsForUser, user.id).map((p) => [p.project_id, formatPrefs(p)]));
@@ -4781,7 +4771,6 @@ const mcpService: McpService = {
       const pref = prefsByProject.get(l.id);
       const archived = Boolean(pref?.archived);
       if (!includeArchived && archived) continue;
-      if (!matchesTag({ tags: storedTags(l.tags) }, tag)) continue;
       const access = projectAccess(user.id, l.id);
       const counts = countsByProject.get(l.id);
       out.push({
@@ -4797,7 +4786,6 @@ const mcpService: McpService = {
         openCount: counts?.open ?? 0,
         completedCount: counts?.done ?? 0,
         members: membersByProject.get(l.id) ?? [],
-        tags: storedTags(l.tags),
       });
     }
     return out;
@@ -5155,7 +5143,7 @@ const mcpService: McpService = {
     const description = input.description === undefined ? null : parseDescription(input.description);
     const icon = input.icon === undefined ? null : parseIcon(input.icon);
     const color = input.color === undefined ? null : parseColor(input.color);
-    const id = createProject(user.id, name, icon, color, description, parseTags(input.tags));
+    const id = createProject(user.id, name, icon, color, description);
     const project = getProject(id, user.id);
     broadcast(project.id, "project", { project, tasks: [] });
     return buildMcpProjectSummary(user.id, project.id);
@@ -5170,15 +5158,12 @@ const mcpService: McpService = {
   },
 
   updateProject(user, input) {
-    const tagChange = input.addTags === undefined && input.removeTags === undefined ? null : { add: input.addTags, remove: input.removeTags };
     const sharedEdit =
       input.name !== undefined ||
       input.description !== undefined ||
       input.icon !== undefined ||
-      input.color !== undefined ||
-      tagChange !== null;
+      input.color !== undefined;
     requireCan(user, input.projectId, sharedEdit ? "edit-settings" : "view");
-    if (tagChange) parseTagChange(tagChange);
     const sets: string[] = [];
     const values: (string | null)[] = [];
     if (input.name !== undefined) {
@@ -5201,7 +5186,6 @@ const mcpService: McpService = {
       db.prepare(`UPDATE projects SET ${sets.join(", ")} WHERE id = ?`).run(...values, input.projectId);
       broadcast(input.projectId, "project", { project: getProject(input.projectId) });
     }
-    if (tagChange) changeTags(user, "projects", input.projectId, tagChange);
     if (input.archived !== undefined || input.muted !== undefined) {
       const current = prefsOf(user.id, input.projectId);
       const completed: CompletedMode | null = current.completed ?? null;

@@ -20,11 +20,10 @@ function tag(c: Client, resource: string, id: number, value: unknown, action = "
 
 test("tags stay attached to individual entities, normalize duplicates, and work across a project", async () => {
   const { c } = await signup("tags_owner");
-  const project = (await c<Project>("POST", "/api/projects", { name: "Viaje", tags: ["  Europa  "] })).body;
+  const project = (await c<Project>("POST", "/api/projects", { name: "Viaje" })).body;
   const task = (await c<Task>("POST", `/api/projects/${project.id}/tasks`, { title: "Buscar auto", tags: ["Al llegar", "al   llegar"] })).body;
   const link = (await c<SavedLink>("POST", "/api/links", { url: "https://example.test", projectId: project.id, tags: ["al llegar"] })).body;
   const note = (await c<Note>("POST", "/api/notes", { title: "Check-in", projectId: project.id })).body;
-  assert.deepEqual(project.tags, ["Europa"]);
   assert.deepEqual(task.tags, ["Al llegar"]);
   assert.deepEqual(link.tags, ["al llegar"]);
   assert.equal(link.title, "example.test");
@@ -35,7 +34,7 @@ test("tags stay attached to individual entities, normalize duplicates, and work 
   const items = [snapshot.tasks.find((value) => value.id === task.id)!, snapshot.notes.find((value) => value.id === note.id)!, link];
   assert.ok(items.every((entity) => matchesTag(entity, tagKey("AL LLEGAR"))));
   const suggestions = `/api/tag-suggestions?projectId=${project.id}`;
-  assert.deepEqual(new Set((await c<string[]>("GET", suggestions)).body.map(tagKey)), new Set(["europa", "al llegar"]));
+  assert.deepEqual((await c<string[]>("GET", suggestions)).body.map(tagKey), ["al llegar"]);
 
   assert.deepEqual((await tag(c, "tasks", task.id, "AL LLEGAR", "remove")).body.tags, []);
   const data = (await c<AccountExport>("GET", "/api/me/export")).body;
@@ -88,12 +87,14 @@ test("invalid tags do not create or mutate entities", async () => {
   const { c } = await signup("tags_validation");
   assert.equal((await client(server.base)("GET", "/api/tag-suggestions")).status, 401);
   assert.equal((await c("GET", "/api/tag-suggestions?projectId=invalid")).status, 400);
-  assert.equal((await c("POST", "/api/projects", { name: "Invalid", tags: ["  "] })).status, 400);
   assert.equal((await c("POST", "/api/links", { url: "https://example.test", tags: [false] })).status, 400);
   const project = (await c<Project>("POST", "/api/projects", { name: "Valid" })).body;
-  assert.equal((await tag(c, "projects", project.id, "a".repeat(65))).status, 400);
-  assert.deepEqual((await tag(c, "projects", project.id, "súper")).body.tags, ["súper"]);
-  assert.deepEqual((await tag(c, "projects", project.id, "su\u0301per")).body.tags, ["súper"]);
+  const task = (await c<Task>("POST", `/api/projects/${project.id}/tasks`, { title: "Algo" })).body;
+  assert.equal((await tag(c, "tasks", task.id, "a".repeat(65))).status, 400);
+  assert.deepEqual((await tag(c, "tasks", task.id, "súper")).body.tags, ["súper"]);
+  assert.deepEqual((await tag(c, "tasks", task.id, "su\u0301per")).body.tags, ["súper"]);
+  // Projects have no tags of their own.
+  assert.equal((await tag(c, "projects", project.id, "x")).status, 404);
 });
 
 test("a tag's default color depends only on its name (the Apple app computes the same values)", async () => {
@@ -104,7 +105,7 @@ test("a tag's default color depends only on its name (the Apple app computes the
   assert.equal(tagColor("Viaje", { viaje: "blue" }), "blue");
 });
 
-test("a note can be created with tags, like tasks, links and projects", async () => {
+test("a note can be created with tags, like tasks and links", async () => {
   const { c } = await signup("tags_note_create");
   const note = (await c<Note>("POST", "/api/notes", { title: "Itinerario", tags: ["Planificación", "planificación"] })).body;
   assert.deepEqual(note.tags, ["Planificación"]);

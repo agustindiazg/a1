@@ -21,8 +21,8 @@ import Testing
     #expect(try JSONDecoder().decode(TaskItem.self, from: Data(task.utf8)).tags == ["Casa"])
     let bare = #"{"id":1,"projectId":2,"title":"x","done":false,"position":1,"priority":0,"createdAt":1,"updatedAt":1}"#
     #expect(try JSONDecoder().decode(TaskItem.self, from: Data(bare.utf8)).tags == [])
-    let project = #"{"id":2,"name":"P","icon":null,"color":null,"invitePolicy":"members","ownerId":1,"position":0,"members":[],"tags":["Hogar"]}"#
-    #expect(try JSONDecoder().decode(TaskProject.self, from: Data(project.utf8)).tags == ["Hogar"])
+    let project = #"{"id":2,"name":"P","icon":null,"color":null,"invitePolicy":"members","ownerId":1,"position":0,"members":[],"tagColors":{"hogar":"blue"}}"#
+    #expect(try JSONDecoder().decode(TaskProject.self, from: Data(project.utf8)).tagColors == ["hogar": "blue"])
   }
 }
 
@@ -79,13 +79,9 @@ import Testing
     laptop.setTag(.task(taskId), "casa", add: false)
     try await eventually("tag edits reach phone") { phone.tasks[taskId]?.tags == ["Urgente"] }
 
-    // A project's tags, and the tags offered in it.
-    let project = try #require(await phone.createProject(name: "Hogar", tags: ["Reformas"]))
-    #expect(project.tags == ["Reformas"])
-    phone.setTag(.project(inbox), "Personal", add: true)
-    try await eventually("project tag reaches laptop") { laptop.projects[inbox]?.tags == ["Personal"] }
+    // The tags offered in a project are its items' tags.
     let offered = await laptop.tagSuggestions(projectId: inbox)
-    #expect(Set(offered) == ["Personal", "Urgente"])
+    #expect(Set(offered) == ["Urgente"])
 
     // A note created with tags (applied right after it's created).
     let note = try #require(await phone.createNote(in: inbox, title: "Ideas", tags: ["Leer", "leer ", "Casa"]))

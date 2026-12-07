@@ -111,9 +111,8 @@ public final class APIClient: Sendable {
     try await send("GET", "/api/state")
   }
 
-  public func createProject(name: String, tags: [String] = []) async throws -> TaskProject {
-    struct Body: Encodable { var name: String; var tags: [String]? }
-    return try await send("POST", "/api/projects", body: Body(name: name, tags: tags.isEmpty ? nil : tags))
+  public func createProject(name: String) async throws -> TaskProject {
+    try await send("POST", "/api/projects", body: ["name": name])
   }
 
   public func createTask(projectId: ProjectID, title: String, dueDate: String? = nil, clientOpId: String) async throws -> TaskItem {

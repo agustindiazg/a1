@@ -77,14 +77,12 @@ public struct TaskProject: Codable, Hashable, Sendable, Identifiable {
   public var ownerId: UserID
   public var position: Double
   public var members: [Profile]
-  /// Optional labels (see `Tags`); empty when the project has none.
-  public var tags: [String]
   /// Colors picked for the tags used in this project, by `Tags.key` (raw names; see `Tags.color`).
   public var tagColors: [String: String]
 
   public init(
     id: ProjectID, name: String, description: String? = nil, icon: String?, color: ProjectColor?, cover: ProjectCover? = nil,
-    invitePolicy: InvitePolicy, ownerId: UserID, position: Double, members: [Profile], tags: [String] = [],
+    invitePolicy: InvitePolicy, ownerId: UserID, position: Double, members: [Profile],
     tagColors: [String: String] = [:]
   ) {
     self.id = id
@@ -97,11 +95,10 @@ public struct TaskProject: Codable, Hashable, Sendable, Identifiable {
     self.ownerId = ownerId
     self.position = position
     self.members = members
-    self.tags = tags
     self.tagColors = tagColors
   }
 
-  enum CodingKeys: String, CodingKey { case id, name, description, icon, color, cover, invitePolicy, ownerId, position, members, tags, tagColors }
+  enum CodingKeys: String, CodingKey { case id, name, description, icon, color, cover, invitePolicy, ownerId, position, members, tagColors }
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -115,7 +112,6 @@ public struct TaskProject: Codable, Hashable, Sendable, Identifiable {
     ownerId = try c.decode(UserID.self, forKey: .ownerId)
     position = try c.decode(Double.self, forKey: .position)
     members = try c.decode([Profile].self, forKey: .members)
-    tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
     tagColors = try c.decodeIfPresent([String: String].self, forKey: .tagColors) ?? [:]
   }
 }
