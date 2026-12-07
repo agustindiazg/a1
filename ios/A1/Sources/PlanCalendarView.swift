@@ -3,11 +3,12 @@ import SwiftUI
 
 #if os(iOS)
 /// Próximos, or one project, as a calendar for organizing the week. A week strip (swipe for other
-/// weeks, or open the month) picks a day; below it, that day's tasks and the tasks with no date, ready to
-/// pull into it: swipe one right to schedule it on the selected day, or drag any task onto a day in the strip.
+/// weeks, or open the month) picks a day; below it, that day's tasks (swipe sideways for the day before or
+/// after) and the tasks with no date, ready to pull into it: swipe one right to schedule it on the selected day, or drag any task onto a day in the strip.
 struct PlanCalendarView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
+  @Environment(\.horizontalSizeClass) private var sizeClass
   /// nil: every visible project (Próximos). Set: only this project's tasks, and new ones go to it.
   var projectId: ProjectID? = nil
   /// A further filter on the tasks shown (a project's member and tag filters).
@@ -20,7 +21,8 @@ struct PlanCalendarView: View {
   @State private var monthOpen = false
   @State private var undatedOpen = true
   @State private var draft = ""
-  @FocusState private var addFocused: Bool
+  /// The day whose add field has focus (each day's page has its own).
+  @FocusState private var addFocused: String?
 
   private static let weeks = -26...104
 
@@ -29,78 +31,14 @@ struct PlanCalendarView: View {
     let today = DueDates.today()
     VStack(spacing: 0) {
       header(plan: plan, today: today)
-      List {
-        if selected == today && !plan.overdue.isEmpty {
-          Section {
-            ForEach(plan.overdue) { row($0, postpone: true) }
-          } header: {
-            HStack {
-              Text("Vencidas · \(plan.overdue.count)").foregroundStyle(.red)
-              Spacer()
-              Button("Pasar a hoy") {
-                for task in plan.overdue { store.setDueDate(task.id, today) }
-              }
-              .buttonStyle(.borderless)
-              .font(.footnote.weight(.medium))
-            }
-            .textCase(nil)
-          }
-        }
-
-        let dayTasks = plan.byDay[selected] ?? []
-        Section {
-          ForEach(dayTasks) { row($0, postpone: true) }
-          addRow
-        } header: {
-          HStack {
-            Text(dayTitle(selected))
-            Spacer()
-            if !dayTasks.isEmpty {
-              Text("\(dayTasks.count)").monospacedDigit()
-            }
-          }
-          .textCase(nil)
-        }
-
-        if !plan.undated.isEmpty {
-          Section {
-            if undatedOpen {
-              ForEach(plan.undated) { task in
-                TaskRow(task: task, showProject: projectId == nil, grouped: true)
-                  .draggable(String(task.id))
-                  .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    Button { schedule(task.id, on: selected) } label: {
-                      Label(shortDay(selected), systemImage: "calendar.badge.plus")
-                    }
-                    .tint(.accentColor)
-                    .accessibilityIdentifier("calendar.schedule")
-                  }
-              }
-            }
-          } header: {
-            Button {
-              withAnimation(.easeInOut(duration: 0.2)) { undatedOpen.toggle() }
-            } label: {
-              HStack(spacing: 6) {
-                Image(systemName: undatedOpen ? "chevron.down" : "chevron.right")
-                  .font(.caption.weight(.semibold))
-                  .frame(width: 12)
-                Text("Sin fecha · \(plan.undated.count)")
-                Spacer()
-              }
-              .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .textCase(nil)
-          } footer: {
-            if undatedOpen {
-              Text("Deslizá una tarea a la derecha para programarla \(toDay(selected)), o arrastrala a un día de arriba.")
-            }
-          }
+      // One page per day: swipe the tasks sideways for the previous or next day.
+      TabView(selection: dayPage) {
+        ForEach(Self.dayPages, id: \.self) { offset in
+          dayList(Self.day(offset), plan: plan, today: today)
+            .tag(offset)
         }
       }
-      .a1ListStyle()
-      .listSectionSpacing(.compact)
+      .tabViewStyle(.page(indexDisplayMode: .never))
     }
     .background(Color.a1GroupedBackground)
     // The strip sits right under the bar; a large title would leave a gap above it.
@@ -115,6 +53,14 @@ struct PlanCalendarView: View {
       }
     }
     .sensoryFeedback(.selection, trigger: selected)
+    .onChange(of: selected) { _, day in
+      // Paging to another day moves the strip (and the open month) along with it.
+      let week = Self.weekOffset(of: day)
+      if week != weekOffset { withAnimation(.smooth(duration: 0.25)) { weekOffset = week } }
+      if monthOpen, Self.monthOffset(of: day) != monthOffset {
+        withAnimation(.smooth(duration: 0.25)) { monthOffset = Self.monthOffset(of: day) }
+      }
+    }
     .onChange(of: weekOffset) { _, offset in
       // Swiping to another week keeps the same weekday selected, like Calendar.
       let days = Self.days(ofWeek: offset)
@@ -122,6 +68,98 @@ struct PlanCalendarView: View {
         selected = days[index]
       }
     }
+  }
+
+  // MARK: day pages
+
+  /// The days the pager reaches, in days from today: as far as the week strip goes.
+  private static let dayPages = (weeks.lowerBound * 7)...(weeks.upperBound * 7 + 6)
+
+  /// The selected day as a page of the pager.
+  private var dayPage: Binding<Int> {
+    Binding(
+      get: { Self.dayOffset(of: selected) },
+      set: { selected = Self.day($0) }
+    )
+  }
+
+  /// One day's page: its overdue tasks (today only), its tasks and the add row, then the undated tasks.
+  private func dayList(_ day: String, plan: Plan, today: String) -> some View {
+    List {
+      if day == today && !plan.overdue.isEmpty {
+        Section {
+          ForEach(plan.overdue) { row($0, postpone: true) }
+        } header: {
+          HStack {
+            Text("Vencidas · \(plan.overdue.count)").foregroundStyle(.red)
+            Spacer()
+            Button("Pasar a hoy") {
+              for task in plan.overdue { store.setDueDate(task.id, today) }
+            }
+            .buttonStyle(.borderless)
+            .font(.footnote.weight(.medium))
+          }
+          .textCase(nil)
+        }
+      }
+
+      let dayTasks = plan.byDay[day] ?? []
+      Section {
+        ForEach(dayTasks) { row($0, postpone: true) }
+        addRow(day)
+      } header: {
+        HStack {
+          Text(dayTitle(day))
+          Spacer()
+          if !dayTasks.isEmpty {
+            Text("\(dayTasks.count)").monospacedDigit()
+          }
+        }
+        .textCase(nil)
+      }
+
+      if !plan.undated.isEmpty {
+        Section {
+          if undatedOpen {
+            ForEach(plan.undated) { task in
+              TaskRow(task: task, showProject: projectId == nil, grouped: true)
+                .draggable(String(task.id))
+                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                  Button { schedule(task.id, on: day) } label: {
+                    Label(shortDay(day), systemImage: "calendar.badge.plus")
+                  }
+                  .tint(.accentColor)
+                  .accessibilityIdentifier("calendar.schedule")
+                }
+            }
+          }
+        } header: {
+          Button {
+            withAnimation(.easeInOut(duration: 0.2)) { undatedOpen.toggle() }
+          } label: {
+            HStack(spacing: 6) {
+              Image(systemName: undatedOpen ? "chevron.down" : "chevron.right")
+                .font(.caption.weight(.semibold))
+                .frame(width: 12)
+              Text("Sin fecha · \(plan.undated.count)")
+              Spacer()
+            }
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .textCase(nil)
+        } footer: {
+          if undatedOpen {
+            Text("Deslizá una tarea a la derecha para programarla \(toDay(day)), o arrastrala a un día de arriba.")
+          }
+        }
+      }
+    }
+    .a1ListStyle()
+    .listSectionSpacing(.compact)
+    // Inside the pager a list takes its margins from the page it's on, and only the first page gets the usual
+    // ones (the rest end up with 8 on the left): set them, the same on every page.
+    .contentMargins(.horizontal, sizeClass == .regular ? 20 : 16, for: .scrollContent)
   }
 
   // MARK: header
@@ -297,14 +335,14 @@ struct PlanCalendarView: View {
       }
   }
 
-  private var addRow: some View {
+  private func addRow(_ day: String) -> some View {
     HStack(spacing: 11) {
       Image(systemName: "plus.circle.fill")
         .font(.system(size: 22))
         .foregroundStyle(Color.accentColor)
         .frame(width: 24, height: 24)
-      TextField("Agregar \(toDay(selected))", text: $draft)
-        .focused($addFocused)
+      TextField("Agregar \(toDay(day))", text: $draft)
+        .focused($addFocused, equals: day)
         .submitLabel(.done)
         .onSubmit(add)
         .accessibilityIdentifier("calendar.add")
@@ -313,6 +351,8 @@ struct PlanCalendarView: View {
     .padding(.leading, 16)
     .listRowInsets(EdgeInsets())
     .listRowBackground(Color.a1CardBackground)
+    // Every day's page has this row, so it's where the page tells the pager to let the rows' swipes go first.
+    .background(RowSwipesFirst())
   }
 
   // MARK: actions
@@ -338,7 +378,7 @@ struct PlanCalendarView: View {
     guard !title.isEmpty, let projectId = projectId ?? store.inboxProjectId else { return }
     store.addTask(title: title, to: projectId, dueDate: selected)
     draft = ""
-    addFocused = true
+    addFocused = selected
   }
 
   // MARK: labels
@@ -412,6 +452,14 @@ struct PlanCalendarView: View {
     return Int((Double(days) / 7).rounded())
   }
 
+  private static func dayOffset(of day: String) -> Int {
+    cal.dateComponents([.day], from: cal.startOfDay(for: .now), to: date(day)).day ?? 0
+  }
+
+  private static func day(_ offset: Int) -> String {
+    iso(cal.date(byAdding: .day, value: offset, to: cal.startOfDay(for: .now))!)
+  }
+
   private static func monthOffset(of day: String) -> Int {
     cal.dateComponents([.month], from: startOfMonth(.now), to: startOfMonth(date(day))).month ?? 0
   }
@@ -437,6 +485,42 @@ struct ViewModeMenu: View {
     .accessibilityLabel("Vista")
     .accessibilityValue(asCalendar ? "Calendario" : "Lista")
     .accessibilityIdentifier("action.viewMode")
+  }
+}
+
+/// The day pager and the task rows both take horizontal swipes. Left alone the pager wins and a row's swipe
+/// actions (schedule, postpone, delete) never open. Placed inside a day's `List`, this makes the pager's pan wait
+/// for the list's swipe-action pan, which fails at once off a row: a swipe on a task opens its actions, and a swipe
+/// anywhere else (headers, the add row, the empty space below) turns the page.
+private struct RowSwipesFirst: UIViewRepresentable {
+  func makeUIView(context: Context) -> Probe { Probe() }
+  func updateUIView(_ view: Probe, context: Context) {}
+
+  final class Probe: UIView {
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      guard window != nil else { return }
+      // The list sets up its swipe recognizer with its cells; link on the next turn.
+      DispatchQueue.main.async { [weak self] in self?.link() }
+    }
+
+    private func link() {
+      var list: UIScrollView?
+      var view = superview
+      while let current = view {
+        if let scroll = current as? UIScrollView {
+          if scroll.isPagingEnabled, let list {
+            for recognizer in list.gestureRecognizers ?? []
+            where recognizer is UIPanGestureRecognizer && recognizer !== list.panGestureRecognizer {
+              scroll.panGestureRecognizer.require(toFail: recognizer)
+            }
+            return
+          }
+          if list == nil, !scroll.isPagingEnabled { list = scroll }
+        }
+        view = current.superview
+      }
+    }
   }
 }
 

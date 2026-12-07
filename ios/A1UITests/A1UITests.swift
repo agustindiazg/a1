@@ -502,10 +502,26 @@ final class A1UITests: XCTestCase {
     waitFor(app.buttons["calendar.month"])
     shot("cal-02-week-today")
 
-    // Swipe an undated task right: it goes to the selected day.
-    row("Ordenar escritorio").swipeRight()
+    // Each day is a page and its neighbours are loaded too, so look only at what's on screen.
+    func visible(_ query: XCUIElementQuery) -> XCUIElement {
+      query.allElementsBoundByIndex.first(where: { $0.isHittable }) ?? query.firstMatch
+    }
+    func visibleRow(_ title: String) -> XCUIElement {
+      visible(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", title)))
+    }
+    // Swipes the day sideways just under the week strip, on the day's title rather than a task.
+    func swipeDay(toNext: Bool) {
+      let header = app.otherElements["calendar.header"]
+      let start = header.coordinate(withNormalizedOffset: CGVector(dx: toNext ? 0.85 : 0.15, dy: 1))
+        .withOffset(CGVector(dx: 0, dy: 24))
+      start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: toNext ? -250 : 250, dy: 0)),
+                  withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
+    // Swipe an undated task right: it goes to the selected day (the row's swipe wins over the day pager).
+    visibleRow("Ordenar escritorio").swipeRight()
     waitFor(app.buttons["calendar.schedule"])
-    app.buttons["calendar.schedule"].tap() // a synthesized swipe reveals the action but doesn't full-swipe
+    visible(app.buttons.matching(identifier: "calendar.schedule")).tap() // a synthesized swipe reveals the action but doesn't full-swipe
     try await Task.sleep(for: .seconds(1))
     shot("cal-03-scheduled")
     waitFor(row("Sin fecha · 2"), 3)
@@ -520,12 +536,36 @@ final class A1UITests: XCTestCase {
 
     // Pick tomorrow in the strip and add a task to it inline. (Dragging a task onto a day isn't covered:
     // XCUITest's synthesized press-and-drag doesn't start a drag session on a List row with a context menu.)
-    app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Mañana")).firstMatch.tap()
-    waitFor(row("Reunión de equipo"))
-    app.textFields["calendar.add"].tap()
+    app.otherElements["calendar.header"].descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", "Mañana")).firstMatch.tap()
+    try await Task.sleep(for: .seconds(1))
+    XCTAssertTrue(visibleRow("Reunión de equipo").isHittable)
+    visible(app.textFields.matching(identifier: "calendar.add")).tap()
     app.typeText("Comprar pasajes\n")
     waitFor(row("Comprar pasajes"))
+    XCTAssertTrue(visibleRow("Comprar pasajes").isHittable)
     shot("cal-05-tomorrow")
+
+    // Swipe the day sideways: the day after, then back.
+    swipeDay(toNext: true)
+    try await Task.sleep(for: .seconds(1))
+    XCTAssertTrue(visibleRow("Preparar demo").isHittable)
+    XCTAssertFalse(visibleRow("Comprar pasajes").isHittable)
+    shot("cal-06-swiped-next")
+    // A swipe on a task still opens its own actions instead of turning the page.
+    visibleRow("Leer informe Q4").swipeLeft()
+    waitFor(app.buttons["Eliminar"], 3)
+    XCTAssertTrue(visibleRow("Preparar demo").isHittable)
+    shot("cal-07-swipe-on-row")
+    // A tap closes the actions; then back to tomorrow.
+    app.otherElements["calendar.header"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1))
+      .withOffset(CGVector(dx: 0, dy: 24)).tap()
+    try await Task.sleep(for: .seconds(0.5))
+    swipeDay(toNext: false)
+    try await Task.sleep(for: .seconds(1))
+    XCTAssertTrue(visibleRow("Reunión de equipo").isHittable)
+    XCTAssertFalse(visibleRow("Preparar demo").isHittable)
+    shot("cal-08-swiped-back")
   }
 
   @discardableResult
