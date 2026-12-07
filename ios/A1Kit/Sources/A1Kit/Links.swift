@@ -14,6 +14,8 @@ public struct SavedLink: Codable, Hashable, Sendable, Identifiable {
   /// The note this link is a 🔗 line of ("- 🔗 [Title](https://…) ^l45"), or nil.
   public var noteId: NoteID?
   public var createdAt: Double
+  /// Optional labels (see `Tags`); nil when the link has none (the server leaves the key out).
+  public var tags: [String]? = nil
 
   public var host: String? { URL(string: url)?.host() }
 
@@ -32,9 +34,9 @@ extension APIClient {
     try await send("GET", "/api/links")
   }
 
-  public func createLink(url: String, title: String?, projectId: ProjectID?) async throws -> SavedLink {
-    struct Body: Encodable { var url: String; var title: String?; var projectId: ProjectID? }
-    return try await send("POST", "/api/links", body: Body(url: url, title: title, projectId: projectId))
+  public func createLink(url: String, title: String?, projectId: ProjectID?, tags: [String] = []) async throws -> SavedLink {
+    struct Body: Encodable { var url: String; var title: String?; var projectId: ProjectID?; var tags: [String]? }
+    return try await send("POST", "/api/links", body: Body(url: url, title: title, projectId: projectId, tags: tags.isEmpty ? nil : tags))
   }
 
   /// Moves a link to a project, or makes it private (`projectId` nil).

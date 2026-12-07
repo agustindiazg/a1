@@ -259,12 +259,13 @@ func normalizedLinkURL(_ text: String) -> String {
 }
 
 /// The fields of a new link, shared by "Nuevo link" and the "+" sheet's Link mode: URL, optional title,
-/// and where to save it (private or a project).
+/// where to save it (private or a project), and tags.
 struct LinkFormSections: View {
   @Environment(AppStore.self) private var store
   @Binding var url: String
   @Binding var title: String
   @Binding var projectId: ProjectID?
+  @Binding var tags: [String]
   var error: String?
   var urlFocused: FocusState<Bool>.Binding
   let onSubmit: () -> Void
@@ -307,6 +308,7 @@ struct LinkFormSections: View {
         }
       }
       .accessibilityIdentifier("link.destination")
+      TagsRow(draft: $tags, projectId: projectId)
     } footer: {
       if projectId != nil { Text("Visible para todos los miembros del proyecto.") }
     }
@@ -322,6 +324,7 @@ struct NewLinkSheet: View {
   @State private var url = ""
   @State private var title = ""
   @State private var projectId: ProjectID?
+  @State private var tags: [String] = []
   @State private var busy = false
   @State private var error: String?
   @State private var ready = false
@@ -331,7 +334,7 @@ struct NewLinkSheet: View {
     NavigationStack {
       Form {
         LinkFormSections(
-          url: $url, title: $title, projectId: $projectId,
+          url: $url, title: $title, projectId: $projectId, tags: $tags,
           error: error, urlFocused: $urlFocused, onSubmit: submit
         )
       }
@@ -369,7 +372,7 @@ struct NewLinkSheet: View {
     let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     Task {
       do {
-        try await store.createLink(url: link, title: trimmedTitle.isEmpty ? nil : trimmedTitle, projectId: projectId)
+        try await store.createLink(url: link, title: trimmedTitle.isEmpty ? nil : trimmedTitle, projectId: projectId, tags: tags)
         dismiss()
       } catch {
         self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -379,7 +382,7 @@ struct NewLinkSheet: View {
   }
 }
 
-/// A link's details (web: LinkDetails): title and URL, where it's saved (tap to move), open, delete.
+/// A link's details (web: LinkDetails): title and URL, where it's saved (tap to move), tags, open, delete.
 struct LinkDetailSheet: View {
   @Environment(AppStore.self) private var store
   @Environment(\.dismiss) private var dismiss
@@ -450,6 +453,9 @@ struct LinkDetailSheet: View {
             }
           }
         }
+        TagsRow(tags: link.tags ?? [], projectId: link.projectId) { tag, add in
+          store.setTag(.link(link.id), tag, add: add)
+        }
       } footer: {
         Text(link.projectId == nil ? "Solo vos ves este link." : "Visible para todos los miembros del proyecto.")
       }
@@ -475,21 +481,24 @@ struct ProjectLinksSection: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   let projectId: ProjectID
+  var tagFilter: String? = nil
   @Binding var collapsed: Bool
 
   var body: some View {
-    let links = store.links(in: projectId)
+    let links = store.links(in: projectId).filter { Tags.matches($0.tags, tagFilter) }
     if !links.isEmpty {
       Section {
         ProjectSectionHeader("Links · \(links.count)", collapsed: $collapsed) {
-          Button { nav.sheet = .newLink(projectId) } label: {
-            Image(systemName: "plus")
-              .font(.subheadline.weight(.semibold))
-              .frame(width: 28, height: 24, alignment: .trailing)
-              .contentShape(Rectangle())
+          if tagFilter == nil {
+            Button { nav.sheet = .newLink(projectId) } label: {
+              Image(systemName: "plus")
+                .font(.subheadline.weight(.semibold))
+                .frame(width: 28, height: 24, alignment: .trailing)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Nuevo link")
           }
-          .buttonStyle(.borderless)
-          .accessibilityLabel("Nuevo link")
         }
         .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 4, trailing: 20))
         .listRowSeparator(.hidden)
@@ -513,23 +522,26 @@ struct ProjectLinksStack: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   let projectId: ProjectID
+  var tagFilter: String? = nil
   @Binding var collapsed: Bool
 
   var body: some View {
-    let links = store.links(in: projectId)
+    let links = store.links(in: projectId).filter { Tags.matches($0.tags, tagFilter) }
     if !links.isEmpty {
       VStack(alignment: .leading, spacing: 6) {
         ProjectSectionHeader("Links · \(links.count)", collapsed: $collapsed) {
-          Button { nav.sheet = .newLink(projectId) } label: {
-            Image(systemName: "plus")
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(.secondary)
-              .frame(width: 22, height: 20)
-              .contentShape(Rectangle())
+          if tagFilter == nil {
+            Button { nav.sheet = .newLink(projectId) } label: {
+              Image(systemName: "plus")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 20)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Nuevo link")
+            .accessibilityLabel("Nuevo link")
           }
-          .buttonStyle(.plain)
-          .help("Nuevo link")
-          .accessibilityLabel("Nuevo link")
         }
         .padding(.horizontal, 4)
 

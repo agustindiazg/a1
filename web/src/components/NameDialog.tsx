@@ -11,19 +11,25 @@ type Props = {
   title: string;
   submitLabel: string;
   initialValue?: string;
+  /** Accessible name of the field; defaults to the project name label. */
+  fieldLabel?: string;
+  maxLength?: number;
+  placeholder?: string;
   onSubmit: (name: string) => Promise<void>;
   /** After the dialog has finished closing. */
   onClosed?: () => void;
 };
 
 /** A small dialog/drawer that asks for one name: new project, rename project. */
-export function NameDialog({ open, onOpenChange, title, submitLabel, initialValue = "", onSubmit, onClosed }: Props) {
+export function NameDialog({ open, onOpenChange, title, submitLabel, initialValue = "", fieldLabel, maxLength = 100, placeholder, onSubmit, onClosed }: Props) {
   const locale = useLocale();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // React bubbles submit through portals; keep it from reaching a form this dialog was opened from.
+    event.stopPropagation();
     const name = String(new FormData(event.currentTarget).get("name")).trim();
     if (!name) return;
     setPending(true);
@@ -52,11 +58,12 @@ export function NameDialog({ open, onOpenChange, title, submitLabel, initialValu
       {/* key resets the field each time the dialog opens */}
       <form key={String(open)} onSubmit={submit} className="flex flex-col gap-4">
         <Field name="name">
-          <FieldLabel className="sr-only">{t("projectSettings.name", locale)}</FieldLabel>
+          <FieldLabel className="sr-only">{fieldLabel ?? t("projectSettings.name", locale)}</FieldLabel>
           <Input
             defaultValue={initialValue}
             required
-            maxLength={100}
+            maxLength={maxLength}
+            placeholder={placeholder}
             autoComplete="off"
             className="h-11 rounded-xl bg-[var(--app-surface)] text-base md:h-9 md:rounded-md md:bg-background md:text-sm"
           />

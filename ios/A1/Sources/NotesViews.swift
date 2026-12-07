@@ -475,10 +475,12 @@ struct ProjectNotesSection: View {
   @Environment(Nav.self) private var nav
   let projectId: ProjectID
   let style: ProjectNotesStyle
+  /// Only notes with this tag (`Tags.key`), when the project's tag filter is on.
+  var tagFilter: String? = nil
   @Binding var collapsed: Bool
 
   var body: some View {
-    let notes = store.notes(in: projectId)
+    let notes = store.notes(in: projectId).filter { Tags.matches($0.tags, tagFilter) }
     if !notes.isEmpty {
       Section {
         ProjectSectionHeader("Notas · \(notes.count)", collapsed: $collapsed) {
@@ -525,10 +527,12 @@ struct ProjectNotesStack: View {
   @Environment(Nav.self) private var nav
   let projectId: ProjectID
   let style: ProjectNotesStyle
+  /// Only notes with this tag (`Tags.key`), when the project's tag filter is on.
+  var tagFilter: String? = nil
   @Binding var collapsed: Bool
 
   var body: some View {
-    let notes = store.notes(in: projectId)
+    let notes = store.notes(in: projectId).filter { Tags.matches($0.tags, tagFilter) }
     if !notes.isEmpty {
       VStack(alignment: .leading, spacing: 6) {
         ProjectSectionHeader("Notas · \(notes.count)", collapsed: $collapsed) {
@@ -603,6 +607,9 @@ struct NoteDetailView: View {
             Text("\(editedLine(meta)) · \(statusLabel)")
               .font(.footnote)
               .foregroundStyle(.secondary)
+            TagsChip(tags: meta.tags ?? [], projectId: meta.projectId) { tag, add in
+              store.setTag(.note(noteId), tag, add: add)
+            }
           }
           NoteEditor(model: editor, initialBody: loaded.body, onChange: { sync?.edited() })
             .frame(maxHeight: .infinity)

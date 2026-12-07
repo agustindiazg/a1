@@ -1,3 +1,4 @@
+import { DraftTags } from "@/components/TagField";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
 import {
@@ -52,6 +53,7 @@ export function MobileCapture({ userId }: { userId: number }) {
   const [step, setStep] = useState<CaptureStep>("form");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
   const sending = useRef(false);
 
   const available = [...projects.values()].filter((l) => !prefsOf(l.id).archived);
@@ -99,6 +101,7 @@ export function MobileCapture({ userId }: { userId: number }) {
     setAssigneeId(null);
     setStep("form");
     setError("");
+    setTags([]);
   }, [captureOpen]); // intentionally only when the sheet opens, not when `defaultProject` or `view` change under it
 
   function changeOpen(next: boolean) {
@@ -137,6 +140,7 @@ export function MobileCapture({ userId }: { userId: number }) {
         priority: effectivePriority,
         recurrence: effectiveRecurrence,
         reminders,
+        tags,
         assignedTo: effectiveAssignee ?? parsedTitle.assignee?.id ?? null,
       });
       if (ok) {
@@ -340,6 +344,9 @@ export function MobileCapture({ userId }: { userId: number }) {
                     </button>
                   </>
                 )}
+
+                <div className="ml-4 h-[0.5px] bg-[var(--app-separator)]" />
+                <DraftTags variant="row" tags={tags} onChange={setTags} projectId={selected?.id} />
               </div>
 
               {/* Progressive disclosure: collapsed by default so casual capture stays minimal */}

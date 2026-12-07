@@ -4,6 +4,7 @@ import { formatRelativeTime } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { matchesTag } from "../../../shared/tags.ts";
 import type { NoteMeta } from "../../../shared/types.ts";
 
 /** Newest first: the order notes show in everywhere. */
@@ -65,15 +66,17 @@ export function NoteList({
 
 /** The notes of one project, above its tasks. Shows nothing until the project has a note. */
 /** The notes of a project, or of all the projects a custom view joins (new ones go in the first). */
-export function ProjectNotes({ projectIds }: { projectIds: readonly number[] }) {
+export function ProjectNotes({ projectIds, tag = null }: { projectIds: readonly number[]; tag?: string | null }) {
   const { notes } = useStore();
   const locale = useLocale();
-  const inProject = [...notes.values()].filter((n) => n.projectId !== null && projectIds.includes(n.projectId)).sort(byRecent);
+  const inProject = [...notes.values()]
+    .filter((n) => n.projectId !== null && projectIds.includes(n.projectId) && matchesTag(n, tag))
+    .sort(byRecent);
   if (inProject.length === 0 || projectIds.length === 0) return null;
   return (
     <section className="flex flex-col gap-2" aria-label={t("nav.notes", locale)}>
       <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">{t("nav.notes", locale)}</h2>
-      <NoteList notes={inProject} onCreate={() => void actions.createNote(projectIds[0]!)} />
+      <NoteList notes={inProject} onCreate={tag !== null ? undefined : () => void actions.createNote(projectIds[0]!)} />
     </section>
   );
 }

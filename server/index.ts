@@ -10,6 +10,7 @@ import {
   db, tx, one, all,
   type ApiTokenRow, type NoteRevisionRow, type NoteRow, type ProjectPrefsRow, type ProjectRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow,
 } from "./db.ts";
+import { cleanTag, tagKey, TAG_LIMIT, TAG_MAX_LENGTH, uniqueTags } from "../shared/tags.ts";
 import {
   NoteOpError, appendMarkdown, applyEdits, cleanSnippet, excerptOf, ftsQuery, parseLinkLines, parseTaskLines, renderLinkLine, renderTaskLine,
   rewriteLines, type LinkLine, type TaskLine,
@@ -628,6 +629,7 @@ function toTask(
     reminders,
     assignedTo: t.assigned_to,
     noteId: t.note_id,
+    ...tagFields(t.tags),
     createdBy: t.created_by,
     completedBy: t.completed_by,
     createdVia: t.created_via_name ?? null,
@@ -640,7 +642,7 @@ function toTask(
 function toProject(l: ProjectRow, position: number, members: Profile[]): Project {
   return {
     id: l.id, name: l.name, description: l.description ?? null, icon: l.icon, color: l.color, cover: l.cover ?? null, invitePolicy: l.invite_policy,
-    ownerId: l.owner_id, position, members,
+    ownerId: l.owner_id, position, members, ...tagFields(l.tags),
   };
 }
 
@@ -806,12 +808,13 @@ function createProject(
   icon: string | null = null,
   color: ProjectColor | null = null,
   description: string | null = null,
+  tags: string[] = [],
 ): number {
   return tx(() => {
     const now = Date.now();
     const { lastInsertRowid } = db
-      .prepare("INSERT INTO projects (name, description, icon, color, owner_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(name, description, icon, color, userId, now);
+      .prepare("INSERT INTO projects (name, description, icon, color, owner_id, created_at, tags) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(name, description, icon, color, userId, now, JSON.stringify(tags));
     const id = Number(lastInsertRowid);
     q.addMember.run(id, userId, now, nextProjectPosition(userId), now);
     return id;
@@ -2315,7 +2318,7 @@ route("POST", "/api/projects", async (req, res, { user }) => {
   const body = await readJson(req);
   const name = text(body.name, "Name", 100);
   const description = body.description === undefined ? null : parseDescription(body.description);
-  const project = getProject(createProject(user.id, name, null, null, description), user.id);
+  const project = getProject(createProject(user.id, name, null, null, description, parseTags(body.tags)), user.id);
   broadcast(project.id, "project", { project, tasks: [] });
   json(res, 201, project);
 }, { scope: "projects:write" });
@@ -2596,6 +2599,7 @@ route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
   const projectId = Number(params.id);
   requireCan(user, projectId, "edit-tasks");
   const body = await readJson(req);
+  const tags = parseTags(body.tags);
   const clientOpId = typeof body.clientOpId === "string" && body.clientOpId.trim() ? body.clientOpId.trim().slice(0, 64) : null;
   if (clientOpId) {
     const seen = one<{ task_id: number }>(q.idempotency, user.id, clientOpId);
@@ -2646,6 +2650,7 @@ route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
     const id = Number(lastInsertRowid);
     if (subtasks.length > 0) replaceSubtasksForTask(id, subtasks, now);
     if (reminders.length > 0) replaceRemindersForTask(id, user.id, dueDate, dueTime, dueTz, reminders, now);
+    if (tags.length) setEntityTags.tasks.run(JSON.stringify(tags), id);
     if (clientOpId) q.insertIdempotency.run(clientOpId, user.id, id, now);
     return getTask(id);
   });
@@ -3042,7 +3047,7 @@ const NOTE_REVISIONS_KEPT = 100;
 const NOTE_EDITS_MAX = 50;
 
 /** The snapshot only needs the start of each body (for the excerpt), never the whole thing. */
-const NOTE_META_COLS = `id, project_id, owner_id, parent_id, title, icon, substr(body, 1, 800) AS body, revision, position,
+const NOTE_META_COLS = `id, project_id, owner_id, parent_id, title, icon, tags, substr(body, 1, 800) AS body, revision, position,
   created_by, updated_by, updated_via_token_id, updated_via_name, created_at, updated_at, deleted_at`;
 const NOTES_VISIBLE_TO = `deleted_at IS NULL AND (owner_id = ?1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = ?1))`;
 
@@ -3119,6 +3124,7 @@ function toNoteMeta(r: NoteRow): NoteMeta {
     revision: r.revision,
     position: r.position,
     excerpt: excerptOf(r.body),
+    ...tagFields(r.tags),
     createdBy: r.created_by,
     updatedBy: r.updated_by,
     updatedVia: r.updated_via_name,
@@ -3748,7 +3754,7 @@ function revertNote(actor: NoteActor, id: number, revision: number): NoteRow {
 
 type LinkRow = {
   id: number; project_id: number | null; owner_id: number | null; url: string; title: string;
-  note_id: number | null; created_at: number; deleted_at: number | null;
+  note_id: number | null; created_at: number; deleted_at: number | null; tags: string;
 };
 
 const LINK_TITLE_MAX = 200;
@@ -3764,7 +3770,7 @@ const qLinks = {
   sameUrl: db.prepare(`
     SELECT * FROM links WHERE url = ? AND project_id IS ? AND owner_id IS ? AND deleted_at IS NULL
     ORDER BY note_id IS NOT NULL, id LIMIT 1`),
-  insert: db.prepare("INSERT INTO links (project_id, owner_id, url, title, note_id, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *"),
+  insert: db.prepare("INSERT INTO links (project_id, owner_id, url, title, note_id, created_at, tags) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *"),
   update: db.prepare("UPDATE links SET project_id = ?, owner_id = ?, url = ?, title = ?, note_id = ? WHERE id = ? RETURNING *"),
   trash: db.prepare("UPDATE links SET deleted_at = ? WHERE id = ?"),
   untrash: db.prepare("UPDATE links SET deleted_at = NULL WHERE id = ?"),
@@ -3777,7 +3783,7 @@ const qLinks = {
 function toSavedLink(link: LinkRow): SavedLink {
   return {
     id: link.id, projectId: link.project_id, ownerId: link.owner_id, url: link.url, title: link.title,
-    noteId: link.note_id, createdAt: link.created_at,
+    noteId: link.note_id, createdAt: link.created_at, ...tagFields(link.tags),
   };
 }
 
@@ -3858,7 +3864,7 @@ function announceLinkChange(before: LinkRow | null, after: LinkRow | null): void
  * Saves a URL privately (projectId null) or in a project. With `reuse`, a live link to the same URL
  * in the same place is returned instead of saving it twice (agents retry; the app doesn't ask).
  */
-function saveLink(actor: NoteActor, input: { url: unknown; title?: unknown; projectId: number | null }, opts: { reuse?: boolean } = {}): { link: LinkRow; existed: boolean } {
+function saveLink(actor: NoteActor, input: { url: unknown; title?: unknown; projectId: number | null; tags?: string[] }, opts: { reuse?: boolean } = {}): { link: LinkRow; existed: boolean } {
   requireLinkContainer(actor, input.projectId);
   const url = parseSavedUrl(input.url);
   const ownerId = input.projectId === null ? actor.id : null;
@@ -3866,7 +3872,7 @@ function saveLink(actor: NoteActor, input: { url: unknown; title?: unknown; proj
     const existing = one<LinkRow>(qLinks.sameUrl, url, input.projectId, ownerId);
     if (existing) return { link: existing, existed: true };
   }
-  const link = one<LinkRow>(qLinks.insert, input.projectId, ownerId, url, linkTitle(input.title, url), null, Date.now())!;
+  const link = one<LinkRow>(qLinks.insert, input.projectId, ownerId, url, linkTitle(input.title, url), null, Date.now(), JSON.stringify(input.tags ?? []))!;
   announceLinkChange(null, link);
   return { link, existed: false };
 }
@@ -3990,7 +3996,7 @@ function reconcileNoteLinks(actor: NoteActor, noteId: number, place: Pick<LinkRo
     if (adopted && adopted.note_id === null) {
       link = one<LinkRow>(qLinks.update, place.project_id, place.owner_id, adopted.url, line.title === null ? adopted.title : linkTitle(line.title, line.url), noteId, adopted.id)!;
     } else {
-      link = one<LinkRow>(qLinks.insert, place.project_id, place.owner_id, line.url, linkTitle(line.title, line.url), noteId, now)!;
+      link = one<LinkRow>(qLinks.insert, place.project_id, place.owner_id, line.url, linkTitle(line.title, line.url), noteId, now, "[]")!;
     }
     lineEdits.set(line.index, renderLinkLine({ ...line, title: link.title, id: link.id }));
   }
@@ -4036,7 +4042,7 @@ route("GET", "/api/links", (_req, res, { user }) => {
 
 route("POST", "/api/links", async (req, res, { user }) => {
   const body = await readJson(req);
-  const { link } = saveLink(user, { url: body.url, title: body.title, projectId: parseOptionalId(body.projectId, "projectId") });
+  const { link } = saveLink(user, { url: body.url, title: body.title, projectId: parseOptionalId(body.projectId, "projectId"), tags: parseTags(body.tags) });
   json(res, 201, toSavedLink(link));
 }, { scope: "notes:write" });
 
@@ -4154,6 +4160,120 @@ route("DELETE", "/api/views/:id", (_req, res, { user, params }) => {
   sendViews(user.id);
   json(res, 200, { ok: true });
 });
+
+function parseTag(value: unknown): string {
+  if (typeof value !== "string") throw new HttpError(400, "Tag must be text");
+  const label = cleanTag(value);
+  if (!label || label.length > TAG_MAX_LENGTH || /\p{Cc}/u.test(label)) {
+    throw new HttpError(400, `Tag must be 1–${TAG_MAX_LENGTH} characters`);
+  }
+  return label;
+}
+
+function parseTags(input: unknown): string[] {
+  if (input === undefined) return [];
+  if (!Array.isArray(input) || input.length > TAG_LIMIT) throw new HttpError(400, "Invalid tags");
+  return uniqueTags(input.map(parseTag));
+}
+
+function storedTags(raw: string): string[] {
+  return raw === "[]" ? [] : JSON.parse(raw) as string[];
+}
+
+function tagFields(raw: string): { tags?: string[] } {
+  const tags = storedTags(raw);
+  return tags.length ? { tags } : {};
+}
+
+const setEntityTags = {
+  projects: db.prepare("UPDATE projects SET tags = ? WHERE id = ?"),
+  tasks: db.prepare("UPDATE tasks SET tags = ? WHERE id = ?"),
+  notes: db.prepare("UPDATE notes SET tags = ? WHERE id = ?"),
+  links: db.prepare("UPDATE links SET tags = ? WHERE id = ?"),
+};
+
+const privateTagSources = db.prepare(`
+  SELECT tags FROM notes WHERE owner_id = ?1 AND deleted_at IS NULL AND tags != '[]'
+  UNION ALL SELECT tags FROM links WHERE owner_id = ?1 AND deleted_at IS NULL AND tags != '[]'`);
+const projectTagSources = db.prepare(`
+  SELECT tags FROM projects WHERE id = ?1 AND tags != '[]'
+  UNION ALL SELECT tags FROM tasks WHERE project_id = ?1 AND deleted_at IS NULL AND tags != '[]'
+  UNION ALL SELECT tags FROM notes WHERE project_id = ?1 AND deleted_at IS NULL AND tags != '[]'
+  UNION ALL SELECT tags FROM links WHERE project_id = ?1 AND deleted_at IS NULL AND tags != '[]'`);
+
+/** Tags already used in a project (or, with null, in the actor's private notes and links), for suggestions. */
+function tagsInUse(actor: NoteActor, projectId: number | null): string[] {
+  if (projectId !== null) requireCan(actor, projectId, "view");
+  else if (actor.allowedProjectIds) return [];
+  const rows = all<{ tags: string }>(projectId === null ? privateTagSources : projectTagSources, projectId ?? actor.id);
+  return uniqueTags(rows.flatMap((row) => storedTags(row.tags)));
+}
+
+type TagEntity = "projects" | "tasks" | "notes" | "links";
+
+/**
+ * Adds and removes labels on one item, checking the same permission as editing it. Only the labels
+ * named change, so two people (or a person and an agent) can tag the same item at once.
+ */
+function changeTags(actor: NoteActor, entity: TagEntity, id: number, change: { add?: unknown; remove?: unknown }): string[] {
+  const add = change.add === undefined ? [] : parseTags(change.add);
+  const remove = new Set((change.remove === undefined ? [] : parseTags(change.remove)).map(tagKey));
+  let raw: string;
+  let announce: () => void;
+  switch (entity) {
+    case "projects":
+      requireCan(actor, id, "edit-settings");
+      raw = one<ProjectRow>(q.project, id)!.tags;
+      announce = () => broadcast(id, "project", { project: getProject(id) });
+      break;
+    case "tasks": {
+      const task = getTask(id);
+      requireCan(actor, task.project_id, "edit-tasks");
+      raw = task.tags;
+      announce = () => broadcastTaskRow(task.project_id, getTask(id));
+      break;
+    }
+    case "notes":
+      raw = requireNote(actor, id, "edit").tags;
+      announce = () => announceNote(requireNote(actor, id, "view"));
+      break;
+    case "links": {
+      const link = requireLink(actor, id, "edit");
+      raw = link.tags;
+      announce = () => sendTo(linkAudience(link), "links-changed", {});
+      break;
+    }
+  }
+  const current = storedTags(raw);
+  const tags = uniqueTags([...current.filter((tag) => !remove.has(tagKey(tag))), ...add]);
+  if (tags.length > TAG_LIMIT) throw new HttpError(400, `At most ${TAG_LIMIT} tags`);
+  if (JSON.stringify(tags) !== raw) {
+    setEntityTags[entity].run(JSON.stringify(tags), id);
+    announce();
+  }
+  return tags;
+}
+
+route("GET", "/api/tag-suggestions", (_req, res, { user, query }) => {
+  const projectId = parseOptionalId(query.has("projectId") ? Number(query.get("projectId")) : null, "projectId");
+  json(res, 200, tagsInUse(user, projectId), { "Cache-Control": "no-store" });
+}, { scope: "read" });
+
+// One label at a time from the apps ({ tag, action }); several at once with { add, remove }.
+const TAG_ROUTE_SCOPES = { projects: "projects:write", tasks: "tasks:write", notes: "notes:write", links: "notes:write" } as const;
+for (const entity of ["projects", "tasks", "notes", "links"] as const) {
+  route("PATCH", `/api/${entity}/:id/tags`, async (req, res, { user, params }) => {
+    const body = await readJson(req);
+    let change: { add?: unknown; remove?: unknown };
+    if (body.action !== undefined) {
+      if (body.action !== "add" && body.action !== "remove") throw new HttpError(400, "Invalid tag action");
+      change = { [body.action]: [body.tag] };
+    } else {
+      change = { add: body.add, remove: body.remove };
+    }
+    json(res, 200, { tags: changeTags(user, entity, Number(params.id), change) });
+  }, { scope: TAG_ROUTE_SCOPES[entity] });
+}
 
 route("POST", "/api/notes", async (req, res, { user }) => {
   const body = await readJson(req);

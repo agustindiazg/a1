@@ -1,0 +1,110 @@
+import Foundation
+import Testing
+@testable import A1Kit
+
+@Suite struct TagsTests {
+  @Test func cleansAndComparesIgnoringCase() {
+    #expect(Tags.clean("  Casa \n  y   jardín ") == "Casa y jardín")
+    #expect(Tags.key("URGENTE") == Tags.key(" urgente "))
+    #expect(Tags.unique(["Casa", "casa", "Trabajo", "CASA "]) == ["Casa", "Trabajo"])
+  }
+
+  @Test func matchesByKeyAndPassesWithoutFilter() {
+    #expect(Tags.matches(["Casa"], "casa"))
+    #expect(!Tags.matches(["Casa"], "trabajo"))
+    #expect(!Tags.matches(nil, "casa"))
+    #expect(Tags.matches(nil, nil))
+  }
+
+  @Test func decodesTagsOnItemsAndDefaultsToEmpty() throws {
+    let task = #"{"id":1,"projectId":2,"title":"x","done":false,"position":1,"priority":0,"createdAt":1,"updatedAt":1,"tags":["Casa"]}"#
+    #expect(try JSONDecoder().decode(TaskItem.self, from: Data(task.utf8)).tags == ["Casa"])
+    let bare = #"{"id":1,"projectId":2,"title":"x","done":false,"position":1,"priority":0,"createdAt":1,"updatedAt":1}"#
+    #expect(try JSONDecoder().decode(TaskItem.self, from: Data(bare.utf8)).tags == [])
+    let project = #"{"id":2,"name":"P","icon":null,"color":null,"invitePolicy":"members","ownerId":1,"position":0,"members":[],"tags":["Hogar"]}"#
+    #expect(try JSONDecoder().decode(TaskProject.self, from: Data(project.utf8)).tags == ["Hogar"])
+  }
+}
+
+@Suite struct LinksTests {
+  @Test func decodesLinksAndTheirEvent() throws {
+    let json = #"[{"id":4,"projectId":null,"ownerId":1,"url":"https://example.com/a/b","title":"example.com","createdAt":5,"tags":["Leer"]}]"#
+    let links = try JSONDecoder().decode([SavedLink].self, from: Data(json.utf8))
+    #expect(links.first?.tags == ["Leer"])
+    #expect(links.first?.subtitle == "/a/b")
+    guard case .linksChanged = try ServerEvent.decode(name: "links-changed", data: Data("{}".utf8)) else {
+      Issue.record("links-changed should decode")
+      return
+    }
+  }
+
+  @Test func titledLinkShowsItsHost() throws {
+    let json = #"{"id":4,"projectId":3,"ownerId":null,"url":"https://example.com/","title":"Docs","createdAt":5}"#
+    let link = try JSONDecoder().decode(SavedLink.self, from: Data(json.utf8))
+    #expect(link.subtitle == "example.com")
+    #expect(link.tags == nil)
+  }
+}
+
+/// Tags and links against a real server, two "devices" like `LiveSyncTests`:
+/// `A1_TEST_SERVER=http://localhost:3917 swift test`.
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["A1_TEST_SERVER"] != nil))
+@MainActor struct LiveTagsLinksTests {
+  let base = URL(string: ProcessInfo.processInfo.environment["A1_TEST_SERVER"] ?? "http://localhost:3000")!
+
+  func device() -> AppStore { AppStore(api: APIClient(baseURL: base, configuration: .ephemeral)) }
+
+  func eventually(_ what: String, timeout: Duration = .seconds(5), _ check: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while !check() {
+      if ContinuousClock.now > deadline { Issue.record("Timed out waiting for: \(what)"); return }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+  }
+
+  @Test func tagsAndLinksSyncAcrossDevices() async throws {
+    let username = "tags_\(UUID().uuidString.prefix(8).lowercased())"
+    let phone = device(), laptop = device()
+    try await phone.signup(username: username, password: "correct horse")
+    try await laptop.login(username: username, password: "correct horse")
+    try await eventually("both live") { phone.connection == .live && laptop.connection == .live }
+    try await eventually("links loaded") { phone.links != nil && laptop.links != nil }
+    let inbox = try #require(phone.inboxProjectId)
+
+    // A task created with a tag, then tagged and untagged one at a time.
+    phone.addTask(title: "Comprar pintura", to: inbox, tags: ["Casa"])
+    try await eventually("tagged task reaches laptop") { laptop.openTasks(in: inbox).contains { $0.title == "Comprar pintura" && $0.tags == ["Casa"] } }
+    let taskId = try #require(laptop.openTasks(in: inbox).first { $0.title == "Comprar pintura" }?.id)
+    laptop.setTag(.task(taskId), "Urgente", add: true)
+    laptop.setTag(.task(taskId), "casa", add: false)
+    try await eventually("tag edits reach phone") { phone.tasks[taskId]?.tags == ["Urgente"] }
+
+    // A project's tags, and the tags offered in it.
+    let project = try #require(await phone.createProject(name: "Hogar", tags: ["Reformas"]))
+    #expect(project.tags == ["Reformas"])
+    phone.setTag(.project(inbox), "Personal", add: true)
+    try await eventually("project tag reaches laptop") { laptop.projects[inbox]?.tags == ["Personal"] }
+    let offered = await laptop.tagSuggestions(projectId: inbox)
+    #expect(Set(offered) == ["Personal", "Urgente"])
+
+    // A note created with tags (applied right after it's created).
+    let note = try #require(await phone.createNote(in: inbox, title: "Ideas", tags: ["Leer", "leer ", "Casa"]))
+    #expect(note.meta.tags == ["Leer", "Casa"])
+    try await eventually("note tags reach laptop") { laptop.notes[note.id]?.tags == ["Leer", "Casa"] }
+
+    // A private link, tagged, moved into a project, then deleted.
+    let link = try await phone.createLink(url: "https://example.com/docs", title: nil, projectId: nil, tags: ["Leer"])
+    #expect(link.title == "example.com")
+    try await eventually("link reaches laptop") { laptop.link(link.id)?.tags == ["Leer"] }
+    laptop.setTag(.link(link.id), "Después", add: true)
+    try await eventually("link tag reaches phone") { phone.link(link.id)?.tags == ["Leer", "Después"] }
+    phone.moveLink(link.id, to: inbox)
+    try await eventually("move reaches laptop") { laptop.links(in: inbox).contains { $0.id == link.id } }
+    laptop.deleteLink(link.id)
+    try await eventually("delete reaches phone") { phone.link(link.id) == nil }
+
+    await #expect(throws: APIError.self) { try await phone.createLink(url: "ftp://nope", title: nil, projectId: nil) }
+    await phone.logout()
+    await laptop.logout()
+  }
+}

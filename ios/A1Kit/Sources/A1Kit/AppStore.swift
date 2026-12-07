@@ -267,7 +267,8 @@ public final class AppStore {
     recurrence: RecurrenceRule? = nil,
     subtasks: [String]? = nil,
     reminders: [ReminderInput]? = nil,
-    assignedTo: UserID? = nil
+    assignedTo: UserID? = nil,
+    tags: [String] = []
   ) -> TaskID? {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !title.isEmpty, let me else { return nil }
@@ -284,7 +285,7 @@ public final class AppStore {
     tasks[tempId] = TaskItem(
       id: tempId, projectId: projectId, title: title, done: false, position: max(maxPos + 1024, now),
       dueDate: dueDate, dueTime: effectiveTime, dueTz: effectiveTz, priority: priority, recurrence: recurrence,
-      subtasks: optimisticSubs, reminders: [], assignedTo: assignedTo,
+      subtasks: optimisticSubs, reminders: [], assignedTo: assignedTo, tags: tags,
       createdBy: me.id, completedBy: nil, createdVia: nil, createdAt: now, updatedAt: now
     )
     pendingCreates[tempId] = opId
@@ -293,7 +294,7 @@ public final class AppStore {
         let task = try await api.createTask(
           projectId: projectId, title: title, dueDate: dueDate, dueTime: effectiveTime, dueTz: effectiveTz,
           priority: priority, recurrence: recurrence, subtasks: subtasks, reminders: reminders,
-          assignedTo: assignedTo, clientOpId: opId
+          assignedTo: assignedTo, tags: tags.isEmpty ? nil : tags, clientOpId: opId
         )
         pendingCreates[tempId] = nil
         tasks[tempId] = nil
@@ -504,9 +505,9 @@ public final class AppStore {
     }
   }
 
-  public func createProject(name: String, icon: String? = nil, color: ProjectColor? = nil) async -> TaskProject? {
+  public func createProject(name: String, icon: String? = nil, color: ProjectColor? = nil, tags: [String] = []) async -> TaskProject? {
     do {
-      var project = try await api.createProject(name: name)
+      var project = try await api.createProject(name: name, tags: tags)
       let cleanIcon = icon?.trimmingCharacters(in: .whitespacesAndNewlines)
       let finalIcon = (cleanIcon?.isEmpty ?? true) ? nil : cleanIcon
       if finalIcon != nil || color != nil {
@@ -855,6 +856,62 @@ public final class AppStore {
     }
   }
 
+  // MARK: tags
+
+  public func tags(of target: TagTarget) -> [String] {
+    switch target {
+    case let .project(id): projects[id]?.tags ?? []
+    case let .task(id): tasks[id]?.tags ?? []
+    case let .note(id): notes[id]?.tags ?? []
+    case let .link(id): links?.first { $0.id == id }?.tags ?? []
+    }
+  }
+
+  /// Adds or removes one tag at once, then sends it; rolls back if the server says no.
+  public func setTag(_ target: TagTarget, _ tag: String, add: Bool) {
+    let label = Tags.clean(tag)
+    guard !label.isEmpty else { return }
+    if case let .task(id) = target, id <= 0 { return }
+    let before = tags(of: target)
+    let key = Tags.key(label)
+    let next = add ? Tags.unique(before + [label]) : before.filter { Tags.key($0) != key }
+    guard next != before, next.count <= Tags.limit else { return }
+    writeTags(target, next)
+    Task {
+      do { writeTags(target, try await api.setTag(target, tag: label, add: add)) } catch {
+        writeTags(target, before)
+        fail(error)
+      }
+    }
+  }
+
+  /// Tags already used where an item lives, known locally: a project's own, its tasks' and its notes'
+  /// (`projectId` nil: your private notes'). The menu adds the server's list (which also has links).
+  public func localTagOptions(projectId: ProjectID?) -> [String] {
+    var all: [String] = []
+    if let projectId {
+      all += projects[projectId]?.tags ?? []
+      for task in tasks.values where task.projectId == projectId { all += task.tags }
+    }
+    for note in notes.values where note.projectId == projectId { all += note.tags ?? [] }
+    for link in links ?? [] where link.projectId == projectId { all += link.tags ?? [] }
+    return Tags.unique(all)
+  }
+
+  public func tagSuggestions(projectId: ProjectID?) async -> [String] {
+    (try? await api.tagSuggestions(projectId: projectId)) ?? []
+  }
+
+  private func writeTags(_ target: TagTarget, _ next: [String]) {
+    switch target {
+    case let .project(id): projects[id]?.tags = next
+    case let .task(id): tasks[id]?.tags = next
+    case let .note(id): notes[id]?.tags = next.isEmpty ? nil : next
+    case let .link(id):
+      if let i = links?.firstIndex(where: { $0.id == id }) { links?[i].tags = next.isEmpty ? nil : next }
+    }
+  }
+
   // MARK: links
 
   /// Reloads `links` (after connecting, and on every `links-changed`). A newer call replaces a running one.
@@ -886,9 +943,9 @@ public final class AppStore {
 
   /// Saves a URL privately or in a project. Throws so the form can show why (an invalid URL, say).
   @discardableResult
-  public func createLink(url: String, title: String?, projectId: ProjectID?) async throws -> SavedLink {
+  public func createLink(url: String, title: String?, projectId: ProjectID?, tags: [String] = []) async throws -> SavedLink {
     do {
-      let link = try await api.createLink(url: url, title: title, projectId: projectId)
+      let link = try await api.createLink(url: url, title: title, projectId: projectId, tags: tags)
       links = [link] + (links ?? []).filter { $0.id != link.id }
       return link
     } catch {
@@ -956,11 +1013,17 @@ public final class AppStore {
     orderedNotes.filter { $0.projectId == projectId }
   }
 
-  /// Creates a note (private when `projectId` is nil). Returns it so the caller can open it.
-  public func createNote(in projectId: ProjectID?, title: String = "Sin título", body: String = "") async -> Note? {
+  /// Creates a note (private when `projectId` is nil), then adds `tags` one by one (creating a note takes
+  /// no tags). Returns it so the caller can open it.
+  public func createNote(in projectId: ProjectID?, title: String = "Sin título", body: String = "", tags: [String] = []) async -> Note? {
     do {
-      let note = try await api.createNote(projectId: projectId, title: title, body: body)
+      var note = try await api.createNote(projectId: projectId, title: title, body: body)
       notes[note.id] = note.meta
+      for tag in Tags.unique(tags.map(Tags.clean).filter { !$0.isEmpty }) {
+        let applied = try await api.setTag(.note(note.id), tag: tag, add: true)
+        note.meta.tags = applied
+        notes[note.id]?.tags = applied
+      }
       return note
     } catch {
       fail(error)

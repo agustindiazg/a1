@@ -1,3 +1,4 @@
+import { DraftTags, EntityTags } from "@/components/TagField";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
@@ -14,6 +15,7 @@ import { t, useLocale } from "@/lib/i18n";
 import { useIsMobile } from "@/lib/media";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { matchesTag } from "../../../shared/tags.ts";
 import type { Project, SavedLink } from "../../../shared/types.ts";
 
 function ContainerPicker({ value, onChange, projects }: {
@@ -47,6 +49,7 @@ function LinkEditor({ projectId, link, onClose }: { projectId: number | null; li
   const formId = useId();
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
   const [destination, setDestination] = useState(projectId);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -59,7 +62,7 @@ function LinkEditor({ projectId, link, onClose }: { projectId: number | null; li
     setError("");
     try {
       if (link) await api("PATCH", `/api/links/${link.id}`, { projectId: destination });
-      else await api("POST", "/api/links", { url: url.trim(), title: title.trim(), projectId: destination });
+      else await api("POST", "/api/links", { url: url.trim(), title: title.trim(), projectId: destination, tags });
       actions.invalidateLinks();
       onClose();
     } catch (err) {
@@ -91,6 +94,7 @@ function LinkEditor({ projectId, link, onClose }: { projectId: number | null; li
         </div>
       )}
       <ContainerPicker value={destination} onChange={setDestination} projects={projects} />
+      {!link && <div className="flex"><DraftTags tags={tags} onChange={setTags} projectId={destination} /></div>}
       {link && destination === null && <p className="text-xs text-muted-foreground">{t("links.movePrivate", locale)}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {!compactCapture && (
@@ -163,6 +167,7 @@ function LinkDetails({ link, onClose, onMove }: { link: SavedLink; onClose: () =
             <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/70" />
           </button>
         </div>
+        <div className="flex"><EntityTags entity="links" id={link.id} tags={link.tags} projectId={link.projectId} /></div>
         <a
           href={link.url} target="_blank" rel="noopener noreferrer"
           className={cn(buttonVariants(), "inline-flex h-11 items-center justify-center gap-2 no-underline md:h-9 md:self-end")}
@@ -249,7 +254,7 @@ function LinkList({ links, onCreate }: { links: SavedLink[]; onCreate?: () => vo
   );
 }
 
-function useVisibleLinks() {
+export function useVisibleLinks() {
   const { projects, linkRevision, status } = useStore();
   const [links, setLinks] = useState<SavedLink[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -347,15 +352,15 @@ export function LinksHomeView() {
 }
 
 /** The links of a project, or of all the projects a custom view joins (new ones go in the first). */
-export function ProjectLinks({ projectIds }: { projectIds: readonly number[] }) {
+export function ProjectLinks({ projectIds, tag = null }: { projectIds: readonly number[]; tag?: string | null }) {
   const locale = useLocale();
   const { links } = useVisibleLinks();
-  const inProject = links?.filter((link) => link.projectId !== null && projectIds.includes(link.projectId));
+  const inProject = links?.filter((link) => link.projectId !== null && projectIds.includes(link.projectId) && matchesTag(link, tag));
   if (!inProject?.length || projectIds.length === 0) return null;
   return (
     <section className="flex flex-col gap-2" aria-label={t("nav.links", locale)}>
       <h2 className={groupHeading}>{t("nav.links", locale)}</h2>
-      <LinkList links={inProject} onCreate={() => actions.openLinkComposer(projectIds[0]!)} />
+      <LinkList links={inProject} onCreate={tag !== null ? undefined : () => actions.openLinkComposer(projectIds[0]!)} />
     </section>
   );
 }
