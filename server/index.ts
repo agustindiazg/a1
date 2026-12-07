@@ -41,6 +41,7 @@ import {
   sha256Hex,
   type OAuthDeps,
 } from "./oauth.ts";
+import { isOneOf, isRecord } from "../shared/decode.ts";
 import { createUatGate } from "./uat.ts";
 import { IS_DEV_DEPLOY, devIndexHtml, devManifest } from "./app-env.ts";
 import { getVapidPublicKey, notifyProjectPush, notifyReminderPush } from "./push.ts";
@@ -622,7 +623,7 @@ function toTask(
     : forUserId !== undefined
       ? all<TaskReminderRow>(q.remindersForTaskUser, t.id, forUserId).map(toReminder)
       : [];
-  const prio = (TASK_PRIORITIES as readonly number[]).includes(t.priority) ? (t.priority as TaskPriority) : 0;
+  const prio = isOneOf(TASK_PRIORITIES, t.priority) ? t.priority : 0;
   return {
     id: t.id,
     projectId: t.project_id,
@@ -716,7 +717,7 @@ type ProjectAction =
  */
 type StoredRole = "member";
 type ProjectRole = "owner" | StoredRole;
-const STORED_ROLES: readonly string[] = ["member"] satisfies readonly StoredRole[];
+const STORED_ROLES = ["member"] as const satisfies readonly StoredRole[];
 
 type ProjectAccess = { role: ProjectRole | "unknown"; ownerId: number; invitePolicy: InvitePolicy };
 
@@ -753,7 +754,7 @@ const DENIED: Record<ProjectAction, string> = {
 function projectAccess(userId: number, projectId: number): ProjectAccess | null {
   const row = one<{ role: string; owner_id: number; invite_policy: InvitePolicy }>(q.projectAccess, projectId, userId);
   if (!row) return null;
-  const role: ProjectAccess["role"] = row.owner_id === userId ? "owner" : STORED_ROLES.includes(row.role) ? (row.role as StoredRole) : "unknown";
+  const role: ProjectAccess["role"] = row.owner_id === userId ? "owner" : isOneOf(STORED_ROLES, row.role) ? row.role : "unknown";
   return { role, ownerId: row.owner_id, invitePolicy: row.invite_policy };
 }
 
@@ -1021,8 +1022,8 @@ async function parseJsonBody(req: IncomingMessage, maxChars = 64_000): Promise<R
   }
   try {
     const parsed: unknown = raw ? JSON.parse(raw) : {};
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error();
-    return parsed as Record<string, unknown>;
+    if (!isRecord(parsed)) throw new Error();
+    return parsed;
   } catch {
     throw new HttpError(400, "Invalid JSON");
   }
@@ -1155,10 +1156,8 @@ function parseAssignee(value: unknown, projectId: number): number | null {
 function parsePriority(value: unknown): TaskPriority {
   if (value === null || value === undefined) return 0;
   const n = Number(value);
-  if (!Number.isInteger(n) || !(TASK_PRIORITIES as readonly number[]).includes(n)) {
-    throw new HttpError(400, "priority must be 0, 1, 2, or 3");
-  }
-  return n as TaskPriority;
+  if (!isOneOf(TASK_PRIORITIES, n)) throw new HttpError(400, "priority must be 0, 1, 2, or 3");
+  return n;
 }
 
 function parseDueTime(value: unknown): string | null {
@@ -1190,10 +1189,7 @@ function parseSubtaskInputs(value: unknown): { title: string; done: boolean }[] 
   if (value.length > 50) throw new HttpError(400, "At most 50 subtasks per task");
   return value.map((item) => {
     if (typeof item === "string") return { title: text(item, "Subtask title"), done: false };
-    if (typeof item === "object" && item !== null && !Array.isArray(item)) {
-      const obj = item as Record<string, unknown>;
-      return { title: text(obj["title"], "Subtask title"), done: obj["done"] === true };
-    }
+    if (isRecord(item)) return { title: text(item["title"], "Subtask title"), done: item["done"] === true };
     throw new HttpError(400, "Each subtask must be a string or { title, done? }");
   });
 }
@@ -1202,10 +1198,8 @@ function parseReminderInputs(value: unknown): ReminderInput[] {
   if (!Array.isArray(value)) throw new HttpError(400, "reminders must be an array");
   if (value.length > 5) throw new HttpError(400, "At most 5 reminders per task");
   return value.map((item) => {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) {
-      throw new HttpError(400, "Each reminder must be an object");
-    }
-    const obj = item as Record<string, unknown>;
+    if (!isRecord(item)) throw new HttpError(400, "Each reminder must be an object");
+    const obj = item;
     const out: ReminderInput = {};
     if (obj["offsetMinutes"] !== undefined && obj["offsetMinutes"] !== null) {
       const n = Number(obj["offsetMinutes"]);
@@ -1440,25 +1434,19 @@ function parseDescription(value: unknown): string | null {
 
 function parseCover(value: unknown): ProjectCover | null {
   if (value === null) return null;
-  if (!(PROJECT_COVERS as readonly unknown[]).includes(value)) {
-    throw new HttpError(400, `cover must be one of: ${PROJECT_COVERS.join(", ")}, or null`);
-  }
-  return value as ProjectCover;
+  if (!isOneOf(PROJECT_COVERS, value)) throw new HttpError(400, `cover must be one of: ${PROJECT_COVERS.join(", ")}, or null`);
+  return value;
 }
 
 function parseColor(value: unknown): ProjectColor | null {
   if (value === null) return null;
-  if (!(PROJECT_COLORS as readonly unknown[]).includes(value)) {
-    throw new HttpError(400, `color must be one of: ${PROJECT_COLORS.join(", ")}, or null`);
-  }
-  return value as ProjectColor;
+  if (!isOneOf(PROJECT_COLORS, value)) throw new HttpError(400, `color must be one of: ${PROJECT_COLORS.join(", ")}, or null`);
+  return value;
 }
 
 function parseInvitePolicy(value: unknown): InvitePolicy {
-  if (!(INVITE_POLICIES as readonly unknown[]).includes(value)) {
-    throw new HttpError(400, `invitePolicy must be one of: ${INVITE_POLICIES.join(", ")}`);
-  }
-  return value as InvitePolicy;
+  if (!isOneOf(INVITE_POLICIES, value)) throw new HttpError(400, `invitePolicy must be one of: ${INVITE_POLICIES.join(", ")}`);
+  return value;
 }
 
 // ---------- routes ----------
@@ -1731,8 +1719,8 @@ route("GET", "/api/admin/users", (_req, res, { user, query }) => {
 const ADMIN_ACTIONS = ["promote", "demote", "suspend", "reactivate", "revoke", "deleteOrphan"] as const satisfies readonly AdminAction[];
 
 function parseAdminAction(value: unknown): AdminAction {
-  if (!(ADMIN_ACTIONS as readonly unknown[]).includes(value)) throw new HttpError(400, "Unknown action");
-  return value as AdminAction;
+  if (!isOneOf(ADMIN_ACTIONS, value)) throw new HttpError(400, "Unknown action");
+  return value;
 }
 
 /** Applies one administrator action to one account, audits it, and tells open clients. Throws HttpError when not allowed. */
@@ -1832,19 +1820,18 @@ route("PATCH", "/api/me", async (req, res, { user }) => {
     sets.push("email = ?");
     values.push(email);
   }
-  if (body["defaultCompleted"] !== undefined) {
-    if (!COMPLETED_MODES.includes(body["defaultCompleted"] as CompletedMode)) {
+  const { defaultCompleted, startView } = body;
+  if (defaultCompleted !== undefined) {
+    if (!isOneOf(COMPLETED_MODES, defaultCompleted)) {
       throw new HttpError(400, `defaultCompleted must be one of: ${COMPLETED_MODES.join(", ")}`);
     }
     sets.push("default_completed = ?");
-    values.push(body["defaultCompleted"] as CompletedMode);
+    values.push(defaultCompleted);
   }
-  if (body["startView"] !== undefined) {
-    if (!(START_VIEWS as readonly unknown[]).includes(body["startView"])) {
-      throw new HttpError(400, `startView must be one of: ${START_VIEWS.join(", ")}`);
-    }
+  if (startView !== undefined) {
+    if (!isOneOf(START_VIEWS, startView)) throw new HttpError(400, `startView must be one of: ${START_VIEWS.join(", ")}`);
     sets.push("start_view = ?");
-    values.push(body["startView"] as StartView);
+    values.push(startView);
   }
   if (body["timezone"] !== undefined) {
     sets.push("timezone = ?");
@@ -1860,11 +1847,11 @@ route("PATCH", "/api/me", async (req, res, { user }) => {
 
 route("PUT", "/api/me/avatar", async (req, res, { user }) => {
   const type = (req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
-  if (!(AVATAR_TYPES as readonly string[]).includes(type)) {
+  if (!isOneOf(AVATAR_TYPES, type)) {
     throw new HttpError(415, `Photo must be one of: ${AVATAR_TYPES.join(", ")}`);
   }
   const image = await readRaw(req, AVATAR_MAX_BYTES);
-  if (!matchesMagic(type as AvatarType, image)) throw new HttpError(415, `The file isn't a valid ${type} image`);
+  if (!matchesMagic(type, image)) throw new HttpError(415, `The file isn't a valid ${type} image`);
   const before = getMe(user.id);
   // Versions only grow, even across delete + re-upload, so an old immutable-cached URL never shows a new photo.
   q.upsertAvatar.run(user.id, image, type, Math.max(Date.now(), (before.avatarVersion ?? 0) + 1));
@@ -2286,7 +2273,8 @@ route("POST", "/api/push/subscribe", async (req, res, { user }) => {
   const body = await readJson(req);
   const endpoint = text(body["endpoint"], "Endpoint", 2048);
   if (!/^https?:\/\//.test(endpoint)) throw new HttpError(400, "Invalid endpoint URL");
-  const keys = typeof body["keys"] === "object" && body["keys"] !== null ? (body["keys"] as Record<string, unknown>) : {};
+  // Arrays read as having no keys, so they fail just like a missing object.
+  const keys: Record<string, unknown> = isRecord(body["keys"]) ? body["keys"] : {};
   const p256dh = text(keys["p256dh"], "p256dh", 256);
   const auth = text(keys["auth"], "auth", 128);
   db.prepare(`
@@ -2599,10 +2587,11 @@ route("PATCH", "/api/projects/:id/prefs", async (req, res, { user, params }) => 
   let archived = Boolean(current.archived);
   let push = Boolean(current.push);
   if (body["completed"] !== undefined) {
-    if (body["completed"] !== null && !COMPLETED_MODES.includes(body["completed"] as CompletedMode)) {
+    const value = body["completed"];
+    if (value !== null && !isOneOf(COMPLETED_MODES, value)) {
       throw new HttpError(400, `completed must be one of: ${COMPLETED_MODES.join(", ")}, or null`);
     }
-    completed = body["completed"] as CompletedMode | null;
+    completed = value;
     changed = true;
   }
   if (body["muted"] !== undefined) {
@@ -3160,7 +3149,8 @@ function parseNoteEdits(value: unknown): NoteEdit[] {
   if (value.length > NOTE_EDITS_MAX) throw new HttpError(400, `At most ${NOTE_EDITS_MAX} edits per request`);
   return value.map((e, i) => {
     if (typeof e !== "object" || e === null) throw new HttpError(400, `edits[${i}] must be an object`);
-    const { oldText, newText } = e as Record<string, unknown>;
+    const oldText: unknown = Reflect.get(e, "oldText");
+    const newText: unknown = Reflect.get(e, "newText");
     if (typeof oldText !== "string" || typeof newText !== "string") {
       throw new HttpError(400, `edits[${i}] needs oldText and newText strings`);
     }

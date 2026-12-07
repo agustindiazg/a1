@@ -16,6 +16,7 @@ import {
   type OAuthAuthorizePreview,
   type TokenScope,
 } from "../shared/types.ts";
+import { isRecord } from "../shared/decode.ts";
 
 const AUTH_CODE_TTL_MS = 5 * 60_000;
 const ACCESS_TOKEN_TTL_SEC = 3600; // 1 hour
@@ -233,8 +234,8 @@ async function fetchCimdClient(clientId: string): Promise<OAuthClientRow> {
   let doc: Record<string, unknown>;
   try {
     const parsed: unknown = JSON.parse(text);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error();
-    doc = parsed as Record<string, unknown>;
+    if (!isRecord(parsed)) throw new Error();
+    doc = parsed;
   } catch {
     throw new OAuthError(400, "invalid_client", "Client metadata document is not valid JSON");
   }
@@ -359,8 +360,8 @@ async function readFormOrJsonBody(req: IncomingMessage): Promise<Record<string, 
   if (ct === "application/json") {
     try {
       const parsed: unknown = raw ? JSON.parse(raw) : {};
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error();
-      return parsed as Record<string, unknown>;
+      if (!isRecord(parsed)) throw new Error();
+      return parsed;
     } catch {
       throw new OAuthError(400, "invalid_request", "Invalid JSON body");
     }
