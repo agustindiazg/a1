@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes, scryptSync } from "node:crypto";
 import type { AccountExport, ApiToken, Project, Me, Snapshot, TokenScope } from "../shared/types.ts";
-import { client, startServer, subscribe, type Client, type TestServer } from "./helpers.ts";
+import { asToken, client, type Client, newAccount, PW, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 let BASE = "";
@@ -16,14 +16,8 @@ before(async () => {
 });
 after(() => srv.stop());
 
-const PW = "password123";
 
-async function signup(username: string) {
-  const c = client(BASE);
-  assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, projectId: body.projects[0]!.id };
-}
+const signup = (username: string) => newAccount(BASE, username);
 
 /** An owner with a fresh project shared with `members`. */
 async function sharedProject(prefix: string, memberCount = 1) {
@@ -42,12 +36,7 @@ async function token(c: Client, scopes: TokenScope[]) {
   const res = await c<{ token: ApiToken; secret: string }>("POST", "/api/tokens", { name: `t-${randomBytes(3).toString("hex")}`, scopes });
   assert.equal(res.status, 201);
   const secret = res.body.secret;
-  return (method: string, path: string, body?: unknown) =>
-    fetch(BASE + path, {
-      method,
-      headers: { Authorization: `Bearer ${secret}`, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
-      body: body === undefined ? null : JSON.stringify(body),
-    });
+  return asToken(BASE, secret);
 }
 
 test("new projects start with no icon, no color and invitePolicy 'members'", async () => {

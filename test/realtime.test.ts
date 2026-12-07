@@ -1,92 +1,18 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
-import { once } from "node:events";
-import type { ApiToken, InvitePreview, Project, ProjectPrefs, ServerEventName, ServerEvents, Snapshot, Task, UserSearchResponse } from "../shared/types.ts";
+import type { ApiToken, InvitePreview, Project, ProjectPrefs, Snapshot, Task, UserSearchResponse } from "../shared/types.ts";
+import { client as clientAt, newAccount, startServer, subscribe as subscribeAt, type TestServer } from "./helpers.ts";
 
-const PORT = 3900 + Math.floor(Math.random() * 90);
-const BASE = `http://localhost:${PORT}`;
-let server: ChildProcess;
-
+let srv: TestServer;
+let BASE = "";
 before(async () => {
-  server = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "server/index.ts"], {
-    env: { ...process.env, PORT: String(PORT), DATABASE_PATH: ":memory:" },
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  await once(server.stdout!, "data");
+  srv = await startServer();
+  BASE = srv.base;
 });
-after(() => server.kill());
+after(() => srv.stop());
 
-type Response<T> = { status: number; body: T; headers: Headers };
-type Client = (<T = unknown>(method: string, path: string, body?: unknown) => Promise<Response<T>>) & { cookie: string };
-
-// Minimal cookie-jar client, one per "device".
-function client(): Client {
-  const call = (async (method: string, path: string, body?: unknown) => {
-    const res = await fetch(BASE + path, {
-      method,
-      headers: { ...(body ? { "Content-Type": "application/json" } : {}), cookie: call.cookie },
-      body: body === undefined ? null : JSON.stringify(body),
-    });
-    const set = res.headers.get("set-cookie");
-    if (set) call.cookie = set.split(";")[0] ?? "";
-    return { status: res.status, body: res.status === 204 ? null : await res.json(), headers: res.headers };
-  }) as Client;
-  call.cookie = "";
-  return call;
-}
-
-type Received = { [K in ServerEventName]: { type: K; data: ServerEvents[K] } }[ServerEventName];
-
-// Open an SSE stream and collect events.
-async function subscribe(cookie: string, lastEventId?: string) {
-  const ctrl = new AbortController();
-  const headers: Record<string, string> = { cookie };
-  if (lastEventId) headers["last-event-id"] = lastEventId;
-  const res = await fetch(`${BASE}/api/events`, { headers, signal: ctrl.signal });
-  const received: Received[] = [];
-  let lastSeenId: string | undefined;
-  void (async () => {
-    const decoder = new TextDecoder();
-    let buf = "";
-    try {
-      for await (const chunk of res.body!) {
-        buf += decoder.decode(chunk, { stream: true });
-        let i;
-        while ((i = buf.indexOf("\n\n")) >= 0) {
-          const block = buf.slice(0, i);
-          buf = buf.slice(i + 2);
-          const id = block.match(/^id: (.*)$/m)?.[1];
-          const type = block.match(/^event: (.*)$/m)?.[1];
-          const data = block.match(/^data: (.*)$/m)?.[1];
-          if (id) lastSeenId = id;
-          if (type && data) received.push({ type, data: JSON.parse(data) } as Received);
-        }
-      }
-    } catch {
-      // aborted
-    }
-  })();
-  return {
-    close: () => ctrl.abort(),
-    lastId: () => lastSeenId,
-    async next<K extends ServerEventName>(type: K, pred: (data: ServerEvents[K]) => boolean = () => true, ms = 2000) {
-      const deadline = Date.now() + ms;
-      while (Date.now() < deadline) {
-        const i = received.findIndex((e) => e.type === type && pred(e.data as ServerEvents[K]));
-        if (i >= 0) return received.splice(i, 1)[0]!.data as ServerEvents[K];
-        await new Promise((r) => setTimeout(r, 10));
-      }
-      throw new Error(`Timed out waiting for "${type}" event`);
-    },
-    /** Resolves if no matching event arrives within `ms`; throws if one does. */
-    async none<K extends ServerEventName>(type: K, pred: (data: ServerEvents[K]) => boolean = () => true, ms = 300) {
-      await new Promise((r) => setTimeout(r, ms));
-      const hit = received.find((e) => e.type === type && pred(e.data as ServerEvents[K]));
-      if (hit) throw new Error(`Unexpected "${type}" event: ${JSON.stringify(hit.data)}`);
-    },
-  };
-}
+const client = () => clientAt(BASE);
+const subscribe = (cookie: string, lastEventId?: string) => subscribeAt(BASE, cookie, lastEventId);
 
 test("completing a task on one device shows up live on other users and devices", async () => {
   const alicePhone = client();
@@ -140,12 +66,7 @@ test("auth rejects bad credentials and unauthenticated access", async () => {
   assert.equal((await anon("POST", "/api/signup", { username: "carol", password: "short" })).status, 400);
 });
 
-async function signup(username: string) {
-  const c = client();
-  assert.equal((await c("POST", "/api/signup", { username, password: "password123" })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, projectId: body.projects[0]!.id };
-}
+const signup = (username: string) => newAccount(BASE, username);
 
 const names = (r: { body: UserSearchResponse }) => r.body.users.map((u) => u.username);
 

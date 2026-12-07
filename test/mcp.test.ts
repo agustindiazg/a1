@@ -10,7 +10,7 @@ import {
   type Snapshot,
   type TokenScope,
 } from "../shared/types.ts";
-import { client, startServer, subscribe, type TestServer } from "./helpers.ts";
+import { type Client, client, newAccount, PW, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 let BASE = "";
@@ -20,17 +20,11 @@ before(async () => {
 });
 after(() => srv.stop());
 
-const PW = "password123";
 
-async function signup(username: string) {
-  const c = client(BASE);
-  assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, projectId: body.projects[0]!.id };
-}
+const signup = (username: string) => newAccount(BASE, username);
 
 async function createToken(
-  c: ReturnType<typeof client>,
+  c: Client,
   name: string,
   scopes: readonly TokenScope[],
   expiresInDays: number | null = null,

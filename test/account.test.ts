@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { AVATAR_MAX_BYTES, type Project, type Me, type SessionInfo, type Snapshot, type Task, type UserSearchResponse } from "../shared/types.ts";
-import { client, startServer, subscribe, type TestServer } from "./helpers.ts";
+import { client, newAccount, PW, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 let BASE = "";
@@ -11,14 +11,8 @@ before(async () => {
 });
 after(() => srv.stop());
 
-const PW = "password123";
 
-async function signup(username: string, ua?: string) {
-  const c = client(BASE, ua);
-  assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, projectId: body.projects[0]!.id };
-}
+const signup = (username: string, ua?: string) => newAccount(BASE, username, ua);
 
 async function login(username: string, password = PW, ua?: string) {
   const c = client(BASE, ua);
