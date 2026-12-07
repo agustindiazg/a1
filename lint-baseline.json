@@ -12,7 +12,7 @@
   },
   "server/index.ts": {
     "eslint(complexity)": 35,
-    "eslint(max-depth)": 3,
+    "eslint(max-depth)": 1,
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 3,
     "eslint(max-params)": 5,
@@ -24,7 +24,7 @@
     "typescript(no-non-null-assertion)": 71,
     "typescript(no-unnecessary-condition)": 7,
     "typescript(no-unnecessary-type-assertion)": 1,
-    "typescript(no-unsafe-type-assertion)": 47,
+    "typescript(no-unsafe-type-assertion)": 46,
     "typescript(prefer-nullish-coalescing)": 4,
     "unicorn(no-useless-spread)": 8
   },
