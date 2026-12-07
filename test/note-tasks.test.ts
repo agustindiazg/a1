@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import type { ApiToken, Note, NoteRevisionInfo, Project, Snapshot, Task, TokenScope } from "../shared/types.ts";
 import { parseTaskLines, renderTaskLine, rewriteLines } from "../server/notes.ts";
-import { client, startServer, subscribe, type Client, type TestServer } from "./helpers.ts";
+import { type Client, newAccount, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 let BASE = "";
@@ -13,14 +13,8 @@ before(async () => {
 });
 after(() => srv.stop());
 
-const PW = "password123";
 
-async function signup(username: string) {
-  const c = client(BASE);
-  assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, username, projectId: body.projects[0]!.id };
-}
+const signup = (username: string) => newAccount(BASE, username);
 
 async function shared(prefix: string) {
   const owner = await signup(`${prefix}_owner`);

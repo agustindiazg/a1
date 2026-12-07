@@ -16,7 +16,7 @@ import {
   type Task,
   type TokenScope,
 } from "../shared/types.ts";
-import { client, startServer, type TestServer } from "./helpers.ts";
+import { type Client, asToken, client, newAccount, PW, startServer, type TestServer } from "./helpers.ts";
 
 // Import the route table with an in-memory database so importing server/index.ts never touches data/todo.db.
 process.env["DATABASE_PATH"] = ":memory:";
@@ -30,17 +30,11 @@ before(async () => {
 });
 after(() => srv.stop());
 
-const PW = "password123";
 
-async function signup(username: string) {
-  const c = client(BASE);
-  assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, projectId: body.projects[0]!.id };
-}
+const signup = (username: string) => newAccount(BASE, username);
 
 async function createToken(
-  c: ReturnType<typeof client>,
+  c: Client,
   name: string,
   opts?: { scopes?: TokenScope[]; expiresInDays?: number | null },
 ) {
@@ -49,23 +43,8 @@ async function createToken(
   return res.body;
 }
 
-async function bearerFetch(
-  secret: string,
-  method: string,
-  path: string,
-  body?: unknown,
-  headers: Record<string, string> = {},
-) {
-  return fetch(BASE + path, {
-    method,
-    headers: {
-      Authorization: `Bearer ${secret}`,
-      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-      ...headers,
-    },
-    body: body === undefined ? null : JSON.stringify(body),
-  });
-}
+const bearerFetch = (secret: string, method: string, path: string, body?: unknown, headers?: Record<string, string>) =>
+  asToken(BASE, secret)(method, path, body, headers);
 
 // Expected authorization classification for every route registered in server/index.ts.
 // Adding a new route to server/index.ts without classifying it here fails the test.

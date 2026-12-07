@@ -8,7 +8,7 @@ import {
   EXPORT_FORMAT, GUEST_INACTIVE_DAYS,
   type AccountExport, type ApiToken, type DeletionPreview, type Project, type Snapshot, type Task,
 } from "../shared/types.ts";
-import { client, startServer, subscribe, type TestServer } from "./helpers.ts";
+import { type Client, asToken, client, newAccount, PW, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 // A file database (not :memory:) so tests can check what's left on disk after a deletion.
 const dir = mkdtempSync(join(tmpdir(), "a1-lifecycle-"));
@@ -24,16 +24,10 @@ after(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const PW = "password123";
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function signup(base: string, username: string) {
-  const c = client(base);
-  assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, projectId: body.projects[0]!.id };
-}
+const signup = newAccount;
 
 async function login(username: string) {
   const c = client(BASE);
@@ -48,19 +42,13 @@ async function guest(base: string) {
   return { c, id: body.user.id, projectId: body.projects[0]!.id, username: body.user.username };
 }
 
-async function newToken(c: ReturnType<typeof client>, name = "cli") {
+async function newToken(c: Client, name = "cli") {
   const r = await c<{ token: ApiToken; secret: string }>("POST", "/api/tokens", { name, scopes: ["read", "tasks:write", "projects:write", "sharing"] });
   assert.equal(r.status, 201);
   return r.body;
 }
 
-function bearer(secret: string, method: string, path: string, body?: unknown) {
-  return fetch(BASE + path, {
-    method,
-    headers: { Authorization: `Bearer ${secret}`, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
-    body: body === undefined ? null : JSON.stringify(body),
-  });
-}
+const bearer = (secret: string, method: string, path: string, body?: unknown) => asToken(BASE, secret)(method, path, body);
 
 /** Every row anywhere that still points at this user id. */
 function referencesTo(userId: number): Record<string, number> {

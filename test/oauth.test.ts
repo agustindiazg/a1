@@ -5,8 +5,8 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import type { Project, OAuthAppGrant, OAuthAuthorizePreview, Snapshot } from "../shared/types.ts";
-import { client, startServer, type TestServer } from "./helpers.ts";
+import type { Project, OAuthAppGrant, OAuthAuthorizePreview } from "../shared/types.ts";
+import { newAccount, startServer, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 let BASE = "";
@@ -16,7 +16,6 @@ before(async () => {
 });
 after(() => srv.stop());
 
-const PW = "password123";
 
 function makePkce() {
   const verifier = randomBytes(32).toString("base64url");
@@ -24,12 +23,7 @@ function makePkce() {
   return { verifier, challenge };
 }
 
-async function signup(base: string, username: string) {
-  const c = client(base);
-  assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, projectId: body.projects[0]!.id };
-}
+const signup = newAccount;
 
 async function callMcpWhoami(base: string, token: string, path = "/mcp") {
   const res = await fetch(`${base}${path}`, {

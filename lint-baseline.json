@@ -79,7 +79,7 @@
     "typescript(no-non-null-assertion)": 10
   },
   "test/account.test.ts": {
-    "typescript(no-non-null-assertion)": 13,
+    "typescript(no-non-null-assertion)": 12,
     "typescript(no-unsafe-type-assertion)": 1,
     "typescript(require-array-sort-compare)": 3,
     "unicorn(no-new-array)": 1
@@ -96,16 +96,14 @@
     "typescript(no-non-null-assertion)": 2
   },
   "test/helpers.ts": {
-    "eslint(max-depth)": 1,
     "typescript(no-non-null-assertion)": 3,
     "typescript(no-unsafe-type-assertion)": 5
   },
   "test/lifecycle-qa.test.ts": {
-    "typescript(no-misused-promises)": 1,
-    "typescript(no-non-null-assertion)": 1
+    "typescript(no-misused-promises)": 1
   },
   "test/lifecycle.test.ts": {
-    "typescript(no-non-null-assertion)": 8,
+    "typescript(no-non-null-assertion)": 7,
     "typescript(no-unsafe-type-assertion)": 3,
     "typescript(require-array-sort-compare)": 10
   },
@@ -118,7 +116,7 @@
     "typescript(no-unsafe-type-assertion)": 3
   },
   "test/mcp-notes.test.ts": {
-    "typescript(no-non-null-assertion)": 12,
+    "typescript(no-non-null-assertion)": 11,
     "typescript(no-unsafe-type-assertion)": 6,
     "typescript(require-array-sort-compare)": 1
   },
@@ -127,7 +125,7 @@
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 2,
     "eslint(max-params)": 3,
-    "typescript(no-non-null-assertion)": 36,
+    "typescript(no-non-null-assertion)": 35,
     "typescript(no-unnecessary-condition)": 11,
     "typescript(no-unsafe-type-assertion)": 3
   },
@@ -142,16 +140,16 @@
     "typescript(require-array-sort-compare)": 4
   },
   "test/note-tasks.test.ts": {
-    "typescript(no-non-null-assertion)": 45
+    "typescript(no-non-null-assertion)": 44
   },
   "test/notes.test.ts": {
-    "typescript(no-non-null-assertion)": 6,
+    "typescript(no-non-null-assertion)": 5,
     "typescript(no-unsafe-type-assertion)": 1
   },
   "test/oauth.test.ts": {
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 3,
-    "typescript(no-non-null-assertion)": 10,
+    "typescript(no-non-null-assertion)": 9,
     "typescript(no-unsafe-type-assertion)": 15,
     "typescript(restrict-template-expressions)": 6
   },
@@ -164,21 +162,20 @@
   },
   "test/project-settings.test.ts": {
     "eslint(max-depth)": 1,
-    "typescript(no-non-null-assertion)": 39,
+    "typescript(no-non-null-assertion)": 38,
     "typescript(no-unsafe-type-assertion)": 4
   },
   "test/realtime.test.ts": {
-    "eslint(max-depth)": 2,
     "eslint(max-lines)": 1,
-    "typescript(no-non-null-assertion)": 14,
-    "typescript(no-unsafe-type-assertion)": 6
+    "typescript(no-non-null-assertion)": 10,
+    "typescript(no-unsafe-type-assertion)": 1
   },
   "test/tokens.test.ts": {
     "eslint(complexity)": 1,
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 2,
     "eslint(max-params)": 1,
-    "typescript(no-non-null-assertion)": 12,
+    "typescript(no-non-null-assertion)": 11,
     "typescript(no-unnecessary-condition)": 1,
     "typescript(no-unsafe-type-assertion)": 1
   },
