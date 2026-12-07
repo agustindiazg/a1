@@ -14,6 +14,7 @@ import {
   type TaskPriority,
   type TokenScope,
 } from "../shared/types.ts";
+import { isRecord } from "../shared/decode.ts";
 
 export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] as const;
 const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
@@ -350,10 +351,8 @@ class McpValidationError extends Error {}
 
 function asObject(value: unknown, label = "arguments"): Record<string, unknown> {
   if (value === undefined) return {};
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new McpValidationError(`${label} must be an object`);
-  }
-  return value as Record<string, unknown>;
+  if (!isRecord(value)) throw new McpValidationError(`${label} must be an object`);
+  return value;
 }
 
 function reqInt(value: unknown, field: string): number {
@@ -386,6 +385,12 @@ function optTriBool(value: unknown, field: string): boolean | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "boolean") throw new McpValidationError(`${field} must be a boolean`);
   return value;
+}
+
+/** The optional `private` list filter: absent, or exactly true/false. */
+function privateFilter(args: Record<string, unknown>): { private?: boolean } {
+  const value = optTriBool(args["private"], "private");
+  return value === undefined ? {} : { private: value };
 }
 
 function optDateStr(value: unknown, field: string): string | undefined {
@@ -1464,7 +1469,7 @@ const TOOLS: readonly ToolDef[] = [
     run: (user, args, svc) =>
       svc.listNotes(user, {
         ...(args["projectId"] !== undefined ? { projectId: reqInt(args["projectId"], "projectId") } : {}),
-        ...(optTriBool(args["private"], "private") !== undefined ? { private: args["private"] as boolean } : {}),
+        ...privateFilter(args),
         limit: optLimit(args["limit"], 50),
         offset: optOffset(args["offset"]),
       }),
@@ -1819,7 +1824,7 @@ const TOOLS: readonly ToolDef[] = [
       if (args["query"] !== undefined && (typeof args["query"] !== "string" || !args["query"].trim())) throw new McpValidationError("query must be a non-empty string");
       return svc.listLinks(user, {
         ...(args["projectId"] !== undefined ? { projectId: reqInt(args["projectId"], "projectId") } : {}),
-        ...(optTriBool(args["private"], "private") !== undefined ? { private: args["private"] as boolean } : {}),
+        ...privateFilter(args),
         ...(args["query"] !== undefined ? { query: args["query"] } : {}),
         limit: optLimit(args["limit"], 50),
         offset: optOffset(args["offset"]),
@@ -2610,10 +2615,10 @@ function handleMessage(
   svc: McpService,
   opts: McpDispatchOptions,
 ): JsonRpcResponse | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+  if (!isRecord(raw)) {
     return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } };
   }
-  const msg = raw as Record<string, unknown>;
+  const msg = raw;
   const hasId = Object.prototype.hasOwnProperty.call(msg, "id") && msg["id"] !== undefined;
   const id: JsonRpcId =
     typeof msg["id"] === "string" || typeof msg["id"] === "number" || msg["id"] === null ? msg["id"] : null;
@@ -2631,7 +2636,7 @@ function handleMessage(
   const params = msg["params"];
 
   if (method === "initialize") {
-    const p = typeof params === "object" && params !== null && !Array.isArray(params) ? (params as Record<string, unknown>) : {};
+    const p = isRecord(params) ? params : {};
     const requested = typeof p["protocolVersion"] === "string" ? p["protocolVersion"] : "";
     const protocolVersion = (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requested)
       ? requested
@@ -2674,10 +2679,10 @@ function handleMessage(
   }
 
   if (method === "tools/call") {
-    if (typeof params !== "object" || params === null || Array.isArray(params)) {
+    if (!isRecord(params)) {
       return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params: expected object" } };
     }
-    const p = params as Record<string, unknown>;
+    const p = params;
     if (typeof p["name"] !== "string" || !p["name"]) {
       return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params: tool name is required" } };
     }
@@ -2750,10 +2755,10 @@ function handleMessage(
   }
 
   if (method === "resources/read") {
-    if (typeof params !== "object" || params === null || Array.isArray(params)) {
+    if (!isRecord(params)) {
       return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params: expected object" } };
     }
-    const uri = (params as Record<string, unknown>)["uri"];
+    const uri = params["uri"];
     if (typeof uri !== "string" || !uri) {
       return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params: uri is required" } };
     }
@@ -2780,10 +2785,10 @@ function handleMessage(
   }
 
   if (method === "prompts/get") {
-    if (typeof params !== "object" || params === null || Array.isArray(params)) {
+    if (!isRecord(params)) {
       return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params: expected object" } };
     }
-    const p = params as Record<string, unknown>;
+    const p = params;
     if (typeof p["name"] !== "string" || !p["name"]) {
       return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params: prompt name is required" } };
     }
@@ -2792,11 +2797,11 @@ function handleMessage(
       return { jsonrpc: "2.0", id, error: { code: -32602, message: `Unknown prompt: ${p["name"]}` } };
     }
     const rawArgs = p["arguments"] === undefined ? {} : p["arguments"];
-    if (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs)) {
+    if (!isRecord(rawArgs)) {
       return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params: arguments must be an object" } };
     }
     const strArgs: Record<string, string> = {};
-    for (const [k, v] of Object.entries(rawArgs as Record<string, unknown>)) {
+    for (const [k, v] of Object.entries(rawArgs)) {
       if (v !== undefined && v !== null) strArgs[k] = String(v);
     }
     for (const arg of prompt.arguments) {
@@ -2826,10 +2831,10 @@ function handleMessage(
   }
 
   if (method === "skills/get") {
-    if (typeof params !== "object" || params === null || Array.isArray(params)) {
+    if (!isRecord(params)) {
       return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params: expected object" } };
     }
-    const p = params as Record<string, unknown>;
+    const p = params;
     const skill =
       typeof p["uri"] === "string"
         ? SKILLS_BY_URI.get(p["uri"])

@@ -11,7 +11,7 @@
     "typescript(no-unsafe-type-assertion)": 5
   },
   "server/index.ts": {
-    "eslint(complexity)": 30,
+    "eslint(complexity)": 29,
     "eslint(max-depth)": 1,
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 2,
@@ -24,7 +24,7 @@
     "typescript(no-non-null-assertion)": 69,
     "typescript(no-unnecessary-condition)": 7,
     "typescript(no-unnecessary-type-assertion)": 1,
-    "typescript(no-unsafe-type-assertion)": 45,
+    "typescript(no-unsafe-type-assertion)": 27,
     "typescript(prefer-nullish-coalescing)": 4,
     "unicorn(no-useless-spread)": 8
   },
@@ -38,7 +38,7 @@
     "typescript(no-base-to-string)": 1,
     "typescript(no-non-null-assertion)": 2,
     "typescript(no-unnecessary-condition)": 1,
-    "typescript(no-unsafe-type-assertion)": 11
+    "typescript(no-unsafe-type-assertion)": 1
   },
   "server/notes.ts": {
     "typescript(no-non-null-assertion)": 6
@@ -49,8 +49,7 @@
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 1,
     "eslint(no-console)": 2,
-    "typescript(no-non-null-assertion)": 4,
-    "typescript(no-unsafe-type-assertion)": 2
+    "typescript(no-non-null-assertion)": 4
   },
   "server/push.ts": {
     "typescript(no-non-null-assertion)": 2
