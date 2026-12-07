@@ -13,6 +13,8 @@ struct ProjectDetailView: View {
   @AppStorage private var notesCollapsed: Bool
   @AppStorage private var tasksCollapsed: Bool
   @AppStorage private var linksCollapsed: Bool
+  /// This project shown as a calendar instead of a list (iPhone and iPad). Saved on this device: the view is the person's choice.
+  @AppStorage private var asCalendar: Bool
 
   @State private var filter: UserID?
   /// Show only what has this tag (`Tags.key`), like the web's tag filter.
@@ -44,6 +46,7 @@ struct ProjectDetailView: View {
     _notesCollapsed = AppStorage(wrappedValue: false, "a1.notesCollapsed.\(projectId)")
     _tasksCollapsed = AppStorage(wrappedValue: false, "a1.tasksCollapsed.\(projectId)")
     _linksCollapsed = AppStorage(wrappedValue: false, "a1.linksCollapsed.\(projectId)")
+    _asCalendar = AppStorage(wrappedValue: false, "a1.projectCalendar.\(projectId)")
   }
 
   private var notesStyle: ProjectNotesStyle {
@@ -98,7 +101,11 @@ struct ProjectDetailView: View {
       #if os(macOS)
       macContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tags: available, tagKey: tagKey)
       #else
-      iosContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tags: available, tagKey: tagKey)
+      if asCalendar {
+        PlanCalendarView(projectId: projectId, include: matches)
+      } else {
+        iosContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tags: available, tagKey: tagKey)
+      }
       #endif
     }
     .task(id: expiry) {
@@ -115,7 +122,8 @@ struct ProjectDetailView: View {
     .navigationTitle("")
     #else
     // The big title is the editable header; the bar shows the name once it scrolls away.
-    .navigationTitle(headerScrolledAway ? project.displayName : "")
+    // The calendar shows the name big above the month, so the bar stays empty there.
+    .navigationTitle(headerScrolledAway && !asCalendar ? project.displayName : "")
     .navigationBarTitleDisplayMode(.inline)
     #endif
     .toolbar {
@@ -140,6 +148,11 @@ struct ProjectDetailView: View {
         .help("Opciones del proyecto")
         .accessibilityLabel("Opciones del proyecto")
       }
+      #if os(iOS)
+      // Lista / Calendario: its own capsule after the project's actions, where Próximos has it.
+      ToolbarSpacer(.fixed, placement: .a1Trailing)
+      ToolbarItem(placement: .a1Trailing) { ViewModeMenu(asCalendar: $asCalendar) }
+      #endif
       if nav.split {
         ToolbarSpacer(.fixed, placement: .a1Trailing)
         NewTaskToolbarItem()

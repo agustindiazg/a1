@@ -4,7 +4,8 @@ import XCTest
 /// Screenshots go to $SHOTS when set (pass TEST_RUNNER_SHOTS=/some/dir to xcodebuild).
 @MainActor
 final class A1UITests: XCTestCase {
-  let server = URL(string: "http://localhost:3000")!
+  /// The app's server (Debug: :3000). Override with TEST_RUNNER_A1_TEST_SERVER when the app is built with another A1_SERVER_URL.
+  let server = URL(string: ProcessInfo.processInfo.environment["A1_TEST_SERVER"] ?? "http://localhost:3000")!
   var app: XCUIApplication!
 
   override func setUp() async throws {
@@ -442,6 +443,89 @@ final class A1UITests: XCTestCase {
 
     waitFor(row("Desde la laptop"), 5)
     shot("14-live-from-laptop")
+  }
+
+  /// Próximos as a calendar: the week strip, the month, scheduling an undated task with a swipe, and
+  /// adding a task to another day.
+  func testPlanCalendar() async throws {
+    try skipOnPad()
+    let username = "cal_\(UUID().uuidString.prefix(8).lowercased())"
+    let password = "correct horse"
+    let laptop = URLSession(configuration: .ephemeral)
+    try await post(laptop, "/api/signup", ["username": username, "password": password])
+    let (stateData, _) = try await laptop.data(from: server.appending(path: "/api/state"))
+    let state = try JSONSerialization.jsonObject(with: stateData) as! [String: Any]
+    let projectId = ((state["projects"] as! [[String: Any]]).first!["id"] as! Int)
+    func day(_ offset: Int) -> String {
+      let f = DateFormatter()
+      f.locale = Locale(identifier: "en_US_POSIX")
+      f.dateFormat = "yyyy-MM-dd"
+      return f.string(from: Calendar.current.date(byAdding: .day, value: offset, to: .now)!)
+    }
+    let seed: [[String: String]] = [
+      ["title": "Revisar propuesta", "dueDate": day(0), "dueTime": "10:00"],
+      ["title": "Llamar al contador", "dueDate": day(0)],
+      ["title": "Pagar alquiler", "dueDate": day(-2)],
+      ["title": "Reunión de equipo", "dueDate": day(1), "dueTime": "09:30"],
+      ["title": "Preparar demo", "dueDate": day(2)],
+      ["title": "Enviar factura", "dueDate": day(4)],
+      ["title": "Comprar regalo"],
+      ["title": "Leer informe Q4"],
+      ["title": "Ordenar escritorio"],
+    ]
+    for body in seed { try await post(laptop, "/api/projects/\(projectId)/tasks", body) }
+
+    waitFor(app.textFields["Usuario"])
+    app.textFields["Usuario"].tap()
+    app.textFields["Usuario"].typeText(username)
+    app.secureTextFields["Contraseña"].tap()
+    app.secureTextFields["Contraseña"].typeText(password)
+    app.buttons["Iniciar sesión"].tap()
+    waitFor(row("Próximos"))
+    try await Task.sleep(for: .seconds(4))
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    if let notNow = [app.buttons["Not Now"], springboard.buttons["Not Now"]].first(where: \.exists) { notNow.tap() }
+
+    for _ in 0..<3 where !app.buttons["action.viewMode"].exists {
+      if let notNow = [app.buttons["Not Now"], springboard.buttons["Not Now"]].first(where: \.exists) { notNow.tap() }
+      app.staticTexts["Próximos"].firstMatch.tap()
+      _ = app.buttons["action.viewMode"].waitForExistence(timeout: 3)
+    }
+    waitFor(app.buttons["action.viewMode"])
+    shot("cal-01-list")
+    // The choice is saved on the device: only switch when it's still the list.
+    if app.buttons["action.viewMode"].value as? String == "Lista" {
+      app.buttons["action.viewMode"].tap()
+      waitFor(app.buttons["Calendario"])
+      app.buttons["Calendario"].tap()
+    }
+    waitFor(app.buttons["calendar.month"])
+    shot("cal-02-week-today")
+
+    // Swipe an undated task right: it goes to the selected day.
+    row("Ordenar escritorio").swipeRight()
+    waitFor(app.buttons["calendar.schedule"])
+    app.buttons["calendar.schedule"].tap() // a synthesized swipe reveals the action but doesn't full-swipe
+    try await Task.sleep(for: .seconds(1))
+    shot("cal-03-scheduled")
+    waitFor(row("Sin fecha · 2"), 3)
+
+    // Pull the week strip down to open the month, push it up to close it.
+    app.otherElements["calendar.header"].swipeDown()
+    waitFor(app.buttons["Mes siguiente"], 3)
+    shot("cal-04-month")
+    app.otherElements["calendar.header"].swipeUp()
+    try await Task.sleep(for: .seconds(1))
+    XCTAssertFalse(app.buttons["Mes siguiente"].exists)
+
+    // Pick tomorrow in the strip and add a task to it inline. (Dragging a task onto a day isn't covered:
+    // XCUITest's synthesized press-and-drag doesn't start a drag session on a List row with a context menu.)
+    app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Mañana")).firstMatch.tap()
+    waitFor(row("Reunión de equipo"))
+    app.textFields["calendar.add"].tap()
+    app.typeText("Comprar pasajes\n")
+    waitFor(row("Comprar pasajes"))
+    shot("cal-05-tomorrow")
   }
 
   @discardableResult
