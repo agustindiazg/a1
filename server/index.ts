@@ -453,6 +453,12 @@ const q = {
   deleteInvite: db.prepare("DELETE FROM project_invites WHERE project_id = ?"),
   idempotency: db.prepare("SELECT task_id FROM idempotency_keys WHERE user_id = ? AND op_key = ?"),
   insertIdempotency: db.prepare("INSERT OR IGNORE INTO idempotency_keys (op_key, user_id, task_id, created_at) VALUES (?, ?, ?, ?)"),
+  insertTask: db.prepare(
+    `INSERT INTO tasks
+      (project_id, title, position, due_date, due_time, due_tz, priority, recurrence, assigned_to,
+       created_by, created_via_token_id, created_via_name, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ),
   // "Your people": everyone sharing a project with ?1, most recently connected first
   // (the latest joined_at of either side across the projects you share), minus the members of project ?2
   // (the project being shared, so people who already have access don't use up the 8 slots).
@@ -2600,6 +2606,63 @@ route("PATCH", "/api/projects/:id/prefs", async (req, res, { user, params }) => 
   json(res, 200, next);
 }, { scope: "projects:write" });
 
+type NewTask = {
+  title: string;
+  dueDate: string | null;
+  dueTime: string | null;
+  dueTz: string | null;
+  priority: TaskPriority;
+  recurrence: RecurrenceRule | null;
+  subtasks: { title: string; done: boolean }[];
+  reminders: ReminderInput[];
+  assignedTo: number | null;
+};
+
+const blankTask = (title: string): NewTask => ({
+  title, dueDate: null, dueTime: null, dueTz: null, priority: 0, recurrence: null, subtasks: [], reminders: [], assignedTo: null,
+});
+
+type TaskCreator = { id: number; tokenId: number | null; tokenName: string | null };
+
+/** Inserts one task with its subtasks and reminders (call inside tx). */
+function insertTask(creator: TaskCreator, projectId: number, item: NewTask, { position, ts }: { position: number; ts: number }): TaskRow {
+  const { dueDate, dueTime, dueTz } = item;
+  const { lastInsertRowid } = q.insertTask.run(
+    projectId, item.title, position, dueDate, dueTime, dueTz, item.priority,
+    item.recurrence ? JSON.stringify(item.recurrence) : null, item.assignedTo,
+    creator.id, creator.tokenId, creator.tokenName, ts, ts,
+  );
+  const id = Number(lastInsertRowid);
+  if (item.subtasks.length > 0) replaceSubtasksForTask(id, item.subtasks, ts);
+  if (item.reminders.length > 0) replaceRemindersForTask(id, creator.id, dueDate, dueTime, dueTz, item.reminders, ts);
+  return getTask(id);
+}
+
+/**
+ * Inserts tasks on top of a project (call inside tx). Lists sort by position DESC, createdAt DESC, so
+ * the items get descending positions and timestamps to keep their given top-to-bottom order.
+ * One implementation for REST create, REST bulk paste and MCP add_tasks.
+ */
+function insertTasks(creator: TaskCreator, projectId: number, items: readonly NewTask[], now: number): TaskRow[] {
+  const basePos = nextTaskPosition(projectId);
+  return items.map((item, i) => {
+    const rank = items.length - 1 - i;
+    return insertTask(creator, projectId, item, { position: basePos + rank * 1024, ts: now + rank });
+  });
+}
+
+/** Live events for new tasks; a single new task also pushes "added to" to the other members. */
+function announceNewTasks(actorId: number, projectId: number, rows: TaskRow[]): void {
+  const [only] = rows;
+  if (rows.length !== 1 || !only) {
+    broadcastTaskRows(projectId, rows);
+    return;
+  }
+  broadcastTaskRow(projectId, only);
+  const projectRow = one<ProjectRow>(q.project, projectId);
+  if (projectRow) notifyProjectPush(projectId, actorId, { action: "added to", projectName: projectRow.name, body: only.title });
+}
+
 route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
   const projectId = Number(params["id"]);
   requireCan(user, projectId, "edit-tasks");
@@ -2623,46 +2686,15 @@ route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
   const reminders = body["reminders"] === undefined ? [] : parseReminderInputs(body["reminders"]);
   const assignedTo = body["assignedTo"] === undefined ? null : parseAssignee(body["assignedTo"], projectId);
   rejectTaskNotes(body["notes"]);
-  const viaTokenId = user.via === "token" ? user.tokenId : null;
-  const viaTokenName = user.via === "token" ? user.tokenName : null;
   const now = Date.now();
+  const item: NewTask = { title, dueDate, dueTime, dueTz, priority, recurrence, subtasks, reminders, assignedTo };
   const row = tx(() => {
-    const position = nextTaskPosition(projectId);
-    const { lastInsertRowid } = db
-      .prepare(
-        `INSERT INTO tasks
-          (project_id, title, position, due_date, due_time, due_tz, priority, recurrence, assigned_to,
-           created_by, created_via_token_id, created_via_name, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        projectId,
-        title,
-        position,
-        dueDate,
-        dueTime,
-        dueTz,
-        priority,
-        recurrence ? JSON.stringify(recurrence) : null,
-        assignedTo,
-        user.id,
-        viaTokenId,
-        viaTokenName,
-        now,
-        now,
-      );
-    const id = Number(lastInsertRowid);
-    if (subtasks.length > 0) replaceSubtasksForTask(id, subtasks, now);
-    if (reminders.length > 0) replaceRemindersForTask(id, user.id, dueDate, dueTime, dueTz, reminders, now);
-    if (clientOpId) q.insertIdempotency.run(clientOpId, user.id, id, now);
-    return getTask(id);
+    const created = insertTask(user, projectId, item, { position: nextTaskPosition(projectId), ts: now });
+    if (clientOpId) q.insertIdempotency.run(clientOpId, user.id, created.id, now);
+    return created;
   });
   const task = toTask(row, user.id);
-  broadcastTaskRow(projectId, row);
-  const projectRow = one<ProjectRow>(q.project, projectId);
-  if (projectRow) {
-    notifyProjectPush(projectId, user.id, { action: "added to", projectName: projectRow.name, body: task.title });
-  }
+  announceNewTasks(user.id, projectId, [row]);
   json(res, 201, task);
 }, { scope: "tasks:write" });
 
@@ -2673,22 +2705,7 @@ route("POST", "/api/projects/:id/tasks/bulk", async (req, res, { user, params })
   if (!Array.isArray(body["titles"]) || body["titles"].length === 0) throw new HttpError(400, "At least one title is required");
   if (body["titles"].length > 50) throw new HttpError(400, "At most 50 tasks can be added at once");
   const titles = body["titles"].map((raw) => text(raw, "Title"));
-  const viaTokenId = user.via === "token" ? user.tokenId : null;
-  const viaTokenName = user.via === "token" ? user.tokenName : null;
-  const base = Date.now();
-  const insert = db.prepare(
-    "INSERT INTO tasks (project_id, title, position, created_by, created_via_token_id, created_via_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-  );
-  const tasks = tx(() => {
-    const basePos = nextTaskPosition(projectId);
-    return titles.map((title, i) => {
-      // Preserve pasted top-to-bottom order under position DESC / createdAt DESC sorting.
-      const ts = base + (titles.length - 1 - i);
-      const pos = basePos + (titles.length - 1 - i) * 1024;
-      const { lastInsertRowid } = insert.run(projectId, title, pos, user.id, viaTokenId, viaTokenName, ts, ts);
-      return toTask(getTask(Number(lastInsertRowid)));
-    });
-  });
+  const tasks = tx(() => insertTasks(user, projectId, titles.map(blankTask), Date.now())).map((row) => toTask(row));
   broadcast(projectId, "tasks-batch", { projectId, tasks });
   json(res, 201, { tasks });
 }, { scope: "tasks:write" });
@@ -4687,39 +4704,9 @@ const mcpService: McpService = {
       };
     });
     const base = Date.now();
-    const insert = db.prepare(
-      `INSERT INTO tasks
-        (project_id, title, position, due_date, due_time, due_tz, priority, recurrence, assigned_to,
-         created_by, created_via_token_id, created_via_name, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
     const projectRow = one<ProjectRow>(q.project, projectId);
     const createdRows = tx(() => {
-      const basePos = nextTaskPosition(projectId);
-      const rows = parsed.map((item, i) => {
-        const ts = base + (parsed.length - 1 - i);
-        const pos = basePos + (parsed.length - 1 - i) * 1024;
-        const { lastInsertRowid } = insert.run(
-          projectId,
-          item.title,
-          pos,
-          item.dueDate,
-          item.dueTime,
-          item.dueTz,
-          item.priority,
-          item.recurrence ? JSON.stringify(item.recurrence) : null,
-          item.assignedTo,
-          user.id,
-          user.tokenId,
-          user.tokenName,
-          ts,
-          ts,
-        );
-        const taskId = Number(lastInsertRowid);
-        if (item.subtasks.length > 0) replaceSubtasksForTask(taskId, item.subtasks, ts);
-        if (item.reminders.length > 0) replaceRemindersForTask(taskId, user.id, item.dueDate, item.dueTime, item.dueTz, item.reminders, ts);
-        return getTask(taskId);
-      });
+      const rows = insertTasks(user, projectId, parsed, base);
       if (idempotencyKey) {
         const mcpResult = toMcpTasks(rows, new Map([[projectId, projectRow?.name ?? ""]]), user.id);
         db.prepare("INSERT OR IGNORE INTO mcp_idempotency_keys (op_key, user_id, response_json, created_at) VALUES (?, ?, ?, ?)")
@@ -4727,14 +4714,7 @@ const mcpService: McpService = {
       }
       return rows;
     });
-    if (createdRows.length === 1) {
-      broadcastTaskRow(projectId, createdRows[0]!);
-    } else {
-      broadcastTaskRows(projectId, createdRows);
-    }
-    if (projectRow && createdRows.length === 1) {
-      notifyProjectPush(projectId, user.id, { action: "added to", projectName: projectRow.name, body: createdRows[0]!.title });
-    }
+    announceNewTasks(user.id, projectId, createdRows);
     return { tasks: toMcpTasks(createdRows, new Map([[projectId, projectRow?.name ?? ""]]), user.id), deduplicated: false };
   },
 
