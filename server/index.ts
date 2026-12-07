@@ -4367,13 +4367,16 @@ route("PATCH", "/api/me/tag-colors", async (req, res, { user }) => {
 
 route("POST", "/api/notes", async (req, res, { user }) => {
   const body = await readJson(req);
-  const row = createNote(user, {
+  const tags = parseTags(body.tags);
+  const created = createNote(user, {
     projectId: parseOptionalId(body.projectId, "projectId"),
     title: parseNoteTitle(body.title),
     icon: body.icon === undefined ? null : parseIcon(body.icon),
     body: body.body === undefined ? "" : parseNoteMarkdown(body.body, "body"),
     parentId: parseOptionalId(body.parentId, "parentId"),
   });
+  if (tags.length > 0) changeTags(user, "notes", created.id, { add: tags });
+  const row = tags.length > 0 ? one<NoteRow>(qNotes.live, created.id)! : created;
   json(res, 201, toNote(row));
 }, { scope: "notes:write", maxBody: NOTE_REQUEST_MAX_CHARS });
 

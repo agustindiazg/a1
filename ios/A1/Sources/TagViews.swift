@@ -6,6 +6,23 @@ extension ProjectColor {
   var tagForeground: Color { color.mix(with: .primary, by: 0.4) }
 }
 
+/// A colored dot for a menu item. Menus tint SF Symbols with the accent color, so the dot is an image
+/// that keeps its own color.
+func tagDot(_ color: ProjectColor) -> Image {
+  #if os(macOS)
+  let config = NSImage.SymbolConfiguration(paletteColors: [NSColor(color.color)])
+  if let image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
+    image.isTemplate = false
+    return Image(nsImage: image)
+  }
+  #else
+  if let image = UIImage(systemName: "circle.fill")?.withTintColor(UIColor(color.color), renderingMode: .alwaysOriginal) {
+    return Image(uiImage: image)
+  }
+  #endif
+  return Image(systemName: "circle.fill")
+}
+
 /// A tag as a tinted pill in its color (web: TagPill).
 struct TagPill: View {
   let tag: String
@@ -133,7 +150,7 @@ struct TagsMenu<MenuLabel: View>: View {
       }
       ForEach(others, id: \.self) { tag in
         Button { change(tag, true) } label: {
-          Label { Text(tag) } icon: { Image(systemName: "circle.fill").foregroundStyle(Tags.color(tag, in: colors).color) }
+          Label { Text(tag) } icon: { tagDot(Tags.color(tag, in: colors)) }
         }
         .disabled(full)
       }
@@ -296,7 +313,7 @@ struct TagFilterMenuItems: View {
           if active == key {
             Label(tag, systemImage: "checkmark")
           } else {
-            Label { Text(tag) } icon: { Image(systemName: "circle.fill").foregroundStyle(Tags.color(tag, in: colors).color) }
+            Label { Text(tag) } icon: { tagDot(Tags.color(tag, in: colors)) }
           }
         }
       }

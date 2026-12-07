@@ -103,3 +103,10 @@ test("a tag's default color depends only on its name (the Apple app computes the
   assert.equal(tagColor("  VIAJE ", undefined), "orange");
   assert.equal(tagColor("Viaje", { viaje: "blue" }), "blue");
 });
+
+test("a note can be created with tags, like tasks, links and projects", async () => {
+  const { c } = await signup("tags_note_create");
+  const note = (await c<Note>("POST", "/api/notes", { title: "Itinerario", tags: ["Planificación", "planificación"] })).body;
+  assert.deepEqual(note.tags, ["Planificación"]);
+  assert.equal((await c("POST", "/api/notes", { title: "Mal", tags: [""] })).status, 400);
+});

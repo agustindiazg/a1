@@ -329,6 +329,7 @@ struct HomeProjectRow: View {
             ProjectTagsLine(project: project)
           }
         }
+        .layoutPriority(1) // the name gets its width before the trailing count and buttons
         if project.members.count > 1 {
           Image(systemName: "person.2.fill").font(.caption).foregroundStyle(.secondary)
         }
