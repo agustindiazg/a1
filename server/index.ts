@@ -26,6 +26,7 @@ import {
   type McpService,
   type McpTask,
   type McpTaskUpdateInput,
+  pickTaskUpdate,
 } from "./mcp.ts";
 import {
   OAuthError,
@@ -2731,107 +2732,11 @@ route("POST", "/api/projects/:id/uncheck-all", (_req, res, { user, params }) => 
 }, { scope: "tasks:write" });
 
 route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
-  const existing = getTask(Number(params["id"]));
-  requireCan(user, existing.project_id, "edit-tasks");
   const body = await readJson(req);
-  const title = body["title"] === undefined ? existing.title : text(body["title"], "Title");
-  const done = body["done"] === undefined ? existing.done === 1 : body["done"] === true;
-  const completedBy = done ? (existing.done ? existing.completed_by : user.id) : null;
-  const dueDate = body["dueDate"] === undefined ? existing.due_date : parseDueDate(body["dueDate"]);
-  let dueTime = body["dueTime"] === undefined ? (existing.due_time ?? null) : parseDueTime(body["dueTime"]);
-  if (dueDate === null) dueTime = null;
-  let dueTz = body["dueTz"] === undefined ? (existing.due_tz ?? null) : parseDueTz(body["dueTz"]);
-  if (dueTime && !dueTz) dueTz = userTimezone(user.id);
-  const priority = body["priority"] === undefined ? parsePriority(existing.priority) : parsePriority(body["priority"]);
-  const recurrence =
-    body["recurrence"] === undefined ? parseStoredRecurrence(existing.recurrence ?? null) : parseRecurrence(body["recurrence"]);
-  const subtasksInput = body["subtasks"] === undefined ? undefined : parseSubtaskInputs(body["subtasks"]);
-  const remindersInput = body["reminders"] === undefined ? undefined : parseReminderInputs(body["reminders"]);
-  rejectTaskNotes(body["notes"]);
-  let nextProjectId = existing.project_id;
-  if (body["projectId"] !== undefined) {
-    const parsed = Number(body["projectId"]);
-    if (!Number.isInteger(parsed)) throw new HttpError(400, "Invalid projectId");
-    requireCan(user, parsed, "edit-tasks");
-    nextProjectId = parsed;
-  }
-  let assignedTo: number | null;
-  if (body["assignedTo"] !== undefined) {
-    assignedTo = parseAssignee(body["assignedTo"], nextProjectId);
-  } else if (nextProjectId !== existing.project_id && existing.assigned_to !== null && !q.isMember.get(nextProjectId, existing.assigned_to)) {
-    assignedTo = null;
-  } else {
-    assignedTo = existing.assigned_to;
-  }
-  let position = existing.position;
-  if (body["position"] !== undefined) {
-    if (typeof body["position"] !== "number" || !Number.isFinite(body["position"])) {
-      throw new HttpError(400, "position must be a finite number");
-    }
-    position = body["position"];
-  } else if (nextProjectId !== existing.project_id) {
-    position = nextTaskPosition(nextProjectId);
-  }
-  const now = Date.now();
-  const dueChanged = dueDate !== existing.due_date || dueTime !== (existing.due_time ?? null) || dueTz !== (existing.due_tz ?? null);
-
-  const { updatedRow, nextRow } = tx(() => {
-    db.prepare(
-      `UPDATE tasks SET project_id = ?, title = ?, done = ?, position = ?, due_date = ?, due_time = ?, due_tz = ?,
-         priority = ?, recurrence = ?, assigned_to = ?, completed_by = ?, updated_at = ?
-       WHERE id = ?`,
-    ).run(
-      nextProjectId,
-      title,
-      done ? 1 : 0,
-      position,
-      dueDate,
-      dueTime,
-      dueTz,
-      priority,
-      recurrence ? JSON.stringify(recurrence) : null,
-      assignedTo,
-      completedBy,
-      now,
-      existing.id,
-    );
-    if (subtasksInput !== undefined) replaceSubtasksForTask(existing.id, subtasksInput, now);
-    if (remindersInput !== undefined) {
-      replaceRemindersForTask(existing.id, user.id, dueDate, dueTime, dueTz, remindersInput, now);
-    } else if (dueChanged) {
-      recalculateOffsetReminders(existing.id, dueDate, dueTime, dueTz);
-    }
-
-    let spawned: TaskRow | null = null;
-    if (!existing.done && done && recurrence) {
-      spawned = spawnNextRecurrence(getTask(existing.id), recurrence, user.id, now);
-    }
-    return { updatedRow: getTask(existing.id), nextRow: spawned };
-  });
-
-  const task = toTask(updatedRow, user.id);
-  const nextTask = nextRow ? toTask(nextRow, user.id) : undefined;
-  const rowsToSend = nextRow ? [updatedRow, nextRow] : [updatedRow];
-
-  if (nextProjectId !== existing.project_id) {
-    const oldMembers = memberIds(existing.project_id);
-    const newMembers = memberIds(nextProjectId);
-    const newSet = new Set(newMembers);
-    const removedFor = oldMembers.filter((uid) => !newSet.has(uid));
-    if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: task.id, projectId: existing.project_id });
-    if (rowsToSend.length === 1) broadcastTaskRow(nextProjectId, updatedRow, newMembers);
-    else broadcastTaskRows(nextProjectId, rowsToSend, newMembers);
-  } else {
-    if (rowsToSend.length === 1) broadcastTaskRow(task.projectId, updatedRow);
-    else broadcastTaskRows(task.projectId, rowsToSend);
-  }
-  if (!existing.done && task.done) {
-    const projectRow = one<ProjectRow>(q.project, task.projectId);
-    if (projectRow) {
-      notifyProjectPush(task.projectId, user.id, { action: "completed in", projectName: projectRow.name, body: task.title });
-    }
-  }
-  const response: TaskPatchResponse = nextTask ? { ...task, nextTask } : task;
+  const input = { ...pickTaskUpdate(body), taskId: Number(params["id"]), position: body["position"] };
+  const result = tx(() => applyTaskUpdate(user, input, "rest", Date.now()));
+  announceTaskUpdate(user.id, result);
+  const response: TaskPatchResponse = result.nextRow ? { ...result.task, nextTask: toTask(result.nextRow, user.id) } : result.task;
   json(res, 200, response);
 }, { scope: "tasks:write" });
 
@@ -3287,7 +3192,7 @@ function requireNoteTaskWrite(actor: NoteActor, projectId: number): void {
   }
 }
 
-type NoteTaskUpdate = ReturnType<typeof applySingleTaskUpdate>;
+type NoteTaskUpdate = TaskUpdateResult;
 /** Task changes made while saving a note, to announce once the transaction committed. */
 type NoteTaskChanges = { projectId: number; created: TaskRow[]; updated: NoteTaskUpdate[]; deletedIds: number[] };
 
@@ -3371,7 +3276,7 @@ function reconcileNoteTasks(actor: NoteActor, noteId: number, taskProjectId: num
       if (title.length > 500) throw new HttpError(400, `Task title is too long: "${title.slice(0, 40)}…"`);
       if (relink) qNotes.linkTask.run(noteId, taskId);
       if (restore) qNotes.untrashTask.run(now, taskId);
-      changes.updated.push(applySingleTaskUpdate(actor, input, now));
+      changes.updated.push(applyTaskUpdate(actor, input, "mcp", now));
     }
     if (line.id !== taskId) lineEdits.set(line.index, renderTaskLine({ ...line, title, id: taskId }));
   }
@@ -3427,7 +3332,7 @@ function moveNoteTasks(actor: NoteActor, noteId: number, toProjectId: number, no
   if (tasks.length === 0) return [];
   requireNoteTaskWrite(actor, tasks[0]!.project_id);
   requireNoteTaskWrite(actor, toProjectId);
-  return tasks.map((t) => applySingleTaskUpdate(actor, { taskId: t.id, projectId: toProjectId }, now));
+  return tasks.map((t) => applyTaskUpdate(actor, { taskId: t.id, projectId: toProjectId }, "mcp", now));
 }
 
 function announceMovedTasks(moved: NoteTaskUpdate[]): void {
@@ -4442,7 +4347,42 @@ function resolveAssignedToFilter(
   return { kind: "user", userId: found.id };
 }
 
-function applySingleTaskUpdate(user: { id: number; allowedProjectIds?: ReadonlySet<number> | null }, input: McpTaskUpdateInput, now: number) {
+/**
+ * Where an update comes from. REST (web, iOS) and MCP (agents, note sync) share one implementation and
+ * differ only here: MCP also takes usernames as assignees, and rejects projectId < 1 itself.
+ */
+type UpdateSurface = "rest" | "mcp";
+
+function parseTargetProject(surface: UpdateSurface, raw: unknown): number {
+  const id = Number(raw);
+  switch (surface) {
+    case "rest":
+      if (!Number.isInteger(id)) throw new HttpError(400, "Invalid projectId");
+      return id;
+    case "mcp":
+      if (!Number.isInteger(id) || id < 1) throw new HttpError(400, "Invalid projectId");
+      return id;
+  }
+}
+
+function parseAssigneeFrom(surface: UpdateSurface, raw: unknown, projectId: number): number | null {
+  switch (surface) {
+    case "rest":
+      return parseAssignee(raw, projectId);
+    case "mcp":
+      return parseMcpAssignee(raw, projectId);
+  }
+}
+
+type TaskUpdateResult = { existing: TaskRow; updatedRow: TaskRow; nextRow: TaskRow | null; task: Task; movedFrom: number | null };
+
+/** Applies one task update; call inside tx. `position` is REST-only (MCP never sends it). */
+function applyTaskUpdate(
+  user: { id: number; allowedProjectIds?: ReadonlySet<number> | null },
+  input: McpTaskUpdateInput & { position?: unknown },
+  surface: UpdateSurface,
+  now: number,
+): TaskUpdateResult {
   const existing = getTask(input.taskId);
   requireCan(user, existing.project_id, "edit-tasks");
   const title = input.title === undefined ? existing.title : text(input.title, "Title");
@@ -4461,20 +4401,24 @@ function applySingleTaskUpdate(user: { id: number; allowedProjectIds?: ReadonlyS
   rejectTaskNotes(input.notes);
   let nextProjectId = existing.project_id;
   if (input.projectId !== undefined) {
-    const parsed = Number(input.projectId);
-    if (!Number.isInteger(parsed) || parsed < 1) throw new HttpError(400, "Invalid projectId");
-    requireCan(user, parsed, "edit-tasks");
-    nextProjectId = parsed;
+    nextProjectId = parseTargetProject(surface, input.projectId);
+    requireCan(user, nextProjectId, "edit-tasks");
   }
   let assignedTo: number | null;
   if (input.assignedTo !== undefined) {
-    assignedTo = parseMcpAssignee(input.assignedTo, nextProjectId);
+    assignedTo = parseAssigneeFrom(surface, input.assignedTo, nextProjectId);
   } else if (nextProjectId !== existing.project_id && existing.assigned_to !== null && !q.isMember.get(nextProjectId, existing.assigned_to)) {
     assignedTo = null;
   } else {
     assignedTo = existing.assigned_to;
   }
-  const position = nextProjectId !== existing.project_id ? nextTaskPosition(nextProjectId) : existing.position;
+  let position = existing.position;
+  if (input.position !== undefined) {
+    if (typeof input.position !== "number" || !Number.isFinite(input.position)) throw new HttpError(400, "position must be a finite number");
+    position = input.position;
+  } else if (nextProjectId !== existing.project_id) {
+    position = nextTaskPosition(nextProjectId);
+  }
   const dueChanged = dueDate !== existing.due_date || dueTime !== (existing.due_time ?? null) || dueTz !== (existing.due_tz ?? null);
 
   db.prepare(
@@ -4515,6 +4459,28 @@ function applySingleTaskUpdate(user: { id: number; allowedProjectIds?: ReadonlyS
     task: toTask(updatedRow, user.id),
     movedFrom: nextProjectId !== existing.project_id ? existing.project_id : null,
   };
+}
+
+/** Live events for one applied update; a moved task also leaves members who lost access to it. */
+function sendTaskUpdate({ updatedRow, nextRow, task, movedFrom }: TaskUpdateResult): void {
+  const recipients = memberIds(task.projectId);
+  if (movedFrom !== null) {
+    const stillIn = new Set(recipients);
+    const removedFor = memberIds(movedFrom).filter((uid) => !stillIn.has(uid));
+    if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: task.id, projectId: movedFrom });
+  }
+  if (nextRow) broadcastTaskRows(task.projectId, [updatedRow, nextRow], recipients);
+  else broadcastTaskRow(task.projectId, updatedRow, recipients);
+}
+
+/** sendTaskUpdate plus the "completed in" push when the update checked the task off. */
+function announceTaskUpdate(actorId: number, result: TaskUpdateResult): void {
+  sendTaskUpdate(result);
+  const { existing, task } = result;
+  const projectRow = one<ProjectRow>(q.project, task.projectId);
+  if (!existing.done && task.done && projectRow) {
+    notifyProjectPush(task.projectId, actorId, { action: "completed in", projectName: projectRow.name, body: task.title });
+  }
 }
 
 const mcpService: McpService = {
@@ -4773,51 +4739,28 @@ const mcpService: McpService = {
   },
 
   updateTask(user, input) {
-    const now = Date.now();
-    const { existing, updatedRow, nextRow, task, movedFrom } = tx(() => applySingleTaskUpdate(user, input, now));
-    const rowsToSend = nextRow ? [updatedRow, nextRow] : [updatedRow];
-    if (movedFrom !== null) {
-      const oldMembers = memberIds(movedFrom);
-      const newMembers = memberIds(task.projectId);
-      const newSet = new Set(newMembers);
-      const removedFor = oldMembers.filter((uid) => !newSet.has(uid));
-      if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: task.id, projectId: movedFrom });
-      if (rowsToSend.length === 1) broadcastTaskRow(task.projectId, updatedRow, newMembers);
-      else broadcastTaskRows(task.projectId, rowsToSend, newMembers);
-    } else {
-      if (rowsToSend.length === 1) broadcastTaskRow(task.projectId, updatedRow);
-      else broadcastTaskRows(task.projectId, rowsToSend);
-    }
-    const projectRow = one<ProjectRow>(q.project, task.projectId);
-    if (!existing.done && task.done && projectRow) {
-      notifyProjectPush(task.projectId, user.id, { action: "completed in", projectName: projectRow.name, body: task.title });
-    }
-    return toMcpTasks([updatedRow], new Map([[task.projectId, projectRow?.name ?? ""]]), user.id)[0]!;
+    const result = tx(() => applyTaskUpdate(user, input, "mcp", Date.now()));
+    announceTaskUpdate(user.id, result);
+    const projectName = one<ProjectRow>(q.project, result.task.projectId)?.name ?? "";
+    return toMcpTasks([result.updatedRow], new Map([[result.task.projectId, projectName]]), user.id)[0]!;
   },
 
   updateTasks(user, updates) {
     const now = Date.now();
-    const applied = tx(() => updates.map((u, i) => applySingleTaskUpdate(user, u, now + i)));
+    const applied = tx(() => updates.map((u, i) => applyTaskUpdate(user, u, "mcp", now + i)));
     const projectNames = new Map<number, string>();
     const byProject = new Map<number, TaskRow[]>();
     for (const item of applied) {
       if (!projectNames.has(item.task.projectId)) {
         projectNames.set(item.task.projectId, one<ProjectRow>(q.project, item.task.projectId)?.name ?? "");
       }
-      const rowsForItem = item.nextRow ? [item.updatedRow, item.nextRow] : [item.updatedRow];
       if (item.movedFrom !== null) {
-        const oldMembers = memberIds(item.movedFrom);
-        const newMembers = memberIds(item.task.projectId);
-        const newSet = new Set(newMembers);
-        const removedFor = oldMembers.filter((uid) => !newSet.has(uid));
-        if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: item.task.id, projectId: item.movedFrom });
-        if (rowsForItem.length === 1) broadcastTaskRow(item.task.projectId, item.updatedRow, newMembers);
-        else broadcastTaskRows(item.task.projectId, rowsForItem, newMembers);
-      } else {
-        const arr = byProject.get(item.task.projectId) ?? [];
-        arr.push(...rowsForItem);
-        byProject.set(item.task.projectId, arr);
+        sendTaskUpdate(item);
+        continue;
       }
+      const arr = byProject.get(item.task.projectId) ?? [];
+      arr.push(item.updatedRow, ...(item.nextRow ? [item.nextRow] : []));
+      byProject.set(item.task.projectId, arr);
     }
     for (const [lid, projectRows] of byProject) {
       if (projectRows.length === 1) broadcastTaskRow(lid, projectRows[0]!);
