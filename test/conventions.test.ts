@@ -9,7 +9,7 @@ const DIRECTIVE = /\b((?:eslint|oxlint)-disable(?:-next-line|-line)?|@ts-ignore|
 
 test("no lint or type-check suppression directives in source", async () => {
   const offenders: string[] = [];
-  for (const dir of ["server", "shared", "web/src", "test"]) {
+  for (const dir of ["server", "shared", "web/src", "test", "e2e"]) {
     for (const entry of await readdir(dir, { recursive: true })) {
       if (!/\.(ts|tsx)$/.test(entry) || `${dir}/${entry}` === "test/conventions.test.ts") continue;
       const lines = (await readFile(`${dir}/${entry}`, "utf8")).split("\n");
