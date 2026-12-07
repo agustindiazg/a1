@@ -29,7 +29,7 @@ describe("shared recurrence engine", () => {
     const step1 = computeNextOccurrence(counted, "2026-11-30", "2026-11-30");
     assert.equal(step1?.nextDueDate, "2026-12-01");
     assert.equal(step1?.nextRule.remainingCount, 1);
-    assert.equal(computeNextOccurrence(step1!.nextRule, "2026-12-01", "2026-12-01"), null);
+    assert.equal(computeNextOccurrence(step1.nextRule, "2026-12-01", "2026-12-01"), null);
 
     // Formatting & validation
     assert.equal(formatRecurrenceSummary({ freq: "weekly", interval: 1, mode: "schedule", byWeekday: [1, 2, 3, 4, 5] }, "es"), "Días hábiles (L–V)");
@@ -175,7 +175,7 @@ describe("power features end-to-end (priorities, subtasks, reminders, recurrence
       assert.equal(completeRes.body.done, true);
       assert.equal(completeRes.body.recurrence, null);
       assert.ok(completeRes.body.nextTask, "expected nextTask to be spawned");
-      const nextTask = completeRes.body.nextTask!;
+      const nextTask = completeRes.body.nextTask;
       assert.equal(nextTask.done, false);
       assert.equal(nextTask.dueDate, "2027-01-05");
       assert.equal(nextTask.dueTime, "10:00");
@@ -232,7 +232,7 @@ describe("power features end-to-end (priorities, subtasks, reminders, recurrence
         },
       });
       assert.equal(mcpAdd.error, undefined);
-      const addedMcp = (mcpAdd.result?.structuredContent?.tasks as { priority: number; subtasks: unknown[]; recurrence: RecurrenceRule | null }[])[0]!;
+      const addedMcp = (mcpAdd.result?.structuredContent?.["tasks"] as { priority: number; subtasks: unknown[]; recurrence: RecurrenceRule | null }[])[0]!;
       assert.equal(addedMcp.priority, 2);
       assert.equal(addedMcp.subtasks.length, 2);
       assert.equal(addedMcp.recurrence?.freq, "weekly");
@@ -242,7 +242,7 @@ describe("power features end-to-end (priorities, subtasks, reminders, recurrence
         arguments: { projectId, priority: 2, hasRecurrence: true },
       });
       assert.equal(mcpGet.error, undefined);
-      const filtered = mcpGet.result?.structuredContent?.tasks as { title: string }[];
+      const filtered = mcpGet.result?.structuredContent?.["tasks"] as { title: string }[];
       assert.equal(filtered.length, 1);
       assert.equal(filtered[0]!.title, "Backup semanal");
     } finally {

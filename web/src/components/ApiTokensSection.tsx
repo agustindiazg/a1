@@ -208,7 +208,7 @@ export function ApiTokensSection() {
         <Field className="flex flex-col gap-2">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <FieldLabel className="text-sm font-medium">{t("tokens.accessLabel", locale)}</FieldLabel>
-            <SegmentedControl value={preset} onValueChange={(v) => v && setPreset(v as TokenScopePreset)}>
+            <SegmentedControl value={preset} onValueChange={(v) => v && setPreset(v)}>
               <SegmentedControlIndicator />
               {PRESETS.map((p) => (
                 <SegmentedControlItem key={p.value} value={p.value}>
@@ -226,7 +226,7 @@ export function ApiTokensSection() {
           <Field className="flex flex-col gap-2">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <FieldLabel className="text-sm font-medium">{t("tokens.projectsAccessLabel", locale)}</FieldLabel>
-              <SegmentedControl value={projectMode} onValueChange={(v) => v && setProjectMode(v as "all" | "selected")}>
+              <SegmentedControl value={projectMode} onValueChange={(v) => v && setProjectMode(v)}>
                 <SegmentedControlIndicator />
                 <SegmentedControlItem value="all">{t("tokens.projectsAll", locale)}</SegmentedControlItem>
                 <SegmentedControlItem value="selected">{t("tokens.projectsSelected", locale)}</SegmentedControlItem>
@@ -261,7 +261,7 @@ export function ApiTokensSection() {
 
         <Field className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <FieldLabel className="text-sm font-medium">{t("tokens.expiryLabel", locale)}</FieldLabel>
-          <SegmentedControl value={expiry} onValueChange={(v) => v && setExpiry(v as ExpiryChoice)}>
+          <SegmentedControl value={expiry} onValueChange={(v) => v && setExpiry(v)}>
             <SegmentedControlIndicator />
             {EXPIRIES.map((e) => (
               <SegmentedControlItem key={e.value} value={e.value}>

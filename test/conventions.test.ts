@@ -2,11 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 
-// This repo has no ESLint, so `eslint-disable` comments silence nothing, and the type checker is the
-// only linter: `@ts-ignore` / `@ts-nocheck` / `@ts-expect-error` turn it off for a line or a file.
-// The constraint behind such a comment belongs in the code (a type, a narrower cast with a reason)
-// or in a plain comment saying what is intentional.
-const DIRECTIVE = /\b(eslint-disable(?:-next-line|-line)?|@ts-ignore|@ts-nocheck|@ts-expect-error)\b/;
+// oxlint (npm run lint) and tsc are the linters, and neither may be switched off inline: no
+// eslint-/oxlint-disable, @ts-ignore, @ts-nocheck or @ts-expect-error. The constraint behind such a
+// comment belongs in the code (a type, a validated cast) or in a plain comment saying what is intentional.
+const DIRECTIVE = /\b((?:eslint|oxlint)-disable(?:-next-line|-line)?|@ts-ignore|@ts-nocheck|@ts-expect-error)\b/;
 
 test("no lint or type-check suppression directives in source", async () => {
   const offenders: string[] = [];
@@ -23,6 +22,6 @@ test("no lint or type-check suppression directives in source", async () => {
   assert.deepEqual(
     offenders,
     [],
-    "Remove the suppression: fix the type (or add a precise cast), or replace it with a plain comment such as `// intentionally not on x` when the dependency list is deliberate. This repo has no ESLint, so eslint-disable does nothing.",
+    "Remove the suppression: fix the type (or add a precise cast), or replace it with a plain comment such as `// intentionally not on x` when the dependency list is deliberate. Lint rules are enforced by oxlint (npm run lint) with no inline opt-outs.",
   );
 });

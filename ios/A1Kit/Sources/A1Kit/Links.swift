@@ -11,6 +11,8 @@ public struct SavedLink: Codable, Hashable, Sendable, Identifiable {
   public var ownerId: UserID?
   public var url: String
   public var title: String
+  /// The note this link is a 🔗 line of ("- 🔗 [Title](https://…) ^l45"), or nil.
+  public var noteId: NoteID?
   public var createdAt: Double
 
   public var host: String? { URL(string: url)?.host() }

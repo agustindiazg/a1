@@ -12,16 +12,27 @@ import Testing
     ])
   }
 
+  @Test func parsesLinkLines() {
+    let body = "- 🔗 [Docs \\[beta\\]](https://example.test/a) ^l1\n  * 🔗 <https://example.test/b>\n+ 🔗 https://example.test/c ^l3\n- 🔗 [Docs](https://example.test/a) plus a comment\n- 🔗 mailto:x@example.test\n```\n- 🔗 https://example.test/fenced\n```"
+    #expect(NoteLines.parseLinks(body) == [
+      LinkLine(index: 0, title: "Docs [beta]", url: "https://example.test/a", id: 1),
+      LinkLine(index: 1, title: nil, url: "https://example.test/b", id: nil),
+      LinkLine(index: 2, title: nil, url: "https://example.test/c", id: 3),
+    ])
+  }
+
   @Test func idsAreHiddenWhileEditingAndPutBack() {
-    let body = "Intro\n- [ ] Milk 📅 2026-12-01 ^t7\n- [x] Pack ^t3 📅 2026-12-02"
-    let (text, ids) = NoteLines.withoutTaskIds(body)
-    #expect(text == "Intro\n- [ ] Milk 📅 2026-12-01\n- [x] Pack 📅 2026-12-02")
-    #expect(ids == [nil, 7, 3])
-    #expect(NoteLines.withTaskIds(text, ids: ids) == "Intro\n- [ ] Milk 📅 2026-12-01 ^t7\n- [x] Pack 📅 2026-12-02 ^t3")
+    let body = "Intro\n- [ ] Milk 📅 2026-12-01 ^t7\n- [x] Pack ^t3 📅 2026-12-02\n- 🔗 [Docs](https://example.test/docs) ^l4"
+    let (text, ids) = NoteLines.withoutLineIds(body)
+    #expect(text == "Intro\n- [ ] Milk 📅 2026-12-01\n- [x] Pack 📅 2026-12-02\n- 🔗 [Docs](https://example.test/docs)")
+    #expect(ids == [nil, "t7", "t3", "l4"])
+    #expect(NoteLines.withLineIds(text, ids: ids) == "Intro\n- [ ] Milk 📅 2026-12-01 ^t7\n- [x] Pack 📅 2026-12-02 ^t3\n- 🔗 [Docs](https://example.test/docs) ^l4")
+    // An id never lands on the other kind of line.
+    #expect(NoteLines.withLineIds("- [ ] Pack\n- 🔗 https://example.test", ids: ["l1", "t2"]) == "- [ ] Pack\n- 🔗 https://example.test")
   }
 
   @Test func trackerFollowsEdits() {
-    var (text, tracker) = TaskIdTracker.load("# Trip\n- [ ] Book hotel ^t12\n- [x] Pack ^t3\nNotes")
+    var (text, tracker) = LineIdTracker.load("# Trip\n- [ ] Book hotel ^t12\n- [x] Pack ^t3\nNotes")
     #expect(text == "# Trip\n- [ ] Book hotel\n- [x] Pack\nNotes")
     func edit(_ range: NSRange, _ replacement: String) {
       text = (text as NSString).replacingCharacters(in: range, with: replacement)
@@ -58,6 +69,7 @@ import Testing
     let recurring = TextMerge.merge(base: "Intro\n- [x] Water ^t7\nnotes", mine: "Intro\n- [x] Water ^t7\nnotes, longer", theirs: "Intro\n- [x] Water ^t7\n- [ ] Water ^t8\nnotes")
     #expect(recurring.text == "Intro\n- [x] Water ^t7\n- [ ] Water ^t8\nnotes, longer")
     #expect(TextMerge.merge(base: "a", mine: "a\n- [ ] Paint", theirs: "a\n- [ ] Electrician ^t80").text == "a\n- [ ] Electrician ^t80\n- [ ] Paint")
+    #expect(TextMerge.merge(base: "a", mine: "a\n- [ ] Paint", theirs: "a\n- 🔗 [Docs](https://example.test) ^l5").text == "a\n- 🔗 [Docs](https://example.test) ^l5\n- [ ] Paint")
     #expect(TextMerge.merge(base: "a\ncmd\nb", mine: "a\n```\ncmd\n```\nb", theirs: "a\n- [ ] Fix ^t5\ncmd\nb").text == "a\n- [ ] Fix ^t5\n```\ncmd\n```\nb")
     #expect(TextMerge.merge(base: "- [ ] Bu", mine: "- [ ] Buy bread", theirs: "- [ ] Bu ^t9").text == "- [ ] Buy bread")
     #expect(TextMerge.merge(base: "- [ ] Buy ", mine: "- [ ] Buy bread", theirs: "- [ ] Buy ^t9").text == "- [ ] Buy bread")

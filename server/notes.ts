@@ -85,8 +85,8 @@ export function appendMarkdown(body: string, markdown: string, afterHeading?: st
   return joinBlocks(lines.slice(0, cut).join("\n"), markdown, lines.slice(cut).join("\n"));
 }
 
-/** Task ids hidden in task lines (`^t123`) never show in excerpts or snippets. */
-const TASK_ID_MARK = /\s\^t\d+\b/g;
+/** Ids hidden in task lines (`^t123`) and link lines (`^l45`) never show in excerpts or snippets. */
+const TASK_ID_MARK = /\s\^[tl]\d+\b/g;
 
 /** The first words of the body as plain text, for lists. */
 export function excerptOf(body: string, max = 160): string {
@@ -106,7 +106,7 @@ export function excerptOf(body: string, max = 160): string {
   return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
-/** Removes the hidden task ids from a search snippet. */
+/** Removes the hidden task and link ids from a search snippet. */
 export function cleanSnippet(snippet: string): string {
   return snippet.replace(TASK_ID_MARK, "").replace(/\s+/g, " ").trim();
 }
@@ -125,10 +125,10 @@ export function ftsQuery(input: string): string | null {
   return words.map((w, i) => `"${w}"${i === words.length - 1 ? "*" : ""}`).join(" ");
 }
 
-// ---------- task lines (parsing shared with the web editor) ----------
+// ---------- task and link lines (parsing shared with the web editor) ----------
 
-export { parseTaskLines, renderTaskLine, type TaskLine } from "../shared/note-lines.ts";
-import { TASK_LINE } from "../shared/note-lines.ts";
+export { parseLinkLines, parseTaskLines, renderLinkLine, renderTaskLine, type LinkLine, type TaskLine } from "../shared/note-lines.ts";
+import { LINK_LINE, TASK_LINE } from "../shared/note-lines.ts";
 
 /**
  * Rewrites lines by number (`null` removes the line), inserts lines after given line numbers
@@ -150,7 +150,8 @@ export function rewriteLines(
   });
   if (append.length > 0) {
     while (out.length > 0 && out[out.length - 1]!.trim() === "") out.pop();
-    if (out.length > 0 && !TASK_LINE.test(out[out.length - 1]!)) out.push("");
+    const last = out[out.length - 1];
+    if (last !== undefined && !TASK_LINE.test(last) && !LINK_LINE.test(last)) out.push("");
     out.push(...append, "");
   }
   return out.join("\n");

@@ -229,9 +229,9 @@ function schedulePersistSnapshot(): void {
       projects: [...state.projects.values()],
       tasks: [...state.tasks.values()],
       notes: [...state.notes.values()],
-      prefs: Object.fromEntries([...state.prefs.entries()]),
-      users: Object.fromEntries([...state.users.entries()]),
-      lastSeen: Object.fromEntries([...state.lastSeen.entries()]),
+      prefs: Object.fromEntries(state.prefs.entries()),
+      users: Object.fromEntries(state.users.entries()),
+      lastSeen: Object.fromEntries(state.lastSeen.entries()),
       views: [...state.customViews],
       onlineUserIds: [],
     };
@@ -478,7 +478,7 @@ async function flushOutbox(): Promise<boolean> {
       try {
         const res = await api<Task | ProjectPrefs | { ok: boolean } | void>(op.method, path, remapBody(op.body));
         if (op.tempTaskId !== undefined && res && typeof res === "object" && "id" in res) {
-          const saved = res as Task;
+          const saved = res;
           tempIdMap.set(op.tempTaskId, saved.id);
           set((s) => {
             const next = without(s.tasks, op.tempTaskId!);
@@ -1579,14 +1579,12 @@ export const actions = {
       const res = await api<{ task: Task }>("PATCH", `/api/subtasks/${subtaskId}`, patch);
       const saved = normalizeTask(res.task);
       set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      // A task with subtasks is done exactly when all of them are: checking the last one completes it,
+      // unchecking one reopens it.
       if (patch.done === true && !saved.done && saved.subtasks.length > 0 && saved.subtasks.every((st) => st.done)) {
-        toast(t("subtask.allDone"), {
-          description: saved.title,
-          action: {
-            label: t("subtask.completeParent"),
-            onAction: () => actions.checkTask(saved.id, true),
-          },
-        });
+        actions.checkTask(saved.id, true);
+      } else if (patch.done === false && saved.done) {
+        actions.checkTask(saved.id, false);
       }
       return true;
     } catch (err) {
@@ -1612,7 +1610,7 @@ export const actions = {
     }
   },
 
-  async promoteSubtask(taskId: number, subtaskId: number): Promise<void> {
+  async promoteSubtask(_taskId: number, subtaskId: number): Promise<void> {
     try {
       const res = await api<{ parentTask: Task; task: Task }>("POST", `/api/subtasks/${subtaskId}/promote`);
       const parent = normalizeTask(res.parentTask);

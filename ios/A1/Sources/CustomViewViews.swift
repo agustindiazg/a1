@@ -622,8 +622,9 @@ struct CustomViewSheet: View {
               }
             }
             .frame(width: 40, height: 40)
-            TextField("Nombre (ej.: Compras)", text: $name)
+            TextField("Nombre", text: $name, prompt: Text("Nombre (ej.: Compras)"))
               .font(.body.weight(.medium))
+              .a1PlaceholderField()
               .focused($nameFocused)
               .submitLabel(.done)
               .onSubmit(save)
@@ -679,12 +680,12 @@ struct CustomViewSheet: View {
       .inlineNavigationTitle()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button(role: .cancel) { dismiss() } label: { Image(systemName: "xmark") }
+          Button(role: .cancel) { dismiss() } label: { SheetButtonLabel("Cancelar", systemImage: "xmark") }
             .accessibilityLabel("Cancelar")
         }
         ToolbarItem(placement: .confirmationAction) {
           Button(role: .confirm, action: save) {
-            if busy { ProgressView() } else { Image(systemName: "checkmark") }
+            SheetButtonLabel(existing == nil ? "Crear" : "Guardar", systemImage: "checkmark", busy: busy)
           }
           .disabled(!canSave)
           .accessibilityLabel(existing == nil ? "Crear vista" : "Guardar")

@@ -130,7 +130,7 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
           <>
             {/* Lets password managers fill the right account's password. */}
             <input type="text" name="username" autoComplete="username" value={user?.username ?? ""} readOnly hidden />
-            <Field name="password" invalid={wrong ? true : undefined}>
+            <Field name="password" invalid={Boolean(wrong)}>
               <FieldLabel className="text-sm font-medium">{t("account.currentPassword", locale)}</FieldLabel>
               <PasswordInput
                 value={password}

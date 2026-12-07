@@ -73,10 +73,8 @@ import {
   AVATAR_TYPES,
   DEFAULT_COMPLETED_MODE,
   DISPLAY_NAME_MAX,
-  GUEST_PREFIX,
   PASSWORD_MIN,
   USERNAME_MAX,
-  USERNAME_PATTERN,
   type CompletedMode,
   type Me,
   type SessionInfo,
@@ -435,7 +433,7 @@ function ProfileSection({ me }: { me: Me }) {
     <div className="flex flex-col gap-6">
       <PhotoPicker me={me} />
       <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
-        <Field name="displayName" invalid={displayNameError ? true : undefined}>
+        <Field name="displayName" invalid={Boolean(displayNameError)}>
           <FieldLabel className="text-sm font-medium">{t("profile.displayName", locale)}</FieldLabel>
           <Input
             value={displayNameDraft}
@@ -456,7 +454,7 @@ function ProfileSection({ me }: { me: Me }) {
             </FieldError>
           )}
         </Field>
-        <Field name="username" disabled={me.guest} invalid={usernameError ? true : undefined}>
+        <Field name="username" disabled={me.guest} invalid={Boolean(usernameError)}>
           <FieldLabel className="text-sm font-medium">{t("profile.username", locale)}</FieldLabel>
           <div className="relative sm:max-w-sm">
             <span aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-muted-foreground">
@@ -775,7 +773,7 @@ function EmailForm({ me }: { me: Me }) {
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-4">
-      <Field name="email" invalid={taken ? true : undefined}>
+      <Field name="email" invalid={Boolean(taken)}>
         <FieldLabel className="text-sm font-medium">{t("account.email", locale)}</FieldLabel>
         <Input
           ref={input}
@@ -898,7 +896,7 @@ function PasswordForm({ onChanged }: { onChanged: () => void }) {
       </h3>
       {/* Lets password managers attach the new password to the right account. */}
       <input type="text" name="username" autoComplete="username" value={user?.username ?? ""} readOnly hidden />
-      <Field name="currentPassword" invalid={wrong ? true : undefined}>
+      <Field name="currentPassword" invalid={Boolean(wrong)}>
         <FieldLabel className="text-sm font-medium">{t("account.currentPassword", locale)}</FieldLabel>
         <PasswordInput
           value={current}
@@ -925,7 +923,7 @@ function PasswordForm({ onChanged }: { onChanged: () => void }) {
         </Button>
         {temporaryNotice && <p role="status" className="text-sm text-muted-foreground">{temporaryNotice}</p>}
       </div>
-      <Field name="newPassword" invalid={tooShort ? true : undefined}>
+      <Field name="newPassword" invalid={Boolean(tooShort)}>
         <FieldLabel className="text-sm font-medium">{t("account.newPassword", locale)}</FieldLabel>
         <PasswordInput
           value={next}
@@ -1236,7 +1234,7 @@ function PreferencesSection() {
   return (
     <div className="flex flex-col gap-5">
       <PreferenceRow label={t("account.theme", locale)}>
-        <SegmentedControl value={theme} onValueChange={(v) => v && actions.setTheme(v as Theme)}>
+        <SegmentedControl value={theme} onValueChange={(v) => v && actions.setTheme(v)}>
           <SegmentedControlIndicator />
           {themes.map(({ value, key, icon: Icon }) => (
             <SegmentedControlItem key={value} value={value} className="gap-1.5">
@@ -1247,7 +1245,7 @@ function PreferencesSection() {
         </SegmentedControl>
       </PreferenceRow>
       <PreferenceRow label={t("account.density", locale)}>
-        <SegmentedControl value={density} onValueChange={(v) => v && actions.setDensity(v as Density)}>
+        <SegmentedControl value={density} onValueChange={(v) => v && actions.setDensity(v)}>
           <SegmentedControlIndicator />
           {densities.map(({ value, key }) => (
             <SegmentedControlItem key={value} value={value}>
@@ -1257,7 +1255,7 @@ function PreferencesSection() {
         </SegmentedControl>
       </PreferenceRow>
       <PreferenceRow label={t("account.language", locale)}>
-        <SegmentedControl value={locale} onValueChange={(v) => v && setLocale(v as Locale)}>
+        <SegmentedControl value={locale} onValueChange={(v) => v && setLocale(v)}>
           <SegmentedControlIndicator />
           {languages.map(({ value, label }) => (
             <SegmentedControlItem key={value} value={value} lang={value}>
@@ -1270,7 +1268,7 @@ function PreferencesSection() {
         <Select
           items={startViews.map(({ value, key }) => ({ value, label: t(key, locale) }))}
           value={user?.startView ?? "last"}
-          onValueChange={(v) => v && void actions.setStartView(v as StartView)}
+          onValueChange={(v) => v && void actions.setStartView(v)}
         >
           <SelectTrigger className={buttonVariants({ variant: "outline", className: "h-9 w-full justify-between font-normal sm:w-48" })}>
             <SelectValue />
@@ -1291,7 +1289,7 @@ function PreferencesSection() {
       <PreferenceRow label={t("project.completedTasks", locale)} hint={t("prefs.completedHint", locale)}>
         <SegmentedControl
           value={defaultCompleted}
-          onValueChange={(v) => v && void actions.setDefaultCompleted(v as CompletedMode)}
+          onValueChange={(v) => v && void actions.setDefaultCompleted(v)}
         >
           <SegmentedControlIndicator />
           {completedOptions.map(({ value, key }) => (

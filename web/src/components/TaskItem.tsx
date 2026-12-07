@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Input } from "@ui-sdk/react/input";
 import { type createMenuController, MenuTrigger } from "@ui-sdk/react/menu";
@@ -199,7 +199,7 @@ export function TaskItem({
         event.preventDefault();
         next.focus();
         if (getState().selectedTaskId !== null) {
-          const nextId = Number(next.dataset.taskId);
+          const nextId = Number(next.dataset["taskId"]);
           if (Number.isFinite(nextId)) actions.selectTask(nextId);
         }
       }
@@ -211,7 +211,7 @@ export function TaskItem({
         event.preventDefault();
         prev.focus();
         if (getState().selectedTaskId !== null) {
-          const prevId = Number(prev.dataset.taskId);
+          const prevId = Number(prev.dataset["taskId"]);
           if (Number.isFinite(prevId)) actions.selectTask(prevId);
         }
       }
@@ -317,7 +317,6 @@ export function TaskItem({
 
   const showSwipeLayer = isSwiping || swipeAction !== null;
   const hasDragSlot = draggable || reserveDragSpace;
-  const hasAssignee = Boolean(assignee || assigneeGone);
   // The note this task is a checkbox line of (read at render: rows re-render with their task).
   const fromNote = task.noteId !== null ? getState().notes.get(task.noteId) : undefined;
   const hasMetaLine = Boolean(meta || due || task.recurrence || hasPendingReminder || subtaskTotal > 0 || projectBadge || fromNote);
@@ -447,7 +446,7 @@ export function TaskItem({
           {
             transform: currentTranslate ? `translate3d(${currentTranslate}px, 0, 0)` : undefined,
             ...(accentColor ? { "--row-accent": accentColor } : {}),
-          } as CSSProperties
+          }
         }
         className={cn(
           "task-row-foreground flex flex-col px-4 md:rounded-lg md:px-2.5",

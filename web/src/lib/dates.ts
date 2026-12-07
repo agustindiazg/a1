@@ -28,7 +28,7 @@ export function addDaysIso(days: number, from = new Date()): string {
 
 export function parseIsoDate(iso: string): Date {
   const [y, m, d] = iso.split("-").map(Number);
-  return new Date(y!, m! - 1, d!);
+  return new Date(y!, m! - 1, d);
 }
 
 export function isOverdue(iso: string | null): boolean {

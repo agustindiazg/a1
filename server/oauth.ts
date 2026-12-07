@@ -76,7 +76,7 @@ function sendOAuthJson(res: ServerResponse, status: number, body?: unknown, extr
 }
 
 export function publicOrigin(req: IncomingMessage, trustProxy: string): string {
-  const configured = (process.env.PUBLIC_ORIGIN ?? "").trim().replace(/\/+$/, "");
+  const configured = (process.env["PUBLIC_ORIGIN"] ?? "").trim().replace(/\/+$/, "");
   if (configured) return configured;
   const host = (req.headers.host ?? "localhost:3000").trim();
   const forwardedProto = typeof req.headers["x-forwarded-proto"] === "string"
@@ -176,7 +176,7 @@ function isPrivateIp(addr: string): boolean {
 }
 
 function isCimdClientId(clientId: string): boolean {
-  const allowLocal = process.env.ALLOW_LOCAL_CIMD === "1";
+  const allowLocal = process.env["ALLOW_LOCAL_CIMD"] === "1";
   if (!clientId.startsWith("https://") && !(allowLocal && clientId.startsWith("http://"))) return false;
   try {
     const u = new URL(clientId);
@@ -196,7 +196,7 @@ async function fetchCimdClient(clientId: string): Promise<OAuthClientRow> {
     return cached;
   }
 
-  const allowLocal = process.env.ALLOW_LOCAL_CIMD === "1";
+  const allowLocal = process.env["ALLOW_LOCAL_CIMD"] === "1";
   const u = new URL(clientId);
   if (!allowLocal) {
     if (isLoopbackHostname(u.hostname)) {
@@ -238,18 +238,18 @@ async function fetchCimdClient(clientId: string): Promise<OAuthClientRow> {
   } catch {
     throw new OAuthError(400, "invalid_client", "Client metadata document is not valid JSON");
   }
-  if (doc.client_id !== clientId) {
+  if (doc["client_id"] !== clientId) {
     throw new OAuthError(400, "invalid_client", "Client metadata client_id does not match URL");
   }
-  if (!Array.isArray(doc.redirect_uris) || doc.redirect_uris.length === 0 || doc.redirect_uris.length > 10) {
+  if (!Array.isArray(doc["redirect_uris"]) || doc["redirect_uris"].length === 0 || doc["redirect_uris"].length > 10) {
     throw new OAuthError(400, "invalid_client", "Client metadata must include 1 to 10 redirect_uris");
   }
-  const redirectUris = doc.redirect_uris.map(validateRedirectUri);
+  const redirectUris = doc["redirect_uris"].map(validateRedirectUri);
   const clientName =
-    typeof doc.client_name === "string" && doc.client_name.trim()
-      ? doc.client_name.trim().slice(0, 80)
+    typeof doc["client_name"] === "string" && doc["client_name"].trim()
+      ? doc["client_name"].trim().slice(0, 80)
       : u.hostname;
-  const clientUri = validateOptionalClientUri(doc.client_uri);
+  const clientUri = validateOptionalClientUri(doc["client_uri"]);
 
   db.prepare(`
     INSERT INTO oauth_clients (client_id, client_name, redirect_uris, client_uri, source, created_at, updated_at)
@@ -388,7 +388,7 @@ function isRateLimitError(err: unknown): err is { status: 429; message: string; 
     typeof err === "object" &&
     err !== null &&
     "status" in err &&
-    (err as { status: unknown }).status === 429 &&
+    (err).status === 429 &&
     "message" in err &&
     typeof (err as { message: unknown }).message === "string"
   );
@@ -476,16 +476,16 @@ export async function dispatchPublicOAuth(
     try {
       deps.checkRateLimit(`oauth:register:ip:${deps.clientIp(req)}`, 30, 15 * 60_000);
       const body = await readFormOrJsonBody(req);
-      if (!Array.isArray(body.redirect_uris) || body.redirect_uris.length === 0 || body.redirect_uris.length > 10) {
+      if (!Array.isArray(body["redirect_uris"]) || body["redirect_uris"].length === 0 || body["redirect_uris"].length > 10) {
         throw new OAuthError(400, "invalid_redirect_uri", "redirect_uris must be a non-empty array (max 10)");
       }
-      const redirectUris = body.redirect_uris.map(validateRedirectUri);
+      const redirectUris = body["redirect_uris"].map(validateRedirectUri);
       const fallbackName = new URL(redirectUris[0]!).hostname;
       const clientName =
-        typeof body.client_name === "string" && body.client_name.trim()
-          ? body.client_name.trim().slice(0, 80)
+        typeof body["client_name"] === "string" && body["client_name"].trim()
+          ? body["client_name"].trim().slice(0, 80)
           : fallbackName;
-      const clientUri = validateOptionalClientUri(body.client_uri);
+      const clientUri = validateOptionalClientUri(body["client_uri"]);
       const clientId = `a1c_${randomBytes(16).toString("base64url")}`;
       const now = Date.now();
       db.prepare(
@@ -528,15 +528,15 @@ export async function dispatchPublicOAuth(
     try {
       deps.checkRateLimit(`oauth:token:ip:${deps.clientIp(req)}`, 120, 5 * 60_000);
       const body = await readFormOrJsonBody(req);
-      const grantType = typeof body.grant_type === "string" ? body.grant_type : "";
+      const grantType = typeof body["grant_type"] === "string" ? body["grant_type"] : "";
       const now = Date.now();
 
       if (grantType === "authorization_code") {
-        const code = typeof body.code === "string" ? body.code.trim() : "";
-        const redirectUri = typeof body.redirect_uri === "string" ? body.redirect_uri.trim() : "";
-        const clientId = typeof body.client_id === "string" ? body.client_id.trim() : "";
-        const codeVerifier = typeof body.code_verifier === "string" ? body.code_verifier.trim() : "";
-        const requestedResource = typeof body.resource === "string" ? normalizeResource(body.resource, origin) : null;
+        const code = typeof body["code"] === "string" ? body["code"].trim() : "";
+        const redirectUri = typeof body["redirect_uri"] === "string" ? body["redirect_uri"].trim() : "";
+        const clientId = typeof body["client_id"] === "string" ? body["client_id"].trim() : "";
+        const codeVerifier = typeof body["code_verifier"] === "string" ? body["code_verifier"].trim() : "";
+        const requestedResource = typeof body["resource"] === "string" ? normalizeResource(body["resource"], origin) : null;
 
         if (!code || !redirectUri || !clientId || !codeVerifier) {
           throw new OAuthError(400, "invalid_request", "code, redirect_uri, client_id, and code_verifier are required");
@@ -633,9 +633,9 @@ export async function dispatchPublicOAuth(
       }
 
       if (grantType === "refresh_token") {
-        const refreshToken = typeof body.refresh_token === "string" ? body.refresh_token.trim() : "";
-        const clientId = typeof body.client_id === "string" ? body.client_id.trim() : "";
-        const requestedResource = typeof body.resource === "string" ? normalizeResource(body.resource, origin) : null;
+        const refreshToken = typeof body["refresh_token"] === "string" ? body["refresh_token"].trim() : "";
+        const clientId = typeof body["client_id"] === "string" ? body["client_id"].trim() : "";
+        const requestedResource = typeof body["resource"] === "string" ? normalizeResource(body["resource"], origin) : null;
         if (!refreshToken) throw new OAuthError(400, "invalid_request", "refresh_token is required");
 
         const row = one<OAuthRefreshTokenRow>(
@@ -751,7 +751,7 @@ export async function dispatchPublicOAuth(
     }
     try {
       const body = await readFormOrJsonBody(req);
-      const token = typeof body.token === "string" ? body.token.trim() : "";
+      const token = typeof body["token"] === "string" ? body["token"].trim() : "";
       if (token) {
         const hash = sha256Hex(token);
         const refRow = one<{ user_id: number; family_id: string }>(

@@ -6,13 +6,15 @@
     ],
     "types": [
       "node"
-    ]
+    ],
+    "exactOptionalPropertyTypes": true
   },
   "include": [
     "server",
     "shared",
     "test",
-    "vite.config.ts"
+    "vite.config.ts",
+    "scripts"
   ],
   "exclude": [
     "test/web-*.test.ts"

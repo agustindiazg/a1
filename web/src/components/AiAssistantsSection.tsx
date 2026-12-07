@@ -123,7 +123,7 @@ export function AiAssistantsSection() {
             <p className="font-medium text-foreground">{t("ai.howToTitle", locale)}</p>
             <SegmentedControl
               value={guideClient}
-              onValueChange={(v) => v && setGuideClient(v as GuideClient)}
+              onValueChange={(v) => v && setGuideClient(v)}
               className="text-[11px]"
             >
               <SegmentedControlIndicator />

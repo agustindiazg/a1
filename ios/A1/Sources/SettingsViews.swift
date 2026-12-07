@@ -510,7 +510,7 @@ struct ApiTokensSettingsView: View {
 
     Form {
       Section {
-        TextField("Nombre (ej. Raycast, Atajos, CLI)", text: $name)
+        TextField("Nombre", text: $name, prompt: a1Prompt("Nombre (ej. Raycast, Atajos, CLI)", mac: "Raycast, Atajos, CLI…"))
         Picker("Permisos", selection: $preset) {
           Text("Solo lectura").tag(TokenScopePreset.read)
           Text("Tareas").tag(TokenScopePreset.tasks)

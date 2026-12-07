@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { renderTaskLine } from "../shared/note-lines.ts";
 import { TOKEN_SCOPES, type CompletedMode, type InvitePolicy, type ProjectColor, type ProjectCover, type StartView } from "../shared/types.ts";
 
-const file = process.env.DATABASE_PATH ?? "data/todo.db";
+const file = process.env["DATABASE_PATH"] ?? "data/todo.db";
 if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
 
 export const db = new DatabaseSync(file);
@@ -579,6 +579,17 @@ if (!hasColumn("tasks", "note_id")) {
   db.exec("ALTER TABLE tasks ADD COLUMN note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL");
 }
 db.exec("CREATE INDEX IF NOT EXISTS tasks_note ON tasks(note_id) WHERE note_id IS NOT NULL");
+
+// links.note_id: the note whose 🔗 line this link is ("- 🔗 [Title](https://…) ^l45"), or NULL.
+// links.deleted_at: links go to the trash for 24 hours like tasks and notes (removing a note's line,
+// an agent's delete_link), so nothing saved is lost to one mistaken edit.
+if (!hasColumn("links", "note_id")) {
+  db.exec("ALTER TABLE links ADD COLUMN note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL");
+}
+if (!hasColumn("links", "deleted_at")) {
+  db.exec("ALTER TABLE links ADD COLUMN deleted_at INTEGER");
+}
+db.exec("CREATE INDEX IF NOT EXISTS links_note ON links(note_id) WHERE note_id IS NOT NULL");
 
 // tasks.notes → notes (December 2026): tasks lost their descriptions. Each description becomes a note
 // in the task's project (same author and dates; in the trash too if the task is), with the task as

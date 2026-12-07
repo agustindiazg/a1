@@ -3,72 +3,77 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The "Perfil" tab (web: Settings & account): who you are, Guardar cuenta (guests),
-/// Editar perfil, Contraseña, Dispositivos, Tokens de API, Configuración, and Cerrar sesión.
+/// The "Perfil" tab (web: Settings & account), and Perfil in the Mac and iPad sidebar: who you are, Guardar
+/// cuenta (guests), Editar perfil, Contraseña, Dispositivos, Asistentes de IA, Tokens de API, Configuración,
+/// Administración and Cerrar sesión, grouped like the system's Settings.
 struct ProfileView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
 
   var body: some View {
     if let me = store.me {
-      List {
+      container {
         Section {
-          HStack(spacing: 14) {
-            Avatar(profile: me.profile, size: 60)
-            VStack(alignment: .leading, spacing: 2) {
-              Text(me.profile.name).font(.title3.weight(.semibold))
-              Text(me.guest ? "Cuenta de invitado" : "@\(me.username)").foregroundStyle(.secondary)
-            }
-          }
-          .padding(.vertical, 4)
+          header(me)
         }
 
         if me.guest {
           Section {
             NavigationLink(value: Nav.ProfileRoute.saveAccount) {
-              Label {
-                Text("Guardar cuenta")
-                  .foregroundStyle(.primary)
-                  .fontWeight(.medium)
-              } icon: {
-                Image(systemName: "person.crop.circle.badge.checkmark")
-                  .foregroundStyle(Color.accentColor)
-              }
+              ProfileRowLabel("Guardar cuenta", systemImage: "person.crop.circle.badge.checkmark", tint: .accentColor)
+                .fontWeight(.medium)
             }
           } footer: {
             Text("Una cuenta de invitado no tiene contraseña: si cerrás sesión no vas a poder volver a entrar.")
           }
         }
 
-        Section {
+        Section("Cuenta") {
           NavigationLink(value: Nav.ProfileRoute.editProfile) {
-            Label { Text("Editar perfil").foregroundStyle(.primary) } icon: { Image(systemName: "person") }
+            ProfileRowLabel("Editar perfil", systemImage: "person.fill", tint: .blue)
           }
           if !me.guest {
             NavigationLink(value: Nav.ProfileRoute.password) {
-              Label { Text("Contraseña").foregroundStyle(.primary) } icon: { Image(systemName: "key") }
+              ProfileRowLabel("Contraseña", systemImage: "key.fill", tint: .gray)
             }
           }
           NavigationLink(value: Nav.ProfileRoute.devices) {
-            Label { Text("Dispositivos").foregroundStyle(.primary) } icon: { Image(systemName: "laptopcomputer.and.iphone") }
+            ProfileRowLabel("Dispositivos", systemImage: "laptopcomputer.and.iphone", tint: .indigo)
           }
+        }
+
+        Section {
           NavigationLink(value: Nav.ProfileRoute.aiAssistants) {
-            Label { Text("Asistentes de IA").foregroundStyle(.primary) } icon: { Image(systemName: "sparkles") }
+            ProfileRowLabel("Asistentes de IA", systemImage: "sparkles", tint: .purple)
           }
           NavigationLink(value: Nav.ProfileRoute.apiTokens) {
-            Label { Text("Tokens de API").foregroundStyle(.primary) } icon: { Image(systemName: "key.horizontal") }
+            ProfileRowLabel("Tokens de API", systemImage: "chevron.left.forwardslash.chevron.right", tint: .teal)
           }
+        } header: {
+          Text("Conexiones")
+        } footer: {
+          Text("Conectá Claude, ChatGPT, Codex o Cursor para que lean y editen tus tareas y notas.")
+        }
+
+        Section("App") {
           NavigationLink(value: Nav.ProfileRoute.settings) {
-            Label { Text("Configuración").foregroundStyle(.primary) } icon: { Image(systemName: "gearshape") }
+            ProfileRowLabel("Configuración", systemImage: "gearshape.fill", tint: .gray)
           }
+          #if os(macOS)
+          NavigationLink(value: Nav.ProfileRoute.shortcuts) {
+            ProfileRowLabel("Atajos de teclado", systemImage: "keyboard.fill", tint: .gray)
+          }
+          #endif
         }
 
         if me.isSuperAdmin {
           Section {
             Button { nav.admin = true } label: {
-              Label { Text("Administración").foregroundStyle(.primary) } icon: { Image(systemName: "chart.bar.xaxis") }
+              ProfileActionRow {
+                ProfileRowLabel("Administración", systemImage: "chart.bar.xaxis", tint: .orange)
+              }
             }
-            .a1PlainListButtons()
+            .buttonStyle(.plain)
             .accessibilityIdentifier("open-admin")
           } footer: {
             Text("Métricas del producto y gestión de cuentas.")
@@ -79,13 +84,14 @@ struct ProfileView: View {
           Button(role: .destructive) {
             if me.guest { nav.confirm = .guestSignOut } else { Task { await store.logout() } }
           } label: {
-            Label("Cerrar sesión", systemImage: "rectangle.portrait.and.arrow.right")
+            ProfileActionRow(chevron: false) {
+              ProfileRowLabel("Cerrar sesión", systemImage: "rectangle.portrait.and.arrow.right", tint: .red)
+                .foregroundStyle(.red)
+            }
           }
-          .a1PlainListButtons()
-          .foregroundStyle(.red)
+          .buttonStyle(.plain)
         }
       }
-      .a1ListStyle()
       .navigationTitle("Perfil")
       .navigationDestination(for: Nav.ProfileRoute.self) { route in
         switch route {
@@ -99,6 +105,129 @@ struct ProfileView: View {
         case .shortcuts: KeyboardShortcutsView()
         }
       }
+    }
+  }
+
+  /// Mac: Form's grouped cards, like System Settings. iPhone and iPad: an inset grouped list.
+  @ViewBuilder private func container<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    #if os(macOS)
+    Form { content() }
+      .formStyle(.grouped)
+    #else
+    List { content() }
+      .listStyle(.insetGrouped)
+    #endif
+  }
+
+  /// Who you are: photo, name, @username, private email, and how much is in the account.
+  @ViewBuilder private func header(_ me: Me) -> some View {
+    let projects = store.orderedProjects.count
+    let open = store.allOpenTasks.count
+    let summary = "\(projects) \(projects == 1 ? "proyecto" : "proyectos") · \(open) \(open == 1 ? "tarea abierta" : "tareas abiertas")"
+    #if os(macOS)
+    VStack(spacing: 10) {
+      Button { nav.showProfile(.editProfile) } label: {
+        Avatar(profile: me.profile, size: 84)
+          .overlay(Circle().strokeBorder(Color.primary.opacity(0.08)))
+      }
+      .buttonStyle(.plain)
+      .help("Editar perfil")
+      VStack(spacing: 3) {
+        Text(me.profile.name).font(.title2.weight(.bold))
+        Text(me.guest ? "Cuenta de invitado" : "@\(me.username)").foregroundStyle(.secondary)
+        if let email = me.email, !email.isEmpty {
+          Label(email, systemImage: "lock.fill")
+            .labelStyle(TrailingIconLabelStyle())
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .help("Privado: nadie más lo ve")
+        }
+      }
+      Text(summary)
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(Color.a1TertiaryFill, in: Capsule())
+        .padding(.top, 2)
+    }
+    .frame(maxWidth: .infinity)
+    .padding(.vertical, 14)
+    .textSelection(.enabled)
+    #else
+    HStack(spacing: 14) {
+      Avatar(profile: me.profile, size: 60)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(me.profile.name).font(.title3.weight(.semibold))
+        Text(me.guest ? "Cuenta de invitado" : "@\(me.username)").foregroundStyle(.secondary)
+        Text(summary).font(.caption).foregroundStyle(.secondary).padding(.top, 2)
+      }
+    }
+    .padding(.vertical, 4)
+    #endif
+  }
+}
+
+/// A Perfil row: a white symbol on a colored rounded square, then the title (System Settings style).
+struct ProfileRowLabel: View {
+  let title: String
+  let systemImage: String
+  let tint: Color
+
+  init(_ title: String, systemImage: String, tint: Color) {
+    self.title = title
+    self.systemImage = systemImage
+    self.tint = tint
+  }
+
+  #if os(macOS)
+  private let tile: CGFloat = 22
+  private let radius: CGFloat = 6
+  private let symbolSize: CGFloat = 11
+  #else
+  private let tile: CGFloat = 29
+  private let radius: CGFloat = 7
+  private let symbolSize: CGFloat = 14
+  #endif
+
+  var body: some View {
+    Label {
+      Text(title)
+    } icon: {
+      Image(systemName: systemImage)
+        .font(.system(size: symbolSize, weight: .semibold))
+        .foregroundStyle(.white)
+        .frame(width: tile, height: tile)
+        .background(tint.gradient, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+  }
+}
+
+/// A full-width tappable row for buttons in Perfil (so they line up with the navigation rows).
+private struct ProfileActionRow<Content: View>: View {
+  var chevron = true
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    HStack {
+      content()
+      Spacer(minLength: 0)
+      #if os(macOS)
+      if chevron {
+        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+      }
+      #endif
+    }
+    .foregroundStyle(.primary)
+    .contentShape(Rectangle())
+  }
+}
+
+private struct TrailingIconLabelStyle: LabelStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(spacing: 5) {
+      configuration.title
+      configuration.icon.font(.caption2)
     }
   }
 }
@@ -123,6 +252,40 @@ private struct AccountForm<Content: View>: View {
       } message: {
         Text(error ?? "")
       }
+  }
+}
+
+/// A form's main button. iPhone and iPad: a button row of its own. Mac: a prominent button at the trailing edge,
+/// below the fields (Return presses it), like the system's own settings panes.
+private struct FormSubmitSection: View {
+  let title: String
+  var disabled = false
+  let action: () -> Void
+
+  init(_ title: String, disabled: Bool = false, action: @escaping () -> Void) {
+    self.title = title
+    self.disabled = disabled
+    self.action = action
+  }
+
+  var body: some View {
+    #if os(macOS)
+    // Only a footer: no empty card around the button.
+    Section {
+    } footer: {
+      HStack {
+        Spacer()
+        Button(title, action: action)
+          .buttonStyle(.borderedProminent)
+          .keyboardShortcut(.defaultAction)
+          .disabled(disabled)
+      }
+    }
+    #else
+    Section {
+      Button(title, action: action).disabled(disabled)
+    }
+    #endif
   }
 }
 
@@ -182,19 +345,18 @@ struct EditProfileView: View {
         }
 
         Section {
-          TextField("Nombre visible", text: $displayName)
+          TextField("Nombre visible", text: $displayName, prompt: a1Prompt("Nombre visible", mac: "Cómo te ven los demás"))
           if me.guest {
             LabeledContent("Usuario", value: "@\(me.username)")
           } else {
-            TextField("Usuario", text: $username).noAutocapitalization().autocorrectionDisabled()
+            TextField("Usuario", text: $username, prompt: a1Prompt("Usuario", mac: "usuario")).noAutocapitalization().autocorrectionDisabled()
           }
         } footer: {
           Text("Las personas con las que compartís proyectos ven tu nombre y tu usuario.")
         }
 
-        Section {
-          Button("Guardar") { save(me) }
-            .disabled(displayName == (me.displayName ?? "") && (me.guest || username == me.username))
+        FormSubmitSection("Guardar", disabled: displayName == (me.displayName ?? "") && (me.guest || username == me.username)) {
+          save(me)
         }
       }
       .onAppear {
@@ -262,10 +424,7 @@ struct SaveAccountView: View {
   var body: some View {
     AccountForm(title: "Guardar cuenta", message: $message, error: $error) {
       GuestAccountFields(values: $fields, onSubmit: save)
-      Section {
-        Button("Guardar cuenta", action: save)
-          .disabled(!fields.isValid)
-      }
+      FormSubmitSection("Guardar cuenta", disabled: !fields.isValid, action: save)
     }
   }
 
@@ -303,7 +462,7 @@ struct GuestAccountFields: View {
 
   var body: some View {
     Section {
-      TextField("Usuario", text: $values.username)
+      TextField("Usuario", text: $values.username, prompt: Text("Usuario"))
         .noAutocapitalization()
         .autocorrectionDisabled()
         .textContentType(.username)
@@ -311,13 +470,13 @@ struct GuestAccountFields: View {
         .submitLabel(.next)
         .onSubmit { focus = .password }
         .accessibilityIdentifier("account.username")
-      SecureField("Contraseña (mínimo 8 caracteres)", text: $values.password)
+      SecureField("Contraseña", text: $values.password, prompt: a1Prompt("Contraseña (mínimo 8 caracteres)", mac: "Mínimo 8 caracteres"))
         .textContentType(.newPassword)
         .focused($focus, equals: .password)
         .submitLabel(.next)
         .onSubmit { focus = .email }
         .accessibilityIdentifier("account.password")
-      TextField("Correo electrónico (opcional)", text: $values.email)
+      TextField("Correo electrónico", text: $values.email, prompt: a1Prompt("Correo electrónico (opcional)", mac: "Opcional"))
         .noAutocapitalization()
         .autocorrectionDisabled()
         .textContentType(.emailAddress)
@@ -344,13 +503,12 @@ struct PasswordView: View {
   var body: some View {
     AccountForm(title: "Contraseña", message: $message, error: $error) {
       Section {
-        SecureField("Contraseña actual", text: $current).textContentType(.password)
-        SecureField("Contraseña nueva", text: $new).textContentType(.newPassword)
+        SecureField("Contraseña actual", text: $current, prompt: a1Prompt("Contraseña actual", mac: "Requerida")).textContentType(.password)
+        SecureField("Contraseña nueva", text: $new, prompt: a1Prompt("Contraseña nueva", mac: "Mínimo 8 caracteres")).textContentType(.newPassword)
       } footer: {
         Text("Al menos 8 caracteres. Se cerrará la sesión en tus otros dispositivos; los tokens de API siguen funcionando.")
       }
-      Section {
-        Button("Cambiar contraseña") {
+      FormSubmitSection("Cambiar contraseña", disabled: current.isEmpty || new.count < 8) {
           Task {
             do {
               let revoked = try await store.changePassword(current: current, new: new)
@@ -362,8 +520,6 @@ struct PasswordView: View {
               error = (e as? LocalizedError)?.errorDescription ?? e.localizedDescription
             }
           }
-        }
-        .disabled(current.isEmpty || new.count < 8)
       }
     }
   }
@@ -393,20 +549,26 @@ struct SettingsView: View {
         // MARK: Cuenta
         if !me.guest {
           Section {
-            TextField("nombre@ejemplo.com", text: $emailDraft)
+            TextField("Correo", text: $emailDraft, prompt: Text("nombre@ejemplo.com"))
               .noAutocapitalization()
               .autocorrectionDisabled()
               .textContentType(.emailAddress)
               #if os(iOS)
               .keyboardType(.emailAddress)
               #endif
-            Button("Guardar correo") {
-              let clean = emailDraft.trimmingCharacters(in: .whitespaces)
-              run("Correo guardado", message: $message, error: $error) {
-                try await store.updateMe(MeUpdate(email: .some(clean.isEmpty ? nil : clean)))
+              .onSubmit { if emailChanged(me) { saveEmail() } }
+            #if os(macOS)
+            // Only once there's something to save, at the trailing edge like the system's settings.
+            if emailChanged(me) {
+              HStack {
+                Spacer()
+                Button("Guardar correo", action: saveEmail).buttonStyle(.borderedProminent)
               }
             }
-            .disabled(emailDraft.trimmingCharacters(in: .whitespaces) == (me.email ?? ""))
+            #else
+            Button("Guardar correo", action: saveEmail)
+              .disabled(!emailChanged(me))
+            #endif
 
             NavigationLink(value: Nav.ProfileRoute.password) {
               Label { Text("Cambiar contraseña").foregroundStyle(.primary) } icon: { Image(systemName: "key") }
@@ -450,11 +612,17 @@ struct SettingsView: View {
             Text("Próximos").tag(StartView.upcoming)
             Text("Asignadas a mí").tag(StartView.assigned)
           }
+          #if os(iOS)
           Button("Personalizar Inicio…") { nav.sheet = .customizeHome }
+          #endif
         } header: {
           Text("Preferencias")
         } footer: {
+          #if os(macOS)
+          Text("Tareas completadas y Abrir al iniciar se sincronizan en todos tus dispositivos. Tema, Densidad y Notas en proyectos son locales de esta Mac.")
+          #else
           Text("Tareas completadas y Abrir al iniciar se sincronizan en todos tus dispositivos. Tema, Densidad, Notas en proyectos e Inicio son locales de este dispositivo.")
+          #endif
         }
 
         // MARK: Seguridad y acceso
@@ -532,6 +700,17 @@ struct SettingsView: View {
     }
   }
 
+  private func emailChanged(_ me: Me) -> Bool {
+    emailDraft.trimmingCharacters(in: .whitespaces) != (me.email ?? "")
+  }
+
+  private func saveEmail() {
+    let clean = emailDraft.trimmingCharacters(in: .whitespaces)
+    run("Correo guardado", message: $message, error: $error) {
+      try await store.updateMe(MeUpdate(email: .some(clean.isEmpty ? nil : clean)))
+    }
+  }
+
   private var appVersionLabel: String {
     let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
     let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
@@ -585,7 +764,7 @@ struct DeleteAccountSheet: View {
           }
           Section {
             if store.me?.guest == false {
-              SecureField("Contraseña", text: $password).textContentType(.password)
+              SecureField("Contraseña", text: $password, prompt: a1Prompt("Contraseña", mac: "Para confirmar")).textContentType(.password)
             }
             Button("Eliminar mi cuenta", role: .destructive) { delete(preview) }
               .disabled(busy || (store.me?.guest == false && password.isEmpty))

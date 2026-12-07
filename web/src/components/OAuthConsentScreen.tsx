@@ -204,7 +204,7 @@ export function OAuthConsentScreen() {
                     <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                       {t("tokens.projectsAccessLabel", locale)}
                     </p>
-                    <SegmentedControl value={projectMode} onValueChange={(v) => v && setProjectMode(v as "all" | "selected")}>
+                    <SegmentedControl value={projectMode} onValueChange={(v) => v && setProjectMode(v)}>
                       <SegmentedControlIndicator />
                       <SegmentedControlItem value="all">{t("tokens.projectsAll", locale)}</SegmentedControlItem>
                       <SegmentedControlItem value="selected">{t("tokens.projectsSelected", locale)}</SegmentedControlItem>

@@ -17,7 +17,7 @@ function note(body: string, revision: number): Note {
 beforeEach(() => {
   server = note("a\nb\nc", 1);
   requests = [];
-  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+  globalThis.fetch = (async (_input: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     requests.push(method);
     const json = (status: number, data: unknown) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });

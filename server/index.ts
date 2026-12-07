@@ -11,12 +11,14 @@ import {
   type ApiTokenRow, type NoteRevisionRow, type NoteRow, type ProjectPrefsRow, type ProjectRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow,
 } from "./db.ts";
 import {
-  NoteOpError, appendMarkdown, applyEdits, cleanSnippet, excerptOf, ftsQuery, parseTaskLines, renderTaskLine, rewriteLines, type TaskLine,
+  NoteOpError, appendMarkdown, applyEdits, cleanSnippet, excerptOf, ftsQuery, parseLinkLines, parseTaskLines, renderLinkLine, renderTaskLine,
+  rewriteLines, type LinkLine, type TaskLine,
 } from "./notes.ts";
 import {
   dispatchMcpRequest,
   type McpProjectSummary,
   type McpPerson,
+  type McpLink,
   type McpNote,
   type McpNoteSummary,
   type McpNoteUpdateInput,
@@ -59,9 +61,9 @@ import type {
 } from "../shared/types.ts";
 
 const scrypt = promisify(scryptCb) as (password: BinaryLike, salt: BinaryLike, keylen: number) => Promise<Buffer>;
-const PORT = Number(process.env.PORT ?? 3000);
+const PORT = Number(process.env["PORT"] ?? 3000);
 const STATIC_DIR = join(import.meta.dirname, "..", "dist");
-const uatAllows = createUatGate(process.env.A1_UAT === "1", process.env.A1_UAT_KEY);
+const uatAllows = createUatGate(process.env["A1_UAT"] === "1", process.env["A1_UAT_KEY"]);
 const SESSION_DAYS = 30;
 const SESSION_TOUCH_MS = 60_000;
 
@@ -78,9 +80,9 @@ type Handler = (req: IncomingMessage, res: ServerResponse, ctx: Ctx) => unknown;
 
 class HttpError extends Error {
   status: number;
-  headers?: Record<string, string>;
+  headers: Record<string, string> | undefined;
   /** Extra fields sent next to `error` (e.g. the current note on a 409). */
-  extra?: Record<string, unknown>;
+  extra: Record<string, unknown> | undefined;
   constructor(status: number, message: string, headers?: Record<string, string>, extra?: Record<string, unknown>) {
     super(message);
     this.status = status;
@@ -98,7 +100,7 @@ const rateBuckets = new Map<string, number[]>();
 // TRUST_PROXY=1: one proxy in front that appends the client IP to X-Forwarded-For. Its entry is the
 // RIGHTMOST one; anything to the left came from the client and can be forged.
 // TRUST_PROXY=cloudflare: Cloudflare in front; it sets CF-Connecting-IP and overwrites client values.
-const TRUST_PROXY = process.env.TRUST_PROXY ?? "";
+const TRUST_PROXY = process.env["TRUST_PROXY"] ?? "";
 
 function clientIp(req: IncomingMessage): string {
   if (TRUST_PROXY === "cloudflare") {
@@ -129,6 +131,7 @@ function purgeDeletedTasks(): void {
   const cutoff = Date.now() - SOFT_DELETE_TTL_MS;
   db.prepare("DELETE FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM notes WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
+  db.prepare("DELETE FROM links WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").run(cutoff);
   db.prepare("DELETE FROM mcp_idempotency_keys WHERE created_at < ?").run(cutoff);
   purgeExpiredOAuthArtifacts();
@@ -165,7 +168,7 @@ function sessionCookie(req: IncomingMessage, token: string, maxAge: number): str
   // so the same deploy works on its HTTPS domain and over plain HTTP by IP (where a Secure cookie
   // would be dropped by the browser). Without a proxy, production always marks the cookie Secure.
   const forwardedHttps = req.headers["x-forwarded-proto"] === "https";
-  const secure = TRUST_PROXY ? forwardedHttps : forwardedHttps || process.env.NODE_ENV === "production";
+  const secure = TRUST_PROXY ? forwardedHttps : forwardedHttps || process.env["NODE_ENV"] === "production";
   return `sid=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
 }
 
@@ -291,7 +294,7 @@ function currentTokenUser(req: IncomingMessage): Extract<SessionUser, { via: "to
 }
 
 function currentUser(req: IncomingMessage): SessionUser | null {
-  const token = parseCookies(req.headers.cookie).sid;
+  const token = parseCookies(req.headers.cookie)["sid"];
   if (token) {
     const row = one<{ id: number; username: string; is_guest: 0 | 1; created_at: number; last_used_at: number | null }>(
       q.sessionUser,
@@ -599,7 +602,7 @@ function groupReminders(rows: TaskReminderRow[]): Map<number, TaskReminder[]> {
 function toTask(
   t: TaskRow,
   forUserId?: number,
-  preloaded?: { subtasks?: Map<number, Subtask[]>; reminders?: Map<number, TaskReminder[]> },
+  preloaded?: { subtasks?: Map<number, Subtask[]>; reminders?: Map<number, TaskReminder[]> | undefined },
 ): Task {
   const subtasks = preloaded?.subtasks
     ? (preloaded.subtasks.get(t.id) ?? [])
@@ -842,7 +845,7 @@ function projectIdOfEvent<K extends ServerEventName>(type: K, data: ServerEvents
 }
 
 function eventAllowedForStream(s: { allowedProjectIds: ReadonlySet<number> | null; tokenId: number | null }, type: ServerEventName, projectId: number | null): boolean {
-  if (type === "links-changed" || type === "views") return s.tokenId === null;
+  if (type === "views") return s.tokenId === null;
   if (!s.allowedProjectIds) return true;
   if (type === "projects-order") return false;
   // Private notes belong to no project, so a token restricted to some projects never sees them.
@@ -1118,7 +1121,7 @@ function parseDueDate(value: unknown): string | null {
     throw new HttpError(400, "dueDate must be YYYY-MM-DD or null");
   }
   const [y, m, d] = value.split("-").map(Number);
-  const dt = new Date(Date.UTC(y!, m! - 1, d!));
+  const dt = new Date(Date.UTC(y!, m! - 1, d));
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) {
     throw new HttpError(400, "Invalid calendar date");
   }
@@ -1181,7 +1184,7 @@ function parseSubtaskInputs(value: unknown): { title: string; done: boolean }[] 
     if (typeof item === "string") return { title: text(item, "Subtask title"), done: false };
     if (typeof item === "object" && item !== null && !Array.isArray(item)) {
       const obj = item as Record<string, unknown>;
-      return { title: text(obj.title, "Subtask title"), done: obj.done === true };
+      return { title: text(obj["title"], "Subtask title"), done: obj["done"] === true };
     }
     throw new HttpError(400, "Each subtask must be a string or { title, done? }");
   });
@@ -1196,17 +1199,17 @@ function parseReminderInputs(value: unknown): ReminderInput[] {
     }
     const obj = item as Record<string, unknown>;
     const out: ReminderInput = {};
-    if (obj.offsetMinutes !== undefined && obj.offsetMinutes !== null) {
-      const n = Number(obj.offsetMinutes);
+    if (obj["offsetMinutes"] !== undefined && obj["offsetMinutes"] !== null) {
+      const n = Number(obj["offsetMinutes"]);
       if (!Number.isInteger(n) || n < 0 || n > 43200) {
         throw new HttpError(400, "reminder.offsetMinutes must be an integer between 0 and 43200");
       }
       out.offsetMinutes = n;
-    } else if (obj.offsetMinutes === null) {
+    } else if (obj["offsetMinutes"] === null) {
       out.offsetMinutes = null;
     }
-    if (obj.remindAt !== undefined) {
-      const ts = Number(obj.remindAt);
+    if (obj["remindAt"] !== undefined) {
+      const ts = Number(obj["remindAt"]);
       if (!Number.isFinite(ts) || ts <= 0) throw new HttpError(400, "reminder.remindAt must be a positive timestamp");
       out.remindAt = Math.round(ts);
     }
@@ -1481,8 +1484,8 @@ function startSession(req: IncomingMessage, res: ServerResponse, userId: number)
 route("POST", "/api/signup", async (req, res) => {
   checkRateLimit(`signup:ip:${clientIp(req)}`, 50, 15 * 60_000);
   const body = await readJson(req);
-  const username = parseUsername(body.username);
-  const password = parsePassword(body.password, "Password");
+  const username = parseUsername(body["username"]);
+  const password = parsePassword(body["password"], "Password");
   if (q.userByName.get(username)) throw new HttpError(409, "Username is taken");
   const hash = await hashPassword(password);
   const userId = uniqueWrite(() =>
@@ -1525,12 +1528,12 @@ route("POST", "/api/login", async (req, res) => {
   const ip = clientIp(req);
   checkRateLimit(`login:ip:${ip}`, 60, 5 * 60_000);
   const body = await readJson(req);
-  const rawUsername = String(body.username ?? "").trim();
+  const rawUsername = String(body["username"] ?? "").trim();
   checkRateLimit(`login:user:${ip}:${rawUsername.toLowerCase()}`, 10, 5 * 60_000);
   // Also per account across all IPs, so rotating addresses doesn't allow unlimited guesses.
   checkRateLimit(`login:account:${rawUsername.toLowerCase()}`, 30, 15 * 60_000);
   const row = one<UserRow>(q.userByName, rawUsername);
-  if (!row || !(await verifyPassword(String(body.password ?? ""), row.password_hash))) {
+  if (!row || !(await verifyPassword(String(body["password"] ?? ""), row.password_hash))) {
     throw new HttpError(401, "Wrong username or password");
   }
   if (!db.prepare("SELECT 1 FROM users WHERE id = ? AND suspended = 0").get(row.id)) throw new HttpError(403, "Account suspended");
@@ -1660,7 +1663,7 @@ route("GET", "/api/admin/summary", (_req, res, { user, query }) => {
   const totals = { users, tasks, notes };
   const breakdown = { guests, openTasks, projectNotes };
   const config = db.prepare("SELECT value FROM server_config WHERE key = 'metrics_started'").get();
-  json(res, 200, { totals, breakdown, history, metricsStarted: Number(config?.value) }, { "Cache-Control": "no-store" });
+  json(res, 200, { totals, breakdown, history, metricsStarted: Number(config?.["value"]) }, { "Cache-Control": "no-store" });
 });
 
 // Guests have no login password. Include credentials that can still issue a new access token.
@@ -1725,11 +1728,11 @@ function applyAdminAction(actorId: number, id: number, action: AdminAction): voi
   tx(() => {
     const target = db.prepare("SELECT is_guest, suspended FROM users WHERE id = ?").get(id);
     if (!target) throw new HttpError(404, "User not found");
-    if (target.is_guest) throw new HttpError(409, "Guest accounts must be upgraded first");
+    if (target["is_guest"]) throw new HttpError(409, "Guest accounts must be upgraded first");
     if (action === "suspend" || action === "demote") protectLastAdmin(id);
     switch (action) {
       case "promote":
-        if (target.suspended) throw new HttpError(409, "Account suspended");
+        if (target["suspended"]) throw new HttpError(409, "Account suspended");
         db.prepare("UPDATE users SET super_admin = 1 WHERE id = ?").run(id);
         break;
       case "demote":
@@ -1761,7 +1764,7 @@ function applyAdminAction(actorId: number, id: number, action: AdminAction): voi
 route("POST", "/api/admin/users/:id", async (req, res, { user, params }) => {
   const body = await readJson(req);
   requireAdmin(user);
-  applyAdminAction(user.id, Number(params.id), parseAdminAction(body.action));
+  applyAdminAction(user.id, Number(params["id"]), parseAdminAction(body["action"]));
   json(res, 200, { ok: true });
 });
 
@@ -1769,8 +1772,8 @@ route("POST", "/api/admin/users/:id", async (req, res, { user, params }) => {
 route("POST", "/api/admin/bulk", async (req, res, { user }) => {
   const body = await readJson(req);
   requireAdmin(user);
-  const action = parseAdminAction(body.action);
-  const ids = body.ids;
+  const action = parseAdminAction(body["action"]);
+  const ids = body["ids"];
   if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100 || !ids.every(Number.isSafeInteger) || new Set(ids).size !== ids.length) {
     throw new HttpError(400, "ids must be 1 to 100 distinct account IDs");
   }
@@ -1795,41 +1798,41 @@ route("PATCH", "/api/me", async (req, res, { user }) => {
   const before = getMe(user.id);
   const sets: string[] = [];
   const values: (string | null)[] = [];
-  if (body.username !== undefined) {
+  if (body["username"] !== undefined) {
     if (before.guest) throw new HttpError(400, "Guests need to create an account (upgrade) before choosing a username");
-    const username = parseUsername(body.username);
+    const username = parseUsername(body["username"]);
     if (q.usernameTaken.get(username, user.id)) throw new HttpError(409, "Username is taken");
     sets.push("username = ?");
     values.push(username);
   }
-  if (body.displayName !== undefined) {
+  if (body["displayName"] !== undefined) {
     sets.push("display_name = ?");
-    values.push(parseDisplayName(body.displayName));
+    values.push(parseDisplayName(body["displayName"]));
   }
-  if (body.email !== undefined) {
+  if (body["email"] !== undefined) {
     if (before.guest) throw new HttpError(400, "Guests need to create an account (upgrade) before adding an email");
-    const email = parseEmail(body.email);
+    const email = parseEmail(body["email"]);
     if (email !== null && q.emailTaken.get(email, user.id)) throw new HttpError(409, "Email is already in use");
     sets.push("email = ?");
     values.push(email);
   }
-  if (body.defaultCompleted !== undefined) {
-    if (!COMPLETED_MODES.includes(body.defaultCompleted as CompletedMode)) {
+  if (body["defaultCompleted"] !== undefined) {
+    if (!COMPLETED_MODES.includes(body["defaultCompleted"] as CompletedMode)) {
       throw new HttpError(400, `defaultCompleted must be one of: ${COMPLETED_MODES.join(", ")}`);
     }
     sets.push("default_completed = ?");
-    values.push(body.defaultCompleted as CompletedMode);
+    values.push(body["defaultCompleted"] as CompletedMode);
   }
-  if (body.startView !== undefined) {
-    if (!(START_VIEWS as readonly unknown[]).includes(body.startView)) {
+  if (body["startView"] !== undefined) {
+    if (!(START_VIEWS as readonly unknown[]).includes(body["startView"])) {
       throw new HttpError(400, `startView must be one of: ${START_VIEWS.join(", ")}`);
     }
     sets.push("start_view = ?");
-    values.push(body.startView as StartView);
+    values.push(body["startView"] as StartView);
   }
-  if (body.timezone !== undefined) {
+  if (body["timezone"] !== undefined) {
     sets.push("timezone = ?");
-    values.push(parseDueTz(body.timezone));
+    values.push(parseDueTz(body["timezone"]));
   }
   if (sets.length > 0) {
     uniqueWrite(() => db.prepare(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`).run(...values, user.id));
@@ -1863,7 +1866,7 @@ route("DELETE", "/api/me/avatar", (_req, res, { user }) => {
 });
 
 route("GET", "/api/users/:id/avatar", (_req, res, { user, params }) => {
-  const ownerId = Number(params.id);
+  const ownerId = Number(params["id"]);
   // Only you and people you share a project with (the people who see your profile) get your photo.
   // Others get the same 404 as "no photo", so ids can't be probed.
   const visible = ownerId === user.id || q.sharesProject.get(user.id, ownerId);
@@ -1881,7 +1884,7 @@ route("GET", "/api/users/:id/avatar", (_req, res, { user, params }) => {
   res.end(row.image);
 });
 
-route("POST", "/api/me/temporary-password", (req, res, { user }) => {
+route("POST", "/api/me/temporary-password", (_req, res, { user }) => {
   checkRateLimit(`temporary-password:${user.id}`, 5, 15 * 60_000);
   if (user.guest) throw new HttpError(400, "Create an account first");
   const password = randomBytes(18).toString("base64url");
@@ -1899,22 +1902,22 @@ route("POST", "/api/me/password", async (req, res, { user }) => {
   const body = await readJson(req);
   const row = one<UserRow>(q.userById, user.id)!;
   if (row.is_guest) throw new HttpError(400, "Guests don't have a password yet: create an account instead");
-  const newPassword = parsePassword(body.newPassword, "New password");
+  const newPassword = parsePassword(body["newPassword"], "New password");
   const temporary = one<{ password_hash: string; expires_at: number }>(
     db.prepare("SELECT password_hash, expires_at FROM temporary_passwords WHERE user_id = ? AND session_token = ?"), user.id, user.token);
-  const usesTemporary = typeof body.currentPassword === "string" && temporary !== undefined && temporary !== null
-    && temporary.expires_at > Date.now() && sha256Hex(body.currentPassword) === temporary.password_hash;
-  if (typeof body.currentPassword !== "string" || (!usesTemporary && !(await verifyPassword(body.currentPassword, row.password_hash)))) {
+  const usesTemporary = typeof body["currentPassword"] === "string" && temporary !== undefined && temporary !== null
+    && temporary.expires_at > Date.now() && sha256Hex(body["currentPassword"]) === temporary.password_hash;
+  if (typeof body["currentPassword"] !== "string" || (!usesTemporary && !(await verifyPassword(body["currentPassword"], row.password_hash)))) {
     throw new HttpError(401, "Current password is wrong or temporary password expired");
   }
-  if (newPassword === body.currentPassword) throw new HttpError(400, "Choose a different new password");
+  if (newPassword === body["currentPassword"]) throw new HttpError(400, "Choose a different new password");
   const hash = await hashPassword(newPassword);
   const revoked = tx(() => {
     // Revalidate after asynchronous hashing: concurrent changes must not reuse a credential.
     if (one<UserRow>(q.userById, user.id)?.password_hash !== row.password_hash) throw new HttpError(409, "Password changed. Try again");
     if (usesTemporary) {
       const consumed = db.prepare("DELETE FROM temporary_passwords WHERE user_id = ? AND session_token = ? AND password_hash = ? AND expires_at > ?")
-        .run(user.id, user.token, temporary!.password_hash, Date.now());
+        .run(user.id, user.token, temporary.password_hash, Date.now());
       if (!consumed.changes) throw new HttpError(401, "Temporary password expired or already used");
     }
     db.prepare("DELETE FROM temporary_passwords WHERE user_id = ?").run(user.id);
@@ -1932,9 +1935,9 @@ route("POST", "/api/me/upgrade", async (req, res, { user }) => {
   const body = await readJson(req);
   const before = getMe(user.id);
   if (!before.guest) throw new HttpError(400, "This account already has a password");
-  const username = parseUsername(body.username);
-  const password = parsePassword(body.password, "Password");
-  const email = parseEmail(body.email);
+  const username = parseUsername(body["username"]);
+  const password = parsePassword(body["password"], "Password");
+  const email = parseEmail(body["email"]);
   if (q.usernameTaken.get(username, user.id)) throw new HttpError(409, "Username is taken");
   if (email !== null && q.emailTaken.get(email, user.id)) throw new HttpError(409, "Email is already in use");
   const hash = await hashPassword(password);
@@ -1963,7 +1966,7 @@ route("GET", "/api/me/sessions", (_req, res, { user }) => {
 });
 
 route("DELETE", "/api/me/sessions/:id", (_req, res, { user, params }) => {
-  const row = one<{ token: string }>(q.sessionById, Number(params.id), user.id);
+  const row = one<{ token: string }>(q.sessionById, Number(params["id"]), user.id);
   if (!row) throw new HttpError(404, "Session not found");
   if (row.token === user.token) throw new HttpError(400, "That's this device: sign out instead");
   q.deleteSession.run(row.token);
@@ -2152,12 +2155,12 @@ route("DELETE", "/api/me", async (req, res, { user }) => {
   const row = one<UserRow>(q.userById, user.id);
   if (!row) throw new HttpError(401, "Not signed in");
   // 403, not 401: a wrong password must not look like "signed out" to the client.
-  if (!row.is_guest && (typeof body.password !== "string" || !(await verifyPassword(body.password, row.password_hash)))) {
+  if (!row.is_guest && (typeof body["password"] !== "string" || !(await verifyPassword(body["password"], row.password_hash)))) {
     throw new HttpError(403, "Password is wrong");
   }
   // What the person confirmed must still be what happens (e.g. nobody joined a "will be deleted"
   // project through an invite link meanwhile). No await between this check and the deletion.
-  if (body.planToken !== undefined && body.planToken !== planToken(planDeletion(user.id))) {
+  if (body["planToken"] !== undefined && body["planToken"] !== planToken(planDeletion(user.id))) {
     throw new HttpError(409, "Your projects changed since you opened this. Review the changes and confirm again.");
   }
   deleteUser(user.id);
@@ -2179,7 +2182,7 @@ route("GET", "/api/me/export", (_req, res, { user }) => {
       tasks: tasksOf(l.id, user.id),
     })),
     notes: all<NoteRow>(qNotes.fullForUser, user.id).map(toNote),
-    links: all<LinkRow>(linksByUser, user.id, user.id).map(toSavedLink),
+    links: all<LinkRow>(qLinks.visibleTo, user.id).map(toSavedLink),
     views: viewsOf(user.id),
     apiTokens: all<ApiTokenRow>(q.tokensForUser, user.id).map((t) => ({ name: t.name, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
   };
@@ -2215,11 +2218,11 @@ route("POST", "/api/tokens", async (req, res, { user }) => {
   const existingCount = all<ApiTokenRow>(q.tokensForUser, user.id).length;
   if (existingCount >= 20) throw new HttpError(400, "Maximum of 20 API tokens per account");
   const body = await readJson(req);
-  const name = text(body.name, "Name", 64);
-  const scopes = parseTokenScopes(body.scopes);
-  const allowedProjectIds = parseAllowedProjectIds(body.allowedProjectIds, user.id);
+  const name = text(body["name"], "Name", 64);
+  const scopes = parseTokenScopes(body["scopes"]);
+  const allowedProjectIds = parseAllowedProjectIds(body["allowedProjectIds"], user.id);
   const now = Date.now();
-  const expiresAt = parseTokenExpiry(body.expiresInDays, now);
+  const expiresAt = parseTokenExpiry(body["expiresInDays"], now);
   const secret = `a1_${randomBytes(24).toString("base64url")}`;
   const prefix = secret.slice(0, 11);
   const { lastInsertRowid } = db
@@ -2230,7 +2233,7 @@ route("POST", "/api/tokens", async (req, res, { user }) => {
 });
 
 route("DELETE", "/api/tokens/:id", (_req, res, { user, params }) => {
-  const id = Number(params.id);
+  const id = Number(params["id"]);
   const resDel = db.prepare("DELETE FROM api_tokens WHERE id = ? AND user_id = ? AND oauth_client_id IS NULL").run(id, user.id);
   if (resDel.changes === 0) throw new HttpError(404, "Token not found");
   endTokenStreams(user.id, id);
@@ -2253,7 +2256,7 @@ route("GET", "/api/oauth/apps", (_req, res, { user }) => {
 });
 
 route("DELETE", "/api/oauth/apps/:familyId", (_req, res, { user, params }) => {
-  if (!revokeOAuthApp(user.id, params.familyId!, oauthDeps)) {
+  if (!revokeOAuthApp(user.id, params["familyId"]!, oauthDeps)) {
     throw new HttpError(404, "Connected app not found");
   }
   json(res, 204);
@@ -2265,11 +2268,11 @@ route("GET", "/api/push/public-key", (_req, res) => {
 
 route("POST", "/api/push/subscribe", async (req, res, { user }) => {
   const body = await readJson(req);
-  const endpoint = text(body.endpoint, "Endpoint", 2048);
+  const endpoint = text(body["endpoint"], "Endpoint", 2048);
   if (!/^https?:\/\//.test(endpoint)) throw new HttpError(400, "Invalid endpoint URL");
-  const keys = typeof body.keys === "object" && body.keys !== null ? (body.keys as Record<string, unknown>) : {};
-  const p256dh = text(keys.p256dh, "p256dh", 256);
-  const auth = text(keys.auth, "auth", 128);
+  const keys = typeof body["keys"] === "object" && body["keys"] !== null ? (body["keys"] as Record<string, unknown>) : {};
+  const p256dh = text(keys["p256dh"], "p256dh", 256);
+  const auth = text(keys["auth"], "auth", 128);
   db.prepare(`
     INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth
@@ -2279,7 +2282,7 @@ route("POST", "/api/push/subscribe", async (req, res, { user }) => {
 
 route("DELETE", "/api/push/subscribe", async (req, res, { user }) => {
   const body = await readJson(req);
-  const endpoint = text(body.endpoint, "Endpoint", 2048);
+  const endpoint = text(body["endpoint"], "Endpoint", 2048);
   db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?").run(endpoint, user.id);
   json(res, 204);
 });
@@ -2310,8 +2313,8 @@ route("POST", "/api/projects", async (req, res, { user }) => {
     throw new HttpError(403, "This token is restricted to specific projects and cannot create new projects");
   }
   const body = await readJson(req);
-  const name = text(body.name, "Name", 100);
-  const description = body.description === undefined ? null : parseDescription(body.description);
+  const name = text(body["name"], "Name", 100);
+  const description = body["description"] === undefined ? null : parseDescription(body["description"]);
   const project = getProject(createProject(user.id, name, null, null, description), user.id);
   broadcast(project.id, "project", { project, tasks: [] });
   json(res, 201, project);
@@ -2319,8 +2322,8 @@ route("POST", "/api/projects", async (req, res, { user }) => {
 
 route("PATCH", "/api/projects/order", async (req, res, { user }) => {
   const body = await readJson(req);
-  if (!Array.isArray(body.projectIds) || body.projectIds.length === 0) throw new HttpError(400, "projectIds array is required");
-  const ids = body.projectIds.map(Number);
+  if (!Array.isArray(body["projectIds"]) || body["projectIds"].length === 0) throw new HttpError(400, "projectIds array is required");
+  const ids = body["projectIds"].map(Number);
   if (ids.some((id) => !Number.isInteger(id))) throw new HttpError(400, "Invalid projectId");
   if (user.allowedProjectIds !== null && ids.some((id) => !user.allowedProjectIds!.has(id))) {
     throw new HttpError(403, "This token is restricted to specific projects");
@@ -2337,44 +2340,44 @@ route("PATCH", "/api/projects/order", async (req, res, { user }) => {
 
 // ProjectUpdate: every field optional. Permissions first, then every value is validated, then one write.
 route("PATCH", "/api/projects/:id", async (req, res, { user, params }) => {
-  const id = Number(params.id);
+  const id = Number(params["id"]);
   const body = await readJson(req);
   const styled =
-    body.name !== undefined ||
-    body.description !== undefined ||
-    body.icon !== undefined ||
-    body.color !== undefined ||
-    body.cover !== undefined;
+    body["name"] !== undefined ||
+    body["description"] !== undefined ||
+    body["icon"] !== undefined ||
+    body["color"] !== undefined ||
+    body["cover"] !== undefined;
   requireCan(user, id, styled ? "edit-settings" : "view");
-  if (body.invitePolicy !== undefined) {
+  if (body["invitePolicy"] !== undefined) {
     requireScope(user, "sharing");
     requireCan(user, id, "set-invite-policy");
   }
   const sets: string[] = [];
   const values: (string | null)[] = [];
-  if (body.name !== undefined) {
+  if (body["name"] !== undefined) {
     sets.push("name = ?");
-    values.push(text(body.name, "Name", 100));
+    values.push(text(body["name"], "Name", 100));
   }
-  if (body.description !== undefined) {
+  if (body["description"] !== undefined) {
     sets.push("description = ?");
-    values.push(parseDescription(body.description));
+    values.push(parseDescription(body["description"]));
   }
-  if (body.icon !== undefined) {
+  if (body["icon"] !== undefined) {
     sets.push("icon = ?");
-    values.push(parseIcon(body.icon));
+    values.push(parseIcon(body["icon"]));
   }
-  if (body.color !== undefined) {
+  if (body["color"] !== undefined) {
     sets.push("color = ?");
-    values.push(parseColor(body.color));
+    values.push(parseColor(body["color"]));
   }
-  if (body.cover !== undefined) {
+  if (body["cover"] !== undefined) {
     sets.push("cover = ?");
-    values.push(parseCover(body.cover));
+    values.push(parseCover(body["cover"]));
   }
   let rotateInvite = false;
-  if (body.invitePolicy !== undefined) {
-    const policy = parseInvitePolicy(body.invitePolicy);
+  if (body["invitePolicy"] !== undefined) {
+    const policy = parseInvitePolicy(body["invitePolicy"]);
     sets.push("invite_policy = ?");
     values.push(policy);
     // Members could read the link until now; a new one makes the old copies stop working.
@@ -2392,7 +2395,7 @@ route("PATCH", "/api/projects/:id", async (req, res, { user, params }) => {
 }, { scope: "projects:write" });
 
 route("DELETE", "/api/projects/:id", (_req, res, { user, params }) => {
-  const id = Number(params.id);
+  const id = Number(params["id"]);
   requireCan(user, id, "delete-project");
   const members = memberIds(id);
   db.prepare("DELETE FROM projects WHERE id = ?").run(id);
@@ -2401,18 +2404,18 @@ route("DELETE", "/api/projects/:id", (_req, res, { user, params }) => {
 }, { scope: "projects:write" });
 
 route("POST", "/api/projects/:id/members", async (req, res, { user, params }) => {
-  const id = Number(params.id);
+  const id = Number(params["id"]);
   requireCan(user, id, "invite");
   // Prefer `userId`: usernames can change, so a name picked from search a moment ago could
   // belong to someone else by now. `username` stays for typed names and API clients.
   const body = await readJson(req);
   let invitee: UserRow | undefined;
-  if (body.userId !== undefined) {
-    if (!Number.isInteger(body.userId)) throw new HttpError(400, "userId must be an integer");
-    invitee = one<UserRow>(q.userById, body.userId as number);
+  if (body["userId"] !== undefined) {
+    if (!Number.isInteger(body["userId"])) throw new HttpError(400, "userId must be an integer");
+    invitee = one<UserRow>(q.userById, body["userId"] as number);
     if (!invitee) throw new HttpError(404, "That person no longer exists");
   } else {
-    const username = text(body.username, "Username", 32);
+    const username = text(body["username"], "Username", 32);
     invitee = one<UserRow>(q.userByName, username);
     if (!invitee) throw new HttpError(404, `No user named "${username}"`);
   }
@@ -2425,7 +2428,7 @@ route("POST", "/api/projects/:id/members", async (req, res, { user, params }) =>
 }, { scope: "sharing" });
 
 route("GET", "/api/projects/:id/invite", (_req, res, { user, params }) => {
-  const id = Number(params.id);
+  const id = Number(params["id"]);
   // Seeing the link is inviting: with invitePolicy "owner", members can't read it to pass it on.
   requireCan(user, id, "invite");
   const row = one<{ token: string }>(q.inviteForProject, id);
@@ -2433,7 +2436,7 @@ route("GET", "/api/projects/:id/invite", (_req, res, { user, params }) => {
 }, { scope: "sharing" });
 
 route("POST", "/api/projects/:id/invite", (_req, res, { user, params }) => {
-  const id = Number(params.id);
+  const id = Number(params["id"]);
   requireCan(user, id, "manage-invite-links");
   const token = randomBytes(18).toString("base64url");
   q.upsertInvite.run(id, token, user.id, Date.now());
@@ -2441,7 +2444,7 @@ route("POST", "/api/projects/:id/invite", (_req, res, { user, params }) => {
 }, { scope: "sharing" });
 
 route("DELETE", "/api/projects/:id/invite", (_req, res, { user, params }) => {
-  const id = Number(params.id);
+  const id = Number(params["id"]);
   requireCan(user, id, "manage-invite-links");
   q.deleteInvite.run(id);
   json(res, 204);
@@ -2455,7 +2458,7 @@ route("GET", "/api/health", (_req, res) => {
 route("GET", "/api/invites/:token", (req, res, { params }) => {
   const row = one<{ project_id: number; token: string; project_name: string; owner_username: string; member_count: number }>(
     q.inviteByToken,
-    params.token!,
+    params["token"]!,
   );
   if (!row) throw new HttpError(404, "This invite link is invalid or has been disabled");
   const user = currentUser(req);
@@ -2475,7 +2478,7 @@ route("POST", "/api/invites/:token/join", (_req, res, { user, params }) => {
   if (user.allowedProjectIds !== null) {
     throw new HttpError(403, "This token is restricted to specific projects");
   }
-  const row = one<{ project_id: number }>(q.inviteByToken, params.token!);
+  const row = one<{ project_id: number }>(q.inviteByToken, params["token"]!);
   if (!row) throw new HttpError(404, "This invite link is invalid or has been disabled");
   const already = Boolean(q.isMember.get(row.project_id, user.id));
   if (!already) addProjectMember(row.project_id, user.id);
@@ -2488,9 +2491,9 @@ route("POST", "/api/invites/:token/join", (_req, res, { user, params }) => {
 }, { scope: "sharing" });
 
 route("PATCH", "/api/projects/:id/owner", async (req, res, { user, params }) => {
-  const id = Number(params.id);
+  const id = Number(params["id"]);
   requireCan(user, id, "transfer-ownership");
-  const nextOwnerId = Number((await readJson(req)).userId);
+  const nextOwnerId = Number((await readJson(req))["userId"]);
   if (!Number.isInteger(nextOwnerId) || nextOwnerId === user.id || !q.isMember.get(id, nextOwnerId)) {
     throw new HttpError(400, "New owner must be another member of this project");
   }
@@ -2501,8 +2504,8 @@ route("PATCH", "/api/projects/:id/owner", async (req, res, { user, params }) => 
 }, { scope: "sharing" });
 
 route("DELETE", "/api/projects/:id/members/:userId", (_req, res, { user, params, query }) => {
-  const id = Number(params.id);
-  const target = Number(params.userId);
+  const id = Number(params["id"]);
+  const target = Number(params["userId"]);
   const { ownerId } = requireCan(user, id, "view");
   const transferParam = query.get("transferTo");
   if (target === ownerId) {
@@ -2532,7 +2535,7 @@ route("DELETE", "/api/projects/:id/members/:userId", (_req, res, { user, params,
 }, { scope: "sharing" });
 
 route("POST", "/api/projects/:id/seen", (_req, res, { user, params }) => {
-  const projectId = Number(params.id);
+  const projectId = Number(params["id"]);
   requireCan(user, projectId, "view");
   const lastSeenAt = Date.now();
   q.markSeen.run(lastSeenAt, projectId, user.id);
@@ -2541,7 +2544,7 @@ route("POST", "/api/projects/:id/seen", (_req, res, { user, params }) => {
 }, { scope: "projects:write" });
 
 route("PATCH", "/api/projects/:id/prefs", async (req, res, { user, params }) => {
-  const projectId = Number(params.id);
+  const projectId = Number(params["id"]);
   requireCan(user, projectId, "view");
   const body = await readJson(req);
   const current = prefsOf(user.id, projectId);
@@ -2550,26 +2553,26 @@ route("PATCH", "/api/projects/:id/prefs", async (req, res, { user, params }) => 
   let muted = Boolean(current.muted);
   let archived = Boolean(current.archived);
   let push = Boolean(current.push);
-  if (body.completed !== undefined) {
-    if (body.completed !== null && !COMPLETED_MODES.includes(body.completed as CompletedMode)) {
+  if (body["completed"] !== undefined) {
+    if (body["completed"] !== null && !COMPLETED_MODES.includes(body["completed"] as CompletedMode)) {
       throw new HttpError(400, `completed must be one of: ${COMPLETED_MODES.join(", ")}, or null`);
     }
-    completed = body.completed as CompletedMode | null;
+    completed = body["completed"] as CompletedMode | null;
     changed = true;
   }
-  if (body.muted !== undefined) {
-    if (typeof body.muted !== "boolean") throw new HttpError(400, "muted must be a boolean");
-    muted = body.muted;
+  if (body["muted"] !== undefined) {
+    if (typeof body["muted"] !== "boolean") throw new HttpError(400, "muted must be a boolean");
+    muted = body["muted"];
     changed = true;
   }
-  if (body.archived !== undefined) {
-    if (typeof body.archived !== "boolean") throw new HttpError(400, "archived must be a boolean");
-    archived = body.archived;
+  if (body["archived"] !== undefined) {
+    if (typeof body["archived"] !== "boolean") throw new HttpError(400, "archived must be a boolean");
+    archived = body["archived"];
     changed = true;
   }
-  if (body.push !== undefined) {
-    if (typeof body.push !== "boolean") throw new HttpError(400, "push must be a boolean");
-    push = body.push;
+  if (body["push"] !== undefined) {
+    if (typeof body["push"] !== "boolean") throw new HttpError(400, "push must be a boolean");
+    push = body["push"];
     changed = true;
   }
   const next: ProjectPrefs = {
@@ -2590,10 +2593,10 @@ route("PATCH", "/api/projects/:id/prefs", async (req, res, { user, params }) => 
 }, { scope: "projects:write" });
 
 route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
-  const projectId = Number(params.id);
+  const projectId = Number(params["id"]);
   requireCan(user, projectId, "edit-tasks");
   const body = await readJson(req);
-  const clientOpId = typeof body.clientOpId === "string" && body.clientOpId.trim() ? body.clientOpId.trim().slice(0, 64) : null;
+  const clientOpId = typeof body["clientOpId"] === "string" && body["clientOpId"].trim() ? body["clientOpId"].trim().slice(0, 64) : null;
   if (clientOpId) {
     const seen = one<{ task_id: number }>(q.idempotency, user.id, clientOpId);
     if (seen) {
@@ -2601,17 +2604,17 @@ route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
       if (existing) return json(res, 200, toTask(existing, user.id));
     }
   }
-  const title = text(body.title, "Title");
-  const dueDate = body.dueDate === undefined ? null : parseDueDate(body.dueDate);
-  const dueTime = body.dueTime === undefined ? null : parseDueTime(body.dueTime);
-  const dueTz = body.dueTz === undefined ? (dueTime ? userTimezone(user.id) : null) : parseDueTz(body.dueTz);
+  const title = text(body["title"], "Title");
+  const dueDate = body["dueDate"] === undefined ? null : parseDueDate(body["dueDate"]);
+  const dueTime = body["dueTime"] === undefined ? null : parseDueTime(body["dueTime"]);
+  const dueTz = body["dueTz"] === undefined ? (dueTime ? userTimezone(user.id) : null) : parseDueTz(body["dueTz"]);
   if (dueTime && !dueDate) throw new HttpError(400, "dueDate is required when dueTime is set");
-  const priority = body.priority === undefined ? 0 : parsePriority(body.priority);
-  const recurrence = body.recurrence === undefined ? null : parseRecurrence(body.recurrence);
-  const subtasks = body.subtasks === undefined ? [] : parseSubtaskInputs(body.subtasks);
-  const reminders = body.reminders === undefined ? [] : parseReminderInputs(body.reminders);
-  const assignedTo = body.assignedTo === undefined ? null : parseAssignee(body.assignedTo, projectId);
-  rejectTaskNotes(body.notes);
+  const priority = body["priority"] === undefined ? 0 : parsePriority(body["priority"]);
+  const recurrence = body["recurrence"] === undefined ? null : parseRecurrence(body["recurrence"]);
+  const subtasks = body["subtasks"] === undefined ? [] : parseSubtaskInputs(body["subtasks"]);
+  const reminders = body["reminders"] === undefined ? [] : parseReminderInputs(body["reminders"]);
+  const assignedTo = body["assignedTo"] === undefined ? null : parseAssignee(body["assignedTo"], projectId);
+  rejectTaskNotes(body["notes"]);
   const viaTokenId = user.via === "token" ? user.tokenId : null;
   const viaTokenName = user.via === "token" ? user.tokenName : null;
   const now = Date.now();
@@ -2656,12 +2659,12 @@ route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
 }, { scope: "tasks:write" });
 
 route("POST", "/api/projects/:id/tasks/bulk", async (req, res, { user, params }) => {
-  const projectId = Number(params.id);
+  const projectId = Number(params["id"]);
   requireCan(user, projectId, "edit-tasks");
   const body = await readJson(req);
-  if (!Array.isArray(body.titles) || body.titles.length === 0) throw new HttpError(400, "At least one title is required");
-  if (body.titles.length > 50) throw new HttpError(400, "At most 50 tasks can be added at once");
-  const titles = body.titles.map((raw) => text(raw, "Title"));
+  if (!Array.isArray(body["titles"]) || body["titles"].length === 0) throw new HttpError(400, "At least one title is required");
+  if (body["titles"].length > 50) throw new HttpError(400, "At most 50 tasks can be added at once");
+  const titles = body["titles"].map((raw) => text(raw, "Title"));
   const viaTokenId = user.via === "token" ? user.tokenId : null;
   const viaTokenName = user.via === "token" ? user.tokenName : null;
   const base = Date.now();
@@ -2683,7 +2686,7 @@ route("POST", "/api/projects/:id/tasks/bulk", async (req, res, { user, params })
 }, { scope: "tasks:write" });
 
 route("DELETE", "/api/projects/:id/tasks", (_req, res, { user, params, query }) => {
-  const projectId = Number(params.id);
+  const projectId = Number(params["id"]);
   requireCan(user, projectId, "edit-tasks");
   if (query.get("done") !== "1") throw new HttpError(400, "Only done=1 bulk deletion is supported");
   const now = Date.now();
@@ -2703,7 +2706,7 @@ route("DELETE", "/api/projects/:id/tasks", (_req, res, { user, params, query }) 
 }, { scope: "tasks:write" });
 
 route("POST", "/api/projects/:id/uncheck-all", (_req, res, { user, params }) => {
-  const projectId = Number(params.id);
+  const projectId = Number(params["id"]);
   requireCan(user, projectId, "edit-tasks");
   const now = Date.now();
   const tasks = tx(() => {
@@ -2721,44 +2724,44 @@ route("POST", "/api/projects/:id/uncheck-all", (_req, res, { user, params }) => 
 }, { scope: "tasks:write" });
 
 route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
-  const existing = getTask(Number(params.id));
+  const existing = getTask(Number(params["id"]));
   requireCan(user, existing.project_id, "edit-tasks");
   const body = await readJson(req);
-  const title = body.title === undefined ? existing.title : text(body.title, "Title");
-  const done = body.done === undefined ? existing.done === 1 : body.done === true;
+  const title = body["title"] === undefined ? existing.title : text(body["title"], "Title");
+  const done = body["done"] === undefined ? existing.done === 1 : body["done"] === true;
   const completedBy = done ? (existing.done ? existing.completed_by : user.id) : null;
-  const dueDate = body.dueDate === undefined ? existing.due_date : parseDueDate(body.dueDate);
-  let dueTime = body.dueTime === undefined ? (existing.due_time ?? null) : parseDueTime(body.dueTime);
+  const dueDate = body["dueDate"] === undefined ? existing.due_date : parseDueDate(body["dueDate"]);
+  let dueTime = body["dueTime"] === undefined ? (existing.due_time ?? null) : parseDueTime(body["dueTime"]);
   if (dueDate === null) dueTime = null;
-  let dueTz = body.dueTz === undefined ? (existing.due_tz ?? null) : parseDueTz(body.dueTz);
+  let dueTz = body["dueTz"] === undefined ? (existing.due_tz ?? null) : parseDueTz(body["dueTz"]);
   if (dueTime && !dueTz) dueTz = userTimezone(user.id);
-  const priority = body.priority === undefined ? parsePriority(existing.priority) : parsePriority(body.priority);
+  const priority = body["priority"] === undefined ? parsePriority(existing.priority) : parsePriority(body["priority"]);
   const recurrence =
-    body.recurrence === undefined ? parseStoredRecurrence(existing.recurrence ?? null) : parseRecurrence(body.recurrence);
-  const subtasksInput = body.subtasks === undefined ? undefined : parseSubtaskInputs(body.subtasks);
-  const remindersInput = body.reminders === undefined ? undefined : parseReminderInputs(body.reminders);
-  rejectTaskNotes(body.notes);
+    body["recurrence"] === undefined ? parseStoredRecurrence(existing.recurrence ?? null) : parseRecurrence(body["recurrence"]);
+  const subtasksInput = body["subtasks"] === undefined ? undefined : parseSubtaskInputs(body["subtasks"]);
+  const remindersInput = body["reminders"] === undefined ? undefined : parseReminderInputs(body["reminders"]);
+  rejectTaskNotes(body["notes"]);
   let nextProjectId = existing.project_id;
-  if (body.projectId !== undefined) {
-    const parsed = Number(body.projectId);
+  if (body["projectId"] !== undefined) {
+    const parsed = Number(body["projectId"]);
     if (!Number.isInteger(parsed)) throw new HttpError(400, "Invalid projectId");
     requireCan(user, parsed, "edit-tasks");
     nextProjectId = parsed;
   }
   let assignedTo: number | null;
-  if (body.assignedTo !== undefined) {
-    assignedTo = parseAssignee(body.assignedTo, nextProjectId);
+  if (body["assignedTo"] !== undefined) {
+    assignedTo = parseAssignee(body["assignedTo"], nextProjectId);
   } else if (nextProjectId !== existing.project_id && existing.assigned_to !== null && !q.isMember.get(nextProjectId, existing.assigned_to)) {
     assignedTo = null;
   } else {
     assignedTo = existing.assigned_to;
   }
   let position = existing.position;
-  if (body.position !== undefined) {
-    if (typeof body.position !== "number" || !Number.isFinite(body.position)) {
+  if (body["position"] !== undefined) {
+    if (typeof body["position"] !== "number" || !Number.isFinite(body["position"])) {
       throw new HttpError(400, "position must be a finite number");
     }
-    position = body.position;
+    position = body["position"];
   } else if (nextProjectId !== existing.project_id) {
     position = nextTaskPosition(nextProjectId);
   }
@@ -2826,12 +2829,12 @@ route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
 }, { scope: "tasks:write" });
 
 route("POST", "/api/tasks/:id/undo-recurrence", async (req, res, { user, params }) => {
-  const existing = getTask(Number(params.id));
+  const existing = getTask(Number(params["id"]));
   requireCan(user, existing.project_id, "edit-tasks");
   const body = await readJson(req);
-  const recurrence = parseRecurrence(body.recurrence);
+  const recurrence = parseRecurrence(body["recurrence"]);
   if (!recurrence) throw new HttpError(400, "recurrence is required to undo recurring completion");
-  const nextTaskId = body.nextTaskId === undefined || body.nextTaskId === null ? null : Number(body.nextTaskId);
+  const nextTaskId = body["nextTaskId"] === undefined || body["nextTaskId"] === null ? null : Number(body["nextTaskId"]);
   if (nextTaskId !== null && (!Number.isInteger(nextTaskId) || nextTaskId < 1)) {
     throw new HttpError(400, "Invalid nextTaskId");
   }
@@ -2858,12 +2861,12 @@ route("POST", "/api/tasks/:id/undo-recurrence", async (req, res, { user, params 
 // ---------- subtasks (lightweight 1-level checklist) ----------
 
 route("POST", "/api/tasks/:id/subtasks", async (req, res, { user, params }) => {
-  const parent = getTask(Number(params.id));
+  const parent = getTask(Number(params["id"]));
   requireCan(user, parent.project_id, "edit-tasks");
   const body = await readJson(req);
-  const titles: string[] = Array.isArray(body.titles)
-    ? body.titles.map((t) => text(t, "Subtask title"))
-    : [text(body.title, "Subtask title")];
+  const titles: string[] = Array.isArray(body["titles"])
+    ? body["titles"].map((t) => text(t, "Subtask title"))
+    : [text(body["title"], "Subtask title")];
   if (titles.length === 0) throw new HttpError(400, "At least one subtask title is required");
   const existingCount = all<SubtaskRow>(q.subtasksForTask, parent.id).length;
   if (existingCount + titles.length > 50) throw new HttpError(400, "At most 50 subtasks per task");
@@ -2886,19 +2889,19 @@ route("POST", "/api/tasks/:id/subtasks", async (req, res, { user, params }) => {
 }, { scope: "tasks:write" });
 
 route("PATCH", "/api/subtasks/:id", async (req, res, { user, params }) => {
-  const existing = one<SubtaskRow>(q.subtaskById, Number(params.id));
+  const existing = one<SubtaskRow>(q.subtaskById, Number(params["id"]));
   if (!existing) throw new HttpError(404, "Subtask not found");
   const parent = getTask(existing.task_id);
   requireCan(user, parent.project_id, "edit-tasks");
   const body = await readJson(req);
-  const title = body.title === undefined ? existing.title : text(body.title, "Subtask title");
-  const done = body.done === undefined ? existing.done === 1 : body.done === true;
+  const title = body["title"] === undefined ? existing.title : text(body["title"], "Subtask title");
+  const done = body["done"] === undefined ? existing.done === 1 : body["done"] === true;
   let position = existing.position;
-  if (body.position !== undefined) {
-    if (typeof body.position !== "number" || !Number.isFinite(body.position)) {
+  if (body["position"] !== undefined) {
+    if (typeof body["position"] !== "number" || !Number.isFinite(body["position"])) {
       throw new HttpError(400, "position must be a finite number");
     }
-    position = body.position;
+    position = body["position"];
   }
   const now = Date.now();
   const { updatedParent, updatedSub } = tx(() => {
@@ -2912,7 +2915,7 @@ route("PATCH", "/api/subtasks/:id", async (req, res, { user, params }) => {
 }, { scope: "tasks:write" });
 
 route("DELETE", "/api/subtasks/:id", (_req, res, { user, params }) => {
-  const existing = one<SubtaskRow>(q.subtaskById, Number(params.id));
+  const existing = one<SubtaskRow>(q.subtaskById, Number(params["id"]));
   if (!existing) throw new HttpError(404, "Subtask not found");
   const parent = getTask(existing.task_id);
   requireCan(user, parent.project_id, "edit-tasks");
@@ -2927,7 +2930,7 @@ route("DELETE", "/api/subtasks/:id", (_req, res, { user, params }) => {
 }, { scope: "tasks:write" });
 
 route("POST", "/api/subtasks/:id/promote", (_req, res, { user, params }) => {
-  const existing = one<SubtaskRow>(q.subtaskById, Number(params.id));
+  const existing = one<SubtaskRow>(q.subtaskById, Number(params["id"]));
   if (!existing) throw new HttpError(404, "Subtask not found");
   const parent = getTask(existing.task_id);
   requireCan(user, parent.project_id, "edit-tasks");
@@ -2951,7 +2954,7 @@ route("POST", "/api/subtasks/:id/promote", (_req, res, { user, params }) => {
 // ---------- personal task reminders ----------
 
 route("POST", "/api/tasks/:id/reminders", async (req, res, { user, params }) => {
-  const parent = getTask(Number(params.id));
+  const parent = getTask(Number(params["id"]));
   requireCan(user, parent.project_id, "view");
   const body = await readJson(req);
   const [input] = parseReminderInputs([body]);
@@ -2973,7 +2976,7 @@ route("POST", "/api/tasks/:id/reminders", async (req, res, { user, params }) => 
 }, { scope: "tasks:write" });
 
 route("DELETE", "/api/reminders/:id", (_req, res, { user, params }) => {
-  const existing = one<TaskReminderRow>(q.reminderById, Number(params.id));
+  const existing = one<TaskReminderRow>(q.reminderById, Number(params["id"]));
   if (!existing || existing.user_id !== user.id) throw new HttpError(404, "Reminder not found");
   const parent = getTask(existing.task_id);
   requireCan(user, parent.project_id, "view");
@@ -2984,18 +2987,18 @@ route("DELETE", "/api/reminders/:id", (_req, res, { user, params }) => {
 }, { scope: "tasks:write" });
 
 route("POST", "/api/reminders/:id/snooze", async (req, res, { user, params }) => {
-  const existing = one<TaskReminderRow>(q.reminderById, Number(params.id));
+  const existing = one<TaskReminderRow>(q.reminderById, Number(params["id"]));
   if (!existing || existing.user_id !== user.id) throw new HttpError(404, "Reminder not found");
   const parent = getTask(existing.task_id);
   requireCan(user, parent.project_id, "view");
   const body = await readJson(req);
   let nextAt: number;
-  if (body.until !== undefined) {
-    const ts = Number(body.until);
+  if (body["until"] !== undefined) {
+    const ts = Number(body["until"]);
     if (!Number.isFinite(ts) || ts <= Date.now() - 60_000) throw new HttpError(400, "until must be a valid future timestamp");
     nextAt = Math.round(ts);
   } else {
-    const mins = body.minutes === undefined ? 15 : Number(body.minutes);
+    const mins = body["minutes"] === undefined ? 15 : Number(body["minutes"]);
     if (!Number.isFinite(mins) || mins < 1 || mins > 43200) throw new HttpError(400, "minutes must be between 1 and 43200");
     nextAt = Date.now() + Math.round(mins * 60_000);
   }
@@ -3008,7 +3011,7 @@ route("POST", "/api/reminders/:id/snooze", async (req, res, { user, params }) =>
 }, { scope: "tasks:write" });
 
 route("DELETE", "/api/tasks/:id", (_req, res, { user, params }) => {
-  const existing = getTask(Number(params.id));
+  const existing = getTask(Number(params["id"]));
   requireCan(user, existing.project_id, "edit-tasks");
   const now = Date.now();
   db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?").run(now, now, existing.id);
@@ -3017,7 +3020,7 @@ route("DELETE", "/api/tasks/:id", (_req, res, { user, params }) => {
 }, { scope: "tasks:write" });
 
 route("POST", "/api/tasks/:id/restore", (_req, res, { user, params }) => {
-  const existing = one<TaskRow>(q.taskAny, Number(params.id));
+  const existing = one<TaskRow>(q.taskAny, Number(params["id"]));
   if (!existing) throw new HttpError(404, "Task not found");
   requireCan(user, existing.project_id, "edit-tasks");
   if (existing.deleted_at === null) throw new HttpError(409, "Task is not deleted");
@@ -3508,9 +3511,12 @@ function syncNoteLines(noteId: number): void {
   }
   for (const id of unlink) qNotes.unlinkTask.run(id);
   if (changes.size === 0 && insertAfter.size === 0 && append.length === 0) return;
+  saveSyncedNoteBody(note, rewriteLines(note.body, changes, insertAfter, append));
+}
 
+/** Writes a body brought in step with its tasks or links, credited to whoever made the request. */
+function saveSyncedNoteBody(note: NoteRow, body: string): void {
   const actor = requestActor.getStore()?.actor ?? null;
-  const body = rewriteLines(note.body, changes, insertAfter, append);
   const row = tx(() => {
     const now = Date.now();
     qNotes.update.run(
@@ -3531,6 +3537,7 @@ function createNote(actor: NoteActor, input: NoteCreateInput): NoteRow {
   const ownerId = input.projectId === null ? actor.id : null;
   checkNoteParent(actor, input.parentId, { project_id: input.projectId, owner_id: ownerId });
   let taskChanges: NoteTaskChanges | null = null;
+  let linksChanged = false;
   const row = tx(() => {
     const now = Date.now();
     const { lastInsertRowid } = qNotes.insert.run(
@@ -3538,17 +3545,21 @@ function createNote(actor: NoteActor, input: NoteCreateInput): NoteRow {
       actor.id, actor.id, actor.tokenId, actor.tokenName, now, now,
     );
     const id = Number(lastInsertRowid);
+    const place = { project_id: input.projectId, owner_id: ownerId };
     const hasTasks = parseTaskLines(input.body).length > 0;
-    const taskProject = hasTasks ? noteTaskProject({ project_id: input.projectId, owner_id: ownerId }, true) : null;
+    const taskProject = hasTasks ? noteTaskProject(place, true) : null;
     const reconciled = reconcileNoteTasks(actor, id, taskProject, input.body, now);
     taskChanges = reconciled.changes;
-    if (reconciled.body !== input.body) qNotes.setBody.run(checkNoteSize(reconciled.body), id);
+    const withLinks = reconcileNoteLinks(actor, id, place, reconciled.body, now);
+    linksChanged = withLinks.changed;
+    if (withLinks.body !== input.body) qNotes.setBody.run(checkNoteSize(withLinks.body), id);
     const created = one<NoteRow>(qNotes.any, id)!;
     recordNoteRevision(created, actor, now, true);
     return created;
   });
   announceNote(row);
   announceNoteTaskChanges(taskChanges, actor.id);
+  if (linksChanged) sendTo(noteAudience(row), "links-changed", {});
   return row;
 }
 
@@ -3611,6 +3622,7 @@ function updateNote(actor: NoteActor, existing: NoteRow, change: NoteChange, opt
 
   let taskChanges: NoteTaskChanges | null = null;
   let moved: NoteTaskUpdate[] = [];
+  let linksChanged = false;
   const row = tx(() => {
     const now = Date.now();
     const container = { project_id: projectId, owner_id: ownerId };
@@ -3623,7 +3635,9 @@ function updateNote(actor: NoteActor, existing: NoteRow, change: NoteChange, opt
     if (body !== existing.body || moving) {
       const reconciled = reconcileNoteTasks(actor, existing.id, taskProject, body, now);
       taskChanges = reconciled.changes;
-      body = checkNoteSize(reconciled.body);
+      const withLinks = reconcileNoteLinks(actor, existing.id, container, reconciled.body, now);
+      linksChanged = withLinks.changed;
+      body = checkNoteSize(withLinks.body);
     }
     qNotes.update.run(projectId, ownerId, parentId, title, icon, body, existing.revision + 1, actor.id, actor.tokenId, actor.tokenName, now, existing.id);
     const saved = one<NoteRow>(qNotes.any, existing.id)!;
@@ -3633,20 +3647,25 @@ function updateNote(actor: NoteActor, existing: NoteRow, change: NoteChange, opt
   announceNote(row, existing);
   announceMovedTasks(moved);
   announceNoteTaskChanges(taskChanges, actor.id);
+  if (linksChanged) sendTo([...new Set([...noteAudience(existing), ...noteAudience(row)])], "links-changed", {});
   return row;
 }
 
-/** Trashes a note and the tasks in it, all with the same timestamp so restoring brings back exactly those. */
+/** Trashes a note with the tasks and links in it, all with the same timestamp so restoring brings back exactly those. */
 function deleteNote(actor: NoteActor, id: number): NoteRow {
   const row = requireNote(actor, id, "edit");
   const now = Date.now();
   const tasks = all<TaskRow>(qNotes.liveTasks, row.id);
+  const links = all<LinkRow>(qLinks.ofNote, row.id);
   tx(() => {
     if (tasks.length > 0) requireNoteTaskWrite(actor, tasks[0]!.project_id);
+    if (links.length > 0) requireLinkContainer(actor, row.project_id);
     qNotes.softDelete.run(now, now, row.id);
     for (const t of tasks) qNotes.trashTask.run(now, now, t.id);
+    for (const l of links) qLinks.trash.run(now, l.id);
   });
   sendTo(noteAudience(row), "note-removed", { noteId: row.id, projectId: row.project_id });
+  if (links.length > 0) sendTo(noteAudience(row), "links-changed", {});
   for (const [projectId, ids] of groupBy(tasks, (t) => t.project_id)) {
     broadcast(projectId, "tasks-removed", { projectId, taskIds: ids.map((t) => t.id) });
   }
@@ -3659,14 +3678,18 @@ function restoreNote(actor: NoteActor, id: number): NoteRow {
   if (noteAccess(actor, existing) !== "edit") throw new HttpError(403, "You can't edit this note");
   if (existing.deleted_at === null) throw new HttpError(409, "Note is not deleted");
   const tasks = all<TaskRow>(qNotes.tasksTrashedWith, existing.id, existing.deleted_at);
+  const links = all<LinkRow>(qLinks.trashedWith, existing.id, existing.deleted_at);
   tx(() => {
     if (tasks.length > 0) requireNoteTaskWrite(actor, tasks[0]!.project_id);
+    if (links.length > 0) requireLinkContainer(actor, existing.project_id);
     const now = Date.now();
     qNotes.restore.run(now, existing.id);
     for (const t of tasks) qNotes.untrashTask.run(now, t.id);
+    for (const l of links) qLinks.untrash.run(l.id);
   });
   const row = one<NoteRow>(qNotes.any, existing.id)!;
   announceNote(row);
+  if (links.length > 0) sendTo(noteAudience(row), "links-changed", {});
   for (const [projectId, rows] of groupBy(tasks, (t) => t.project_id)) {
     broadcastTaskRows(projectId, rows.map((t) => getTask(t.id)));
   }
@@ -3721,82 +3744,320 @@ function revertNote(actor: NoteActor, id: number, revision: number): NoteRow {
   return updateNote(actor, existing, { title: r.title, icon: r.icon, body: r.body, baseRevision: existing.revision }, { separateRevision: true });
 }
 
-// ---------- Links (web sessions only for this prototype) ----------
+// ---------- Links: saved URLs, private or in a project. A note's 🔗 lines are links too ----------
 
-type LinkRow = { id: number; project_id: number | null; owner_id: number | null; url: string; title: string; created_at: number };
+type LinkRow = {
+  id: number; project_id: number | null; owner_id: number | null; url: string; title: string;
+  note_id: number | null; created_at: number; deleted_at: number | null;
+};
 
-const linksByUser = db.prepare(`
-  SELECT l.* FROM links l
-  WHERE l.owner_id = ? OR l.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?)
-  ORDER BY l.created_at DESC, l.id DESC
-`);
-const linkById = db.prepare("SELECT * FROM links WHERE id = ?");
-const insertLink = db.prepare("INSERT INTO links (project_id, owner_id, url, title, created_at) VALUES (?, ?, ?, ?, ?) RETURNING *");
-const moveLink = db.prepare("UPDATE links SET project_id = ?, owner_id = ? WHERE id = ? RETURNING *");
-const deleteLink = db.prepare("DELETE FROM links WHERE id = ?");
+const LINK_TITLE_MAX = 200;
+
+const qLinks = {
+  visibleTo: db.prepare(`
+    SELECT l.* FROM links l
+    WHERE l.deleted_at IS NULL AND (l.owner_id = ?1 OR l.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?1))
+    ORDER BY l.created_at DESC, l.id DESC`),
+  any: db.prepare("SELECT * FROM links WHERE id = ?"),
+  live: db.prepare("SELECT * FROM links WHERE id = ? AND deleted_at IS NULL"),
+  /** A live link to this URL in this place, preferring one that isn't a line of some note. */
+  sameUrl: db.prepare(`
+    SELECT * FROM links WHERE url = ? AND project_id IS ? AND owner_id IS ? AND deleted_at IS NULL
+    ORDER BY note_id IS NOT NULL, id LIMIT 1`),
+  insert: db.prepare("INSERT INTO links (project_id, owner_id, url, title, note_id, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *"),
+  update: db.prepare("UPDATE links SET project_id = ?, owner_id = ?, url = ?, title = ?, note_id = ? WHERE id = ? RETURNING *"),
+  trash: db.prepare("UPDATE links SET deleted_at = ? WHERE id = ?"),
+  untrash: db.prepare("UPDATE links SET deleted_at = NULL WHERE id = ?"),
+  unlink: db.prepare("UPDATE links SET note_id = NULL WHERE id = ?"),
+  ofNote: db.prepare("SELECT * FROM links WHERE note_id = ? AND deleted_at IS NULL ORDER BY id"),
+  allOfNote: db.prepare("SELECT * FROM links WHERE note_id = ? ORDER BY id"),
+  trashedWith: db.prepare("SELECT * FROM links WHERE note_id = ? AND deleted_at = ? ORDER BY id"),
+};
 
 function toSavedLink(link: LinkRow): SavedLink {
-  return { id: link.id, projectId: link.project_id, ownerId: link.owner_id, url: link.url, title: link.title, createdAt: link.created_at };
+  return {
+    id: link.id, projectId: link.project_id, ownerId: link.owner_id, url: link.url, title: link.title,
+    noteId: link.note_id, createdAt: link.created_at,
+  };
 }
 
-function requireEditableLink(user: SessionUser, id: number): LinkRow {
-  const link = one<LinkRow>(linkById, id);
-  if (!link || (link.project_id === null && link.owner_id !== user.id)) throw new HttpError(404, "Link not found");
-  if (link.project_id !== null) requireCan(user, link.project_id, "edit-links");
-  return link;
+/**
+ * What this person may do with a link, as with notes: project links follow the project's
+ * permissions; a private link is its owner's alone, and tokens restricted to some projects never see it.
+ */
+function linkAccess(actor: Pick<NoteActor, "id" | "allowedProjectIds">, l: Pick<LinkRow, "project_id" | "owner_id">): "edit" | "view" | null {
+  if (l.project_id !== null) {
+    if (can(actor, l.project_id, "edit-links")) return "edit";
+    return can(actor, l.project_id, "view") ? "view" : null;
+  }
+  if (l.owner_id !== actor.id || actor.allowedProjectIds) return null;
+  return "edit";
 }
 
-function linkAudience(link: LinkRow): number[] {
+/** A live link this person can see (404 otherwise), and may edit when `need` is "edit" (403 otherwise). */
+function requireLink(actor: NoteActor, id: number, need: "view" | "edit"): LinkRow {
+  const row = one<LinkRow>(qLinks.live, id);
+  const access = row ? linkAccess(actor, row) : null;
+  if (!row || !access) throw new HttpError(404, "Link not found");
+  if (need === "edit" && access !== "edit") throw new HttpError(403, DENIED["edit-links"]);
+  return row;
+}
+
+/** Where a link may be saved: a project the actor can edit links in, or (null) their private links. */
+function requireLinkContainer(actor: NoteActor, projectId: number | null): void {
+  if (projectId !== null) {
+    requireCan(actor, projectId, "edit-links");
+  } else if (actor.allowedProjectIds) {
+    throw new HttpError(403, "This token is limited to specific projects, so it can't use private links");
+  }
+}
+
+function linkAudience(link: Pick<LinkRow, "project_id" | "owner_id">): number[] {
   return link.project_id === null ? [link.owner_id!] : memberIds(link.project_id);
 }
 
-function parseSavedUrl(input: unknown): URL {
-  const value = text(input, "url", 4096);
+function linksVisibleTo(actor: Pick<NoteActor, "id" | "allowedProjectIds">): LinkRow[] {
+  return all<LinkRow>(qLinks.visibleTo, actor.id).filter((l) => linkAccess(actor, l) !== null);
+}
+
+/** The URL as stored (normalized by the URL parser), or null if it isn't an HTTP(S) URL without credentials. */
+function canonicalUrl(value: string): string | null {
   let url: URL;
   try {
-    url = new URL(value);
+    url = new URL(value.trim());
   } catch {
-    throw new HttpError(400, "Enter a valid HTTP or HTTPS URL");
+    return null;
   }
-  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) {
-    throw new HttpError(400, "Enter an HTTP or HTTPS URL without embedded credentials");
-  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) return null;
+  return url.href.length > 4096 ? null : url.href;
+}
+
+function parseSavedUrl(input: unknown): string {
+  const url = canonicalUrl(text(input, "url", 4096));
+  if (!url) throw new HttpError(400, "Enter an HTTP or HTTPS URL without embedded credentials");
   return url;
 }
 
+/** A title to store: what was given, or the site's name when there's none. Long ones are cut. */
+function linkTitle(value: unknown, url: string): string {
+  if (value === undefined || value === null || (typeof value === "string" && !value.trim())) return new URL(url).hostname;
+  if (typeof value !== "string") throw new HttpError(400, "title must be a string");
+  const title = value.trim().replace(/\s+/g, " ");
+  return title.length > LINK_TITLE_MAX ? `${title.slice(0, LINK_TITLE_MAX - 1)}…` : title;
+}
+
+/** Tells everyone who could see the link before or can now, and brings the notes it's a line of up to date. */
+function announceLinkChange(before: LinkRow | null, after: LinkRow | null): void {
+  const audience = new Set([...(before ? linkAudience(before) : []), ...(after ? linkAudience(after) : [])]);
+  sendTo([...audience], "links-changed", {});
+  const notes = new Set([before?.note_id, after?.note_id].filter((id): id is number => id != null));
+  for (const noteId of notes) syncNoteLinks(noteId);
+}
+
+/**
+ * Saves a URL privately (projectId null) or in a project. With `reuse`, a live link to the same URL
+ * in the same place is returned instead of saving it twice (agents retry; the app doesn't ask).
+ */
+function saveLink(actor: NoteActor, input: { url: unknown; title?: unknown; projectId: number | null }, opts: { reuse?: boolean } = {}): { link: LinkRow; existed: boolean } {
+  requireLinkContainer(actor, input.projectId);
+  const url = parseSavedUrl(input.url);
+  const ownerId = input.projectId === null ? actor.id : null;
+  if (opts.reuse) {
+    const existing = one<LinkRow>(qLinks.sameUrl, url, input.projectId, ownerId);
+    if (existing) return { link: existing, existed: true };
+  }
+  const link = one<LinkRow>(qLinks.insert, input.projectId, ownerId, url, linkTitle(input.title, url), null, Date.now())!;
+  announceLinkChange(null, link);
+  return { link, existed: false };
+}
+
+type LinkChange = { projectId?: number | null; title?: unknown; url?: unknown };
+
+/**
+ * Renames, re-points or moves a link (projectId null: private to the actor). A link that's a line of a
+ * note keeps its line in step; moved out of the note's place, it leaves the note.
+ */
+function changeLink(actor: NoteActor, id: number, change: LinkChange): LinkRow {
+  const before = requireLink(actor, id, "edit");
+  let projectId = before.project_id;
+  let ownerId = before.owner_id;
+  if (change.projectId !== undefined && change.projectId !== before.project_id) {
+    requireLinkContainer(actor, change.projectId);
+    projectId = change.projectId;
+    ownerId = projectId === null ? actor.id : null;
+  }
+  const url = change.url !== undefined ? parseSavedUrl(change.url) : before.url;
+  const title = change.title !== undefined ? linkTitle(change.title, url) : before.title;
+  if (projectId === before.project_id && ownerId === before.owner_id && url === before.url && title === before.title) return before;
+  const after = one<LinkRow>(qLinks.update, projectId, ownerId, url, title, before.note_id, before.id)!;
+  announceLinkChange(before, after);
+  return after;
+}
+
+/** Moves a link to the trash for 24 hours (its note line goes away); restoreLink brings it back. */
+function trashLink(actor: NoteActor, id: number): LinkRow {
+  const link = requireLink(actor, id, "edit");
+  qLinks.trash.run(Date.now(), link.id);
+  announceLinkChange(link, null);
+  return link;
+}
+
+function restoreLink(actor: NoteActor, id: number): LinkRow {
+  const existing = one<LinkRow>(qLinks.any, id);
+  const access = existing ? linkAccess(actor, existing) : null;
+  if (!existing || !access) throw new HttpError(404, "Link not found");
+  if (access !== "edit") throw new HttpError(403, DENIED["edit-links"]);
+  if (existing.deleted_at === null) throw new HttpError(409, "Link is not deleted");
+  qLinks.untrash.run(existing.id);
+  const row = one<LinkRow>(qLinks.any, existing.id)!;
+  announceLinkChange(null, row);
+  return row;
+}
+
+// ----- 🔗 lines in notes (see shared/note-lines.ts) -----
+
+/**
+ * Note → links, inside the note's write transaction: saves a link for each new 🔗 line (or adopts a
+ * saved link to the same URL that isn't in a note yet), updates links whose line changed, and trashes
+ * links whose line is gone. A note's links live where the note does: its project, or its owner's
+ * private links. Returns the body with the ids of new lines added (`^l45`), and whether links changed.
+ */
+function reconcileNoteLinks(actor: NoteActor, noteId: number, place: Pick<LinkRow, "project_id" | "owner_id">, body: string, now: number): { body: string; changed: boolean } {
+  const lines = parseLinkLines(body).flatMap((l) => {
+    const url = canonicalUrl(l.url);
+    return url ? [{ ...l, url }] : [];
+  });
+  const linked = all<LinkRow>(qLinks.ofNote, noteId);
+  if (lines.length === 0 && linked.length === 0) return { body, changed: false };
+  const inPlace = (l: LinkRow) => l.project_id === place.project_id && l.owner_id === place.owner_id;
+
+  const byId = new Map(linked.map((l) => [l.id, l]));
+  const claimed = new Map<number, LinkLine>();
+  const fresh: LinkLine[] = [];
+  for (const line of lines) {
+    let link = line.id !== null && !claimed.has(line.id) ? byId.get(line.id) : undefined;
+    if (!link && line.id !== null && !claimed.has(line.id)) {
+      // A saved link written in by its id (say, from list_links), or one of this note's links still in
+      // the trash (its line went away for a moment), is taken back: same URL, same place only.
+      const other = one<LinkRow>(qLinks.any, line.id);
+      const loose = other?.deleted_at === null && other.note_id === null;
+      const ours = other?.deleted_at != null && other.note_id === noteId;
+      if (other && inPlace(other) && other.url === line.url && (loose || ours)) link = other;
+    }
+    if (link) claimed.set(link.id, line);
+    else fresh.push(line);
+  }
+  const removed = linked.filter((l) => !claimed.has(l.id));
+  // A line retyped without its id (an agent rewriting the list) keeps its link when the URL matches,
+  // and so does one whose link went to the trash with its line minutes ago (the latest one first).
+  const trashed = all<LinkRow>(qLinks.allOfNote, noteId)
+    .filter((l) => l.deleted_at !== null && l.deleted_at > now - 10 * 60_000 && inPlace(l) && !claimed.has(l.id))
+    .sort((a, b) => b.deleted_at! - a.deleted_at! || b.id - a.id);
+  for (const line of [...fresh]) {
+    for (const candidates of [removed, trashed]) {
+      const i = candidates.findIndex((l) => l.url === line.url);
+      if (i < 0) continue;
+      claimed.set(candidates[i]!.id, line);
+      candidates.splice(i, 1);
+      fresh.splice(fresh.indexOf(line), 1);
+      break;
+    }
+  }
+
+  let changed = false;
+  let allowed = false;
+  const allow = () => {
+    if (!allowed) requireLinkContainer(actor, place.project_id);
+    allowed = true;
+    changed = true;
+  };
+  const lineEdits = new Map<number, string>();
+  for (const [linkId, line] of claimed) {
+    const link = byId.get(linkId) ?? one<LinkRow>(qLinks.any, linkId)!;
+    const title = line.title === null ? link.title : linkTitle(line.title, line.url);
+    if (link.url !== line.url || link.title !== title || link.note_id !== noteId || link.deleted_at !== null || !inPlace(link)) {
+      allow();
+      if (!inPlace(link)) requireLinkContainer(actor, link.project_id); // the note moved and takes it along
+      qLinks.update.run(place.project_id, place.owner_id, line.url, title, noteId, linkId);
+      if (link.deleted_at !== null) qLinks.untrash.run(linkId);
+    }
+    if (line.id !== linkId || line.title === null) lineEdits.set(line.index, renderLinkLine({ ...line, title, id: linkId }));
+  }
+  for (const line of fresh) {
+    allow();
+    const adopted = one<LinkRow>(qLinks.sameUrl, line.url, place.project_id, place.owner_id);
+    let link: LinkRow;
+    if (adopted && adopted.note_id === null) {
+      link = one<LinkRow>(qLinks.update, place.project_id, place.owner_id, adopted.url, line.title === null ? adopted.title : linkTitle(line.title, line.url), noteId, adopted.id)!;
+    } else {
+      link = one<LinkRow>(qLinks.insert, place.project_id, place.owner_id, line.url, linkTitle(line.title, line.url), noteId, now)!;
+    }
+    lineEdits.set(line.index, renderLinkLine({ ...line, title: link.title, id: link.id }));
+  }
+  for (const l of removed) {
+    allow();
+    qLinks.trash.run(now, l.id);
+  }
+  return { body: lineEdits.size > 0 ? rewriteLines(body, lineEdits) : body, changed };
+}
+
+/**
+ * Links → note: after links change anywhere (Links, another device, MCP), rewrites their 🔗 lines so
+ * the note shows the truth. Links moved out of the note's place are unlinked; trashed ones lose their
+ * line; one brought back from the trash gets its line again at the end. A note already in step isn't written.
+ */
+function syncNoteLinks(noteId: number): void {
+  const note = one<NoteRow>(qNotes.live, noteId);
+  if (!note) return; // a trashed note keeps its lines for when it's restored
+  const lineOf = new Map<number, LinkLine>();
+  for (const l of parseLinkLines(note.body)) if (l.id !== null && !lineOf.has(l.id)) lineOf.set(l.id, l);
+  const changes = new Map<number, string | null>();
+  const append: string[] = [];
+  for (const link of all<LinkRow>(qLinks.allOfNote, noteId)) {
+    const line = lineOf.get(link.id);
+    const elsewhere = link.project_id !== note.project_id || link.owner_id !== note.owner_id;
+    if (link.deleted_at !== null || elsewhere) {
+      if (line) changes.set(line.index, null);
+      if (link.deleted_at === null) qLinks.unlink.run(link.id);
+      continue;
+    }
+    if (!line) append.push(renderLinkLine({ indent: "", bullet: "-", title: link.title, url: link.url, id: link.id }));
+    else if (canonicalUrl(line.url) !== link.url || (line.title ?? link.title) !== link.title) {
+      changes.set(line.index, renderLinkLine({ ...line, title: link.title, url: link.url, id: link.id }));
+    }
+  }
+  if (changes.size === 0 && append.length === 0) return;
+  saveSyncedNoteBody(note, rewriteLines(note.body, changes, new Map(), append));
+}
+
 route("GET", "/api/links", (_req, res, { user }) => {
-  json(res, 200, all<LinkRow>(linksByUser, user.id, user.id).map(toSavedLink), { "Cache-Control": "no-store" });
-});
+  json(res, 200, linksVisibleTo(user).map(toSavedLink), { "Cache-Control": "no-store" });
+}, { scope: "read" });
 
 route("POST", "/api/links", async (req, res, { user }) => {
   const body = await readJson(req);
-  const url = parseSavedUrl(body.url);
-  const title = body.title === undefined || body.title === "" ? url.hostname : text(body.title, "title", 200);
-  const projectId = parseOptionalId(body.projectId, "projectId");
-  if (projectId !== null) requireCan(user, projectId, "edit-links");
-  const link = one<LinkRow>(insertLink, projectId, projectId === null ? user.id : null, url.href, title, Date.now())!;
-  sendTo(linkAudience(link), "links-changed", {});
+  const { link } = saveLink(user, { url: body["url"], title: body["title"], projectId: parseOptionalId(body["projectId"], "projectId") });
   json(res, 201, toSavedLink(link));
-});
+}, { scope: "notes:write" });
 
 route("PATCH", "/api/links/:id", async (req, res, { user, params }) => {
   const body = await readJson(req);
-  if (body.projectId === undefined) throw new HttpError(400, "projectId is required");
-  const projectId = parseOptionalId(body.projectId, "projectId");
-  const before = requireEditableLink(user, Number(params.id));
-  if (projectId !== null) requireCan(user, projectId, "edit-links");
-  if (projectId === before.project_id) return json(res, 200, toSavedLink(before));
-  const link = one<LinkRow>(moveLink, projectId, projectId === null ? user.id : null, before.id)!;
-  sendTo([...new Set([...linkAudience(before), ...linkAudience(link)])], "links-changed", {});
-  json(res, 200, toSavedLink(link));
-});
+  const change: LinkChange = {};
+  if (body["projectId"] !== undefined) change.projectId = parseOptionalId(body["projectId"], "projectId");
+  if (body["title"] !== undefined) change.title = body["title"];
+  if (body["url"] !== undefined) change.url = body["url"];
+  if (Object.keys(change).length === 0) throw new HttpError(400, "Send projectId, title or url");
+  json(res, 200, toSavedLink(changeLink(user, Number(params["id"]), change)));
+}, { scope: "notes:write" });
 
 route("DELETE", "/api/links/:id", (_req, res, { user, params }) => {
-  const link = requireEditableLink(user, Number(params.id));
-  deleteLink.run(link.id);
-  sendTo(linkAudience(link), "links-changed", {});
+  trashLink(user, Number(params["id"]));
   json(res, 200, { ok: true });
-});
+}, { scope: "notes:write" });
+
+route("POST", "/api/links/:id/restore", (_req, res, { user, params }) => {
+  json(res, 200, toSavedLink(restoreLink(user, Number(params["id"]))));
+}, { scope: "notes:write" });
 
 // ---------- Custom views: one person's page joining several projects (web/app sessions only) ----------
 
@@ -3853,10 +4114,10 @@ route("GET", "/api/views", (_req, res, { user }) => {
 
 route("POST", "/api/views", async (req, res, { user }) => {
   const body = await readJson(req);
-  const name = text(body.name, "name", VIEW_NAME_MAX);
-  const icon = body.icon === undefined ? null : parseIcon(body.icon);
-  const cover = body.cover === undefined ? null : parseCover(body.cover);
-  const projectIds = parseViewProjects(user, body.projectIds);
+  const name = text(body["name"], "name", VIEW_NAME_MAX);
+  const icon = body["icon"] === undefined ? null : parseIcon(body["icon"]);
+  const cover = body["cover"] === undefined ? null : parseCover(body["cover"]);
+  const projectIds = parseViewProjects(user, body["projectIds"]);
   if ((one<{ n: number }>(qViews.count, user.id)?.n ?? 0) >= VIEWS_MAX) throw new HttpError(400, `You can have at most ${VIEWS_MAX} views`);
   const position = (one<{ p: number | null }>(qViews.lastPosition, user.id)?.p ?? 0) + 1;
   const row = one<ViewRow>(qViews.insert, user.id, name, icon, cover, JSON.stringify(projectIds), position, Date.now())!;
@@ -3866,11 +4127,11 @@ route("POST", "/api/views", async (req, res, { user }) => {
 
 route("PATCH", "/api/views/:id", async (req, res, { user, params }) => {
   const body = await readJson(req);
-  const before = requireView(user, Number(params.id));
-  const name = body.name === undefined ? before.name : text(body.name, "name", VIEW_NAME_MAX);
-  const icon = body.icon === undefined ? before.icon : parseIcon(body.icon);
-  const cover = body.cover === undefined ? before.cover : parseCover(body.cover);
-  const projectIds = body.projectIds === undefined ? null : parseViewProjects(user, body.projectIds);
+  const before = requireView(user, Number(params["id"]));
+  const name = body["name"] === undefined ? before.name : text(body["name"], "name", VIEW_NAME_MAX);
+  const icon = body["icon"] === undefined ? before.icon : parseIcon(body["icon"]);
+  const cover = body["cover"] === undefined ? before.cover : parseCover(body["cover"]);
+  const projectIds = body["projectIds"] === undefined ? null : parseViewProjects(user, body["projectIds"]);
   const row = one<ViewRow>(qViews.update, name, icon, cover, projectIds ? JSON.stringify(projectIds) : before.project_ids, before.id)!;
   sendViews(user.id);
   json(res, 200, toCustomView(row));
@@ -3879,8 +4140,8 @@ route("PATCH", "/api/views/:id", async (req, res, { user, params }) => {
 /** body: { viewIds: number[] } — the user's views in their new order. */
 route("PATCH", "/api/views/order", async (req, res, { user }) => {
   const body = await readJson(req);
-  if (!Array.isArray(body.viewIds)) throw new HttpError(400, "viewIds is required");
-  const ids = body.viewIds.map(Number);
+  if (!Array.isArray(body["viewIds"])) throw new HttpError(400, "viewIds is required");
+  const ids = body["viewIds"].map(Number);
   if (ids.some((id) => !Number.isInteger(id))) throw new HttpError(400, "Invalid viewId");
   tx(() => ids.forEach((id, i) => qViews.setPosition.run(i + 1, id, user.id)));
   sendViews(user.id);
@@ -3888,7 +4149,7 @@ route("PATCH", "/api/views/order", async (req, res, { user }) => {
 });
 
 route("DELETE", "/api/views/:id", (_req, res, { user, params }) => {
-  const row = requireView(user, Number(params.id));
+  const row = requireView(user, Number(params["id"]));
   qViews.remove.run(row.id);
   sendViews(user.id);
   json(res, 200, { ok: true });
@@ -3897,11 +4158,11 @@ route("DELETE", "/api/views/:id", (_req, res, { user, params }) => {
 route("POST", "/api/notes", async (req, res, { user }) => {
   const body = await readJson(req);
   const row = createNote(user, {
-    projectId: parseOptionalId(body.projectId, "projectId"),
-    title: parseNoteTitle(body.title),
-    icon: body.icon === undefined ? null : parseIcon(body.icon),
-    body: body.body === undefined ? "" : parseNoteMarkdown(body.body, "body"),
-    parentId: parseOptionalId(body.parentId, "parentId"),
+    projectId: parseOptionalId(body["projectId"], "projectId"),
+    title: parseNoteTitle(body["title"]),
+    icon: body["icon"] === undefined ? null : parseIcon(body["icon"]),
+    body: body["body"] === undefined ? "" : parseNoteMarkdown(body["body"], "body"),
+    parentId: parseOptionalId(body["parentId"], "parentId"),
   });
   json(res, 201, toNote(row));
 }, { scope: "notes:write", maxBody: NOTE_REQUEST_MAX_CHARS });
@@ -3912,56 +4173,56 @@ route("GET", "/api/notes/search", (_req, res, { user, query }) => {
 }, { scope: "read" });
 
 route("GET", "/api/notes/:id", (_req, res, { user, params }) => {
-  json(res, 200, toNote(requireNote(user, Number(params.id), "view")));
+  json(res, 200, toNote(requireNote(user, Number(params["id"]), "view")));
 }, { scope: "read" });
 
 route("PATCH", "/api/notes/:id", async (req, res, { user, params }) => {
   const body = await readJson(req);
-  const existing = requireNote(user, Number(params.id), "edit");
+  const existing = requireNote(user, Number(params["id"]), "edit");
   const change: NoteChange = {};
-  if (body.title !== undefined) change.title = parseNoteTitle(body.title);
-  if (body.icon !== undefined) change.icon = parseIcon(body.icon);
-  if (body.body !== undefined) change.body = parseNoteMarkdown(body.body, "body");
-  if (body.edits !== undefined) change.edits = parseNoteEdits(body.edits);
-  if (body.append !== undefined) {
-    const afterHeading = body.afterHeading === undefined ? undefined : text(body.afterHeading, "afterHeading", 300);
-    change.append = { markdown: parseNoteMarkdown(body.append, "append"), ...(afterHeading !== undefined ? { afterHeading } : {}) };
+  if (body["title"] !== undefined) change.title = parseNoteTitle(body["title"]);
+  if (body["icon"] !== undefined) change.icon = parseIcon(body["icon"]);
+  if (body["body"] !== undefined) change.body = parseNoteMarkdown(body["body"], "body");
+  if (body["edits"] !== undefined) change.edits = parseNoteEdits(body["edits"]);
+  if (body["append"] !== undefined) {
+    const afterHeading = body["afterHeading"] === undefined ? undefined : text(body["afterHeading"], "afterHeading", 300);
+    change.append = { markdown: parseNoteMarkdown(body["append"], "append"), ...(afterHeading !== undefined ? { afterHeading } : {}) };
   }
-  if (body.baseRevision !== undefined) {
-    if (typeof body.baseRevision !== "number" || !Number.isInteger(body.baseRevision)) throw new HttpError(400, "baseRevision must be an integer");
-    change.baseRevision = body.baseRevision;
+  if (body["baseRevision"] !== undefined) {
+    if (typeof body["baseRevision"] !== "number" || !Number.isInteger(body["baseRevision"])) throw new HttpError(400, "baseRevision must be an integer");
+    change.baseRevision = body["baseRevision"];
   }
-  if (body.projectId !== undefined) change.projectId = parseOptionalId(body.projectId, "projectId");
-  if (body.parentId !== undefined) change.parentId = parseOptionalId(body.parentId, "parentId");
+  if (body["projectId"] !== undefined) change.projectId = parseOptionalId(body["projectId"], "projectId");
+  if (body["parentId"] !== undefined) change.parentId = parseOptionalId(body["parentId"], "parentId");
   json(res, 200, toNote(updateNote(user, existing, change)));
 }, { scope: "notes:write", maxBody: NOTE_REQUEST_MAX_CHARS });
 
 route("DELETE", "/api/notes/:id", (_req, res, { user, params }) => {
-  deleteNote(user, Number(params.id));
+  deleteNote(user, Number(params["id"]));
   json(res, 204);
 }, { scope: "notes:write" });
 
 route("POST", "/api/notes/:id/restore", (_req, res, { user, params }) => {
-  json(res, 200, toNote(restoreNote(user, Number(params.id))));
+  json(res, 200, toNote(restoreNote(user, Number(params["id"]))));
 }, { scope: "notes:write" });
 
 route("GET", "/api/notes/:id/revisions", (_req, res, { user, params }) => {
-  json(res, 200, noteRevisions(user, Number(params.id)));
+  json(res, 200, noteRevisions(user, Number(params["id"])));
 }, { scope: "read" });
 
 route("GET", "/api/notes/:id/revisions/:revision", (_req, res, { user, params }) => {
-  json(res, 200, noteRevision(user, Number(params.id), Number(params.revision)));
+  json(res, 200, noteRevision(user, Number(params["id"]), Number(params["revision"])));
 }, { scope: "read" });
 
 route("POST", "/api/notes/:id/revert", async (req, res, { user, params }) => {
   const body = await readJson(req);
-  if (typeof body.revision !== "number" || !Number.isInteger(body.revision)) throw new HttpError(400, "revision must be an integer");
-  json(res, 200, toNote(revertNote(user, Number(params.id), body.revision)));
+  if (typeof body["revision"] !== "number" || !Number.isInteger(body["revision"])) throw new HttpError(400, "revision must be an integer");
+  json(res, 200, toNote(revertNote(user, Number(params["id"]), body["revision"])));
 }, { scope: "notes:write" });
 
 // ---------- MCP endpoint (/mcp) ----------
 
-const MCP_WRITE_LIMIT_PER_MIN = Math.max(1, Number(process.env.MCP_WRITE_LIMIT_PER_MIN ?? 60) || 60);
+const MCP_WRITE_LIMIT_PER_MIN = Math.max(1, Number(process.env["MCP_WRITE_LIMIT_PER_MIN"] ?? 60) || 60);
 
 function toMcpPerson(p: Profile): McpPerson {
   return { id: p.id, username: p.username, displayName: p.displayName };
@@ -4062,6 +4323,7 @@ function toMcpNote(row: NoteRow, opts: { withLineNumbers?: boolean; withTasks?: 
   const tasks = opts.withTasks === false
     ? []
     : all<TaskRow>(qNotes.liveTasks, row.id).map((t) => ({ id: t.id, title: t.title, done: t.done === 1, dueDate: t.due_date }));
+  const links = opts.withTasks === false ? [] : all<LinkRow>(qLinks.ofNote, row.id).map((l) => ({ id: l.id, title: l.title, url: l.url }));
   const width = String(row.body.split("\n").length).length;
   return {
     ...summary,
@@ -4071,7 +4333,32 @@ function toMcpNote(row: NoteRow, opts: { withLineNumbers?: boolean; withTasks?: 
       : {}),
     createdBy,
     tasks,
+    links,
   };
+}
+
+function toMcpLinks(rows: LinkRow[]): McpLink[] {
+  const projectNames = new Map<number, string>();
+  const noteTitles = new Map<number, string | null>();
+  for (const r of rows) {
+    if (r.project_id !== null && !projectNames.has(r.project_id)) projectNames.set(r.project_id, one<ProjectRow>(q.project, r.project_id)?.name ?? "");
+    if (r.note_id !== null && !noteTitles.has(r.note_id)) noteTitles.set(r.note_id, one<NoteRow>(qNotes.live, r.note_id)?.title ?? null);
+  }
+  return rows.map((r) => ({
+    id: r.id,
+    url: r.url,
+    title: r.title,
+    projectId: r.project_id,
+    projectName: r.project_id !== null ? projectNames.get(r.project_id) ?? null : null,
+    noteId: r.note_id,
+    noteTitle: r.note_id !== null ? noteTitles.get(r.note_id) ?? null : null,
+    createdAt: new Date(r.created_at).toISOString(),
+  }));
+}
+
+/** Lowercase without accents, for matching typed words against titles and URLs. */
+function foldForSearch(value: string): string {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
 /** A clearer conflict for agents: they can't see the 409 body, so the message says what to do. */
@@ -4079,8 +4366,8 @@ function explainNoteConflict<T>(fn: () => T): T {
   try {
     return fn();
   } catch (err) {
-    if (err instanceof HttpError && err.status === 409 && err.extra?.note) {
-      const current = err.extra.note as Note;
+    if (err instanceof HttpError && err.status === 409 && err.extra?.["note"]) {
+      const current = err.extra["note"] as Note;
       throw new HttpError(409, `The note changed since you read it (it's now at revision ${current.revision}). Read it again with get_note and apply your change to the new text.`);
     }
     throw err;
@@ -4841,6 +5128,56 @@ const mcpService: McpService = {
   revertNote(user, noteId, revision) {
     return toMcpNote(revertNote(user, noteId, revision));
   },
+
+  listLinks(user, { projectId, private: onlyPrivate, query, limit, offset }) {
+    if (projectId !== undefined) requireCan(user, projectId, "view");
+    const words = query === undefined ? [] : foldForSearch(query).split(/\s+/).filter(Boolean);
+    const rows = linksVisibleTo(user).filter((l) => {
+      if (projectId !== undefined && l.project_id !== projectId) return false;
+      if (onlyPrivate !== undefined && (l.project_id === null) !== onlyPrivate) return false;
+      const haystack = foldForSearch(`${l.title} ${l.url}`);
+      return words.every((w) => haystack.includes(w));
+    });
+    const page = rows.slice(offset, offset + limit);
+    return {
+      links: toMcpLinks(page),
+      total: rows.length,
+      offset,
+      nextOffset: offset + page.length < rows.length ? offset + page.length : null,
+    };
+  },
+
+  saveLinks(user, { projectId, links }) {
+    const saved = tx(() => links.map((l) => saveLink(user, { url: l.url, title: l.title, projectId }, { reuse: true })));
+    return {
+      links: toMcpLinks(saved.map((s) => s.link)),
+      alreadySavedIds: saved.filter((s) => s.existed).map((s) => s.link.id),
+    };
+  },
+
+  updateLink(user, { linkId, title, url, projectId }) {
+    const change: LinkChange = {};
+    if (title !== undefined) change.title = title;
+    if (url !== undefined) change.url = url;
+    if (projectId !== undefined) change.projectId = projectId;
+    return toMcpLinks([changeLink(user, linkId, change)])[0]!;
+  },
+
+  deleteLink(user, linkId) {
+    const link = trashLink(user, linkId);
+    return {
+      deleted: true,
+      linkId: link.id,
+      title: link.title,
+      url: link.url,
+      undo: { tool: "restore_link", arguments: { linkId: link.id } },
+      restoreHint: "Deleted links stay in the trash for 24 hours; restore_link brings this one back.",
+    };
+  },
+
+  restoreLink(user, linkId) {
+    return toMcpLinks([restoreLink(user, linkId)])[0]!;
+  },
 };
 
 // ---------- static files (the built web app in dist/) ----------
@@ -4951,7 +5288,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
 
 const isMain = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 if (isMain) {
-  server.listen({ port: PORT, host: process.env.BIND_HOST }, () => {
+  server.listen({ port: PORT, host: process.env["BIND_HOST"] }, () => {
     // The actual port (PORT=0 picks a free one; the tests read it from this line).
     const { port } = server.address() as AddressInfo;
     console.log(`Todo server on http://localhost:${port}`);

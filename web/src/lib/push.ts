@@ -31,7 +31,7 @@ export async function ensurePushSubscription(): Promise<"subscribed" | "notifica
       });
     }
     const json = sub.toJSON();
-    if (json.endpoint && json.keys?.p256dh && json.keys?.auth) {
+    if (json.endpoint && json.keys?.["p256dh"] && json.keys?.["auth"]) {
       await api("POST", "/api/push/subscribe", { endpoint: json.endpoint, keys: json.keys });
       return "subscribed";
     }

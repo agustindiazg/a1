@@ -53,6 +53,8 @@ npm install
 npm run dev        # API on :3000 + Vite on http://localhost:5173 (proxies /api)
 npm test           # realtime + auth end-to-end tests
 npm run typecheck
+npm run lint       # oxlint (type-aware); fails on findings beyond lint-baseline.json, which only shrinks
+npm run measure    # LOC and branch count per area
 npm run build && npm start   # production: one process serves everything on :3000
 ```
 
@@ -95,9 +97,13 @@ trigger, such as `<DialogClose className={buttonVariants({ variant: "outline" })
 
 UI SDK is in **beta** (`0.1.0-beta.x`), so its APIs may still change.
 
-## Links (prototype)
+## Links
 
-Use **Links** or **New link** in the desktop command palette. Save a URL privately or choose a project; a project's **Links** section also lets you save directly into it. Private links are visible only to you. Project links are visible to members, and project editors can move or delete them. The server never visits the URL; the host is the default title. Previews, MCP and native share capture are not part of this prototype.
+Use **Links** or **New link** in the desktop command palette, or **A1** in any iOS app's share sheet. Save a URL privately or choose a project; a project's **Links** section also lets you save directly into it. Private links are visible only to you. Project links are visible to members, and project editors can move or delete them. Deleted links stay in the trash for 24 hours. The server never visits the URL; the host is the default title.
+
+- **In notes:** a `- 🔗 [Title](https://…)` line (or `- 🔗 https://…`) is a saved link, the way a checkbox line is a task. Saving the note saves the link in the note's place and writes its id back (`^l45`); editing the line changes the link, removing it trashes the link, and changing the link in Links rewrites the line. Ordinary Markdown links stay plain text.
+- **Agents:** MCP tools `list_links`, `save_links`, `update_link`, `delete_link`, `restore_link`; the server's instructions tell agents to save URLs there, never as task titles. API tokens read links with `read` and change them with `notes:write`.
+- **Agent parity:** `test/agent-parity.test.ts` fails when an API resource or a kind of user data has no MCP tools and no stated reason to be app-only, so a new feature can't ship invisible to agents again.
 
 ### Temporary UAT for mobile testing
 
@@ -132,7 +138,7 @@ Tasks have no description: a task is something you complete, and its context liv
 - **Search:** SQLite FTS5 (`notes_fts`) over titles and bodies, accents ignored.
 - **Live:** `note` events carry metadata only; clients refetch the body when `revision` moves. Deleted notes can be restored for 24 hours.
 - API tokens need the `notes:write` scope to write. Tokens limited to some projects never see private notes.
-- **Web editor:** CodeMirror 6 over the Markdown itself, with a live preview (markup hidden off the line you're on, clickable checkboxes). Task ids stay out of the text as markers on their lines and are written back on save. It saves as you type; when the note changed elsewhere it merges line by line (`shared/text-merge.ts`) instead of overwriting. Loaded on first use, so it doesn't weigh on the rest of the app.
+- **Web editor:** CodeMirror 6 over the Markdown itself, with a live preview (markup hidden off the line you're on, clickable checkboxes). Task and link ids stay out of the text as markers on their lines and are written back on save. It saves as you type; when the note changed elsewhere it merges line by line (`shared/text-merge.ts`) instead of overwriting. Loaded on first use, so it doesn't weigh on the rest of the app.
 
 ## Deploy
 

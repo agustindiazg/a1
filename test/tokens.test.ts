@@ -11,6 +11,7 @@ import {
   type ApiToken,
   type Note,
   type Project,
+  type SavedLink,
   type Snapshot,
   type Task,
   type TokenScope,
@@ -18,7 +19,7 @@ import {
 import { client, startServer, type TestServer } from "./helpers.ts";
 
 // Import the route table with an in-memory database so importing server/index.ts never touches data/todo.db.
-process.env.DATABASE_PATH = ":memory:";
+process.env["DATABASE_PATH"] = ":memory:";
 const { routes } = await import("../server/index.ts");
 
 let srv: TestServer;
@@ -62,7 +63,7 @@ async function bearerFetch(
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...headers,
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? null : JSON.stringify(body),
   });
 }
 
@@ -93,10 +94,11 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "PATCH /api/tasks/:id": "tasks:write",
   "DELETE /api/tasks/:id": "tasks:write",
   "POST /api/tasks/:id/restore": "tasks:write",
-  "GET /api/links": "session-only",
-  "POST /api/links": "session-only",
-  "PATCH /api/links/:id": "session-only",
-  "DELETE /api/links/:id": "session-only",
+  "GET /api/links": "read",
+  "POST /api/links": "notes:write",
+  "PATCH /api/links/:id": "notes:write",
+  "DELETE /api/links/:id": "notes:write",
+  "POST /api/links/:id/restore": "notes:write",
   "GET /api/views": "session-only",
   "POST /api/views": "session-only",
   "PATCH /api/views/:id": "session-only",
@@ -214,6 +216,9 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
   const { body: noteDeleted } = await alice.c<Note>("POST", "/api/notes", { title: "Deleted note" });
   const { body: noteToDelete } = await alice.c<Note>("POST", "/api/notes", { title: "Delete me" });
   await alice.c("DELETE", `/api/notes/${noteDeleted.id}`);
+  const { body: link } = await alice.c<SavedLink>("POST", "/api/links", { url: "https://example.test/matrix" });
+  const { body: linkDeleted } = await alice.c<SavedLink>("POST", "/api/links", { url: "https://example.test/deleted" });
+  await alice.c("DELETE", `/api/links/${linkDeleted.id}`);
 
   // One token per single write scope, one read-only, one full-access, and one missing each specific write scope.
   const readOnly = await createToken(alice.c, "read-only", { scopes: ["read"] });
@@ -337,25 +342,27 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
       case "POST /api/tasks/:id/subtasks":
         return { path: `/api/tasks/${taskSub.id}/subtasks`, body: { title: "New sub" } };
       case "PATCH /api/subtasks/:id":
-        return { path: `/api/subtasks/${taskSub.subtasks![0]!.id}`, body: { done: true } };
+        return { path: `/api/subtasks/${taskSub.subtasks[0]!.id}`, body: { done: true } };
       case "DELETE /api/subtasks/:id":
-        return { path: `/api/subtasks/${taskSub.subtasks![1]!.id}` };
+        return { path: `/api/subtasks/${taskSub.subtasks[1]!.id}` };
       case "POST /api/subtasks/:id/promote":
-        return { path: `/api/subtasks/${taskSub.subtasks![2]!.id}/promote` };
+        return { path: `/api/subtasks/${taskSub.subtasks[2]!.id}/promote` };
       case "POST /api/tasks/:id/reminders":
         return { path: `/api/tasks/${taskSub.id}/reminders`, body: { offsetMinutes: 30 } };
       case "DELETE /api/reminders/:id":
-        return { path: `/api/reminders/${taskSub.reminders![0]!.id}` };
+        return { path: `/api/reminders/${taskSub.reminders[0]!.id}` };
       case "POST /api/reminders/:id/snooze":
-        return { path: `/api/reminders/${taskSub.reminders![1]!.id}/snooze`, body: { minutes: 15 } };
+        return { path: `/api/reminders/${taskSub.reminders[1]!.id}/snooze`, body: { minutes: 15 } };
       case "GET /api/links":
         return { path: "/api/links" };
       case "POST /api/links":
         return { path: "/api/links", body: { url: "https://example.test/" } };
       case "PATCH /api/links/:id":
-        return { path: "/api/links/1", body: { projectId: null } };
+        return { path: `/api/links/${link.id}`, body: { title: "Renamed via token" } };
       case "DELETE /api/links/:id":
-        return { path: "/api/links/1" };
+        return { path: `/api/links/${link.id}` };
+      case "POST /api/links/:id/restore":
+        return { path: `/api/links/${linkDeleted.id}/restore` };
       case "GET /api/views":
         return { path: "/api/views" };
       case "POST /api/views":

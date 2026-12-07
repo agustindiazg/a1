@@ -37,6 +37,7 @@ struct AdminRootView: View {
       Tab("Actividad", systemImage: "clock.arrow.circlepath", value: DockTab.activity) {
         NavigationStack { AdminActivityView() }
       }
+      #if os(iOS)
       Tab(value: DockTab.backToApp, role: exitRole) {
         Color.clear
       } label: {
@@ -44,10 +45,43 @@ struct AdminRootView: View {
           .labelStyle(.iconOnly)
           .accessibilityIdentifier("admin-back")
       }
+      #endif
     }
     .tabViewStyle(.sidebarAdaptable)
+    #if os(macOS)
+    .tabViewSidebarBottomBar { AdminBackButton { nav.admin = false } }
+    #endif
   }
 }
+
+#if os(macOS)
+/// "Volver a A1" pinned at the bottom of the Mac sidebar, where the app keeps the profile button.
+private struct AdminBackButton: View {
+  let action: () -> Void
+  @State private var hovering = false
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Divider().padding(.horizontal, 12).padding(.bottom, 6)
+      Button(action: action) {
+        Label("Volver a A1", systemImage: "chevron.backward")
+          .labelStyle(.titleAndIcon)
+          .font(.body.weight(.medium))
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 10)
+          .padding(.vertical, 8)
+          .background(hovering ? Color.primary.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 10))
+          .contentShape(RoundedRectangle(cornerRadius: 10))
+      }
+      .buttonStyle(.plain)
+      .onHover { hovering = $0 }
+      .padding(.horizontal, 10)
+      .padding(.bottom, 8)
+      .accessibilityIdentifier("admin-back")
+    }
+  }
+}
+#endif
 
 private func describe(_ error: Error) -> String {
   (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -566,93 +600,123 @@ struct AdminUserSheet: View {
 
   var body: some View {
     NavigationStack {
-      List {
-        Section {
-          VStack(spacing: 8) {
-            Text(user.username.prefix(2).uppercased())
-              .font(.title3.weight(.semibold))
-              .frame(width: 64, height: 64)
-              .background(.fill.tertiary, in: .circle)
-            Text(user.username).font(.title3.weight(.semibold))
-            HStack(spacing: 8) {
-              Text(role)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background((user.superAdmin ? Color.accentColor : Color.secondary).opacity(0.15), in: .capsule)
-                .foregroundStyle(user.superAdmin ? Color.accentColor : Color.secondary)
-              HStack(spacing: 5) {
-                Circle().fill(status.color).frame(width: 7, height: 7)
-                Text(status.label).font(.caption).foregroundStyle(.secondary)
-              }
-            }
+      container
+        .navigationTitle("Cuenta")
+        .inlineNavigationTitle()
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button { dismiss() } label: { SheetButtonLabel("Cerrar", systemImage: "xmark") }
+              .accessibilityLabel("Cerrar")
           }
-          .frame(maxWidth: .infinity)
-          .listRowBackground(Color.clear)
         }
-
-        Section {
-          HStack(spacing: 0) {
-            stat(user.projectCount, "Proyectos")
-            Divider()
-            stat(user.taskCount, "Tareas")
-            Divider()
-            stat(user.noteCount, "Notas")
-          }
-          .padding(.vertical, 4)
-        } footer: {
-          Text("Incluye lo que la cuenta ve: sus proyectos, los compartidos y sus notas privadas. Sin papelera.")
+        .overlay { if busy { ProgressView() } }
+        .confirmationDialog(pending?.label ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+                            titleVisibility: .visible, presenting: pending) { action in
+          Button(action.label, role: action.destructive ? .destructive : nil) { Task { await apply(action) } }
+          Button("Cancelar", role: .cancel) {}
+        } message: { action in
+          Text(action.explanation(user.username))
         }
-
-        Section {
-          LabeledContent("Email", value: user.email ?? "Sin email")
-          LabeledContent("Alta", value: Date(timeIntervalSince1970: user.createdAt / 1000).formatted(date: .long, time: .omitted))
-          LabeledContent("Última actividad", value: user.lastActiveAt.map {
-            Date(timeIntervalSince1970: $0 / 1000).formatted(.relative(presentation: .named))
-          } ?? "Sin sesiones")
+        .alert("No se pudo aplicar", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+          Button("OK", role: .cancel) {}
+        } message: {
+          Text(error ?? "")
         }
-
-        Section {
-          let actions = user.availableActions
-          if actions.isEmpty {
-            Text("Una cuenta invitada activa no admite acciones hasta que se registre o quede huérfana.")
-              .foregroundStyle(.secondary)
-          }
-          ForEach(actions, id: \.self) { action in
-            Button(role: action.destructive ? .destructive : nil) { pending = action } label: {
-              Label(action.label, systemImage: action.systemImage)
-            }
-            .disabled(busy || isMe && action != .revoke)
-          }
-        } header: {
-          Text("Acciones")
-        } footer: {
-          if isMe { Text("Es tu cuenta: solo podés cerrar tus otras sesiones desde acá.") }
-        }
-      }
-      .a1ListStyle()
-      .navigationTitle("Cuenta")
-      .inlineNavigationTitle()
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cerrar", systemImage: "xmark") { dismiss() }
-        }
-      }
-      .overlay { if busy { ProgressView() } }
-      .confirmationDialog(pending?.label ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-                          titleVisibility: .visible, presenting: pending) { action in
-        Button(action.label, role: action.destructive ? .destructive : nil) { Task { await apply(action) } }
-        Button("Cancelar", role: .cancel) {}
-      } message: { action in
-        Text(action.explanation(user.username))
-      }
-      .alert("No se pudo aplicar", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-        Button("OK", role: .cancel) {}
-      } message: {
-        Text(error ?? "")
-      }
     }
     .presentationDetents([.medium, .large])
     .presentationDragIndicator(.visible)
+    .a1SheetFrame(minWidth: 460, minHeight: 660)
+  }
+
+  /// iPhone/iPad: an inset list. Mac: a grouped Form — a bare List in a Mac sheet has no ideal height, so the
+  /// sheet collapsed to just its toolbar.
+  @ViewBuilder private var container: some View {
+    #if os(macOS)
+    Form { sections }
+    #else
+    List { sections }.a1ListStyle()
+    #endif
+  }
+
+  @ViewBuilder private var sections: some View {
+    #if os(macOS)
+    Section {} header: { identity.padding(.bottom, 4) }
+    #else
+    Section { identity.listRowBackground(Color.clear) }
+    #endif
+
+    Section {
+      HStack(spacing: 0) {
+        stat(user.projectCount, "Proyectos")
+        Divider()
+        stat(user.taskCount, "Tareas")
+        Divider()
+        stat(user.noteCount, "Notas")
+      }
+      .padding(.vertical, 4)
+    } footer: {
+      Text("Incluye lo que la cuenta ve: sus proyectos, los compartidos y sus notas privadas. Sin papelera.")
+    }
+
+    Section {
+      LabeledContent("Email", value: user.email ?? "Sin email")
+      LabeledContent("Alta", value: Date(timeIntervalSince1970: user.createdAt / 1000).formatted(date: .long, time: .omitted))
+      LabeledContent("Última actividad", value: user.lastActiveAt.map {
+        Date(timeIntervalSince1970: $0 / 1000).formatted(.relative(presentation: .named))
+      } ?? "Sin sesiones")
+    }
+
+    Section {
+      let actions = user.availableActions
+      if actions.isEmpty {
+        Text("Una cuenta invitada activa no admite acciones hasta que se registre o quede huérfana.")
+          .foregroundStyle(.secondary)
+      }
+      ForEach(actions, id: \.self) { action in
+        Button(role: action.destructive ? .destructive : nil) { pending = action } label: {
+          #if os(macOS)
+          Label(action.label, systemImage: action.systemImage)
+            .foregroundStyle(action.destructive ? Color.red : Color.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+          #else
+          Label(action.label, systemImage: action.systemImage)
+          #endif
+        }
+        #if os(macOS)
+        .buttonStyle(.plain)
+        #endif
+        .disabled(busy || isMe && action != .revoke)
+      }
+    } header: {
+      Text("Acciones")
+    } footer: {
+      if isMe { Text("Es tu cuenta: solo podés cerrar tus otras sesiones desde acá.") }
+    }
+  }
+
+  private var identity: some View {
+    VStack(spacing: 8) {
+      Text(user.username.prefix(2).uppercased())
+        .font(.title3.weight(.semibold))
+        .foregroundStyle(.primary)
+        .frame(width: 64, height: 64)
+        .background(.fill.tertiary, in: .circle)
+      Text(user.username).font(.title3.weight(.semibold)).foregroundStyle(.primary)
+      HStack(spacing: 8) {
+        Text(role)
+          .font(.caption.weight(.semibold))
+          .padding(.horizontal, 8).padding(.vertical, 3)
+          .background((user.superAdmin ? Color.accentColor : Color.secondary).opacity(0.15), in: .capsule)
+          .foregroundStyle(user.superAdmin ? Color.accentColor : Color.secondary)
+        HStack(spacing: 5) {
+          Circle().fill(status.color).frame(width: 7, height: 7)
+          Text(status.label).font(.caption).foregroundStyle(.secondary)
+        }
+      }
+    }
+    .textCase(nil)
+    .frame(maxWidth: .infinity)
   }
 
   private var isMe: Bool { user.id == store.me?.id }

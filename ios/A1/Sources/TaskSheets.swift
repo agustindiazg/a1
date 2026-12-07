@@ -16,7 +16,9 @@ struct EditTaskSheet: View {
       if let task = store.tasks[taskId] {
         Form {
           Section {
-            TextField("Título", text: $title, axis: .vertical).font(.body.weight(.medium))
+            TextField("Título", text: $title, prompt: Text("Título"), axis: .vertical)
+              .font(.body.weight(.medium))
+              .a1PlaceholderField()
           }
           Section {
             Toggle(isOn: Binding(get: { task.done }, set: { _ in store.toggle(task.id) })) {

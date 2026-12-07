@@ -303,7 +303,7 @@ test("tokens: checkbox lines need tasks:write too; plain text doesn't", async ()
     fetch(BASE + path, {
       method,
       headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
-      body: payload === undefined ? undefined : JSON.stringify(payload),
+      body: payload === undefined ? null : JSON.stringify(payload),
     });
   const plain = await call("POST", "/api/notes", { projectId: alice.projectId, title: "Summary", body: "Just text" });
   assert.equal(plain.status, 201);

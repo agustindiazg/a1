@@ -61,13 +61,13 @@ struct AgentSheet: View {
           ContentUnavailableView("Ya no existe", systemImage: "questionmark.folder")
         }
       }
-      .a1SheetFrame(minWidth: 440, minHeight: 460)
+      .a1SheetFrame(minWidth: 460, minHeight: 620)
       .navigationTitle("Abrir con agente")
       .inlineNavigationTitle()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button(role: .cancel) { dismiss() } label: { Image(systemName: "xmark") }
-            .accessibilityLabel("Cancelar")
+          Button(role: .cancel) { dismiss() } label: { SheetButtonLabel("Cerrar", systemImage: "xmark") }
+            .accessibilityLabel("Cerrar")
         }
       }
     }
@@ -85,8 +85,9 @@ struct AgentSheet: View {
       }
 
       Section {
-        TextField("¿Qué querés que haga? (opcional)", text: $request, axis: .vertical)
+        TextField("¿Qué querés que haga?", text: $request, prompt: Text("¿Qué querés que haga? (opcional)"), axis: .vertical)
           .lineLimit(3...8)
+          .a1PlaceholderField()
           .focused($requestFocused)
           .accessibilityIdentifier("agent.request")
       } footer: {

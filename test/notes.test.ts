@@ -43,7 +43,7 @@ async function token(c: Client, scopes: TokenScope[], allowedProjectIds?: number
     const r = await fetch(BASE + path, {
       method,
       headers: { Authorization: `Bearer ${secret}`, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? null : JSON.stringify(body),
     });
     const text = await r.text();
     return { status: r.status, body: (text ? JSON.parse(text) : null) as T };

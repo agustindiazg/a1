@@ -58,7 +58,7 @@ function bearer(secret: string, method: string, path: string, body?: unknown) {
   return fetch(BASE + path, {
     method,
     headers: { Authorization: `Bearer ${secret}`, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? null : JSON.stringify(body),
   });
 }
 
