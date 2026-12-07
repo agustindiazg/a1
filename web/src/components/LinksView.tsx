@@ -355,7 +355,7 @@ export function ProjectLinks({ projectIds }: { projectIds: readonly number[] }) 
   return (
     <section className="flex flex-col gap-2" aria-label={t("nav.links", locale)}>
       <h2 className={groupHeading}>{t("nav.links", locale)}</h2>
-      <LinkList links={inProject} onCreate={() => actions.openLinkComposer(projectIds[0]!)} />
+      <LinkList links={inProject} onCreate={() => actions.openLinkComposer(projectIds[0])} />
     </section>
   );
 }

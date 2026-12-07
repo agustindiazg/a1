@@ -11,7 +11,7 @@ export async function startServer(databasePath = ":memory:"): Promise<TestServer
     env: { ...process.env, PORT: "0", DATABASE_PATH: databasePath },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  const [first] = await once(proc.stdout!, "data");
+  const [first] = await once(proc.stdout, "data");
   const port = /localhost:(\d+)/.exec(String(first))?.[1];
   if (!port) throw new Error(`Unexpected server output: ${String(first)}`);
   return {
@@ -44,7 +44,7 @@ export function client(base: string, userAgent = "test-agent"): Client {
     handle(await fetch(base + path, {
       method,
       headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), cookie: call.cookie, "user-agent": userAgent },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? null : JSON.stringify(body),
     }))) as Client;
   call.cookie = "";
   call.raw = (async (method: string, path: string, bytes: Uint8Array, contentType: string) =>
@@ -52,7 +52,7 @@ export function client(base: string, userAgent = "test-agent"): Client {
       method,
       headers: { "Content-Type": contentType, cookie: call.cookie, "user-agent": userAgent },
       body: bytes,
-    }))) as Client["raw"];
+    })));
   call.fetch = (path) => fetch(base + path, { headers: { cookie: call.cookie, "user-agent": userAgent } });
   return call;
 }

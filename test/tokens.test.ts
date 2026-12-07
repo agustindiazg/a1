@@ -19,7 +19,7 @@ import {
 import { client, startServer, type TestServer } from "./helpers.ts";
 
 // Import the route table with an in-memory database so importing server/index.ts never touches data/todo.db.
-process.env.DATABASE_PATH = ":memory:";
+process.env["DATABASE_PATH"] = ":memory:";
 const { routes } = await import("../server/index.ts");
 
 let srv: TestServer;
@@ -63,7 +63,7 @@ async function bearerFetch(
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...headers,
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? null : JSON.stringify(body),
   });
 }
 
@@ -342,17 +342,17 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
       case "POST /api/tasks/:id/subtasks":
         return { path: `/api/tasks/${taskSub.id}/subtasks`, body: { title: "New sub" } };
       case "PATCH /api/subtasks/:id":
-        return { path: `/api/subtasks/${taskSub.subtasks![0]!.id}`, body: { done: true } };
+        return { path: `/api/subtasks/${taskSub.subtasks[0]!.id}`, body: { done: true } };
       case "DELETE /api/subtasks/:id":
-        return { path: `/api/subtasks/${taskSub.subtasks![1]!.id}` };
+        return { path: `/api/subtasks/${taskSub.subtasks[1]!.id}` };
       case "POST /api/subtasks/:id/promote":
-        return { path: `/api/subtasks/${taskSub.subtasks![2]!.id}/promote` };
+        return { path: `/api/subtasks/${taskSub.subtasks[2]!.id}/promote` };
       case "POST /api/tasks/:id/reminders":
         return { path: `/api/tasks/${taskSub.id}/reminders`, body: { offsetMinutes: 30 } };
       case "DELETE /api/reminders/:id":
-        return { path: `/api/reminders/${taskSub.reminders![0]!.id}` };
+        return { path: `/api/reminders/${taskSub.reminders[0]!.id}` };
       case "POST /api/reminders/:id/snooze":
-        return { path: `/api/reminders/${taskSub.reminders![1]!.id}/snooze`, body: { minutes: 15 } };
+        return { path: `/api/reminders/${taskSub.reminders[1]!.id}/snooze`, body: { minutes: 15 } };
       case "GET /api/links":
         return { path: "/api/links" };
       case "POST /api/links":

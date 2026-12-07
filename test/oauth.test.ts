@@ -399,7 +399,7 @@ test("OAuth 2.1 CIMD (MCP 2025-11-25 Client ID Metadata Document) works and enfo
     env: { ...process.env, PORT: "0", DATABASE_PATH: ":memory:", ALLOW_LOCAL_CIMD: "1" },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  const [first] = await once(proc.stdout!, "data");
+  const [first] = await once(proc.stdout, "data");
   const port = /localhost:(\d+)/.exec(String(first))?.[1];
   assert.ok(port);
   const cimdBase = `http://localhost:${port}`;

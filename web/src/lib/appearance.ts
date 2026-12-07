@@ -33,13 +33,13 @@ export function applyTheme(theme: Theme): void {
   freeze.textContent = "*,*::before,*::after{transition:none!important}";
   document.head.append(freeze);
   root.style.colorScheme = theme === "system" ? "light dark" : theme;
-  if (theme === "system") delete root.dataset.theme;
-  else root.dataset.theme = theme;
+  if (theme === "system") delete root.dataset["theme"];
+  else root.dataset["theme"] = theme;
   const colors = matchMedia("(max-width: 767px)").matches ? mobileThemeColor : desktopThemeColor;
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
     const scheme = meta.media.includes("dark") ? "dark" : "light";
     meta.content = colors[theme === "system" ? scheme : theme];
   }
-  void getComputedStyle(root).color; // apply the new colors while transitions are off
+   getComputedStyle(root).color; // apply the new colors while transitions are off
   requestAnimationFrame(() => freeze.remove());
 }

@@ -1,0 +1,511 @@
+{
+  "scripts/lint.ts": {
+    "typescript(no-unsafe-type-assertion)": 2,
+    "typescript(require-array-sort-compare)": 1
+  },
+  "server/app-env.ts": {
+    "typescript(no-unsafe-type-assertion)": 1
+  },
+  "server/db.ts": {
+    "eslint(max-lines)": 1,
+    "typescript(no-unsafe-type-assertion)": 5
+  },
+  "server/index.ts": {
+    "eslint(complexity)": 35,
+    "eslint(max-depth)": 3,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 3,
+    "eslint(max-params)": 5,
+    "eslint(no-console)": 5,
+    "eslint(no-control-regex)": 1,
+    "typescript(no-base-to-string)": 2,
+    "typescript(no-misused-promises)": 1,
+    "typescript(no-misused-spread)": 1,
+    "typescript(no-non-null-assertion)": 71,
+    "typescript(no-unnecessary-condition)": 7,
+    "typescript(no-unnecessary-type-assertion)": 1,
+    "typescript(no-unsafe-type-assertion)": 47,
+    "typescript(prefer-nullish-coalescing)": 4,
+    "unicorn(no-useless-spread)": 8
+  },
+  "server/mcp.ts": {
+    "eslint(complexity)": 4,
+    "eslint(max-depth)": 2,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 3,
+    "eslint(max-params)": 1,
+    "eslint(no-console)": 3,
+    "typescript(no-base-to-string)": 1,
+    "typescript(no-non-null-assertion)": 2,
+    "typescript(no-unnecessary-condition)": 1,
+    "typescript(no-unsafe-type-assertion)": 11
+  },
+  "server/notes.ts": {
+    "typescript(no-non-null-assertion)": 6
+  },
+  "server/oauth.ts": {
+    "eslint(complexity)": 6,
+    "eslint(max-depth)": 21,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 1,
+    "eslint(no-console)": 2,
+    "typescript(no-non-null-assertion)": 4,
+    "typescript(no-unsafe-type-assertion)": 2
+  },
+  "server/push.ts": {
+    "typescript(no-non-null-assertion)": 2
+  },
+  "server/uat.ts": {
+    "typescript(no-non-null-assertion)": 1
+  },
+  "shared/note-lines.ts": {
+    "eslint(complexity)": 1,
+    "typescript(no-non-null-assertion)": 14
+  },
+  "shared/quick-parse.ts": {
+    "eslint(complexity)": 1,
+    "eslint(max-depth)": 18,
+    "eslint(max-lines-per-function)": 1,
+    "typescript(no-non-null-assertion)": 21,
+    "typescript(prefer-nullish-coalescing)": 1
+  },
+  "shared/recurrence.ts": {
+    "eslint(complexity)": 3,
+    "typescript(no-non-null-assertion)": 9,
+    "typescript(no-unsafe-type-assertion)": 3
+  },
+  "shared/text-merge.ts": {
+    "eslint(complexity)": 2,
+    "typescript(no-non-null-assertion)": 10
+  },
+  "test/account.test.ts": {
+    "typescript(no-non-null-assertion)": 13,
+    "typescript(no-unsafe-type-assertion)": 1,
+    "typescript(require-array-sort-compare)": 3,
+    "unicorn(no-new-array)": 1
+  },
+  "test/admin.test.ts": {
+    "eslint(max-lines-per-function)": 1,
+    "typescript(no-non-null-assertion)": 4
+  },
+  "test/agent-parity.test.ts": {
+    "typescript(no-non-null-assertion)": 3,
+    "typescript(no-unsafe-type-assertion)": 1
+  },
+  "test/deploy.test.ts": {
+    "typescript(no-non-null-assertion)": 2
+  },
+  "test/helpers.ts": {
+    "eslint(max-depth)": 1,
+    "typescript(no-non-null-assertion)": 3,
+    "typescript(no-unsafe-type-assertion)": 5
+  },
+  "test/lifecycle-qa.test.ts": {
+    "typescript(no-misused-promises)": 1,
+    "typescript(no-non-null-assertion)": 1
+  },
+  "test/lifecycle.test.ts": {
+    "typescript(no-non-null-assertion)": 8,
+    "typescript(no-unsafe-type-assertion)": 3,
+    "typescript(require-array-sort-compare)": 10
+  },
+  "test/links.test.ts": {
+    "typescript(no-unsafe-type-assertion)": 1
+  },
+  "test/mcp-links.test.ts": {
+    "eslint(complexity)": 1,
+    "typescript(no-non-null-assertion)": 11,
+    "typescript(no-unsafe-type-assertion)": 3
+  },
+  "test/mcp-notes.test.ts": {
+    "typescript(no-non-null-assertion)": 12,
+    "typescript(no-unsafe-type-assertion)": 6,
+    "typescript(require-array-sort-compare)": 1
+  },
+  "test/mcp.test.ts": {
+    "eslint(complexity)": 3,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 2,
+    "eslint(max-params)": 3,
+    "typescript(no-non-null-assertion)": 36,
+    "typescript(no-unnecessary-condition)": 11,
+    "typescript(no-unsafe-type-assertion)": 3
+  },
+  "test/migration.test.ts": {
+    "eslint(max-lines-per-function)": 1,
+    "typescript(no-non-null-assertion)": 9,
+    "typescript(no-unsafe-type-assertion)": 6
+  },
+  "test/note-links.test.ts": {
+    "typescript(no-non-null-assertion)": 13,
+    "typescript(no-unsafe-type-assertion)": 1,
+    "typescript(require-array-sort-compare)": 4
+  },
+  "test/note-tasks.test.ts": {
+    "typescript(no-non-null-assertion)": 45
+  },
+  "test/notes.test.ts": {
+    "typescript(no-non-null-assertion)": 6,
+    "typescript(no-unsafe-type-assertion)": 1
+  },
+  "test/oauth.test.ts": {
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 3,
+    "typescript(no-non-null-assertion)": 10,
+    "typescript(no-unsafe-type-assertion)": 15,
+    "typescript(restrict-template-expressions)": 6
+  },
+  "test/power-features.test.ts": {
+    "eslint(max-lines-per-function)": 2,
+    "eslint(no-unsafe-optional-chaining)": 1,
+    "typescript(no-non-null-assertion)": 8,
+    "typescript(no-unnecessary-condition)": 1,
+    "typescript(no-unsafe-type-assertion)": 3
+  },
+  "test/project-settings.test.ts": {
+    "eslint(max-depth)": 1,
+    "typescript(no-non-null-assertion)": 39,
+    "typescript(no-unsafe-type-assertion)": 4
+  },
+  "test/realtime.test.ts": {
+    "eslint(max-depth)": 2,
+    "eslint(max-lines)": 1,
+    "typescript(no-non-null-assertion)": 14,
+    "typescript(no-unsafe-type-assertion)": 6
+  },
+  "test/tokens.test.ts": {
+    "eslint(complexity)": 1,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 2,
+    "eslint(max-params)": 1,
+    "typescript(no-non-null-assertion)": 12,
+    "typescript(no-unnecessary-condition)": 1,
+    "typescript(no-unsafe-type-assertion)": 1
+  },
+  "test/web-note-sync.test.ts": {
+    "typescript(no-base-to-string)": 1,
+    "typescript(no-non-null-assertion)": 1,
+    "typescript(no-unsafe-type-assertion)": 2
+  },
+  "web/public/sw.js": {
+    "typescript(no-floating-promises)": 1,
+    "typescript(no-unnecessary-condition)": 3,
+    "typescript(prefer-nullish-coalescing)": 2,
+    "typescript(restrict-template-expressions)": 2
+  },
+  "web/src/App.tsx": {
+    "eslint(complexity)": 3,
+    "eslint(max-lines-per-function)": 1,
+    "typescript(no-non-null-assertion)": 1
+  },
+  "web/src/components/AdminView.tsx": {
+    "eslint(complexity)": 9,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 1,
+    "eslint(no-unused-expressions)": 1,
+    "react(purity)": 1,
+    "typescript(no-non-null-assertion)": 1,
+    "typescript(no-unnecessary-condition)": 2,
+    "typescript(no-unsafe-type-assertion)": 2
+  },
+  "web/src/components/AiAssistantsSection.tsx": {
+    "eslint(max-lines-per-function)": 1
+  },
+  "web/src/components/ApiTokensSection.tsx": {
+    "eslint(complexity)": 1,
+    "eslint(max-lines-per-function)": 1,
+    "react(purity)": 1,
+    "typescript(no-misused-promises)": 1,
+    "typescript(no-non-null-assertion)": 1
+  },
+  "web/src/components/AuthScreen.tsx": {
+    "eslint(complexity)": 1,
+    "eslint(max-lines-per-function)": 1,
+    "typescript(no-base-to-string)": 2,
+    "typescript(no-misused-promises)": 1
+  },
+  "web/src/components/CommandPalette.tsx": {
+    "eslint(complexity)": 2,
+    "eslint(max-lines-per-function)": 2,
+    "react(set-state-in-effect)": 1
+  },
+  "web/src/components/CreateProjectDialog.tsx": {
+    "eslint(max-lines-per-function)": 1,
+    "typescript(no-misused-promises)": 1
+  },
+  "web/src/components/CustomViewDialog.tsx": {
+    "eslint(complexity)": 1,
+    "eslint(max-lines-per-function)": 1,
+    "typescript(no-misused-promises)": 1,
+    "typescript(no-non-null-assertion)": 1
+  },
+  "web/src/components/DeleteAccountDialog.tsx": {
+    "eslint(complexity)": 2,
+    "eslint(max-lines-per-function)": 1,
+    "react(set-state-in-effect)": 1,
+    "react-hooks(exhaustive-deps)": 1
+  },
+  "web/src/components/DueCalendar.tsx": {
+    "react(set-state-in-effect)": 1
+  },
+  "web/src/components/DueDateDialog.tsx": {
+    "eslint(complexity)": 5,
+    "eslint(max-lines-per-function)": 1,
+    "react(set-state-in-effect)": 1,
+    "typescript(no-non-null-assertion)": 1,
+    "typescript(no-unsafe-type-assertion)": 1
+  },
+  "web/src/components/GuestOnboarding.tsx": {
+    "eslint(max-lines-per-function)": 1
+  },
+  "web/src/components/GuestUpgradeForm.tsx": {
+    "eslint(complexity)": 1,
+    "eslint(max-lines-per-function)": 1,
+    "typescript(no-misused-promises)": 1
+  },
+  "web/src/components/JoinScreen.tsx": {
+    "react(set-state-in-effect)": 1,
+    "typescript(no-non-null-assertion)": 1
+  },
+  "web/src/components/LinksView.tsx": {
+    "eslint(complexity)": 2,
+    "eslint(max-lines-per-function)": 1,
+    "react(set-state-in-effect)": 1,
+    "typescript(no-non-null-assertion)": 2,
+    "typescript(prefer-nullish-coalescing)": 1
+  },
+  "web/src/components/MobileCapture.tsx": {
+    "eslint(complexity)": 2,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 1,
+    "react(preserve-manual-memoization)": 1,
+    "react(set-state-in-effect)": 1,
+    "react-hooks(exhaustive-deps)": 1,
+    "typescript(no-misused-promises)": 1,
+    "typescript(prefer-nullish-coalescing)": 3
+  },
+  "web/src/components/NameDialog.tsx": {
+    "typescript(no-base-to-string)": 1,
+    "typescript(no-misused-promises)": 1
+  },
+  "web/src/components/NoteList.tsx": {
+    "typescript(no-non-null-assertion)": 1
+  },
+  "web/src/components/NoteView.tsx": {
+    "eslint(complexity)": 2,
+    "eslint(max-lines-per-function)": 1,
+    "react(set-state-in-effect)": 1,
+    "react-hooks(exhaustive-deps)": 2,
+    "typescript(prefer-nullish-coalescing)": 1
+  },
+  "web/src/components/NotesHomeView.tsx": {
+    "eslint(max-lines-per-function)": 1,
+    "react(set-state-in-effect)": 1,
+    "typescript(no-non-null-assertion)": 1,
+    "typescript(prefer-nullish-coalescing)": 1
+  },
+  "web/src/components/OAuthConsentScreen.tsx": {
+    "eslint(complexity)": 1,
+    "eslint(max-lines-per-function)": 1
+  },
+  "web/src/components/ProfileView.tsx": {
+    "eslint(complexity)": 1,
+    "eslint(max-lines-per-function)": 1,
+    "react-hooks(exhaustive-deps)": 1
+  },
+  "web/src/components/ProjectGlyph.tsx": {
+    "eslint(complexity)": 1
+  },
+  "web/src/components/ProjectMenu.tsx": {
+    "eslint(complexity)": 2,
+    "eslint(max-lines-per-function)": 2,
+    "typescript(no-non-null-assertion)": 2
+  },
+  "web/src/components/ProjectSettingsDialog.tsx": {
+    "eslint(complexity)": 1,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 2,
+    "react(refs)": 1,
+    "typescript(no-non-null-assertion)": 1,
+    "typescript(no-unsafe-type-assertion)": 1
+  },
+  "web/src/components/ProjectView.tsx": {
+    "eslint(complexity)": 7,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 2,
+    "react(purity)": 1,
+    "react(refs)": 1,
+    "typescript(no-misused-promises)": 2,
+    "typescript(no-non-null-assertion)": 9,
+    "typescript(no-unsafe-type-assertion)": 2,
+    "typescript(prefer-nullish-coalescing)": 2
+  },
+  "web/src/components/ProjectsHomeView.tsx": {
+    "eslint(complexity)": 2,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 2,
+    "react-hooks(exhaustive-deps)": 1,
+    "typescript(no-non-null-assertion)": 3,
+    "typescript(no-unsafe-type-assertion)": 3
+  },
+  "web/src/components/SearchView.tsx": {
+    "eslint(complexity)": 1,
+    "eslint(max-lines-per-function)": 2,
+    "typescript(no-unnecessary-condition)": 1
+  },
+  "web/src/components/SettingsView.tsx": {
+    "eslint(complexity)": 4,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 6,
+    "react(set-state-in-effect)": 2,
+    "typescript(no-misused-promises)": 3,
+    "typescript(no-misused-spread)": 1,
+    "typescript(no-non-null-assertion)": 1,
+    "typescript(unbound-method)": 1
+  },
+  "web/src/components/ShareDialog.tsx": {
+    "eslint(complexity)": 2,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 1,
+    "react(immutability)": 1,
+    "react(refs)": 1,
+    "typescript(prefer-nullish-coalescing)": 3
+  },
+  "web/src/components/Sidebar.tsx": {
+    "eslint(complexity)": 3,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 3,
+    "react(refs)": 1,
+    "react-hooks(exhaustive-deps)": 1
+  },
+  "web/src/components/SmartView.tsx": {
+    "eslint(complexity)": 5,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 2,
+    "react-hooks(exhaustive-deps)": 2,
+    "typescript(no-misused-promises)": 1,
+    "typescript(no-non-null-assertion)": 11,
+    "typescript(no-unsafe-type-assertion)": 1
+  },
+  "web/src/components/SortMenu.tsx": {
+    "eslint(complexity)": 1,
+    "typescript(no-unsafe-type-assertion)": 1
+  },
+  "web/src/components/TaskDetailPane.tsx": {
+    "eslint(complexity)": 2,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 2,
+    "react(purity)": 1,
+    "react(refs)": 2,
+    "typescript(no-non-null-assertion)": 4,
+    "typescript(no-unsafe-type-assertion)": 1,
+    "typescript(prefer-nullish-coalescing)": 1
+  },
+  "web/src/components/TaskItem.tsx": {
+    "eslint(complexity)": 3,
+    "eslint(max-depth)": 2,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 1,
+    "typescript(no-non-null-assertion)": 5,
+    "typescript(no-unsafe-type-assertion)": 7,
+    "typescript(prefer-nullish-coalescing)": 7
+  },
+  "web/src/components/TaskQuickActions.tsx": {
+    "eslint(complexity)": 1,
+    "eslint(max-lines-per-function)": 1
+  },
+  "web/src/components/TransferOwnerDialog.tsx": {
+    "eslint(complexity)": 1,
+    "eslint(max-lines-per-function)": 1,
+    "typescript(no-misused-promises)": 1
+  },
+  "web/src/components/ui/confirm.tsx": {
+    "eslint(complexity)": 1
+  },
+  "web/src/components/ui/responsive-sheet.tsx": {
+    "eslint(complexity)": 1,
+    "eslint(max-lines-per-function)": 1
+  },
+  "web/src/components/ui/toaster.tsx": {
+    "typescript(no-unnecessary-condition)": 2,
+    "typescript(no-unsafe-type-assertion)": 2
+  },
+  "web/src/lib/account-errors.ts": {
+    "eslint(complexity)": 1
+  },
+  "web/src/lib/api.ts": {
+    "eslint(complexity)": 1,
+    "typescript(no-unsafe-type-assertion)": 3,
+    "unicorn(no-invalid-fetch-options)": 1
+  },
+  "web/src/lib/appearance.ts": {
+    "eslint(no-unused-expressions)": 1
+  },
+  "web/src/lib/dates.ts": {
+    "typescript(no-non-null-assertion)": 3
+  },
+  "web/src/lib/env.ts": {
+    "eslint(complexity)": 1
+  },
+  "web/src/lib/i18n.ts": {
+    "eslint(max-lines)": 1,
+    "eslint(no-unused-expressions)": 1
+  },
+  "web/src/lib/note-editor.ts": {
+    "eslint(complexity)": 1,
+    "eslint(max-depth)": 2,
+    "eslint(max-lines-per-function)": 2,
+    "typescript(no-non-null-assertion)": 1,
+    "typescript(no-unsafe-type-assertion)": 1,
+    "typescript(prefer-nullish-coalescing)": 1,
+    "unicorn(no-new-array)": 1
+  },
+  "web/src/lib/note-sync.ts": {
+    "typescript(no-unsafe-type-assertion)": 1
+  },
+  "web/src/lib/offline.ts": {
+    "typescript(no-unnecessary-condition)": 1
+  },
+  "web/src/lib/project-style.ts": {
+    "typescript(no-unnecessary-condition)": 1
+  },
+  "web/src/lib/push.ts": {
+    "eslint(complexity)": 1,
+    "typescript(no-unnecessary-condition)": 1
+  },
+  "web/src/lib/pwa-update.ts": {
+    "eslint(complexity)": 1,
+    "typescript(no-unsafe-type-assertion)": 1
+  },
+  "web/src/lib/router.ts": {
+    "eslint(complexity)": 2,
+    "typescript(no-non-null-assertion)": 1
+  },
+  "web/src/lib/sidebar.ts": {
+    "typescript(prefer-nullish-coalescing)": 1
+  },
+  "web/src/lib/store.ts": {
+    "eslint(complexity)": 8,
+    "eslint(max-depth)": 3,
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 2,
+    "eslint(no-unused-expressions)": 1,
+    "typescript(no-non-null-assertion)": 2,
+    "typescript(no-unnecessary-condition)": 6,
+    "typescript(no-unsafe-type-assertion)": 3,
+    "typescript(prefer-nullish-coalescing)": 1
+  },
+  "web/src/lib/user-agent.ts": {
+    "eslint(complexity)": 1
+  },
+  "web/src/lib/utils.ts": {
+    "typescript(no-misused-spread)": 3,
+    "typescript(no-non-null-assertion)": 4
+  },
+  "web/src/lib/view-transition.ts": {
+    "eslint(complexity)": 1
+  },
+  "web/src/main.tsx": {
+    "typescript(no-non-null-assertion)": 1
+  }
+}

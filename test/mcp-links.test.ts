@@ -127,7 +127,7 @@ test("the server tells agents that URLs go to Links, not into task titles", asyn
   const alice = await signup("ml_instructions");
   const claude = await agent(alice.c, TOKEN_SCOPE_PRESETS.full);
   const init = await claude.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
-  assert.match(String(init.result?.instructions), /save_links/);
+  assert.match(String(init.result?.["instructions"]), /save_links/);
   const tools = (await claude.rpc("tools/list")).result as { tools: { name: string; description: string }[] };
   const describe = (name: string) => tools.tools.find((t) => t.name === name)!.description;
   assert.match(describe("save_links"), /never put a URL in a task title/i);

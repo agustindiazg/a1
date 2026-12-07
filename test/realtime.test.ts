@@ -26,7 +26,7 @@ function client(): Client {
     const res = await fetch(BASE + path, {
       method,
       headers: { ...(body ? { "Content-Type": "application/json" } : {}), cookie: call.cookie },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? null : JSON.stringify(body),
     });
     const set = res.headers.get("set-cookie");
     if (set) call.cookie = set.split(";")[0] ?? "";
@@ -266,7 +266,7 @@ test("guest accounts: one click, real user, can't be logged into with a password
   assert.equal((await anon("POST", "/api/signup", { username: "guest_12345678", password: "password123" })).status, 400);
 
   // Guests are normal users otherwise: they can be found and invited.
-  await guest("POST", `/api/projects/${state.projects[0]!.id}/members`, { username: otherName });
+  await guest("POST", `/api/projects/${state.projects[0].id}/members`, { username: otherName });
   assert.equal((await other<Snapshot>("GET", "/api/state")).body.projects.length, 2);
 
   // A regular account reports guest: false.

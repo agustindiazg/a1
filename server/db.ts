@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { renderTaskLine } from "../shared/note-lines.ts";
 import { TOKEN_SCOPES, type CompletedMode, type InvitePolicy, type ProjectColor, type ProjectCover, type StartView } from "../shared/types.ts";
 
-const file = process.env.DATABASE_PATH ?? "data/todo.db";
+const file = process.env["DATABASE_PATH"] ?? "data/todo.db";
 if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
 
 export const db = new DatabaseSync(file);

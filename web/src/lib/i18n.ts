@@ -1276,7 +1276,7 @@ export type I18nKey = keyof typeof dict.en;
 
 // Fails to compile if Spanish is missing a key.
 const _sameKeys: Record<I18nKey, string> = dict.es;
-void _sameKeys;
+ _sameKeys;
 
 export function t(key: I18nKey, locale = currentLocale): string {
   return dict[locale][key];

@@ -229,9 +229,9 @@ function schedulePersistSnapshot(): void {
       projects: [...state.projects.values()],
       tasks: [...state.tasks.values()],
       notes: [...state.notes.values()],
-      prefs: Object.fromEntries([...state.prefs.entries()]),
-      users: Object.fromEntries([...state.users.entries()]),
-      lastSeen: Object.fromEntries([...state.lastSeen.entries()]),
+      prefs: Object.fromEntries(state.prefs.entries()),
+      users: Object.fromEntries(state.users.entries()),
+      lastSeen: Object.fromEntries(state.lastSeen.entries()),
       views: [...state.customViews],
       onlineUserIds: [],
     };
@@ -478,7 +478,7 @@ async function flushOutbox(): Promise<boolean> {
       try {
         const res = await api<Task | ProjectPrefs | { ok: boolean } | void>(op.method, path, remapBody(op.body));
         if (op.tempTaskId !== undefined && res && typeof res === "object" && "id" in res) {
-          const saved = res as Task;
+          const saved = res;
           tempIdMap.set(op.tempTaskId, saved.id);
           set((s) => {
             const next = without(s.tasks, op.tempTaskId!);
@@ -1610,7 +1610,7 @@ export const actions = {
     }
   },
 
-  async promoteSubtask(taskId: number, subtaskId: number): Promise<void> {
+  async promoteSubtask(_taskId: number, subtaskId: number): Promise<void> {
     try {
       const res = await api<{ parentTask: Task; task: Task }>("POST", `/api/subtasks/${subtaskId}/promote`);
       const parent = normalizeTask(res.parentTask);

@@ -87,7 +87,7 @@ test("links require sign-in and an HTTP(S) URL; API tokens read with read and wr
       headers: { Authorization: `Bearer ${secret}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-    return { status: res.status, body: (await res.json()) as unknown };
+    return { status: res.status, body: (await res.json()) };
   };
   const reader = (await c<{ secret: string }>("POST", "/api/tokens", { name: "Reader", scopes: ["read"] })).body.secret;
   const writer = (await c<{ secret: string }>("POST", "/api/tokens", { name: "Writer", scopes: ["read", "notes:write"] })).body.secret;

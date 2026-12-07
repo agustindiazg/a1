@@ -1,10 +1,4 @@
 {
-  "extends": "./tsconfig.base.json",
-  "compilerOptions": {
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "jsx": "react-jsx",
-    "types": ["vite/client"],
-    "paths": { "@/*": ["./web/src/*"] }
-  },
-  "include": ["web/src", "shared"]
+  "files": [],
+  "references": [{ "path": "./tsconfig.web.json" }, { "path": "./tsconfig.server.json" }, { "path": "./tsconfig.web-tests.json" }]
 }

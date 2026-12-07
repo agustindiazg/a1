@@ -13,8 +13,10 @@
     "dev:web": "vite",
     "build": "vite build",
     "start": "node --disable-warning=ExperimentalWarning server/index.ts",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.server.json && tsc -p tsconfig.web-tests.json",
-    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\""
+    "typecheck": "tsc -p tsconfig.web.json && tsc -p tsconfig.server.json && tsc -p tsconfig.web-tests.json",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\"",
+    "lint": "node --disable-warning=ExperimentalWarning scripts/lint.ts",
+    "measure": "node --disable-warning=ExperimentalWarning scripts/measure.ts"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

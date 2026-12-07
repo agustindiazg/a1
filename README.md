@@ -53,6 +53,8 @@ npm install
 npm run dev        # API on :3000 + Vite on http://localhost:5173 (proxies /api)
 npm test           # realtime + auth end-to-end tests
 npm run typecheck
+npm run lint       # oxlint (type-aware); fails on findings beyond lint-baseline.json, which only shrinks
+npm run measure    # LOC and branch count per area
 npm run build && npm start   # production: one process serves everything on :3000
 ```
 
