@@ -6,6 +6,9 @@ import SwiftUI
 struct ProjectDetailView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
+  #if os(iOS)
+  @Environment(\.horizontalSizeClass) private var sizeClass
+  #endif
   let projectId: ProjectID
 
   @AppStorage(ProjectNotesStyle.defaultKey) private var defaultNotesStyleRaw = ProjectNotesStyle.list.rawValue
@@ -51,6 +54,16 @@ struct ProjectDetailView: View {
 
   private var notesStyle: ProjectNotesStyle {
     ProjectNotesStyle.effective(defaultRaw: defaultNotesStyleRaw, overrideRaw: notesStyleOverrideRaw)
+  }
+
+  /// iPhone: the bar only has room for a few buttons, and iOS hides the rest behind its own unlabeled ⋯ (the
+  /// Lista / Calendario button ended up there). Share and settings go into the project's ⋯ menu instead.
+  private var compactBar: Bool {
+    #if os(iOS)
+    sizeClass == .compact
+    #else
+    false
+    #endif
   }
 
   var body: some View {
@@ -132,14 +145,22 @@ struct ProjectDetailView: View {
           TagFilterMenu(tags: available, active: $tagFilter, projectId: projectId)
         }
         AgentToolbarButton(target: .project(projectId))
-        Button { nav.sheet = .share(projectId) } label: { Image(systemName: "square.and.arrow.up") }
-          .help("Compartir")
-          .accessibilityLabel("Compartir")
-        Button { nav.sheet = .projectSettings(projectId) } label: { Image(systemName: "gearshape") }
-          .help("Ajustes del proyecto")
-          .accessibilityLabel("Ajustes del proyecto")
-          .accessibilityIdentifier("project.settings")
+        if !compactBar {
+          Button { nav.sheet = .share(projectId) } label: { Image(systemName: "square.and.arrow.up") }
+            .help("Compartir")
+            .accessibilityLabel("Compartir")
+          Button { nav.sheet = .projectSettings(projectId) } label: { Image(systemName: "gearshape") }
+            .help("Ajustes del proyecto")
+            .accessibilityLabel("Ajustes del proyecto")
+            .accessibilityIdentifier("project.settings")
+        }
         Menu {
+          if compactBar {
+            Section {
+              Button { nav.sheet = .share(projectId) } label: { Label("Compartir…", systemImage: "square.and.arrow.up") }
+              Button { nav.sheet = .projectSettings(projectId) } label: { Label("Ajustes…", systemImage: "gearshape") }
+            }
+          }
           ProjectMenuItems(projectId: projectId, inProject: true)
         } label: {
           Image(systemName: "ellipsis")

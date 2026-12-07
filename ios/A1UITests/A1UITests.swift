@@ -170,8 +170,9 @@ final class A1UITests: XCTestCase {
     waitFor(app.staticTexts["Queso"])
     XCTAssertTrue(app.textFields["Nueva subtarea…"].value(forKey: "hasKeyboardFocus") as? Bool ?? false)
     shot("04a-detail-subtask")
-    app.buttons["detail.close"].tap()
-    app.buttons["Completar Check me off ✓"].tap()
+    // With subtasks, the row's leading control opens them instead of checking it off: complete it from the detail.
+    app.buttons["Completar"].firstMatch.tap()
+    if app.buttons["detail.close"].waitForExistence(timeout: 1) { app.buttons["detail.close"].tap() }
     waitFor(app.staticTexts["Completadas · 1"])
     shot("04-completed")
 
@@ -194,10 +195,11 @@ final class A1UITests: XCTestCase {
     app.buttons["Deshacer"].tap()
     waitFor(row("Comprar leche"))
 
-    // The project's ⋯ menu (share, settings and rename are on screen, so not in it).
+    // The project's ⋯ menu: on iPhone it holds share and settings too, so Lista / Calendario stays in the bar.
+    XCTAssertTrue(app.buttons["action.viewMode"].isHittable)
     app.buttons["Opciones del proyecto"].tap()
     waitFor(app.buttons["Agregar portada"])
-    XCTAssertFalse(app.buttons["Ajustes…"].exists)
+    XCTAssertTrue(app.buttons["Ajustes…"].exists)
     shot("07-project-menu")
 
     // Notion-style header: pick a cover from the ⋯ menu.
@@ -206,14 +208,18 @@ final class A1UITests: XCTestCase {
     app.buttons["Océano"].tap()
     waitFor(app.buttons["Portada: Océano. Cambiar portada"])
     shot("07b-cover")
-    // Settings: the gear in the top bar.
-    app.buttons["project.settings"].tap()
+    // Settings and share, from the ⋯ menu.
+    app.buttons["Opciones del proyecto"].tap()
+    waitFor(app.buttons["Ajustes…"])
+    app.buttons["Ajustes…"].tap()
     waitFor(app.navigationBars["Ajustes del proyecto"])
     shot("08-project-settings")
     app.buttons["Cancelar"].tap()
 
     // Share sheet.
-    app.buttons["Compartir"].tap()
+    app.buttons["Opciones del proyecto"].tap()
+    waitFor(app.buttons["Compartir…"])
+    app.buttons["Compartir…"].tap()
     waitFor(app.buttons["Crear link de invitación"])
     app.buttons["Crear link de invitación"].tap()
     waitFor(app.buttons["Copiar link"])
