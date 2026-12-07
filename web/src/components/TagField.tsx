@@ -19,10 +19,11 @@ type Operation = (label: string, action: "add" | "remove") => void | Promise<voi
 type Scope = number | null | undefined;
 /**
  * How the tags trigger sits among its neighbours, so it matches them:
- * - `chip`: a metadata pill next to Due date / Priority / Assignee (task detail, note header).
+ * - `chip`: a metadata pill next to Due date / Priority / Assignee (task detail, link form).
+ * - `header`: the same pill under a title (note header); once there are tags, only their pills show.
  * - `row`: an inset grouped-card row with a value and chevron (mobile capture).
  */
-export type TagVariant = "chip" | "row";
+export type TagVariant = "chip" | "header" | "row";
 
 /**
  * Where a tag's color comes from: a project (`projectId`), your private notes and links (null), or
@@ -95,9 +96,13 @@ function TagTrigger({ variant, tags, colors }: { variant: TagVariant; tags: read
   return (
     <MenuTrigger
       aria-label={label}
-      className={cn("task-detail-chip", tags.length ? "task-detail-chip-filled max-w-full" : "task-detail-chip-empty")}
+      className={
+        variant === "header" && tags.length
+          ? "inline-flex max-w-full items-center rounded-md py-0.5 outline-offset-2 hover:opacity-80"
+          : cn("task-detail-chip", tags.length ? "task-detail-chip-filled max-w-full" : "task-detail-chip-empty")
+      }
     >
-      <TagIcon aria-hidden="true" className="size-3.5 shrink-0" />
+      {(variant === "chip" || !tags.length) && <TagIcon aria-hidden="true" className="size-3.5 shrink-0" />}
       {tags.length ? (
         <TagPills tags={tags} colors={colors} size="sm" className="max-w-[260px] flex-nowrap overflow-hidden" />
       ) : (

@@ -335,7 +335,7 @@ export function NoteView({ noteId }: { noteId: number }) {
             <span className="md:hidden"> · {t(STATUS_KEYS[status], locale)}</span>
           </p>
         )}
-        {shown && <div className="flex flex-wrap items-center gap-2"><EntityTags entity="notes" id={noteId} tags={shown.tags} projectId={shown.projectId} /></div>}
+        {shown && <div className="flex flex-wrap items-center gap-2"><EntityTags variant="header" entity="notes" id={noteId} tags={shown.tags} projectId={shown.projectId} /></div>}
       </header>
 
       <div ref={editorHost} className={cn("note-editor min-h-[40vh]", !loaded && "animate-pulse rounded-lg bg-muted/40")} />

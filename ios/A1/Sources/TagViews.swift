@@ -308,7 +308,7 @@ struct TagsRow: View {
   }
 }
 
-/// A pill under a title (note header): dashed when empty, filled with the tags otherwise. Same menu.
+/// A pill under a title (note header): dashed "Tags" when empty, just the tag pills otherwise. Same menu.
 struct TagsChip: View {
   let tags: [String]
   let projectId: ProjectID?
@@ -317,26 +317,24 @@ struct TagsChip: View {
   var body: some View {
     TagsMenu(tags: tags, projectId: projectId, change: change) {
       HStack(spacing: 5) {
-        Image(systemName: "tag")
-          .font(.caption)
         if tags.isEmpty {
+          Image(systemName: "tag")
+            .font(.caption)
           Text("Tags")
         } else {
-          TagPills(tags: tags, projectId: projectId)
+          TagPills(tags: tags, projectId: projectId, small: false)
         }
       }
       .font(.footnote.weight(.medium))
-      .foregroundStyle(tags.isEmpty ? Color.secondary : Color.primary)
-      .padding(.horizontal, tags.isEmpty ? 10 : 7)
-      .padding(.vertical, 5)
+      .foregroundStyle(Color.secondary)
+      .padding(.horizontal, tags.isEmpty ? 10 : 0)
+      .padding(.vertical, tags.isEmpty ? 5 : 2)
       .background {
         if tags.isEmpty {
           Capsule().strokeBorder(Color.secondary.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-        } else {
-          Capsule().fill(Color.a1TertiaryFill)
         }
       }
-      .contentShape(Capsule())
+      .contentShape(Rectangle())
     }
     .menuIndicator(.hidden)
     .buttonStyle(.plain)
