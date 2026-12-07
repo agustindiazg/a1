@@ -657,27 +657,22 @@ const TASK_UPDATE_ITEM_SCHEMA = {
   additionalProperties: false,
 };
 
+export /** The fields a task update may carry; anything else in a request body is ignored. */
+function pickTaskUpdate(raw: Record<string, unknown>): Omit<McpTaskUpdateInput, "taskId"> {
+  return {
+    title: raw["title"], done: raw["done"], dueDate: raw["dueDate"], dueTime: raw["dueTime"], dueTz: raw["dueTz"],
+    priority: raw["priority"], recurrence: raw["recurrence"], subtasks: raw["subtasks"], reminders: raw["reminders"],
+    notes: raw["notes"], assignedTo: raw["assignedTo"], projectId: raw["projectId"],
+  };
+}
+
 function parseTaskUpdateItem(raw: unknown, label: string): McpTaskUpdateInput {
   const args = asObject(raw, label);
   const taskId = reqInt(args["taskId"], `${label}.taskId`);
   if (args["done"] !== undefined && typeof args["done"] !== "boolean") {
     throw new McpValidationError(`${label}.done must be a boolean`);
   }
-  return {
-    taskId,
-    ...(args["title"] !== undefined ? { title: args["title"] } : {}),
-    ...(args["done"] !== undefined ? { done: args["done"] } : {}),
-    ...(args["dueDate"] !== undefined ? { dueDate: args["dueDate"] } : {}),
-    ...(args["dueTime"] !== undefined ? { dueTime: args["dueTime"] } : {}),
-    ...(args["dueTz"] !== undefined ? { dueTz: args["dueTz"] } : {}),
-    ...(args["priority"] !== undefined ? { priority: args["priority"] } : {}),
-    ...(args["recurrence"] !== undefined ? { recurrence: args["recurrence"] } : {}),
-    ...(args["subtasks"] !== undefined ? { subtasks: args["subtasks"] } : {}),
-    ...(args["reminders"] !== undefined ? { reminders: args["reminders"] } : {}),
-    ...(args["notes"] !== undefined ? { notes: args["notes"] } : {}),
-    ...(args["assignedTo"] !== undefined ? { assignedTo: args["assignedTo"] } : {}),
-    ...(args["projectId"] !== undefined ? { projectId: args["projectId"] } : {}),
-  };
+  return { ...pickTaskUpdate(args), taskId };
 }
 
 const TOOLS: readonly ToolDef[] = [

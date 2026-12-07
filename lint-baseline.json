@@ -11,7 +11,7 @@
     "typescript(no-unsafe-type-assertion)": 5
   },
   "server/index.ts": {
-    "eslint(complexity)": 35,
+    "eslint(complexity)": 32,
     "eslint(max-depth)": 1,
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 3,
@@ -29,7 +29,7 @@
     "unicorn(no-useless-spread)": 8
   },
   "server/mcp.ts": {
-    "eslint(complexity)": 4,
+    "eslint(complexity)": 3,
     "eslint(max-depth)": 2,
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 3,
@@ -168,6 +168,10 @@
   "test/realtime.test.ts": {
     "eslint(max-lines)": 1,
     "typescript(no-non-null-assertion)": 10,
+    "typescript(no-unsafe-type-assertion)": 1
+  },
+  "test/task-update.test.ts": {
+    "typescript(no-unnecessary-condition)": 1,
     "typescript(no-unsafe-type-assertion)": 1
   },
   "test/tokens.test.ts": {
