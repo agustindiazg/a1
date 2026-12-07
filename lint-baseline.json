@@ -24,7 +24,7 @@
     "typescript(no-non-null-assertion)": 69,
     "typescript(no-unnecessary-condition)": 7,
     "typescript(no-unnecessary-type-assertion)": 1,
-    "typescript(no-unsafe-type-assertion)": 46,
+    "typescript(no-unsafe-type-assertion)": 45,
     "typescript(prefer-nullish-coalescing)": 4,
     "unicorn(no-useless-spread)": 8
   },

@@ -453,6 +453,8 @@ const q = {
   deleteInvite: db.prepare("DELETE FROM project_invites WHERE project_id = ?"),
   idempotency: db.prepare("SELECT task_id FROM idempotency_keys WHERE user_id = ? AND op_key = ?"),
   insertIdempotency: db.prepare("INSERT OR IGNORE INTO idempotency_keys (op_key, user_id, task_id, created_at) VALUES (?, ?, ?, ?)"),
+  mcpOpRecall: db.prepare("SELECT response_json FROM mcp_idempotency_keys WHERE user_id = ? AND op_key = ?"),
+  mcpOpRemember: db.prepare("INSERT OR IGNORE INTO mcp_idempotency_keys (op_key, user_id, response_json, created_at) VALUES (?, ?, ?, ?)"),
   trashTask: db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?"),
   untrashTask: db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?"),
   insertTask: db.prepare(
@@ -4536,6 +4538,35 @@ function announceTaskUpdate(actorId: number, result: TaskUpdateResult): void {
   }
 }
 
+// ---------- MCP-only plumbing ----------
+
+/** A retried MCP write with the same key gets the first call's result (keys expire with the table's sweep). */
+function recallMcpOp(userId: number, opKey: string): { value: unknown } | null {
+  const row = one<{ response_json: string }>(q.mcpOpRecall, userId, opKey);
+  return row ? { value: JSON.parse(row.response_json) } : null;
+}
+
+function rememberMcpOp(userId: number, opKey: string, value: unknown, now: number): void {
+  q.mcpOpRemember.run(opKey, userId, JSON.stringify(value), now);
+}
+
+const isNoteRef = (v: unknown): v is { noteId: number } =>
+  typeof v === "object" && v !== null && "noteId" in v && typeof v.noteId === "number";
+
+/** The note an earlier create_note with this key made, if it's still there and visible to `user`. */
+function recalledNote(user: McpPrincipal, opKey: string): NoteRow | null {
+  const seen = recallMcpOp(user.id, opKey);
+  const row = seen && isNoteRef(seen.value) ? one<NoteRow>(qNotes.live, seen.value.noteId) : undefined;
+  return row && noteAccess(user, row) ? row : null;
+}
+
+/** One page of `rows` plus where the next one starts (null on the last page). */
+function pageOf<T>(rows: readonly T[], offset: number, limit: number) {
+  const page = rows.slice(offset, offset + limit);
+  const end = offset + page.length;
+  return { page, total: rows.length, offset, nextOffset: end < rows.length ? end : null };
+}
+
 const mcpService: McpService = {
   checkWriteRateLimit(tokenId) {
     checkRateLimit(`mcp:write:token:${tokenId}`, MCP_WRITE_LIMIT_PER_MIN, 60_000);
@@ -4710,17 +4741,9 @@ const mcpService: McpService = {
 
   addTasks(user, { projectId, idempotencyKey, tasks: rawTasks }) {
     requireCan(user, projectId, "edit-tasks");
-    if (idempotencyKey) {
-      const seen = one<{ response_json: string }>(
-        db.prepare("SELECT response_json FROM mcp_idempotency_keys WHERE user_id = ? AND op_key = ?"),
-        user.id,
-        idempotencyKey,
-      );
-      if (seen) {
-        const cachedTasks = JSON.parse(seen.response_json) as McpTask[];
-        return { tasks: cachedTasks, deduplicated: true };
-      }
-    }
+    const seen = idempotencyKey ? recallMcpOp(user.id, idempotencyKey) : null;
+    // The stored value is the exact add_tasks response this server wrote for the key.
+    if (seen) return { tasks: seen.value as McpTask[], deduplicated: true };
     const parsed = rawTasks.map((item) => {
       const dueDate = item.dueDate === undefined ? null : parseDueDate(item.dueDate);
       const dueTime = item.dueTime === undefined ? null : parseDueTime(item.dueTime);
@@ -4745,8 +4768,7 @@ const mcpService: McpService = {
       const rows = insertTasks(user, projectId, parsed, base);
       if (idempotencyKey) {
         const mcpResult = toMcpTasks(rows, new Map([[projectId, projectRow?.name ?? ""]]), user.id);
-        db.prepare("INSERT OR IGNORE INTO mcp_idempotency_keys (op_key, user_id, response_json, created_at) VALUES (?, ?, ?, ?)")
-          .run(idempotencyKey, user.id, JSON.stringify(mcpResult), base);
+        rememberMcpOp(user.id, idempotencyKey, mcpResult, base);
       }
       return rows;
     });
@@ -4923,13 +4945,8 @@ const mcpService: McpService = {
         (projectId === undefined || r.project_id === projectId) &&
         (onlyPrivate === undefined || (r.project_id === null) === onlyPrivate),
     );
-    const page = rows.slice(offset, offset + limit);
-    return {
-      notes: toMcpNoteSummaries(page),
-      total: rows.length,
-      offset,
-      nextOffset: offset + page.length < rows.length ? offset + page.length : null,
-    };
+    const { page, ...paging } = pageOf(rows, offset, limit);
+    return { notes: toMcpNoteSummaries(page), ...paging };
   },
 
   getNote(user, noteId, { revision, withLineNumbers }) {
@@ -4947,14 +4964,8 @@ const mcpService: McpService = {
 
   createNote(user, { projectId, title, markdown, icon, parentId, idempotencyKey }) {
     const opKey = idempotencyKey ? `create_note:${idempotencyKey}` : null;
-    if (opKey) {
-      const seen = one<{ response_json: string }>(db.prepare("SELECT response_json FROM mcp_idempotency_keys WHERE user_id = ? AND op_key = ?"), user.id, opKey);
-      if (seen) {
-        const { noteId } = JSON.parse(seen.response_json) as { noteId: number };
-        const existing = one<NoteRow>(qNotes.live, noteId);
-        if (existing && noteAccess(user, existing)) return { note: toMcpNote(existing), deduplicated: true };
-      }
-    }
+    const existing = opKey ? recalledNote(user, opKey) : null;
+    if (existing) return { note: toMcpNote(existing), deduplicated: true };
     const row = createNote(user, {
       projectId,
       title: parseNoteTitle(title),
@@ -4962,10 +4973,7 @@ const mcpService: McpService = {
       body: markdown === undefined ? "" : parseNoteMarkdown(markdown, "markdown"),
       parentId: parentId ?? null,
     });
-    if (opKey) {
-      db.prepare("INSERT OR IGNORE INTO mcp_idempotency_keys (op_key, user_id, response_json, created_at) VALUES (?, ?, ?, ?)")
-        .run(opKey, user.id, JSON.stringify({ noteId: row.id }), Date.now());
-    }
+    if (opKey) rememberMcpOp(user.id, opKey, { noteId: row.id }, Date.now());
     return { note: toMcpNote(row), deduplicated: false };
   },
 
@@ -5021,13 +5029,8 @@ const mcpService: McpService = {
       const haystack = foldForSearch(`${l.title} ${l.url}`);
       return words.every((w) => haystack.includes(w));
     });
-    const page = rows.slice(offset, offset + limit);
-    return {
-      links: toMcpLinks(page),
-      total: rows.length,
-      offset,
-      nextOffset: offset + page.length < rows.length ? offset + page.length : null,
-    };
+    const { page, ...paging } = pageOf(rows, offset, limit);
+    return { links: toMcpLinks(page), ...paging };
   },
 
   saveLinks(user, { projectId, links }) {
