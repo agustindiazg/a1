@@ -484,7 +484,7 @@
     "typescript(prefer-nullish-coalescing)": 1
   },
   "web/src/lib/store.ts": {
-    "eslint(complexity)": 8,
+    "eslint(complexity)": 7,
     "eslint(max-depth)": 3,
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 2,

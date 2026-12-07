@@ -8,6 +8,7 @@ import { formatDueDate, localTimezone } from "./dates";
 import { toast } from "@/components/ui/toaster";
 import { api, ApiRequestError, setUnauthorizedHandler, UnauthorizedError } from "./api";
 import { normalizeProject } from "./project-style";
+import { routeTargetOf, snapshotView, type ActiveView } from "./view-route";
 import { applyTheme, DENSITY_KEY, savedDensity, savedTheme, THEME_KEY, type Density, type Theme } from "./appearance";
 import {
   clearOfflineData,
@@ -25,7 +26,6 @@ import {
   parseRoute,
   setPendingInvite,
   syncRouteUrl,
-  type RouteTarget,
   type SettingsSection,
 } from "./router";
 import { ensurePushSubscription, showLocalNotification } from "./push";
@@ -75,23 +75,7 @@ export type ConnectionStatus = "connecting" | "live" | "offline";
 
 export type ProjectDialog = { kind: "share" | "rename" | "settings" | "transfer-leave"; projectId: number };
 
-export type ActiveView =
-  | "projects"
-  | "project"
-  | "custom-view"
-  | "today"
-  | "upcoming"
-  | "all"
-  | "assigned"
-  | "search"
-  | "notes"
-  | "links"
-  | "note"
-  | "admin"
-  | "profile"
-  | "settings"
-  | "join"
-  | "oauth-authorize";
+export type { ActiveView } from "./view-route";
 
 /** A task the local user just checked: shown in place ("hold"), then animating out ("leave"). */
 export type Settling = "hold" | "leave";
@@ -304,25 +288,6 @@ function reorderProjectMap(projects: ReadonlyMap<number, Project>, orderedIds: n
   return next;
 }
 
-function currentRouteTarget(s: State): RouteTarget {
-  if (s.view === "projects") return { kind: "projects" };
-  if (s.view === "today") return { kind: "today" };
-  if (s.view === "upcoming") return { kind: "upcoming" };
-  if (s.view === "all") return { kind: "all" };
-  if (s.view === "assigned") return { kind: "assigned" };
-  if (s.view === "search") return { kind: "search" };
-  if (s.view === "notes") return { kind: "notes" };
-  if (s.view === "links") return { kind: "links" };
-  if (s.view === "note" && s.currentNoteId !== null) return { kind: "note", noteId: s.currentNoteId };
-  if (s.view === "custom-view" && s.currentCustomViewId !== null) return { kind: "custom-view", viewId: s.currentCustomViewId };
-  if (s.view === "admin") return { kind: "admin" };
-  if (s.view === "profile") return { kind: "profile" };
-  if (s.view === "settings") return { kind: "settings", section: s.settingsSection };
-  if (s.view === "join" && s.joinToken) return { kind: "join", token: s.joinToken };
-  if (s.view === "oauth-authorize") return { kind: "oauth-authorize" };
-  if (s.currentProjectId !== null) return { kind: "project", projectId: s.currentProjectId };
-  return { kind: "default" };
-}
 
 /** The name to show for a person: their display name, else their username. */
 export function displayName(p: Pick<Profile, "username" | "displayName">): string {
@@ -535,37 +500,12 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
     const nextCurrent = preferred !== null && projects.has(preferred) ? preferred : firstProjectId(projects);
     const isPhone = typeof matchMedia === "function" && matchMedia("(max-width: 767px)").matches;
     const defaultView: ActiveView = isPhone && route.kind === "default" ? "projects" : "project";
-    const nextView: ActiveView =
-      route.kind === "oauth-authorize"
-        ? "oauth-authorize"
-        : startView && startView !== "last"
-          ? startView
-          : undoCachedStart
-            ? defaultView
-            : route.kind === "join"
-              ? "join"
-              : route.kind === "admin"
-                ? (snap.user.superAdmin ? "admin" : "profile")
-              : route.kind === "settings"
-                ? "settings"
-                : route.kind === "note"
-                  ? "note"
-                  : route.kind === "custom-view"
-                  ? "custom-view"
-                  : route.kind === "links"
-                    ? "links"
-                    : s.view === "projects" ||
-                    s.view === "today" ||
-                    s.view === "upcoming" ||
-                    s.view === "all" ||
-                    s.view === "assigned" ||
-                    s.view === "search" ||
-                    s.view === "notes" ||
-                    s.view === "note" ||
-                    s.view === "custom-view" ||
-                    s.view === "settings"
-                  ? s.view
-                  : defaultView;
+    const nextView = snapshotView(route, s.view, {
+      startView,
+      undoCachedStart,
+      superAdmin: Boolean(snap.user.superAdmin),
+      fallback: defaultView,
+    });
     // JSON object keys arrive as strings.
     const users = new Map<number, Profile>(
       Object.entries((snap.users ?? {}) as Record<string, Profile | string>).map(([id, p]) => [Number(id), toProfile(Number(id), p)]),
@@ -597,7 +537,7 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
       currentProjectId: nextCurrent,
     };
   });
-  if (syncUrl) syncRouteUrl(currentRouteTarget(state), { replace: true });
+  if (syncUrl) syncRouteUrl(routeTargetOf(state), { replace: true });
 }
 
 let tzSyncedForUser: number | null = null;
@@ -641,7 +581,7 @@ function removeProject(projectId: number): void {
     };
   });
   if (state.phase === "ready" && state.view === "project") {
-    syncRouteUrl(currentRouteTarget(state), { replace: true });
+    syncRouteUrl(routeTargetOf(state), { replace: true });
   }
 }
 
