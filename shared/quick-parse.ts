@@ -2,7 +2,7 @@
 // Extracts @assignee, priority (p1-p3 / !alta / !high), due date, due time, recurrence, and reminder offset
 // while preserving reversible chips so false positives can be dismissed in 1 click.
 
-import { addUtcDays, formatRecurrenceSummary } from "./recurrence.ts";
+import { addUtcDays, formatRecurrenceSummary, pad2 } from "./recurrence.ts";
 import type { Member, RecurrenceRule, TaskPriority } from "./types.ts";
 
 export type QuickTokenKind = "assignee" | "priority" | "date" | "time" | "recurrence" | "reminder";
@@ -46,10 +46,6 @@ function nextWeekdayIso(todayIso: string, targetDow: number): string {
 
 function overlaps(spans: Span[], start: number, end: number): boolean {
   return spans.some((s) => start < s.end && end > s.start);
-}
-
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
 }
 
 function priorityLabel(p: TaskPriority, locale: "en" | "es"): string {
