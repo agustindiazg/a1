@@ -150,6 +150,8 @@ final class A1UITests: XCTestCase {
     app.buttons["chip.today"].tap()
     shot("03-capture")
     app.buttons["Agregar"].tap()
+    // The first tap sometimes lands while the sheet is still settling and does nothing.
+    if !row("Comprar leche").waitForExistence(timeout: 3), app.buttons["Agregar"].exists { app.buttons["Agregar"].tap() }
     waitFor(row("Comprar leche"))
 
     // Tapping a task opens its detail; only the checkbox (a wide target) checks it off.
@@ -171,7 +173,9 @@ final class A1UITests: XCTestCase {
     XCTAssertTrue(app.textFields["Nueva subtarea…"].value(forKey: "hasKeyboardFocus") as? Bool ?? false)
     shot("04a-detail-subtask")
     // With subtasks, the row's leading control opens them instead of checking it off: complete it from the detail.
+    // The subtask field still has the keyboard up: the first tap can go to dismissing it.
     app.buttons["Completar"].firstMatch.tap()
+    if app.buttons["Completar"].firstMatch.waitForExistence(timeout: 1) { app.buttons["Completar"].firstMatch.tap() }
     if app.buttons["detail.close"].waitForExistence(timeout: 1) { app.buttons["detail.close"].tap() }
     waitFor(app.staticTexts["Completadas · 1"])
     shot("04-completed")
@@ -195,11 +199,13 @@ final class A1UITests: XCTestCase {
     app.buttons["Deshacer"].tap()
     waitFor(row("Comprar leche"))
 
-    // The project's ⋯ menu: on iPhone it holds share and settings too, so Lista / Calendario stays in the bar.
+    // The project's ⋯ menu: on iPhone it holds the agent (share and settings stay in the bar), so Lista /
+    // Calendario fits in the bar too.
     XCTAssertTrue(app.buttons["action.viewMode"].isHittable)
+    XCTAssertTrue(app.buttons["project.settings"].isHittable)
     app.buttons["Opciones del proyecto"].tap()
     waitFor(app.buttons["Agregar portada"])
-    XCTAssertTrue(app.buttons["Ajustes…"].exists)
+    XCTAssertTrue(app.buttons["Abrir con agente…"].exists)
     shot("07-project-menu")
 
     // Notion-style header: pick a cover from the ⋯ menu.
@@ -208,18 +214,14 @@ final class A1UITests: XCTestCase {
     app.buttons["Océano"].tap()
     waitFor(app.buttons["Portada: Océano. Cambiar portada"])
     shot("07b-cover")
-    // Settings and share, from the ⋯ menu.
-    app.buttons["Opciones del proyecto"].tap()
-    waitFor(app.buttons["Ajustes…"])
-    app.buttons["Ajustes…"].tap()
+    // Settings: the gear in the top bar.
+    app.buttons["project.settings"].tap()
     waitFor(app.navigationBars["Ajustes del proyecto"])
     shot("08-project-settings")
     app.buttons["Cancelar"].tap()
 
     // Share sheet.
-    app.buttons["Opciones del proyecto"].tap()
-    waitFor(app.buttons["Compartir…"])
-    app.buttons["Compartir…"].tap()
+    app.buttons["Compartir"].tap()
     waitFor(app.buttons["Crear link de invitación"])
     app.buttons["Crear link de invitación"].tap()
     waitFor(app.buttons["Copiar link"])

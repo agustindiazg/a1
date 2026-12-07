@@ -22,6 +22,8 @@ struct ProjectDetailView: View {
   @State private var filter: UserID?
   /// Show only what has this tag (`Tags.key`), like the web's tag filter.
   @State private var tagFilter: String?
+  /// "Colores de tags…" from the ⋯ menu's filter (the bar's filter button has its own sheet).
+  @State private var coloringTags = false
   @State private var completedOpen = false
   @State private var temporaryOpen: CompletedMode?
   @State private var clock = Date.now
@@ -57,7 +59,8 @@ struct ProjectDetailView: View {
   }
 
   /// iPhone: the bar only has room for a few buttons, and iOS hides the rest behind its own unlabeled ⋯ (the
-  /// Lista / Calendario button ended up there). Share and settings go into the project's ⋯ menu instead.
+  /// Lista / Calendario button ended up there). Share and settings stay at hand; the agent and the tag filter go
+  /// into the project's ⋯ menu instead.
   private var compactBar: Bool {
     #if os(iOS)
     sizeClass == .compact
@@ -141,24 +144,33 @@ struct ProjectDetailView: View {
     #endif
     .toolbar {
       ToolbarItemGroup(placement: .a1Trailing) {
-        if !available.isEmpty {
+        // On the iPhone the filter lives in ⋯, but stays in the bar while it's on so it shows (and clears).
+        if !available.isEmpty && (!compactBar || tagFilter != nil) {
           TagFilterMenu(tags: available, active: $tagFilter, projectId: projectId)
         }
-        AgentToolbarButton(target: .project(projectId))
         if !compactBar {
-          Button { nav.sheet = .share(projectId) } label: { Image(systemName: "square.and.arrow.up") }
-            .help("Compartir")
-            .accessibilityLabel("Compartir")
-          Button { nav.sheet = .projectSettings(projectId) } label: { Image(systemName: "gearshape") }
-            .help("Ajustes del proyecto")
-            .accessibilityLabel("Ajustes del proyecto")
-            .accessibilityIdentifier("project.settings")
+          AgentToolbarButton(target: .project(projectId))
         }
+        Button { nav.sheet = .share(projectId) } label: { Image(systemName: "square.and.arrow.up") }
+          .help("Compartir")
+          .accessibilityLabel("Compartir")
+        Button { nav.sheet = .projectSettings(projectId) } label: { Image(systemName: "gearshape") }
+          .help("Ajustes del proyecto")
+          .accessibilityLabel("Ajustes del proyecto")
+          .accessibilityIdentifier("project.settings")
         Menu {
           if compactBar {
             Section {
-              Button { nav.sheet = .share(projectId) } label: { Label("Compartir…", systemImage: "square.and.arrow.up") }
-              Button { nav.sheet = .projectSettings(projectId) } label: { Label("Ajustes…", systemImage: "gearshape") }
+              Button { nav.sheet = .agent(.project(projectId)) } label: {
+                Label("Abrir con agente…", systemImage: "sparkles")
+              }
+              if !available.isEmpty && tagFilter == nil {
+                Menu {
+                  TagFilterMenuItems(tags: available, active: $tagFilter, projectId: projectId) { coloringTags = true }
+                } label: {
+                  Label("Filtrar por tag", systemImage: "line.3.horizontal.decrease.circle")
+                }
+              }
             }
           }
           ProjectMenuItems(projectId: projectId, inProject: true)
@@ -180,6 +192,7 @@ struct ProjectDetailView: View {
       }
     }
     .refreshable { store.resume() }
+    .sheet(isPresented: $coloringTags) { TagColorsSheet(projectId: projectId, tags: available) }
     .onAppear {
       nav.currentProjectId = projectId
       nav.rememberLastProject(projectId)

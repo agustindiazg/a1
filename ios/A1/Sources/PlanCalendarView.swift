@@ -8,7 +8,6 @@ import SwiftUI
 struct PlanCalendarView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
-  @Environment(\.horizontalSizeClass) private var sizeClass
   /// nil: every visible project (Próximos). Set: only this project's tasks, and new ones go to it.
   var projectId: ProjectID? = nil
   /// A further filter on the tasks shown (a project's member and tag filters).
@@ -21,8 +20,7 @@ struct PlanCalendarView: View {
   @State private var monthOpen = false
   @State private var undatedOpen = true
   @State private var draft = ""
-  /// The day whose add field has focus (each day's page has its own).
-  @FocusState private var addFocused: String?
+  @FocusState private var addFocused: Bool
 
   private static let weeks = -26...104
 
@@ -31,14 +29,7 @@ struct PlanCalendarView: View {
     let today = DueDates.today()
     VStack(spacing: 0) {
       header(plan: plan, today: today)
-      // One page per day: swipe the tasks sideways for the previous or next day.
-      TabView(selection: dayPage) {
-        ForEach(Self.dayPages, id: \.self) { offset in
-          dayList(Self.day(offset), plan: plan, today: today)
-            .tag(offset)
-        }
-      }
-      .tabViewStyle(.page(indexDisplayMode: .never))
+      dayList(selected, plan: plan, today: today)
     }
     .background(Color.a1GroupedBackground)
     // The strip sits right under the bar; a large title would leave a gap above it.
@@ -54,7 +45,7 @@ struct PlanCalendarView: View {
     }
     .sensoryFeedback(.selection, trigger: selected)
     .onChange(of: selected) { _, day in
-      // Paging to another day moves the strip (and the open month) along with it.
+      // Swiping to another day moves the strip (and the open month) along with it.
       let week = Self.weekOffset(of: day)
       if week != weekOffset { withAnimation(.smooth(duration: 0.25)) { weekOffset = week } }
       if monthOpen, Self.monthOffset(of: day) != monthOffset {
@@ -70,20 +61,10 @@ struct PlanCalendarView: View {
     }
   }
 
-  // MARK: day pages
+  // MARK: day list
 
-  /// The days the pager reaches, in days from today: as far as the week strip goes.
-  private static let dayPages = (weeks.lowerBound * 7)...(weeks.upperBound * 7 + 6)
-
-  /// The selected day as a page of the pager.
-  private var dayPage: Binding<Int> {
-    Binding(
-      get: { Self.dayOffset(of: selected) },
-      set: { selected = Self.day($0) }
-    )
-  }
-
-  /// One day's page: its overdue tasks (today only), its tasks and the add row, then the undated tasks.
+  /// One day: its overdue tasks (today only), its tasks and the add row, then the undated tasks. One list for
+  /// every day (not a page per day): changing day only swaps the day's rows, the undated ones stay put.
   private func dayList(_ day: String, plan: Plan, today: String) -> some View {
     List {
       if day == today && !plan.overdue.isEmpty {
@@ -157,9 +138,6 @@ struct PlanCalendarView: View {
     }
     .a1ListStyle()
     .listSectionSpacing(.compact)
-    // Inside the pager a list takes its margins from the page it's on, and only the first page gets the usual
-    // ones (the rest end up with 8 on the left): set them, the same on every page.
-    .contentMargins(.horizontal, sizeClass == .regular ? 20 : 16, for: .scrollContent)
   }
 
   // MARK: header
@@ -342,7 +320,7 @@ struct PlanCalendarView: View {
         .foregroundStyle(Color.accentColor)
         .frame(width: 24, height: 24)
       TextField("Agregar \(toDay(day))", text: $draft)
-        .focused($addFocused, equals: day)
+        .focused($addFocused)
         .submitLabel(.done)
         .onSubmit(add)
         .accessibilityIdentifier("calendar.add")
@@ -351,13 +329,16 @@ struct PlanCalendarView: View {
     .padding(.leading, 16)
     .listRowInsets(EdgeInsets())
     .listRowBackground(Color.a1CardBackground)
-    // Every day's page has this row, so it's where the page tells the pager to let the rows' swipes go first.
-    .background(RowSwipesFirst())
+    // Every day has this row, so it's where the list gets its sideways swipe to change day.
+    .background(DaySwipe { step in select(Self.adding(days: step, to: selected), animated: false) })
   }
 
   // MARK: actions
 
-  private func select(_ day: String) {
+  /// Not animated from a swipe: the list slides the new day in itself, and animating its rows on top of that
+  /// would fight it (the strip still animates, from `onChange(of: selected)`).
+  private func select(_ day: String, animated: Bool = true) {
+    guard animated else { selected = day; return }
     withAnimation(.smooth(duration: 0.25)) {
       selected = day
       weekOffset = Self.weekOffset(of: day)
@@ -378,7 +359,7 @@ struct PlanCalendarView: View {
     guard !title.isEmpty, let projectId = projectId ?? store.inboxProjectId else { return }
     store.addTask(title: title, to: projectId, dueDate: selected)
     draft = ""
-    addFocused = selected
+    addFocused = true
   }
 
   // MARK: labels
@@ -452,12 +433,8 @@ struct PlanCalendarView: View {
     return Int((Double(days) / 7).rounded())
   }
 
-  private static func dayOffset(of day: String) -> Int {
-    cal.dateComponents([.day], from: cal.startOfDay(for: .now), to: date(day)).day ?? 0
-  }
-
-  private static func day(_ offset: Int) -> String {
-    iso(cal.date(byAdding: .day, value: offset, to: cal.startOfDay(for: .now))!)
+  private static func adding(days: Int, to day: String) -> String {
+    iso(cal.date(byAdding: .day, value: days, to: date(day))!)
   }
 
   private static func monthOffset(of day: String) -> Int {
@@ -488,38 +465,97 @@ struct ViewModeMenu: View {
   }
 }
 
-/// The day pager and the task rows both take horizontal swipes. Left alone the pager wins and a row's swipe
-/// actions (schedule, postpone, delete) never open. Placed inside a day's `List`, this makes the pager's pan wait
-/// for the list's swipe-action pan, which fails at once off a row: a swipe on a task opens its actions, and a swipe
-/// anywhere else (headers, the add row, the empty space below) turns the page.
-private struct RowSwipesFirst: UIViewRepresentable {
+/// Swipe the day's list sideways for the next or previous day. A UIKit pan on the list itself (SwiftUI's
+/// `DragGesture` would fire along with the rows' own swipes): it waits for the list's swipe-action pan, which fails
+/// at once off a row, so a swipe on a task still opens its actions (schedule, postpone, delete) and a swipe anywhere
+/// else (headers, the add row, the space below) changes day. The list follows the finger a little and the new day
+/// slides in from that side.
+private struct DaySwipe: UIViewRepresentable {
+  /// +1: next day, -1: previous.
+  let onSwipe: (Int) -> Void
+
   func makeUIView(context: Context) -> Probe { Probe() }
-  func updateUIView(_ view: Probe, context: Context) {}
+  func updateUIView(_ view: Probe, context: Context) {
+    view.onSwipe = onSwipe
+    view.install()
+  }
 
   final class Probe: UIView {
+    var onSwipe: ((Int) -> Void)?
+
     override func didMoveToWindow() {
       super.didMoveToWindow()
-      guard window != nil else { return }
-      // The list sets up its swipe recognizer with its cells; link on the next turn.
-      DispatchQueue.main.async { [weak self] in self?.link() }
+      install()
     }
 
-    private func link() {
-      var list: UIScrollView?
+    /// On the next turn: the list sets up its swipe-action recognizer along with its cells.
+    func install() {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.window != nil, let list = self.list else { return }
+        let pan = list.gestureRecognizers?.lazy.compactMap { $0 as? DaySwipeRecognizer }.first ?? {
+          let pan = DaySwipeRecognizer()
+          list.addGestureRecognizer(pan)
+          return pan
+        }()
+        pan.onSwipe = self.onSwipe
+        for other in list.gestureRecognizers ?? []
+        where other is UIPanGestureRecognizer && other !== pan && other !== list.panGestureRecognizer {
+          pan.require(toFail: other)
+        }
+      }
+    }
+
+    private var list: UICollectionView? {
       var view = superview
       while let current = view {
-        if let scroll = current as? UIScrollView {
-          if scroll.isPagingEnabled, let list {
-            for recognizer in list.gestureRecognizers ?? []
-            where recognizer is UIPanGestureRecognizer && recognizer !== list.panGestureRecognizer {
-              scroll.panGestureRecognizer.require(toFail: recognizer)
-            }
-            return
-          }
-          if list == nil, !scroll.isPagingEnabled { list = scroll }
-        }
+        if let list = current as? UICollectionView { return list }
         view = current.superview
       }
+      return nil
+    }
+  }
+}
+
+private final class DaySwipeRecognizer: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+  var onSwipe: ((Int) -> Void)?
+
+  init() {
+    super.init(target: nil, action: nil)
+    addTarget(self, action: #selector(handle))
+    delegate = self
+  }
+
+  /// Only sideways swipes; vertical ones scroll the list.
+  func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+    let velocity = velocity(in: view)
+    return abs(velocity.x) > abs(velocity.y) * 1.5
+  }
+
+  func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+    other === (view as? UIScrollView)?.panGestureRecognizer
+  }
+
+  @objc private func handle() {
+    guard let list = view else { return }
+    let dx = translation(in: list).x
+    switch state {
+    case .changed:
+      // Follows the finger, damped, up to 60 points.
+      list.transform = CGAffineTransform(translationX: 60 * tanh(dx / 160), y: 0)
+    case .ended where abs(dx) > 60 || abs(velocity(in: list).x) > 500:
+      let step = dx < 0 ? 1 : -1
+      onSwipe?(step)
+      // The new day comes in from the side the finger moved away from.
+      list.transform = CGAffineTransform(translationX: CGFloat(step) * 48, y: 0)
+      list.alpha = 0.4
+      UIView.animate(springDuration: 0.3, bounce: 0.1) {
+        list.transform = .identity
+        list.alpha = 1
+      }
+    case .ended, .cancelled, .failed:
+      UIView.animate(springDuration: 0.3, bounce: 0.2) { list.transform = .identity }
+    default:
+      break
     }
   }
 }
