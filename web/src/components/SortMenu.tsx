@@ -1,6 +1,7 @@
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { CheckIcon, ListFilterIcon } from "lucide-react";
-import { handleTagFilterAction, TagFilterItems } from "@/components/TagField";
+import { useState } from "react";
+import { handleTagFilterAction, TagColorsDialog, TagFilterItems } from "@/components/TagField";
 import { buttonVariants } from "@/components/ui/button";
 import { t, useLocale } from "@/lib/i18n";
 import { tagKey } from "../../../shared/tags.ts";
@@ -34,6 +35,7 @@ export function SortMenu({
   tags = [],
   activeTag = null,
   onTagChange,
+  tagPlace,
 }: {
   value: ProjectSortMode;
   onChange: (next: ProjectSortMode) => void;
@@ -47,15 +49,19 @@ export function SortMenu({
   tags?: readonly string[];
   activeTag?: string | null;
   onTagChange?: (key: string | null) => void;
+  /** Where the tags live (a project), so the menu can offer "Tag colors…". */
+  tagPlace?: number | null;
 }) {
   const locale = useLocale();
+  const [coloring, setColoring] = useState(false);
   const quiet = iconOnly || (value === defaultMode && activeTag === null);
   const activeTagLabel = activeTag === null ? undefined : tags.find((tag) => tagKey(tag) === activeTag);
   return (
+    <>
     <Menu
       presentation="auto"
       onAction={(v) => {
-        if (onTagChange && handleTagFilterAction(v, activeTag, onTagChange)) return;
+        if (onTagChange && handleTagFilterAction(v, activeTag, onTagChange, () => setColoring(true))) return;
         if (options.some((o) => o.value === v)) onToggleOption?.(v);
         else onChange(v as ProjectSortMode);
       }}
@@ -90,8 +96,10 @@ export function SortMenu({
           </MenuItem>
         ))}
         {tags.length > 0 && <MenuSeparator />}
-        <TagFilterItems tags={tags} active={activeTag} />
+        <TagFilterItems tags={tags} active={activeTag} colorsOf={tagPlace} />
       </MenuContent>
     </Menu>
+    {tagPlace !== undefined && <TagColorsDialog open={coloring} onOpenChange={setColoring} projectId={tagPlace} tags={tags} />}
+    </>
   );
 }

@@ -645,9 +645,14 @@ export type UserRow = {
 for (const table of ["projects", "tasks", "notes", "links"]) {
   if (!hasColumn(table, "tags")) db.exec(`ALTER TABLE ${table} ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'`);
 }
+// Tag colors belong to the place the tags live in: a project, or a person's private notes and links.
+for (const table of ["projects", "users"]) {
+  if (!hasColumn(table, "tag_colors")) db.exec(`ALTER TABLE ${table} ADD COLUMN tag_colors TEXT NOT NULL DEFAULT '{}'`);
+}
 
 export type ProjectRow = {
   tags: string;
+  tag_colors: string;
   id: number;
   name: string;
   description: string | null;

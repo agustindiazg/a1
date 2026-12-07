@@ -108,3 +108,25 @@ import Testing
     await laptop.logout()
   }
 }
+
+@Suite struct TagColorTests {
+  /// Same values as test/tags.test.ts: the web and the apps must agree on a tag's default color.
+  @Test func defaultColorsMatchTheWeb() {
+    let expected: [String: ProjectColor] = ["viaje": .orange, "al llegar": .yellow, "súper": .pink, "urgente": .pink, "2027": .gray]
+    for (key, color) in expected { #expect(Tags.defaultColor(key: key) == color, "\(key)") }
+    #expect(Tags.color("  VIAJE ", in: nil) == .orange)
+    #expect(Tags.color("Viaje", in: ["viaje": "blue"]) == .blue)
+    #expect(Tags.color("Viaje", in: ["viaje": "teal"]) == .orange)
+  }
+
+  @Test func decodesProjectAndMeTagColors() throws {
+    let project = try JSONDecoder().decode(TaskProject.self, from: Data("""
+    {"id":1,"name":"Viaje","icon":null,"color":null,"invitePolicy":"members","ownerId":1,"position":1,"members":[],"tags":["Viaje"],"tagColors":{"viaje":"green"}}
+    """.utf8))
+    #expect(project.tagColors == ["viaje": "green"])
+    let legacy = try JSONDecoder().decode(TaskProject.self, from: Data("""
+    {"id":1,"name":"Viaje","icon":null,"color":null,"invitePolicy":"members","ownerId":1,"position":1,"members":[]}
+    """.utf8))
+    #expect(legacy.tagColors.isEmpty)
+  }
+}

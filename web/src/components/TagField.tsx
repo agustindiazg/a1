@@ -1,14 +1,18 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ListFilterIcon, PlusIcon, TagIcon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ListFilterIcon, PaletteIcon, PlusIcon, RotateCcwIcon, TagIcon, XIcon } from "lucide-react";
 import { NameDialog } from "@/components/NameDialog";
 import { buttonVariants } from "@/components/ui/button";
+import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { toast } from "@/components/ui/toaster";
 import { api } from "@/lib/api";
 import { t, tf, useLocale } from "@/lib/i18n";
-import { actions } from "@/lib/store";
+import { projectColorKey, projectColorVar } from "@/lib/project-style";
+import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import { cleanTag, tagKey, TAG_LIMIT, TAG_MAX_LENGTH, type TagEntity } from "../../../shared/tags.ts";
+import {
+  cleanTag, tagColor, tagKey, TAG_COLORS, TAG_LIMIT, TAG_MAX_LENGTH, type TagColor, type TagColors, type TagEntity,
+} from "../../../shared/tags.ts";
 
 type Operation = (label: string, action: "add" | "remove") => void | Promise<void>;
 type Scope = number | null | undefined;
@@ -20,22 +24,48 @@ type Scope = number | null | undefined;
  */
 export type TagVariant = "chip" | "row" | "field";
 
-/** Read-only tags, styled like the filled metadata chips. */
-export function TagLabels({ tags }: { tags?: readonly string[] }) {
-  if (!tags?.length) return null;
+/**
+ * Where a tag's color comes from: a project (`projectId`), your private notes and links (null), or
+ * nowhere yet (undefined: default colors only).
+ */
+export function useTagColors(projectId: Scope): TagColors | undefined {
+  const { projects, user } = useStore();
+  if (projectId === undefined) return undefined;
+  return projectId === null ? user?.tagColors : projects.get(projectId)?.tagColors;
+}
+
+/** A tag as a tinted pill in its color (Notion-style). */
+export function TagPill({ tag, color, size = "md", className }: { tag: string; color: TagColor; size?: "sm" | "md"; className?: string }) {
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {tags.map((tag) => (
-        <span key={tagKey(tag)} className="task-detail-chip task-detail-chip-static max-w-full">
-          <TagIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="truncate">{tag}</span>
-        </span>
-      ))}
-    </div>
+    <span className={cn("tag-pill", size === "sm" && "tag-pill-sm", className)} style={{ "--tag": projectColorVar(color) } as CSSProperties}>
+      <span className="truncate">{tag}</span>
+    </span>
   );
 }
 
-function TagTrigger({ variant, tags }: { variant: TagVariant; tags: readonly string[] }) {
+/** A small dot in a tag's color, where a menu item would have an icon. */
+export function TagDot({ color, className }: { color: TagColor; className?: string }) {
+  return <span aria-hidden="true" className={cn("inline-block size-2.5 shrink-0 rounded-full", className)} style={{ background: projectColorVar(color) }} />;
+}
+
+/** A row of tag pills (they wrap), or nothing. */
+export function TagPills({ tags, colors, size, className }: { tags?: readonly string[]; colors: TagColors | undefined; size?: "sm" | "md"; className?: string }) {
+  if (!tags?.length) return null;
+  return (
+    <span className={cn("flex min-w-0 flex-wrap gap-1", className)}>
+      {tags.map((tag) => <TagPill key={tagKey(tag)} tag={tag} color={tagColor(tag, colors)} size={size} />)}
+    </span>
+  );
+}
+
+/** Read-only tags of something in a project (or private, with null). */
+export function TagLabels({ tags, projectId }: { tags?: readonly string[]; projectId: number | null }) {
+  const colors = useTagColors(projectId);
+  if (!tags?.length) return null;
+  return <TagPills tags={tags} colors={colors} className="gap-1.5" />;
+}
+
+function TagTrigger({ variant, tags, colors }: { variant: TagVariant; tags: readonly string[]; colors: TagColors | undefined }) {
   const locale = useLocale();
   const summary = tags.join(", ");
   const label = tags.length ? `${t("tags.label", locale)}: ${summary}` : t("tags.label", locale);
@@ -51,9 +81,11 @@ function TagTrigger({ variant, tags }: { variant: TagVariant; tags: readonly str
           {t("tags.label", locale)}
         </span>
         <span className="flex min-w-0 items-center gap-2 text-[15px] font-medium text-foreground">
-          <span className={cn("truncate", !tags.length && "font-normal text-muted-foreground")}>
-            {tags.length ? summary : t("tags.none", locale)}
-          </span>
+          {tags.length ? (
+            <TagPills tags={tags} colors={colors} className="flex-nowrap justify-end overflow-hidden" />
+          ) : (
+            <span className="truncate font-normal text-muted-foreground">{t("tags.none", locale)}</span>
+          )}
           <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/50" />
         </span>
       </MenuTrigger>
@@ -67,9 +99,11 @@ function TagTrigger({ variant, tags }: { variant: TagVariant; tags: readonly str
         className={buttonVariants({ variant: "outline", className: "h-9 w-full min-w-0 justify-start gap-2 px-2.5" })}
       >
         <TagIcon aria-hidden="true" className="text-muted-foreground" />
-        <span className={cn("min-w-0 truncate text-sm", !tags.length && "text-muted-foreground")}>
-          {tags.length ? summary : t("tags.none", locale)}
-        </span>
+        {tags.length ? (
+          <TagPills tags={tags} colors={colors} size="sm" className="flex-nowrap overflow-hidden" />
+        ) : (
+          <span className="min-w-0 truncate text-sm text-muted-foreground">{t("tags.none", locale)}</span>
+        )}
         <ChevronDownIcon aria-hidden="true" className="ml-auto text-muted-foreground" />
       </MenuTrigger>
     );
@@ -78,10 +112,14 @@ function TagTrigger({ variant, tags }: { variant: TagVariant; tags: readonly str
   return (
     <MenuTrigger
       aria-label={label}
-      className={cn("task-detail-chip", tags.length ? "task-detail-chip-filled" : "task-detail-chip-empty")}
+      className={cn("task-detail-chip", tags.length ? "task-detail-chip-filled max-w-full" : "task-detail-chip-empty")}
     >
       <TagIcon aria-hidden="true" className="size-3.5 shrink-0" />
-      <span className="max-w-[180px] truncate">{tags.length ? summary : t("tags.label", locale)}</span>
+      {tags.length ? (
+        <TagPills tags={tags} colors={colors} size="sm" className="max-w-[260px] flex-nowrap overflow-hidden" />
+      ) : (
+        <span className="truncate">{t("tags.label", locale)}</span>
+      )}
     </MenuTrigger>
   );
 }
@@ -91,6 +129,8 @@ function TagField({ tags, projectId, change, variant }: { tags: readonly string[
   const locale = useLocale();
   const [available, setAvailable] = useState<{ scope: Scope; labels: string[] }>();
   const [creating, setCreating] = useState(false);
+  const [coloring, setColoring] = useState(false);
+  const colors = useTagColors(projectId);
   const selected = new Set(tags.map(tagKey));
   const full = tags.length >= TAG_LIMIT;
 
@@ -119,6 +159,8 @@ function TagField({ tags, projectId, change, variant }: { tags: readonly string[
   async function handleAction(value: string) {
     if (value === "new") {
       setCreating(true);
+    } else if (value === "colors") {
+      setColoring(true);
     } else if (value === "clear") {
       for (const tag of tags) await run(tag, "remove");
     } else if (value.startsWith("tag:")) {
@@ -145,7 +187,7 @@ function TagField({ tags, projectId, change, variant }: { tags: readonly string[
 
   const menu = (
     <Menu presentation="auto" onAction={(value) => void handleAction(value)} onOpenChange={(open) => { if (open) loadOptions(); }}>
-      <TagTrigger variant={variant} tags={tags} />
+      <TagTrigger variant={variant} tags={tags} colors={colors} />
       <MenuContent align="start" collisionPadding={8} className="max-h-[22rem] overflow-y-auto">
         {options.map((tag, index) => {
           const on = selected.has(tagKey(tag));
@@ -153,7 +195,7 @@ function TagField({ tags, projectId, change, variant }: { tags: readonly string[
             <MenuItem key={tagKey(tag)} value={`tag:${index}`} label={tag} className="gap-2"
               aria-label={on ? tf("tags.remove", { tag }, locale) : tag}>
               <MenuItemIcon>
-                <TagIcon />
+                <TagDot color={tagColor(tag, colors)} />
               </MenuItemIcon>
               <span className="truncate">{tag}</span>
               {on && <CheckIcon aria-hidden="true" className="ml-auto size-3.5 text-muted-foreground" />}
@@ -173,6 +215,14 @@ function TagField({ tags, projectId, change, variant }: { tags: readonly string[
               <XIcon />
             </MenuItemIcon>
             {t("tags.clear", locale)}
+          </MenuItem>
+        )}
+        {projectId !== undefined && options.length > 0 && (
+          <MenuItem value="colors">
+            <MenuItemIcon>
+              <PaletteIcon />
+            </MenuItemIcon>
+            {t("tags.colors", locale)}
           </MenuItem>
         )}
       </MenuContent>
@@ -197,7 +247,85 @@ function TagField({ tags, projectId, change, variant }: { tags: readonly string[
         maxLength={TAG_MAX_LENGTH}
         onSubmit={create}
       />
+      {projectId !== undefined && <TagColorsDialog open={coloring} onOpenChange={setColoring} projectId={projectId} tags={options} />}
     </>
+  );
+}
+
+/** Picks a tag's color where it lives; the server tells everyone (a project event, or your "me"). */
+async function saveTagColor(projectId: number | null, tag: string, color: TagColor | null): Promise<void> {
+  const path = projectId === null ? "/api/me/tag-colors" : `/api/projects/${projectId}/tag-colors`;
+  await api("PATCH", path, { tag, color });
+}
+
+/**
+ * The colors of a place's tags, like Notion's option list: each tag with the palette beside it. A
+ * tag with no color picked shows its default one; "Reset" goes back to it.
+ */
+export function TagColorsDialog({ open, onOpenChange, projectId, tags }: { open: boolean; onOpenChange: (open: boolean) => void; projectId: number | null; tags: readonly string[] }) {
+  const locale = useLocale();
+  const saved = useTagColors(projectId);
+  // Picks show at once; the server's echo (or an error) settles them.
+  const [pending, setPending] = useState<Record<string, TagColor | null>>({});
+
+  async function pick(tag: string, color: TagColor | null) {
+    const key = tagKey(tag);
+    setPending((p) => ({ ...p, [key]: color }));
+    try {
+      await saveTagColor(projectId, tag, color);
+    } catch {
+      toast.error(t("tags.colorError", locale));
+    } finally {
+      setPending((p) => {
+        const { [key]: _, ...rest } = p;
+        return rest;
+      });
+    }
+  }
+
+  return (
+    <ResponsiveSheet open={open} onOpenChange={onOpenChange} title={t("tags.colors", locale)} dialogClassName="max-w-md">
+      <ul className="flex max-h-[60vh] flex-col gap-1 overflow-y-auto">
+        {tags.map((tag) => {
+          const key = tagKey(tag);
+          const custom = key in pending ? pending[key] ?? undefined : saved?.[key];
+          const current = custom ?? tagColor(tag, undefined);
+          return (
+            <li key={key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-lg px-1 py-1.5">
+              <TagPill tag={tag} color={current} className="max-w-[45%]" />
+              <span role="radiogroup" aria-label={tf("tags.colorOf", { tag }, locale)} className="flex items-center gap-1">
+                {TAG_COLORS.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    role="radio"
+                    aria-checked={current === color}
+                    aria-label={t(projectColorKey[color], locale)}
+                    title={t(projectColorKey[color], locale)}
+                    onClick={() => void pick(tag, color)}
+                    className={cn(
+                      "inline-flex size-6 items-center justify-center rounded-full outline-offset-2 transition-transform active:scale-90",
+                      current === color && "ring-2 ring-foreground/70 ring-offset-2 ring-offset-background",
+                    )}
+                    style={{ background: projectColorVar(color) }}
+                  />
+                ))}
+                <button
+                  type="button"
+                  disabled={custom === undefined}
+                  aria-label={tf("tags.colorReset", { tag }, locale)}
+                  title={t("tags.colorDefault", locale)}
+                  onClick={() => void pick(tag, null)}
+                  className="ml-0.5 inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:text-foreground disabled:opacity-30"
+                >
+                  <RotateCcwIcon aria-hidden="true" className="size-3.5" />
+                </button>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </ResponsiveSheet>
   );
 }
 
@@ -206,19 +334,24 @@ export function DraftTags({ tags, onChange, projectId, variant = "chip" }: { tag
 }
 
 export function EntityTags({ entity, id, tags = [], projectId, variant = "chip" }: { entity: TagEntity; id: number; tags?: string[]; projectId: number | null; variant?: TagVariant }) {
-  if (id <= 0) return <TagLabels tags={tags} />;
+  if (id <= 0) return <TagLabels tags={tags} projectId={projectId} />;
   return <TagField key={`${entity}:${id}`} variant={variant} tags={tags} projectId={projectId} change={async (tag, action) => {
     await api("PATCH", `/api/${entity}/${id}/tags`, { tag, action });
     if (entity === "links") actions.invalidateLinks();
   }} />;
 }
 
-/** Menu value for a tag filter item (`tagKey`), and for "clear". */
+/** Menu value for a tag filter item (`tagKey`), for "clear", and for "Tag colors…". */
 export const TAG_FILTER_PREFIX = "tag:";
 export const TAG_FILTER_CLEAR = "tag:*";
+export const TAG_FILTER_COLORS = "tag:#colors";
 
 /** Applies a menu action from `TagFilterItems`; returns false when the value isn't a tag filter action. */
-export function handleTagFilterAction(value: string, active: string | null, onChange: (key: string | null) => void): boolean {
+export function handleTagFilterAction(value: string, active: string | null, onChange: (key: string | null) => void, onEditColors?: () => void): boolean {
+  if (value === TAG_FILTER_COLORS) {
+    onEditColors?.();
+    return true;
+  }
   if (value === TAG_FILTER_CLEAR) {
     onChange(null);
     return true;
@@ -229,9 +362,13 @@ export function handleTagFilterAction(value: string, active: string | null, onCh
   return true;
 }
 
-/** "Filter by tag" inside a filter menu: one item per tag (✓ on the active one), then "Clear filter". */
-export function TagFilterItems({ tags, active }: { tags: readonly string[]; active: string | null }) {
+/**
+ * "Filter by tag" inside a filter menu: one item per tag (✓ on the active one), "Clear filter", and
+ * "Tag colors…" when `colorsOf` names the place the tags live in.
+ */
+export function TagFilterItems({ tags, active, colorsOf }: { tags: readonly string[]; active: string | null; colorsOf?: number | null }) {
   const locale = useLocale();
+  const colors = useTagColors(colorsOf);
   if (!tags.length) return null;
   return (
     <MenuGroup>
@@ -240,7 +377,7 @@ export function TagFilterItems({ tags, active }: { tags: readonly string[]; acti
         const key = tagKey(tag);
         return (
           <MenuItem key={key} value={`${TAG_FILTER_PREFIX}${key}`} label={tag} className="gap-2">
-            <MenuItemIcon><TagIcon /></MenuItemIcon>
+            <MenuItemIcon><TagDot color={tagColor(tag, colors)} /></MenuItemIcon>
             <span className="truncate">{tag}</span>
             {active === key && <CheckIcon aria-hidden="true" className="ml-auto size-3.5 text-muted-foreground" />}
           </MenuItem>
@@ -250,6 +387,12 @@ export function TagFilterItems({ tags, active }: { tags: readonly string[]; acti
         <MenuItem value={TAG_FILTER_CLEAR}>
           <MenuItemIcon><XIcon /></MenuItemIcon>
           {t("task.clearFilter", locale)}
+        </MenuItem>
+      )}
+      {colorsOf !== undefined && (
+        <MenuItem value={TAG_FILTER_COLORS}>
+          <MenuItemIcon><PaletteIcon /></MenuItemIcon>
+          {t("tags.colors", locale)}
         </MenuItem>
       )}
     </MenuGroup>
@@ -282,15 +425,17 @@ export function TagFilterMenu({ tags, active, onChange, className }: { tags: rea
 }
 
 /** Shown while a tag filter is on, like the assignee filter's banner: what's filtered, and "Clear filter". */
-export function TagFilterBanner({ tags, active, onClear }: { tags: readonly string[]; active: string | null; onClear: () => void }) {
+export function TagFilterBanner({ tags, active, onClear, projectId }: { tags: readonly string[]; active: string | null; onClear: () => void; projectId?: number | null }) {
   const locale = useLocale();
+  const colors = useTagColors(projectId);
   const tag = active === null ? undefined : tags.find((value) => tagKey(value) === active);
   if (!tag) return null;
   return (
     <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--app-surface)] px-3.5 py-2 text-xs md:rounded-lg md:border md:bg-muted/40">
       <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
         <TagIcon aria-hidden="true" className="size-3.5 shrink-0" />
-        <span className="truncate">{t("tags.showing", locale)} <span className="font-medium text-foreground">{tag}</span></span>
+        <span className="shrink-0">{t("tags.showing", locale)}</span>
+        <TagPill tag={tag} color={tagColor(tag, colors)} size="sm" className="min-w-0" />
       </span>
       <button type="button" className="inline-flex shrink-0 items-center gap-1 font-medium text-[var(--app-tint)]" onClick={onClear}>
         <XIcon className="size-3.5" />

@@ -43,6 +43,8 @@ public struct Me: Codable, Hashable, Sendable {
   public var timezone: String?
   /// Present (true) only for accounts with access to Administration.
   public var superAdmin: Bool? = nil
+  /// Colors picked for the tags of your private notes and links, by `Tags.key` (raw names; see `Tags.color`).
+  public var tagColors: [String: String]? = nil
 
   public var isSuperAdmin: Bool { superAdmin == true }
   public var profile: Profile { Profile(id: id, username: username, displayName: displayName, avatarVersion: avatarVersion) }
@@ -77,10 +79,13 @@ public struct TaskProject: Codable, Hashable, Sendable, Identifiable {
   public var members: [Profile]
   /// Optional labels (see `Tags`); empty when the project has none.
   public var tags: [String]
+  /// Colors picked for the tags used in this project, by `Tags.key` (raw names; see `Tags.color`).
+  public var tagColors: [String: String]
 
   public init(
     id: ProjectID, name: String, description: String? = nil, icon: String?, color: ProjectColor?, cover: ProjectCover? = nil,
-    invitePolicy: InvitePolicy, ownerId: UserID, position: Double, members: [Profile], tags: [String] = []
+    invitePolicy: InvitePolicy, ownerId: UserID, position: Double, members: [Profile], tags: [String] = [],
+    tagColors: [String: String] = [:]
   ) {
     self.id = id
     self.name = name
@@ -93,9 +98,10 @@ public struct TaskProject: Codable, Hashable, Sendable, Identifiable {
     self.position = position
     self.members = members
     self.tags = tags
+    self.tagColors = tagColors
   }
 
-  enum CodingKeys: String, CodingKey { case id, name, description, icon, color, cover, invitePolicy, ownerId, position, members, tags }
+  enum CodingKeys: String, CodingKey { case id, name, description, icon, color, cover, invitePolicy, ownerId, position, members, tags, tagColors }
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -110,6 +116,7 @@ public struct TaskProject: Codable, Hashable, Sendable, Identifiable {
     position = try c.decode(Double.self, forKey: .position)
     members = try c.decode([Profile].self, forKey: .members)
     tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+    tagColors = try c.decodeIfPresent([String: String].self, forKey: .tagColors) ?? [:]
   }
 }
 

@@ -112,8 +112,9 @@ Create a new Free service and set `A1_UAT_KEY` to a unique access key of at leas
 
 Projects, tasks, notes and links can carry tags: free-form labels (up to 64 characters, matched ignoring case) that group items of different kinds. A project page's sort/filter menu filters its tasks, notes and links by tag; Inicio filters projects by theirs. Each item keeps its own tags, so moving or deleting it follows the item's own rules, and suggestions only show tags from places you can see.
 
-- **Agents:** `tags` when creating (`add_tasks`, `create_note`, `save_links`, `create_project`), `addTags`/`removeTags` on `update_task(s)`, `update_note`, `update_link` and `update_project`, a `tag` filter on `list_projects`, `get_tasks`, `list_notes` and `list_links`, and `list_tags` to reuse the labels already in use.
-- **API:** `PATCH /api/{projects,tasks,notes,links}/:id/tags` with `{ tag, action: "add" | "remove" }` or `{ add: [], remove: [] }`, and `GET /api/tag-suggestions?projectId=`. Tokens need the same scope as editing the item.
+- **Colors:** every tag has one of the project colors, per place: a project's tags share their colors with its members, and your private notes and links have their own. Until someone picks one, a tag's color comes from its name (`defaultTagColor` in `shared/tags.ts`, mirrored in `Tags.swift`), so it looks the same everywhere. Pick colors from **Tag colors…** in a tag menu or a project's filter menu.
+- **Agents:** `tags` when creating (`add_tasks`, `create_note`, `save_links`, `create_project`), `addTags`/`removeTags` on `update_task(s)`, `update_note`, `update_link` and `update_project`, a `tag` filter on `list_projects`, `get_tasks`, `list_notes` and `list_links`, `list_tags` (with colors) to reuse the labels already in use, and `set_tag_color`.
+- **API:** `PATCH /api/{projects,tasks,notes,links}/:id/tags` with `{ tag, action: "add" | "remove" }` or `{ add: [], remove: [] }`, `GET /api/tag-suggestions?projectId=`, and `PATCH /api/projects/:id/tag-colors` or `/api/me/tag-colors` with `{ tag, color }` (`color: null` for the default; `projects:write`). Tokens need the same scope as editing the item.
 
 ## How live sync works
 

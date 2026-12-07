@@ -32,6 +32,24 @@ public enum Tags {
   public static func sorted(_ values: [String]) -> [String] {
     values.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
   }
+
+  /// The color a tag has until someone picks one: FNV-1a over the key's UTF-16 code units, like
+  /// `defaultTagColor` in shared/tags.ts, so a tag looks the same on every device.
+  public static func defaultColor(key: String) -> ProjectColor {
+    var hash: UInt32 = 0x811c9dc5
+    for unit in key.utf16 {
+      hash ^= UInt32(unit)
+      hash = hash &* 0x01000193
+    }
+    let palette = ProjectColor.allCases
+    return palette[Int(hash % UInt32(palette.count))]
+  }
+
+  /// A tag's color where it lives: the one picked there (`colors`, by key), or its default.
+  public static func color(_ tag: String, in colors: [String: String]?) -> ProjectColor {
+    let key = key(tag)
+    return colors?[key].flatMap(ProjectColor.init(rawValue:)) ?? defaultColor(key: key)
+  }
 }
 
 /// Something that carries tags, for `AppStore.setTag`.
@@ -58,6 +76,25 @@ extension APIClient {
     struct Response: Decodable { var tags: [String] }
     let r: Response = try await send("PATCH", target.path, body: Body(tag: tag, action: add ? "add" : "remove"))
     return r.tags
+  }
+
+  /// Picks a tag's color in a project, or (nil) on your private notes and links; nil color goes back to the
+  /// default. Returns the place's picked colors.
+  public func setTagColor(projectId: ProjectID?, tag: String, color: ProjectColor?) async throws -> [String: String] {
+    struct Body: Encodable {
+      var tag: String
+      var color: String?
+      func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(tag, forKey: .tag)
+        try c.encode(color, forKey: .color) // null resets, so it must be sent
+      }
+      enum CodingKeys: String, CodingKey { case tag, color }
+    }
+    struct Response: Decodable { var tagColors: [String: String] }
+    let path = projectId.map { "/api/projects/\($0)/tag-colors" } ?? "/api/me/tag-colors"
+    let r: Response = try await send("PATCH", path, body: Body(tag: tag, color: color?.rawValue))
+    return r.tagColors
   }
 
   /// Tags already used in a project (its own, its tasks', notes' and links'), or across your private items when nil.

@@ -4,6 +4,7 @@ import { formatRelativeTime } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { TagPills, useTagColors } from "@/components/TagField";
 import { matchesTag } from "../../../shared/tags.ts";
 import type { NoteMeta } from "../../../shared/types.ts";
 
@@ -24,6 +25,7 @@ export function NoteIcon({ note, className }: { note: Pick<NoteMeta, "icon">; cl
 
 function NoteRow({ note, snippet }: { note: NoteMeta; snippet?: string }) {
   const locale = useLocale();
+  const colors = useTagColors(note.projectId);
   const preview = snippet ?? note.excerpt;
   return (
     <button
@@ -35,6 +37,7 @@ function NoteRow({ note, snippet }: { note: NoteMeta; snippet?: string }) {
         icon={<NoteIcon note={note} className="size-4" />}
         title={note.title}
         subtitle={preview}
+        tags={<TagPills tags={note.tags} colors={colors} size="sm" className="mt-1 flex-nowrap overflow-hidden" />}
         trailing={formatRelativeTime(note.updatedAt, locale)}
         chevron
       />

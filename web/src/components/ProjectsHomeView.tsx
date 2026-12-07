@@ -12,7 +12,6 @@ import {
   LogOutIcon,
   PlusIcon,
   SearchIcon,
-  TagIcon,
   Trash2Icon,
   UserCheckIcon,
   UsersIcon,
@@ -21,7 +20,7 @@ import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { CustomViewDialog } from "@/components/CustomViewDialog";
-import { TagFilterBanner, TagFilterMenu } from "@/components/TagField";
+import { TagFilterBanner, TagFilterMenu, TagPills } from "@/components/TagField";
 import { matchesTag, tagKey, uniqueTags } from "../../../shared/tags.ts";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
@@ -466,10 +465,7 @@ function HomeProjectRow({
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-[16px]">{project.name}</span>
             {Boolean(project.tags?.length) && (
-              <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-                <TagIcon aria-hidden="true" className="size-3 shrink-0" />
-                <span className="truncate">{project.tags?.join(" · ")}</span>
-              </span>
+              <TagPills tags={project.tags} colors={project.tagColors} size="sm" className="mt-0.5 flex-nowrap overflow-hidden" />
             )}
             {project.members.length > 1 && <span className="sr-only">{t("sidebar.sharedSuffix", locale)}</span>}
           </span>

@@ -352,12 +352,7 @@ private struct TaskRowContent: View {
           if showDue || showPriority || subTotal > 0 || project != nil || note != nil {
             Text("·").font(.caption).foregroundStyle(.tertiary)
           }
-          HStack(spacing: 3) {
-            Image(systemName: "tag").font(.system(size: 10))
-            Text(tags.joined(separator: ", ")).font(.caption).lineLimit(1)
-          }
-          .foregroundStyle(.secondary)
-          .accessibilityLabel("Tags: \(tags.joined(separator: ", "))")
+          TagPills(tags: tags, projectId: task.projectId)
         }
         if let doneBy {
           if showDue || showPriority || subTotal > 0 || project != nil || note != nil || !tags.isEmpty {

@@ -898,6 +898,40 @@ public final class AppStore {
     return Tags.unique(all)
   }
 
+  /// The colors picked for the tags of a place: a project's, or (nil) your private ones.
+  public func tagColors(projectId: ProjectID?) -> [String: String]? {
+    guard let projectId else { return me?.tagColors }
+    return projects[projectId]?.tagColors
+  }
+
+  /// A tag's color where it lives (the picked one, or its default).
+  public func tagColor(_ tag: String, projectId: ProjectID?) -> ProjectColor {
+    Tags.color(tag, in: tagColors(projectId: projectId))
+  }
+
+  /// Picks a tag's color at once, then sends it; rolls back if the server says no. nil: the default color.
+  public func setTagColor(_ tag: String, projectId: ProjectID?, color: ProjectColor?) {
+    let key = Tags.key(tag)
+    let before = tagColors(projectId: projectId)
+    var next = before ?? [:]
+    next[key] = color?.rawValue
+    writeTagColors(projectId: projectId, next)
+    Task {
+      do { writeTagColors(projectId: projectId, try await api.setTagColor(projectId: projectId, tag: tag, color: color)) } catch {
+        writeTagColors(projectId: projectId, before ?? [:])
+        fail(error)
+      }
+    }
+  }
+
+  private func writeTagColors(projectId: ProjectID?, _ colors: [String: String]) {
+    if let projectId {
+      projects[projectId]?.tagColors = colors
+    } else {
+      me?.tagColors = colors.isEmpty ? nil : colors
+    }
+  }
+
   public func tagSuggestions(projectId: ProjectID?) async -> [String] {
     (try? await api.tagSuggestions(projectId: projectId)) ?? []
   }

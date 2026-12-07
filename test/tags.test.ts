@@ -95,3 +95,11 @@ test("invalid tags do not create or mutate entities", async () => {
   assert.deepEqual((await tag(c, "projects", project.id, "súper")).body.tags, ["súper"]);
   assert.deepEqual((await tag(c, "projects", project.id, "su\u0301per")).body.tags, ["súper"]);
 });
+
+test("a tag's default color depends only on its name (the Apple app computes the same values)", async () => {
+  const { defaultTagColor, tagColor } = await import("../shared/tags.ts");
+  const expected = { viaje: "orange", "al llegar": "yellow", "súper": "pink", urgente: "pink", "2027": "gray" };
+  for (const [key, color] of Object.entries(expected)) assert.equal(defaultTagColor(key), color, key);
+  assert.equal(tagColor("  VIAJE ", undefined), "orange");
+  assert.equal(tagColor("Viaje", { viaje: "blue" }), "blue");
+});

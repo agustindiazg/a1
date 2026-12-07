@@ -279,12 +279,12 @@ test("tools/list filters by scopes, carries title/outputSchema/annotations, /mcp
   assert.deepEqual(projectsTools.map((t) => t.name), [
     "whoami", "list_projects", "get_task", "get_tasks", "search_tasks",
     "create_project", "rename_project", "update_project",
-    "list_notes", "get_note", "search_notes", "get_note_history", "list_links", "list_tags",
+    "list_notes", "get_note", "search_notes", "get_note_history", "list_links", "list_tags", "set_tag_color",
   ]);
 
-  // Full token gets all 37 tools — still never delete_project, remove_member, or transfer_ownership.
+  // Full token gets all 38 tools — still never delete_project, remove_member, or transfer_ownership.
   const fullTools = (await mcpRpc<ToolList>(fullTok.secret, "tools/list")).rpc.result!.tools;
-  assert.equal(fullTools.length, 37);
+  assert.equal(fullTools.length, 38);
   for (const tool of fullTools) {
     assert.equal(tool.outputSchema?.type, "object", `${tool.name} missing outputSchema`);
   }

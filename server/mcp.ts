@@ -14,7 +14,7 @@ import {
   type TaskPriority,
   type TokenScope,
 } from "../shared/types.ts";
-import { TAG_LIMIT, TAG_MAX_LENGTH } from "../shared/tags.ts";
+import { TAG_COLORS, TAG_LIMIT, TAG_MAX_LENGTH, type TagColor } from "../shared/tags.ts";
 
 export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] as const;
 const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
@@ -114,6 +114,9 @@ export type McpLink = {
   tags: string[];
   createdAt: string;
 };
+
+/** A tag in use in one place: a project, or (projectId null) your private notes and links. */
+export type McpTag = { name: string; color: TagColor; projectId: number | null };
 
 export type McpNoteSummary = {
   id: number;
@@ -337,7 +340,11 @@ export type McpService = {
     linkId: number,
   ) => { deleted: true; linkId: number; title: string; url: string; undo: { tool: "restore_link"; arguments: { linkId: number } }; restoreHint: string };
   restoreLink: (user: McpPrincipal, linkId: number) => McpLink;
-  listTags: (user: McpPrincipal, opts: { projectId?: number; private?: boolean }) => string[];
+  listTags: (user: McpPrincipal, opts: { projectId?: number; private?: boolean }) => McpTag[];
+  setTagColor: (
+    user: McpPrincipal,
+    input: { projectId: number | null; tag: unknown; color: unknown },
+  ) => McpTag & { isDefault: boolean };
 };
 
 type ToolAnnotations = {
@@ -502,6 +509,16 @@ function optTagFilter(value: unknown): { tag?: string } {
   return { tag: value };
 }
 
+const TAG_SCHEMA = {
+  type: "object",
+  properties: {
+    name: { type: "string" },
+    color: { type: "string", enum: [...TAG_COLORS] },
+    projectId: { type: ["integer", "null"], description: "null = your private notes and links." },
+  },
+  required: ["name", "color", "projectId"],
+};
+
 const PROJECT_SUMMARY_SCHEMA = {
   type: "object",
   properties: {
@@ -518,6 +535,7 @@ const PROJECT_SUMMARY_SCHEMA = {
     completedCount: { type: "integer" },
     members: { type: "array", items: PERSON_SCHEMA },
     tags: TAGS_SCHEMA,
+    tagColors: { type: "object", additionalProperties: { type: "string", enum: [...TAG_COLORS] }, description: "Colors picked for this project's tags, by lowercase tag name; others use their default (see list_tags)." },
   },
   required: ["id", "name", "description", "icon", "color", "role", "invitePolicy", "archived", "muted", "openCount", "completedCount", "members", "tags"],
 };
@@ -2030,7 +2048,7 @@ const TOOLS: readonly ToolDef[] = [
     title: "List tags in use",
     scope: "read",
     description:
-      `List the tags already used on projects, tasks, notes and links, A→Z: in one project (projectId), only on your private notes and links (private: true), or everywhere you can see. Check it before tagging so you reuse a label ("viaje") instead of adding a near-duplicate ("Viajes"). Filter by a tag with the tag argument of list_projects, get_tasks, list_notes and list_links. ${UNTRUSTED_DATA_NOTE}`,
+      `List the tags already used on projects, tasks, notes and links, with their color, A→Z per place: in one project (projectId), only on your private notes and links (private: true), or everywhere you can see (one entry per place; projectId null = private). Check it before tagging so you reuse a label ("viaje") instead of adding a near-duplicate ("Viajes"). Filter by a tag with the tag argument of list_projects, get_tasks, list_notes and list_links. ${UNTRUSTED_DATA_NOTE}`,
     annotations: READ_ANNOTATIONS,
     inputSchema: {
       type: "object",
@@ -2040,11 +2058,41 @@ const TOOLS: readonly ToolDef[] = [
       },
       additionalProperties: false,
     },
-    outputSchema: { type: "object", properties: { tags: { type: "array", items: { type: "string" } } }, required: ["tags"] },
+    outputSchema: { type: "object", properties: { tags: { type: "array", items: TAG_SCHEMA } }, required: ["tags"] },
     run: (user, args, svc) => ({
       tags: svc.listTags(user, {
         ...(args.projectId !== undefined ? { projectId: reqInt(args.projectId, "projectId") } : {}),
         ...(optBool(args.private, "private", false) ? { private: true } : {}),
+      }),
+    }),
+  },
+  {
+    name: "set_tag_color",
+    title: "Set a tag's color",
+    scope: "projects:write",
+    description:
+      "Pick the color of a tag where it's used: in a project (every member sees it) or, with projectId null, on your private notes and links. color null goes back to the tag's default color. Every item with that tag in that place shows the new color.",
+    annotations: UPDATE_ANNOTATIONS,
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { type: ["integer", "null"], minimum: 1, description: "The project the tag is used in; null for your private notes and links." },
+        tag: { type: "string", minLength: 1, maxLength: TAG_MAX_LENGTH },
+        color: { type: ["string", "null"], enum: [...TAG_COLORS, null], description: "A named color, or null for the default." },
+      },
+      required: ["projectId", "tag", "color"],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: { tag: { ...TAG_SCHEMA, properties: { ...TAG_SCHEMA.properties, isDefault: { type: "boolean" } } } },
+      required: ["tag"],
+    },
+    run: (user, args, svc) => ({
+      tag: svc.setTagColor(user, {
+        projectId: args.projectId === null || args.projectId === undefined ? null : reqInt(args.projectId, "projectId"),
+        tag: args.tag,
+        color: args.color,
       }),
     }),
   },
@@ -2440,6 +2488,7 @@ Use this playbook whenever working with the user's A1 Todo projects and tasks.
 - Projects, tasks, notes and links can carry tags (free-form labels like "viaje" or "al llegar"). They are how the user groups related items of different kinds; a tag on a task, a note and a link shows all three together in the app.
 - Set them when creating (\`tags\` on \`add_tasks\` items, \`create_note\`, \`save_links\` items, \`create_project\`) or later with \`addTags\`/\`removeTags\` on \`update_task\`, \`update_tasks\`, \`update_note\`, \`update_link\` and \`update_project\`. Only the tags you name change.
 - Call \`list_tags\` first and reuse the user's existing labels; don't invent near-duplicates. Filter with \`tag\` on \`list_projects\`, \`get_tasks\`, \`list_notes\` and \`list_links\`.
+- Each tag has a color per place (a project, or the user's private notes and links): a default one from its name until someone picks another with \`set_tag_color\`. Change colors only when asked.
 
 ## 6. Shared projects & safety
 - Check \`members\` on a project before assigning (\`assignedTo\`) or adding personal tasks to a shared project.

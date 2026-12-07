@@ -182,6 +182,9 @@ struct NoteRowLink: View {
           if !line.isEmpty {
             Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
           }
+          if let tags = note.tags, !tags.isEmpty {
+            TagPills(tags: tags, projectId: note.projectId).padding(.top, 1)
+          }
         }
         Spacer(minLength: 4)
         Text(Date(timeIntervalSince1970: note.updatedAt / 1000), format: .relative(presentation: .named))

@@ -27,6 +27,8 @@ export type Me = Profile & {
   startView: StartView;
   /** Last known IANA timezone of this user (used as fallback when scheduling time reminders). */
   timezone?: string | null;
+  /** Colors you picked for the tags of your private notes and links, by tag key (see shared/tags.ts). */
+  tagColors?: Partial<Record<string, ProjectColor>>;
 };
 
 /** "last" = the project or view you had open last on this device (today's behavior). */
@@ -191,6 +193,8 @@ export type ProjectUpdate = {
 
 export type Project = {
   tags?: string[];
+  /** Colors picked for the tags used in this project (its own, its tasks', notes' and links'), by tag key. */
+  tagColors?: Partial<Record<string, ProjectColor>>;
   id: number;
   name: string;
   /** Optional short description shown under the title, or null. */

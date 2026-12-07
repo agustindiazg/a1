@@ -10,7 +10,9 @@ import {
   db, tx, one, all,
   type ApiTokenRow, type NoteRevisionRow, type NoteRow, type ProjectPrefsRow, type ProjectRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow,
 } from "./db.ts";
-import { cleanTag, matchesTag, tagKey, TAG_LIMIT, TAG_MAX_LENGTH, uniqueTags } from "../shared/tags.ts";
+import {
+  cleanTag, matchesTag, tagColor, tagKey, TAG_COLOR_LIMIT, TAG_COLORS, TAG_LIMIT, TAG_MAX_LENGTH, uniqueTags, type TagColor, type TagColors,
+} from "../shared/tags.ts";
 import {
   NoteOpError, appendMarkdown, applyEdits, cleanSnippet, excerptOf, ftsQuery, parseLinkLines, parseTaskLines, renderLinkLine, renderTaskLine,
   rewriteLines, type LinkLine, type TaskLine,
@@ -354,7 +356,10 @@ const q = {
     ORDER BY COALESCE(last_used_at, created_at) DESC, id DESC`),
   sessionById: db.prepare("SELECT token FROM sessions WHERE id = ? AND user_id = ?"),
   otherSessionTokens: db.prepare("SELECT token FROM sessions WHERE user_id = ? AND token != ?"),
-  me: db.prepare(`SELECT ${PROFILE_COLS}, u.super_admin, u.is_guest, u.email, u.default_completed, u.start_view, u.timezone FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id = ?`),
+  userTagColors: db.prepare("SELECT tag_colors FROM users WHERE id = ?"),
+  setUserTagColors: db.prepare("UPDATE users SET tag_colors = ? WHERE id = ?"),
+  setProjectTagColors: db.prepare("UPDATE projects SET tag_colors = ? WHERE id = ?"),
+  me: db.prepare(`SELECT ${PROFILE_COLS}, u.super_admin, u.is_guest, u.email, u.default_completed, u.start_view, u.timezone, u.tag_colors FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id = ?`),
   userById: db.prepare("SELECT * FROM users WHERE id = ?"),
   sharesProject: db.prepare(`
     SELECT 1 FROM project_members a JOIN project_members b ON b.project_id = a.project_id
@@ -545,7 +550,7 @@ function toProfile(r: ProfileRow): Profile {
 }
 
 function getMe(userId: number): Me {
-  const r = one<ProfileRow & { super_admin: number; is_guest: 0 | 1; email: string | null; default_completed: CompletedMode; start_view: StartView; timezone: string | null }>(q.me, userId);
+  const r = one<ProfileRow & { super_admin: number; is_guest: 0 | 1; email: string | null; default_completed: CompletedMode; start_view: StartView; timezone: string | null; tag_colors: string }>(q.me, userId);
   if (!r) throw new HttpError(401, "Not signed in");
   return {
     ...toProfile(r),
@@ -555,6 +560,7 @@ function getMe(userId: number): Me {
     defaultCompleted: r.default_completed,
     startView: r.start_view,
     timezone: r.timezone ?? null,
+    ...tagColorFields(r.tag_colors),
   };
 }
 
@@ -642,7 +648,7 @@ function toTask(
 function toProject(l: ProjectRow, position: number, members: Profile[]): Project {
   return {
     id: l.id, name: l.name, description: l.description ?? null, icon: l.icon, color: l.color, cover: l.cover ?? null, invitePolicy: l.invite_policy,
-    ownerId: l.owner_id, position, members, ...tagFields(l.tags),
+    ownerId: l.owner_id, position, members, ...tagFields(l.tags), ...tagColorFields(l.tag_colors),
   };
 }
 
@@ -4185,6 +4191,51 @@ function tagFields(raw: string): { tags?: string[] } {
   return tags.length ? { tags } : {};
 }
 
+function storedTagColors(raw: string): TagColors {
+  return raw === "{}" ? {} : JSON.parse(raw) as TagColors;
+}
+
+function tagColorFields(raw: string): { tagColors?: TagColors } {
+  return raw === "{}" ? {} : { tagColors: storedTagColors(raw) };
+}
+
+function parseTagColor(value: unknown): TagColor | null {
+  if (value === null) return null;
+  if (typeof value !== "string" || !(TAG_COLORS as readonly string[]).includes(value)) {
+    throw new HttpError(400, `color must be one of ${TAG_COLORS.join(", ")}, or null for the default`);
+  }
+  return value as TagColor;
+}
+
+/**
+ * Picks a tag's color where it lives: a project (everyone in it sees the color) or, with null, the
+ * actor's private notes and links. A null color goes back to the default one.
+ */
+function setTagColor(actor: NoteActor, projectId: number | null, tag: unknown, color: unknown): TagColors {
+  const key = tagKey(parseTag(tag));
+  const next = parseTagColor(color);
+  let colors: TagColors;
+  if (projectId !== null) {
+    requireCan(actor, projectId, "edit-settings");
+    colors = storedTagColors(one<ProjectRow>(q.project, projectId)!.tag_colors);
+  } else {
+    if (actor.allowedProjectIds) throw new HttpError(403, "This token is limited to specific projects, so it can't change private tags");
+    colors = storedTagColors(one<{ tag_colors: string }>(q.userTagColors, actor.id)!.tag_colors);
+  }
+  if ((colors[key] ?? null) === next) return colors;
+  if (next === null) delete colors[key];
+  else colors[key] = next;
+  if (Object.keys(colors).length > TAG_COLOR_LIMIT) throw new HttpError(400, `At most ${TAG_COLOR_LIMIT} tag colors per place`);
+  if (projectId !== null) {
+    q.setProjectTagColors.run(JSON.stringify(colors), projectId);
+    broadcast(projectId, "project", { project: getProject(projectId) });
+  } else {
+    q.setUserTagColors.run(JSON.stringify(colors), actor.id);
+    sendTo([actor.id], "me", { me: getMe(actor.id) });
+  }
+  return colors;
+}
+
 const setEntityTags = {
   projects: db.prepare("UPDATE projects SET tags = ? WHERE id = ?"),
   tasks: db.prepare("UPDATE tasks SET tags = ? WHERE id = ?"),
@@ -4266,10 +4317,20 @@ function parseTagChange(change: { add?: unknown; remove?: unknown }): { add: str
   };
 }
 
-/** Every tag in use across the projects this actor can see and their private notes and links, A→Z. */
-function allTagsInUse(actor: NoteActor): string[] {
+/** The tags in use in one place (a project, or null: the actor's private notes and links) with their colors, A→Z. */
+function placeTags(actor: NoteActor, projectId: number | null): { name: string; color: TagColor; projectId: number | null }[] {
+  const colors = projectId !== null
+    ? storedTagColors(one<ProjectRow>(q.project, projectId)?.tag_colors ?? "{}")
+    : storedTagColors(one<{ tag_colors: string }>(q.userTagColors, actor.id)!.tag_colors);
+  return tagsInUse(actor, projectId)
+    .sort((a, b) => a.localeCompare(b))
+    .map((name) => ({ name, color: tagColor(name, colors), projectId }));
+}
+
+/** Every place's tags this actor can see: their projects', then their private ones. */
+function allTagsInUse(actor: NoteActor): { name: string; color: TagColor; projectId: number | null }[] {
   const projectIds = all<ProjectRow>(q.stateProjects, actor.id).map((p) => p.id).filter((id) => can(actor, id, "view"));
-  return uniqueTags([...tagsInUse(actor, null), ...projectIds.flatMap((id) => tagsInUse(actor, id))]).sort((a, b) => a.localeCompare(b));
+  return [...projectIds.flatMap((id) => placeTags(actor, id)), ...(actor.allowedProjectIds ? [] : placeTags(actor, null))];
 }
 
 route("GET", "/api/tag-suggestions", (_req, res, { user, query }) => {
@@ -4292,6 +4353,17 @@ for (const entity of ["projects", "tasks", "notes", "links"] as const) {
     json(res, 200, { tags: changeTags(user, entity, Number(params.id), change) });
   }, { scope: TAG_ROUTE_SCOPES[entity] });
 }
+
+// A tag's color, like a project's, is a setting of the place it's used in.
+route("PATCH", "/api/projects/:id/tag-colors", async (req, res, { user, params }) => {
+  const body = await readJson(req);
+  json(res, 200, { tagColors: setTagColor(user, Number(params.id), body.tag, body.color) });
+}, { scope: "projects:write" });
+
+route("PATCH", "/api/me/tag-colors", async (req, res, { user }) => {
+  const body = await readJson(req);
+  json(res, 200, { tagColors: setTagColor(user, null, body.tag, body.color) });
+}, { scope: "projects:write" });
 
 route("POST", "/api/notes", async (req, res, { user }) => {
   const body = await readJson(req);
@@ -5358,9 +5430,15 @@ const mcpService: McpService = {
   },
 
   listTags(user, { projectId, private: onlyPrivate }) {
-    if (projectId !== undefined) return tagsInUse(user, projectId).sort((a, b) => a.localeCompare(b));
-    if (onlyPrivate) return tagsInUse(user, null).sort((a, b) => a.localeCompare(b));
+    if (projectId !== undefined) return placeTags(user, projectId);
+    if (onlyPrivate) return user.allowedProjectIds ? [] : placeTags(user, null);
     return allTagsInUse(user);
+  },
+
+  setTagColor(user, { projectId, tag, color }) {
+    const colors = setTagColor(user, projectId, tag, color);
+    const name = parseTag(tag);
+    return { name, color: tagColor(name, colors), projectId, isDefault: colors[tagKey(name)] === undefined };
   },
 };
 

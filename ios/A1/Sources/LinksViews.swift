@@ -186,6 +186,9 @@ struct LinkRow: View {
           if let line, !line.isEmpty {
             Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
           }
+          if let tags = link.tags, !tags.isEmpty {
+            TagPills(tags: tags, projectId: link.projectId).padding(.top, 1)
+          }
         }
         Spacer(minLength: 4)
         Text(Date(timeIntervalSince1970: link.createdAt / 1000), format: .relative(presentation: .named))

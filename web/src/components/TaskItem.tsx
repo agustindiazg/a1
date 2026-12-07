@@ -13,7 +13,6 @@ import {
   NotebookTextIcon,
   RepeatIcon,
   RotateCcwIcon,
-  TagIcon,
   Trash2Icon,
 } from "lucide-react";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
@@ -22,6 +21,7 @@ import { UserAvatar } from "@/components/ui/user-avatar";
 import { formatDueDateTime } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { actions, displayName, displayNameOf, getState, profileOf } from "@/lib/store";
+import { TagPills } from "@/components/TagField";
 import { cn } from "@/lib/utils";
 import { formatRecurrenceSummary } from "../../../shared/recurrence.ts";
 import type { Project, Task, TaskPriority } from "../../../shared/types.ts";
@@ -613,10 +613,9 @@ export function TaskItem({
                 {tags.length > 0 && (
                   <span
                     aria-label={`${t("tags.label", locale)}: ${tags.join(", ")}`}
-                    className={cn("inline-flex min-w-0 items-center gap-1", showQuickActions && "qa-hide-on-hover")}
+                    className={cn("inline-flex min-w-0 max-w-[32ch] items-center", showQuickActions && "qa-hide-on-hover")}
                   >
-                    <TagIcon aria-hidden="true" className="size-3.5 shrink-0 md:size-3" />
-                    <span className="max-w-[24ch] truncate">{tags.join(", ")}</span>
+                    <TagPills tags={tags} colors={getState().projects.get(task.projectId)?.tagColors} size="sm" className="flex-nowrap overflow-hidden" />
                   </span>
                 )}
                 {meta && <span className={cn(showQuickActions && "qa-hide-on-hover")}>{meta}</span>}

@@ -88,8 +88,21 @@ test("an agent tags tasks, notes, links and projects, and finds them again by ta
   const projects = await call<{ projects: McpProjectSummary[] }>("list_projects", { tag: "2027" });
   assert.deepEqual(projects.data.projects.map((p) => p.name), ["Viaje"]);
 
-  const inUse = await call<{ tags: string[] }>("list_tags", { projectId: project.id });
-  assert.deepEqual(inUse.data.tags, ["2027", "Al llegar", "hotel", "reservas"]);
+  const inUse = await call<{ tags: { name: string; color: string; projectId: number | null }[] }>("list_tags", { projectId: project.id });
+  assert.deepEqual(inUse.data.tags.map((t) => t.name), ["2027", "Al llegar", "hotel", "reservas"]);
+  assert.ok(inUse.data.tags.every((t) => t.projectId === project.id && typeof t.color === "string"));
+
+  // Colors: a default one from the name, until someone picks another; everyone in the project sees it.
+  const picked = await call<{ tag: { name: string; color: string; isDefault: boolean } }>("set_tag_color", { projectId: project.id, tag: "AL LLEGAR", color: "purple" });
+  assert.equal(picked.isError, false, picked.error);
+  assert.deepEqual([picked.data.tag.color, picked.data.tag.isDefault], ["purple", false]);
+  const colored = await call<{ tags: { name: string; color: string }[] }>("list_tags", { projectId: project.id });
+  assert.equal(colored.data.tags.find((t) => t.name === "Al llegar")?.color, "purple");
+  assert.deepEqual((await alice.c<Snapshot>("GET", "/api/state")).body.projects.find((p) => p.id === project.id)?.tagColors, { "al llegar": "purple" });
+  const reset = await call<{ tag: { color: string; isDefault: boolean } }>("set_tag_color", { projectId: project.id, tag: "al llegar", color: null });
+  assert.equal(reset.data.tag.isDefault, true);
+  assert.equal((await alice.c<Snapshot>("GET", "/api/state")).body.projects.find((p) => p.id === project.id)?.tagColors, undefined);
+  assert.equal((await call("set_tag_color", { projectId: project.id, tag: "x", color: "teal" })).isError, true);
 
   // People see the agent's tags in the app.
   const state = (await alice.c<Snapshot>("GET", "/api/state")).body;
@@ -109,8 +122,9 @@ test("tags follow the same permissions as editing, and tokens limited to project
   assert.equal(denied.isError, true);
 
   const limited = await agent(alice.c, TOKEN_SCOPE_PRESETS.full, [shared.id]);
-  assert.deepEqual((await limited<{ tags: string[] }>("list_tags")).data.tags, []);
-  assert.deepEqual((await limited<{ tags: string[] }>("list_tags", { private: true })).data.tags, []);
+  assert.deepEqual((await limited<{ tags: unknown[] }>("list_tags")).data.tags, []);
+  assert.deepEqual((await limited<{ tags: unknown[] }>("list_tags", { private: true })).data.tags, []);
+  assert.equal((await limited("set_tag_color", { projectId: null, tag: "secreto", color: "red" })).isError, true);
   assert.equal((await limited("update_project", { projectId: other.id, addTags: ["x"] })).isError, true);
 
   const bad = await limited("update_task", { taskId: task.id, addTags: ["a".repeat(65)], title: "Cambiado" });
@@ -119,8 +133,10 @@ test("tags follow the same permissions as editing, and tokens limited to project
 
   // A deleted link's tags stop being suggested.
   const full = await agent(alice.c, TOKEN_SCOPE_PRESETS.full);
-  assert.deepEqual((await full<{ tags: string[] }>("list_tags", { private: true })).data.tags, ["secreto"]);
+  assert.equal((await full("set_tag_color", { projectId: null, tag: "Secreto", color: "red" })).isError, false);
+  assert.deepEqual((await full<{ tags: { name: string; color: string }[] }>("list_tags", { private: true })).data.tags, [{ name: "secreto", color: "red", projectId: null }]);
+  assert.deepEqual((await alice.c<Snapshot>("GET", "/api/state")).body.user.tagColors, { secreto: "red" });
   const link = (await alice.c<SavedLink[]>("GET", "/api/links")).body[0]!;
   assert.equal((await alice.c("DELETE", `/api/links/${link.id}`)).status, 200);
-  assert.deepEqual((await full<{ tags: string[] }>("list_tags", { private: true })).data.tags, []);
+  assert.deepEqual((await full<{ tags: unknown[] }>("list_tags", { private: true })).data.tags, []);
 });

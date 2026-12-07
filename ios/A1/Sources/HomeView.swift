@@ -326,7 +326,7 @@ struct HomeProjectRow: View {
         VStack(alignment: .leading, spacing: 2) {
           Text(project.name).lineLimit(1)
           if !project.tags.isEmpty {
-            ProjectTagsLine(tags: project.tags)
+            ProjectTagsLine(project: project)
           }
         }
         if project.members.count > 1 {

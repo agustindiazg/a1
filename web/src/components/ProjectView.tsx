@@ -537,7 +537,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         <div className="ios-glass-cluster liquid-glass">
           <SortMenu
             value={sortMode} onChange={changeSortMode} iconOnly triggerClassName="ios-glass-icon-btn"
-            tags={filterTags} activeTag={activeTag} onTagChange={setTagFilter}
+            tags={filterTags} activeTag={activeTag} onTagChange={setTagFilter} tagPlace={project.id}
           />
           <button
             type="button"
@@ -585,7 +585,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
 
           {/* Desktop-only header controls */}
           <div className="hidden items-center gap-2 md:flex">
-            <SortMenu value={sortMode} onChange={changeSortMode} tags={filterTags} activeTag={activeTag} onTagChange={setTagFilter} />
+            <SortMenu value={sortMode} onChange={changeSortMode} tags={filterTags} activeTag={activeTag} onTagChange={setTagFilter} tagPlace={project.id} />
             <Button variant="outline" size="sm" onClick={() => actions.openDialog("share", project.id)}>
               <UserPlusIcon />
               <span>{t("project.share", locale)}</span>
@@ -648,8 +648,8 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         </div>
       )}
 
-      <TagLabels tags={project.tags} />
-      <TagFilterBanner tags={filterTags} active={activeTag} onClear={() => setTagFilter(null)} />
+      <TagLabels tags={project.tags} projectId={project.id} />
+      <TagFilterBanner tags={filterTags} active={activeTag} onClear={() => setTagFilter(null)} projectId={project.id} />
 
       <ProjectNotes projectIds={[project.id]} tag={activeTag} />
       <ProjectLinks projectIds={[project.id]} tag={activeTag} />

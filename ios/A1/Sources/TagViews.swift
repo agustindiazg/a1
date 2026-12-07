@@ -1,6 +1,105 @@
 import A1Kit
 import SwiftUI
 
+extension ProjectColor {
+  /// Text on a tag pill: the color pulled toward the primary text color, so it reads in light and dark.
+  var tagForeground: Color { color.mix(with: .primary, by: 0.4) }
+}
+
+/// A tag as a tinted pill in its color (web: TagPill).
+struct TagPill: View {
+  let tag: String
+  let color: ProjectColor
+  var small = false
+
+  var body: some View {
+    Text(tag)
+      .font(small ? .caption2.weight(.medium) : .caption.weight(.medium))
+      .lineLimit(1)
+      .foregroundStyle(color.tagForeground)
+      .padding(.horizontal, small ? 5 : 7)
+      .padding(.vertical, small ? 1.5 : 3)
+      .background(color.color.opacity(0.18), in: RoundedRectangle(cornerRadius: small ? 4 : 5, style: .continuous))
+  }
+}
+
+/// An item's tags as pills in one line, colored where the item lives (nil: private).
+struct TagPills: View {
+  @Environment(AppStore.self) private var store
+  let tags: [String]
+  let projectId: ProjectID?
+  var small = true
+
+  var body: some View {
+    let colors = store.tagColors(projectId: projectId)
+    HStack(spacing: 4) {
+      ForEach(tags, id: \.self) { tag in
+        TagPill(tag: tag, color: Tags.color(tag, in: colors), small: small)
+          .fixedSize()
+      }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Tags: \(tags.joined(separator: ", "))")
+  }
+}
+
+/// The colors of a place's tags, like Notion's option list: each tag with the palette under it.
+struct TagColorsSheet: View {
+  @Environment(AppStore.self) private var store
+  @Environment(\.dismiss) private var dismiss
+  /// The project the tags live in, or nil for your private notes and links.
+  let projectId: ProjectID?
+  let tags: [String]
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          ForEach(tags, id: \.self) { tag in
+            let key = Tags.key(tag)
+            let picked = store.tagColors(projectId: projectId)?[key].flatMap(ProjectColor.init(rawValue:))
+            let current = picked ?? Tags.defaultColor(key: key)
+            VStack(alignment: .leading, spacing: 8) {
+              HStack {
+                TagPill(tag: tag, color: current)
+                Spacer(minLength: 8)
+                if picked != nil {
+                  Button("Predeterminado") { store.setTagColor(tag, projectId: projectId, color: nil) }
+                    .font(.footnote)
+                    .accessibilityLabel("Color predeterminado para \(tag)")
+                }
+              }
+              HStack(spacing: 0) {
+                ForEach(ProjectColor.allCases, id: \.self) { color in
+                  Swatch(color: color, selected: current == color) {
+                    store.setTagColor(tag, projectId: projectId, color: color)
+                  }
+                  .frame(maxWidth: .infinity)
+                }
+              }
+              .accessibilityElement(children: .contain)
+              .accessibilityLabel("Color de \(tag)")
+            }
+            .buttonStyle(.borderless)
+            .padding(.vertical, 4)
+          }
+        } footer: {
+          Text(projectId == nil ? "Colores de los tags de tus notas y links privados." : "Todos en el proyecto ven estos colores.")
+        }
+      }
+      .a1SheetFrame(minWidth: 420, minHeight: 420)
+      .navigationTitle("Colores de tags")
+      .inlineNavigationTitle()
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) {
+          Button { dismiss() } label: { SheetButtonLabel("Listo", systemImage: "checkmark") }
+            .accessibilityLabel("Listo")
+        }
+      }
+    }
+  }
+}
+
 /// Tags, built like the due date row (web: TagField): a menu of the tags already used where the item
 /// lives, ✓ on the applied ones (tap to remove), then "Nuevo tag…" asks for a name.
 struct TagsMenu<MenuLabel: View>: View {
@@ -8,12 +107,15 @@ struct TagsMenu<MenuLabel: View>: View {
   let tags: [String]
   /// Where the item lives (nil: private), for the tags to offer.
   let projectId: ProjectID?
+  /// False for tags kept in a form before the item exists (its place may not exist yet either).
+  var editsColors = true
   let change: (_ tag: String, _ add: Bool) -> Void
   @ViewBuilder var label: () -> MenuLabel
 
   /// The server's list also has tags only it knows (links in other devices' caches, deleted tasks' projects).
   @State private var remote: [String] = []
   @State private var creating = false
+  @State private var coloring = false
   @State private var draft = ""
 
   var body: some View {
@@ -22,6 +124,7 @@ struct TagsMenu<MenuLabel: View>: View {
       Tags.unique(store.localTagOptions(projectId: projectId) + remote).filter { !applied.contains(Tags.key($0)) }
     )
     let full = tags.count >= Tags.limit
+    let colors = store.tagColors(projectId: projectId)
 
     Menu {
       ForEach(tags, id: \.self) { tag in
@@ -29,8 +132,10 @@ struct TagsMenu<MenuLabel: View>: View {
           .accessibilityLabel("Quitar tag \(tag)")
       }
       ForEach(others, id: \.self) { tag in
-        Button(tag) { change(tag, true) }
-          .disabled(full)
+        Button { change(tag, true) } label: {
+          Label { Text(tag) } icon: { Image(systemName: "circle.fill").foregroundStyle(Tags.color(tag, in: colors).color) }
+        }
+        .disabled(full)
       }
       if !tags.isEmpty || !others.isEmpty { Divider() }
       Button("Nuevo tag…", systemImage: "plus") {
@@ -43,10 +148,16 @@ struct TagsMenu<MenuLabel: View>: View {
           for tag in tags { change(tag, false) }
         }
       }
+      if editsColors && !(tags.isEmpty && others.isEmpty) {
+        Button("Colores de tags…", systemImage: "paintpalette") { coloring = true }
+      }
     } label: {
       label()
     }
     .task(id: projectId) { remote = await store.tagSuggestions(projectId: projectId) }
+    .sheet(isPresented: $coloring) {
+      TagColorsSheet(projectId: projectId, tags: Tags.unique(tags + others))
+    }
     .alert("Nuevo tag", isPresented: $creating) {
       TextField("Nombre del tag", text: $draft)
       Button("Cancelar", role: .cancel) {}
@@ -68,17 +179,19 @@ struct TagsMenu<MenuLabel: View>: View {
 struct TagsRow: View {
   let tags: [String]
   let projectId: ProjectID?
+  var editsColors = true
   let change: (_ tag: String, _ add: Bool) -> Void
 
-  init(tags: [String], projectId: ProjectID?, change: @escaping (_ tag: String, _ add: Bool) -> Void) {
+  init(tags: [String], projectId: ProjectID?, editsColors: Bool = true, change: @escaping (_ tag: String, _ add: Bool) -> Void) {
     self.tags = tags
     self.projectId = projectId
+    self.editsColors = editsColors
     self.change = change
   }
 
   /// Tags kept in a form until it's saved (new task, new project, new link).
   init(draft: Binding<[String]>, projectId: ProjectID?) {
-    self.init(tags: draft.wrappedValue, projectId: projectId) { tag, add in
+    self.init(tags: draft.wrappedValue, projectId: projectId, editsColors: false) { tag, add in
       if add {
         draft.wrappedValue = Tags.unique(draft.wrappedValue + [tag])
       } else {
@@ -89,11 +202,13 @@ struct TagsRow: View {
 
   var body: some View {
     LabeledContent {
-      TagsMenu(tags: tags, projectId: projectId, change: change) {
+      TagsMenu(tags: tags, projectId: projectId, editsColors: editsColors, change: change) {
         HStack(spacing: 5) {
-          Text(tags.isEmpty ? "Sin tags" : tags.joined(separator: ", "))
-            .foregroundStyle(tags.isEmpty ? Color.secondary : Color.primary)
-            .lineLimit(1)
+          if tags.isEmpty {
+            Text("Sin tags").foregroundStyle(.secondary)
+          } else {
+            TagPills(tags: tags, projectId: projectId, small: false)
+          }
           Image(systemName: "chevron.up.chevron.down")
             .font(.caption2)
             .foregroundStyle(.tertiary)
@@ -123,12 +238,15 @@ struct TagsChip: View {
       HStack(spacing: 5) {
         Image(systemName: "tag")
           .font(.caption)
-        Text(tags.isEmpty ? "Tags" : tags.joined(separator: ", "))
-          .lineLimit(1)
+        if tags.isEmpty {
+          Text("Tags")
+        } else {
+          TagPills(tags: tags, projectId: projectId)
+        }
       }
       .font(.footnote.weight(.medium))
       .foregroundStyle(tags.isEmpty ? Color.secondary : Color.primary)
-      .padding(.horizontal, 10)
+      .padding(.horizontal, tags.isEmpty ? 10 : 7)
       .padding(.vertical, 5)
       .background {
         if tags.isEmpty {
@@ -147,50 +265,46 @@ struct TagsChip: View {
   }
 }
 
-/// A project's tags under its name in a list row: small, muted, one line.
+/// A project's tags under its name in a list row: small pills in its colors, one line.
 struct ProjectTagsLine: View {
-  let tags: [String]
+  let project: TaskProject
 
   var body: some View {
-    Label {
-      Text(tags.joined(separator: " · ")).lineLimit(1)
-    } icon: {
-      Image(systemName: "tag")
-    }
-    .labelStyle(TightLabelStyle())
-    .font(.caption)
-    .foregroundStyle(.secondary)
-    .accessibilityLabel("Tags: \(tags.joined(separator: ", "))")
-  }
-}
-
-private struct TightLabelStyle: LabelStyle {
-  func makeBody(configuration: Configuration) -> some View {
-    HStack(spacing: 4) {
-      configuration.icon.imageScale(.small)
-      configuration.title
-    }
+    TagPills(tags: project.tags, projectId: project.id)
   }
 }
 
 /// "Filtrar por tag" inside a filter menu (web: TagFilterItems): ✓ on the active tag, then "Quitar filtro".
 struct TagFilterMenuItems: View {
+  @Environment(AppStore.self) private var store
   let tags: [String]
   /// The selected tag's key (`Tags.key`), or nil.
   @Binding var active: String?
+  /// Where the tags live (a project), for their colors; nil: default colors.
+  var projectId: ProjectID?
+  /// Shows "Colores de tags…" when set.
+  var onEditColors: (() -> Void)?
 
   var body: some View {
+    let colors = projectId.flatMap { store.tagColors(projectId: $0) }
     Section("Filtrar por tag") {
       ForEach(tags, id: \.self) { tag in
         let key = Tags.key(tag)
         Button {
           active = active == key ? nil : key
         } label: {
-          if active == key { Label(tag, systemImage: "checkmark") } else { Label(tag, systemImage: "tag") }
+          if active == key {
+            Label(tag, systemImage: "checkmark")
+          } else {
+            Label { Text(tag) } icon: { Image(systemName: "circle.fill").foregroundStyle(Tags.color(tag, in: colors).color) }
+          }
         }
       }
       if active != nil {
         Button("Quitar filtro", systemImage: "xmark") { active = nil }
+      }
+      if let onEditColors {
+        Button("Colores de tags…", systemImage: "paintpalette", action: onEditColors)
       }
     }
   }
@@ -200,10 +314,13 @@ struct TagFilterMenuItems: View {
 struct TagFilterMenu: View {
   let tags: [String]
   @Binding var active: String?
+  /// The project the tags live in: colors them and offers "Colores de tags…". nil (Inicio): default colors.
+  var projectId: ProjectID?
+  @State private var coloring = false
 
   var body: some View {
     Menu {
-      TagFilterMenuItems(tags: tags, active: $active)
+      TagFilterMenuItems(tags: tags, active: $active, projectId: projectId, onEditColors: projectId == nil ? nil : { coloring = true })
     } label: {
       Image(systemName: active == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
     }
@@ -211,23 +328,23 @@ struct TagFilterMenu: View {
     .help("Filtrar por tag")
     .accessibilityLabel("Filtrar por tag")
     .accessibilityIdentifier("tags.filter")
+    .sheet(isPresented: $coloring) { TagColorsSheet(projectId: projectId, tags: tags) }
   }
 }
 
 /// While a tag filter is on (like the assignee filter's banner): which tag, and "Quitar".
 struct TagFilterBanner: View {
+  @Environment(AppStore.self) private var store
   let tag: String
+  /// Where the tag lives, for its color (nil: its default color).
+  var projectId: ProjectID?
   let onClear: () -> Void
 
   var body: some View {
     HStack(spacing: 8) {
-      Label {
-        Text("Con el tag \(Text(tag).bold())")
-      } icon: {
-        Image(systemName: "tag")
-      }
-      .foregroundStyle(.secondary)
-      .lineLimit(1)
+      Text("Con el tag")
+        .foregroundStyle(.secondary)
+      TagPill(tag: tag, color: Tags.color(tag, in: projectId.flatMap { store.tagColors(projectId: $0) }))
       Spacer(minLength: 4)
       Button(action: onClear) {
         HStack(spacing: 4) {

@@ -121,7 +121,7 @@ struct ProjectDetailView: View {
     .toolbar {
       ToolbarItemGroup(placement: .a1Trailing) {
         if !available.isEmpty {
-          TagFilterMenu(tags: available, active: $tagFilter)
+          TagFilterMenu(tags: available, active: $tagFilter, projectId: projectId)
         }
         AgentToolbarButton(target: .project(projectId))
         Button { nav.sheet = .share(projectId) } label: { Image(systemName: "square.and.arrow.up") }
@@ -250,7 +250,7 @@ struct ProjectDetailView: View {
         }
 
         if let tagKey, let tag = tags.first(where: { Tags.key($0) == tagKey }) {
-          TagFilterBanner(tag: tag) { tagFilter = nil }
+          TagFilterBanner(tag: tag, projectId: projectId) { tagFilter = nil }
         }
 
         let hasNotes = hasNotes(tagKey)
@@ -472,7 +472,7 @@ struct ProjectDetailView: View {
       }
 
       if let tagKey, let tag = tags.first(where: { Tags.key($0) == tagKey }) {
-        TagFilterBanner(tag: tag) { tagFilter = nil }
+        TagFilterBanner(tag: tag, projectId: projectId) { tagFilter = nil }
           .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 10, trailing: 20))
           .listRowSeparator(.hidden)
           .listRowBackground(Color.a1SurfaceBackground)

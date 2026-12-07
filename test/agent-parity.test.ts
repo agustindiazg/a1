@@ -18,8 +18,8 @@ type Coverage = { tools: string[] } | { appOnly: string };
 /** First path segment after /api → how agents get at it. */
 const API_RESOURCES: Record<string, Coverage> = {
   state: { tools: ["list_projects", "get_tasks", "list_notes", "list_links"] },
-  me: { tools: ["whoami"] },
-  projects: { tools: ["list_projects", "create_project", "rename_project", "update_project", "share_project", "get_invite_link", "add_tasks", "clear_completed", "uncheck_all_tasks"] },
+  me: { tools: ["whoami", "set_tag_color"] },
+  projects: { tools: ["list_projects", "create_project", "rename_project", "update_project", "share_project", "get_invite_link", "add_tasks", "clear_completed", "uncheck_all_tasks", "set_tag_color"] },
   tasks: { tools: ["get_task", "get_tasks", "search_tasks", "add_tasks", "update_task", "update_tasks", "delete_task", "delete_tasks", "restore_task"] },
   subtasks: { tools: ["update_task"] },
   reminders: { tools: ["update_task"] },

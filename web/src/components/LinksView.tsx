@@ -1,4 +1,4 @@
-import { DraftTags, EntityTags } from "@/components/TagField";
+import { DraftTags, EntityTags, TagPills, useTagColors } from "@/components/TagField";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
@@ -190,6 +190,7 @@ function LinkRow({ link }: { link: SavedLink }) {
   const subtitle = link.title === target.hostname ? (target.pathname === "/" ? undefined : target.pathname) : target.hostname;
   const [sheet, setSheet] = useState<"details" | "move" | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const colors = useTagColors(link.projectId);
 
   async function remove() {
     if (deleting) return;
@@ -218,6 +219,7 @@ function LinkRow({ link }: { link: SavedLink }) {
           icon={<LinkIcon className="size-4 text-muted-foreground" />}
           title={link.title}
           subtitle={subtitle}
+          tags={<TagPills tags={link.tags} colors={colors} size="sm" className="mt-1 flex-nowrap overflow-hidden" />}
           trailing={formatRelativeTime(link.createdAt, locale)}
         />
       </button>
