@@ -44,7 +44,7 @@ export type OAuthDeps = {
   endTokenStreamsByIds: (userId: number, tokenIds: number[]) => void;
 };
 
-function sha256Hex(value: string): string {
+export function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 

@@ -31,7 +31,7 @@ import {
 import { ensurePushSubscription, showLocalNotification } from "./push";
 import { checkForPwaUpdate } from "./pwa-update";
 import { storageGet, storageSet } from "./storage";
-import { classifyNavTransition, runNavTransition } from "./view-transition";
+import { classifyNavTransition, prefersReducedMotion, runNavTransition } from "./view-transition";
 import {
   DEFAULT_COMPLETED_MODE,
   DEFAULT_PROJECT_PREFS,
@@ -434,9 +434,6 @@ export function completedModeOf(projectId: number): CompletedMode {
   return state.prefs.get(projectId)?.completed ?? defaultCompletedMode();
 }
 
-export function prefersReducedMotion(): boolean {
-  return matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
 
 // ---------- offline outbox ----------
 

@@ -32,7 +32,6 @@ export function OAuthConsentScreen() {
 
   const params = new URLSearchParams(location.search);
   const codeChallenge = params.get("code_challenge") ?? "";
-  const codeChallengeMethod = params.get("code_challenge_method") ?? "";
 
   useEffect(() => {
     let active = true;
@@ -84,7 +83,7 @@ export function OAuthConsentScreen() {
         clientId: preview.clientId,
         redirectUri: preview.redirectUri,
         codeChallenge,
-        codeChallengeMethod: codeChallengeMethod === "S256" ? "S256" : "S256",
+        codeChallengeMethod: "S256", // the preview request already rejected any other method
         scopes: normalizeScopes(selectedScopes),
         allowedProjectIds: projectMode === "selected" ? [...selectedProjectIds] : null,
         resource: preview.resource,

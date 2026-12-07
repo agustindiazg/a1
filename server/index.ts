@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { readFile } from "node:fs/promises";
 import { join, normalize, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual, type BinaryLike } from "node:crypto";
+import { randomBytes, scrypt as scryptCb, timingSafeEqual, type BinaryLike } from "node:crypto";
 import { promisify } from "node:util";
 import {
   db, tx, one, all,
@@ -37,6 +37,7 @@ import {
   publicOrigin,
   purgeExpiredOAuthArtifacts,
   revokeOAuthApp,
+  sha256Hex,
   type OAuthDeps,
 } from "./oauth.ts";
 import { createUatGate } from "./uat.ts";
@@ -190,10 +191,6 @@ function rememberDeletedUserId(userId: number): void {
   db.prepare(`
     INSERT INTO server_config (key, value) VALUES ('max_deleted_user_id', ?1)
     ON CONFLICT (key) DO UPDATE SET value = MAX(CAST(value AS INTEGER), ?1)`).run(userId);
-}
-
-function sha256Hex(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function parseStoredScopes(raw: string): TokenScope[] {

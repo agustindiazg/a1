@@ -9,7 +9,7 @@ function isMobileViewport(): boolean {
   return typeof matchMedia === "function" && matchMedia("(max-width: 767px)").matches;
 }
 
-function prefersReducedMotion(): boolean {
+export function prefersReducedMotion(): boolean {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
