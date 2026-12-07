@@ -26,6 +26,7 @@ const API_RESOURCES: Record<string, Coverage> = {
   notes: { tools: ["list_notes", "get_note", "search_notes", "create_note", "edit_note", "append_to_note", "replace_note", "update_note", "delete_note", "restore_note", "get_note_history", "revert_note"] },
   links: { tools: ["list_links", "save_links", "update_link", "delete_link", "restore_link"] },
   users: { tools: ["list_people"] },
+  "tag-suggestions": { tools: ["list_tags"] },
 
   views: { appOnly: "A custom view is one person's arrangement of the app (which projects show together); it holds no data of its own, and agents read those projects directly." },
   invites: { appOnly: "Joining a project through someone's invite link is the person's own decision, made in the app." },

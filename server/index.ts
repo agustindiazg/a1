@@ -10,7 +10,7 @@ import {
   db, tx, one, all,
   type ApiTokenRow, type NoteRevisionRow, type NoteRow, type ProjectPrefsRow, type ProjectRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow,
 } from "./db.ts";
-import { cleanTag, tagKey, TAG_LIMIT, TAG_MAX_LENGTH, uniqueTags } from "../shared/tags.ts";
+import { cleanTag, matchesTag, tagKey, TAG_LIMIT, TAG_MAX_LENGTH, uniqueTags } from "../shared/tags.ts";
 import {
   NoteOpError, appendMarkdown, applyEdits, cleanSnippet, excerptOf, ftsQuery, parseLinkLines, parseTaskLines, renderLinkLine, renderTaskLine,
   rewriteLines, type LinkLine, type TaskLine,
@@ -4216,8 +4216,7 @@ type TagEntity = "projects" | "tasks" | "notes" | "links";
  * named change, so two people (or a person and an agent) can tag the same item at once.
  */
 function changeTags(actor: NoteActor, entity: TagEntity, id: number, change: { add?: unknown; remove?: unknown }): string[] {
-  const add = change.add === undefined ? [] : parseTags(change.add);
-  const remove = new Set((change.remove === undefined ? [] : parseTags(change.remove)).map(tagKey));
+  const { add, remove } = parseTagChange(change);
   let raw: string;
   let announce: () => void;
   switch (entity) {
@@ -4244,14 +4243,33 @@ function changeTags(actor: NoteActor, entity: TagEntity, id: number, change: { a
       break;
     }
   }
-  const current = storedTags(raw);
-  const tags = uniqueTags([...current.filter((tag) => !remove.has(tagKey(tag))), ...add]);
-  if (tags.length > TAG_LIMIT) throw new HttpError(400, `At most ${TAG_LIMIT} tags`);
-  if (JSON.stringify(tags) !== raw) {
+  const tags = retag(raw, { add, remove });
+  if (tags) {
     setEntityTags[entity].run(JSON.stringify(tags), id);
     announce();
   }
-  return tags;
+  return tags ?? storedTags(raw);
+}
+
+/** The stored tags with these added and removed, or null when nothing changes. */
+function retag(raw: string, change: { add: string[]; remove: ReadonlySet<string> }): string[] | null {
+  const tags = uniqueTags([...storedTags(raw).filter((tag) => !change.remove.has(tagKey(tag))), ...change.add]);
+  if (tags.length > TAG_LIMIT) throw new HttpError(400, `At most ${TAG_LIMIT} tags`);
+  return JSON.stringify(tags) === raw ? null : tags;
+}
+
+/** Parses an { add, remove } pair of tag lists (either may be missing). */
+function parseTagChange(change: { add?: unknown; remove?: unknown }): { add: string[]; remove: ReadonlySet<string> } {
+  return {
+    add: change.add === undefined ? [] : parseTags(change.add),
+    remove: new Set((change.remove === undefined ? [] : parseTags(change.remove)).map(tagKey)),
+  };
+}
+
+/** Every tag in use across the projects this actor can see and their private notes and links, A→Z. */
+function allTagsInUse(actor: NoteActor): string[] {
+  const projectIds = all<ProjectRow>(q.stateProjects, actor.id).map((p) => p.id).filter((id) => can(actor, id, "view"));
+  return uniqueTags([...tagsInUse(actor, null), ...projectIds.flatMap((id) => tagsInUse(actor, id))]).sort((a, b) => a.localeCompare(b));
 }
 
 route("GET", "/api/tag-suggestions", (_req, res, { user, query }) => {
@@ -4409,6 +4427,7 @@ function toMcpTasks(rows: TaskRow[], projectNames: Map<number, string>, forUserI
       createdVia: r.created_via_name ?? null,
       noteId: r.note_id,
       noteTitle: r.note_id !== null ? noteTitles.get(r.note_id) || null : null,
+      tags: storedTags(r.tags),
       createdAt: new Date(r.created_at).toISOString(),
       updatedAt: new Date(r.updated_at).toISOString(),
     };
@@ -4430,6 +4449,7 @@ function toMcpNoteSummaries(rows: NoteRow[]): McpNoteSummary[] {
     icon: r.icon,
     revision: r.revision,
     excerpt: excerptOf(r.body),
+    tags: storedTags(r.tags),
     updatedBy: r.updated_by !== null ? people.get(r.updated_by) ?? null : null,
     updatedVia: r.updated_via_name,
     createdAt: new Date(r.created_at).toISOString(),
@@ -4472,6 +4492,7 @@ function toMcpLinks(rows: LinkRow[]): McpLink[] {
     projectName: r.project_id !== null ? projectNames.get(r.project_id) ?? null : null,
     noteId: r.note_id,
     noteTitle: r.note_id !== null ? noteTitles.get(r.note_id) ?? null : null,
+    tags: storedTags(r.tags),
     createdAt: new Date(r.created_at).toISOString(),
   }));
 }
@@ -4517,6 +4538,7 @@ function buildMcpProjectSummary(userId: number, projectId: number): McpProjectSu
     openCount: counts?.open_count ?? 0,
     completedCount: counts?.completed_count ?? 0,
     members: project.members.map(toMcpPerson),
+    tags: project.tags ?? [],
   };
 }
 
@@ -4572,6 +4594,7 @@ function applySingleTaskUpdate(user: { id: number; allowedProjectIds?: ReadonlyS
   const subtasksInput = input.subtasks === undefined ? undefined : parseSubtaskInputs(input.subtasks);
   const remindersInput = input.reminders === undefined ? undefined : parseReminderInputs(input.reminders);
   rejectTaskNotes(input.notes);
+  const tagChange = input.addTags === undefined && input.removeTags === undefined ? null : parseTagChange({ add: input.addTags, remove: input.removeTags });
   let nextProjectId = existing.project_id;
   if (input.projectId !== undefined) {
     const parsed = Number(input.projectId);
@@ -4610,6 +4633,8 @@ function applySingleTaskUpdate(user: { id: number; allowedProjectIds?: ReadonlyS
     existing.id,
   );
   if (subtasksInput !== undefined) replaceSubtasksForTask(existing.id, subtasksInput, now);
+  const tags = tagChange ? retag(existing.tags, tagChange) : null;
+  if (tags) setEntityTags.tasks.run(JSON.stringify(tags), existing.id);
   if (remindersInput !== undefined) {
     replaceRemindersForTask(existing.id, user.id, dueDate, dueTime, dueTz, remindersInput, now);
   } else if (dueChanged) {
@@ -4650,7 +4675,8 @@ const mcpService: McpService = {
     };
   },
 
-  listProjects(user, { includeArchived }) {
+  listProjects(user, { includeArchived, tag: rawTag }) {
+    const tag = rawTag === undefined ? null : tagKey(parseTag(rawTag));
     const projectRows = all<ProjectRow & { position: number; last_seen_at: number }>(q.stateProjects, user.id)
       .filter((l) => isProjectAllowed(user, l.id));
     const prefsByProject = new Map(all<ProjectPrefsRow>(q.prefsForUser, user.id).map((p) => [p.project_id, formatPrefs(p)]));
@@ -4680,6 +4706,7 @@ const mcpService: McpService = {
       const pref = prefsByProject.get(l.id);
       const archived = Boolean(pref?.archived);
       if (!includeArchived && archived) continue;
+      if (!matchesTag({ tags: storedTags(l.tags) }, tag)) continue;
       const access = projectAccess(user.id, l.id);
       const counts = countsByProject.get(l.id);
       out.push({
@@ -4695,6 +4722,7 @@ const mcpService: McpService = {
         openCount: counts?.open ?? 0,
         completedCount: counts?.done ?? 0,
         members: membersByProject.get(l.id) ?? [],
+        tags: storedTags(l.tags),
       });
     }
     return out;
@@ -4712,6 +4740,7 @@ const mcpService: McpService = {
     const dueBefore = opts.dueBefore === undefined ? undefined : parseDueDate(opts.dueBefore)!;
     const dueAfter = opts.dueAfter === undefined ? undefined : parseDueDate(opts.dueAfter)!;
     const assigneeFilter = opts.assignedTo === undefined ? null : resolveAssignedToFilter(user, opts.assignedTo);
+    const tag = opts.tag === undefined ? null : tagKey(parseTag(opts.tag));
     const projectNames = new Map<number, string>();
     const archivedIds = new Set(
       all<ProjectPrefsRow>(q.prefsForUser, user.id)
@@ -4745,6 +4774,7 @@ const mcpService: McpService = {
       if (opts.hasRecurrence === true && !r.recurrence) return false;
       if (opts.hasRecurrence === false && Boolean(r.recurrence)) return false;
       if (opts.assignedToMe && r.assigned_to !== user.id) return false;
+      if (tag !== null && !matchesTag({ tags: storedTags(r.tags) }, tag)) return false;
       if (assigneeFilter) {
         if (assigneeFilter.kind === "none") return false;
         if (assigneeFilter.kind === "unassigned" && r.assigned_to !== null) return false;
@@ -4831,6 +4861,7 @@ const mcpService: McpService = {
         subtasks: item.subtasks === undefined ? [] : parseSubtaskInputs(item.subtasks),
         reminders: item.reminders === undefined ? [] : parseReminderInputs(item.reminders),
         assignedTo: item.assignedTo === undefined ? null : parseMcpAssignee(item.assignedTo, projectId),
+        tags: parseTags(item.tags),
       };
     });
     const base = Date.now();
@@ -4865,6 +4896,7 @@ const mcpService: McpService = {
         const taskId = Number(lastInsertRowid);
         if (item.subtasks.length > 0) replaceSubtasksForTask(taskId, item.subtasks, ts);
         if (item.reminders.length > 0) replaceRemindersForTask(taskId, user.id, item.dueDate, item.dueTime, item.dueTz, item.reminders, ts);
+        if (item.tags.length > 0) setEntityTags.tasks.run(JSON.stringify(item.tags), taskId);
         return getTask(taskId);
       });
       if (idempotencyKey) {
@@ -5048,7 +5080,7 @@ const mcpService: McpService = {
     const description = input.description === undefined ? null : parseDescription(input.description);
     const icon = input.icon === undefined ? null : parseIcon(input.icon);
     const color = input.color === undefined ? null : parseColor(input.color);
-    const id = createProject(user.id, name, icon, color, description);
+    const id = createProject(user.id, name, icon, color, description, parseTags(input.tags));
     const project = getProject(id, user.id);
     broadcast(project.id, "project", { project, tasks: [] });
     return buildMcpProjectSummary(user.id, project.id);
@@ -5063,12 +5095,15 @@ const mcpService: McpService = {
   },
 
   updateProject(user, input) {
+    const tagChange = input.addTags === undefined && input.removeTags === undefined ? null : { add: input.addTags, remove: input.removeTags };
     const sharedEdit =
       input.name !== undefined ||
       input.description !== undefined ||
       input.icon !== undefined ||
-      input.color !== undefined;
+      input.color !== undefined ||
+      tagChange !== null;
     requireCan(user, input.projectId, sharedEdit ? "edit-settings" : "view");
+    if (tagChange) parseTagChange(tagChange);
     const sets: string[] = [];
     const values: (string | null)[] = [];
     if (input.name !== undefined) {
@@ -5091,6 +5126,7 @@ const mcpService: McpService = {
       db.prepare(`UPDATE projects SET ${sets.join(", ")} WHERE id = ?`).run(...values, input.projectId);
       broadcast(input.projectId, "project", { project: getProject(input.projectId) });
     }
+    if (tagChange) changeTags(user, "projects", input.projectId, tagChange);
     if (input.archived !== undefined || input.muted !== undefined) {
       const current = prefsOf(user.id, input.projectId);
       const completed: CompletedMode | null = current.completed ?? null;
@@ -5153,12 +5189,14 @@ const mcpService: McpService = {
     };
   },
 
-  listNotes(user, { projectId, private: onlyPrivate, limit, offset }) {
+  listNotes(user, { projectId, private: onlyPrivate, tag: rawTag, limit, offset }) {
     if (projectId !== undefined) requireCan(user, projectId, "view");
+    const tag = rawTag === undefined ? null : tagKey(parseTag(rawTag));
     const rows = notesVisibleTo(user).filter(
       (r) =>
         (projectId === undefined || r.project_id === projectId) &&
-        (onlyPrivate === undefined || (r.project_id === null) === onlyPrivate),
+        (onlyPrivate === undefined || (r.project_id === null) === onlyPrivate) &&
+        matchesTag({ tags: storedTags(r.tags) }, tag),
     );
     const page = rows.slice(offset, offset + limit);
     return {
@@ -5182,7 +5220,7 @@ const mcpService: McpService = {
     return results.map((r, i) => ({ note: summaries[i]!, snippet: r.snippet }));
   },
 
-  createNote(user, { projectId, title, markdown, icon, parentId, idempotencyKey }) {
+  createNote(user, { projectId, title, markdown, icon, parentId, tags: rawTags, idempotencyKey }) {
     const opKey = idempotencyKey ? `create_note:${idempotencyKey}` : null;
     if (opKey) {
       const seen = one<{ response_json: string }>(db.prepare("SELECT response_json FROM mcp_idempotency_keys WHERE user_id = ? AND op_key = ?"), user.id, opKey);
@@ -5192,13 +5230,16 @@ const mcpService: McpService = {
         if (existing && noteAccess(user, existing)) return { note: toMcpNote(existing), deduplicated: true };
       }
     }
-    const row = createNote(user, {
+    const tags = parseTags(rawTags);
+    const created = createNote(user, {
       projectId,
       title: parseNoteTitle(title),
       icon: icon === undefined ? null : parseIcon(icon),
       body: markdown === undefined ? "" : parseNoteMarkdown(markdown, "markdown"),
       parentId: parentId ?? null,
     });
+    if (tags.length > 0) changeTags(user, "notes", created.id, { add: tags });
+    const row = tags.length > 0 ? one<NoteRow>(qNotes.live, created.id)! : created;
     if (opKey) {
       db.prepare("INSERT OR IGNORE INTO mcp_idempotency_keys (op_key, user_id, response_json, created_at) VALUES (?, ?, ?, ?)")
         .run(opKey, user.id, JSON.stringify({ noteId: row.id }), Date.now());
@@ -5220,7 +5261,12 @@ const mcpService: McpService = {
     if (input.baseRevision !== undefined) change.baseRevision = input.baseRevision;
     if (input.projectId !== undefined) change.projectId = input.projectId;
     if (input.parentId !== undefined) change.parentId = input.parentId;
-    return toMcpNote(explainNoteConflict(() => updateNote(user, existing, change)));
+    const tagChange = input.addTags === undefined && input.removeTags === undefined ? null : { add: input.addTags, remove: input.removeTags };
+    if (tagChange) parseTagChange(tagChange);
+    const updated = Object.keys(change).length > 0 ? explainNoteConflict(() => updateNote(user, existing, change)) : existing;
+    if (!tagChange) return toMcpNote(updated);
+    changeTags(user, "notes", updated.id, tagChange);
+    return toMcpNote(one<NoteRow>(qNotes.live, updated.id)!);
   },
 
   deleteNote(user, noteId) {
@@ -5249,12 +5295,14 @@ const mcpService: McpService = {
     return toMcpNote(revertNote(user, noteId, revision));
   },
 
-  listLinks(user, { projectId, private: onlyPrivate, query, limit, offset }) {
+  listLinks(user, { projectId, private: onlyPrivate, query, tag: rawTag, limit, offset }) {
     if (projectId !== undefined) requireCan(user, projectId, "view");
+    const tag = rawTag === undefined ? null : tagKey(parseTag(rawTag));
     const words = query === undefined ? [] : foldForSearch(query).split(/\s+/).filter(Boolean);
     const rows = linksVisibleTo(user).filter((l) => {
       if (projectId !== undefined && l.project_id !== projectId) return false;
       if (onlyPrivate !== undefined && (l.project_id === null) !== onlyPrivate) return false;
+      if (!matchesTag({ tags: storedTags(l.tags) }, tag)) return false;
       const haystack = foldForSearch(`${l.title} ${l.url}`);
       return words.every((w) => haystack.includes(w));
     });
@@ -5268,19 +5316,29 @@ const mcpService: McpService = {
   },
 
   saveLinks(user, { projectId, links }) {
-    const saved = tx(() => links.map((l) => saveLink(user, { url: l.url, title: l.title, projectId }, { reuse: true })));
+    const saved = tx(() => links.map((l) => {
+      const tags = parseTags(l.tags);
+      const result = saveLink(user, { url: l.url, title: l.title, projectId, tags }, { reuse: true });
+      if (!result.existed || tags.length === 0) return result;
+      changeTags(user, "links", result.link.id, { add: tags });
+      return { ...result, link: one<LinkRow>(qLinks.any, result.link.id)! };
+    }));
     return {
       links: toMcpLinks(saved.map((s) => s.link)),
       alreadySavedIds: saved.filter((s) => s.existed).map((s) => s.link.id),
     };
   },
 
-  updateLink(user, { linkId, title, url, projectId }) {
+  updateLink(user, { linkId, title, url, projectId, addTags, removeTags }) {
     const change: LinkChange = {};
     if (title !== undefined) change.title = title;
     if (url !== undefined) change.url = url;
     if (projectId !== undefined) change.projectId = projectId;
-    return toMcpLinks([changeLink(user, linkId, change)])[0]!;
+    const tagChange = addTags === undefined && removeTags === undefined ? null : { add: addTags, remove: removeTags };
+    if (tagChange) parseTagChange(tagChange);
+    const link = Object.keys(change).length > 0 ? changeLink(user, linkId, change) : requireLink(user, linkId, "edit");
+    if (tagChange) changeTags(user, "links", link.id, tagChange);
+    return toMcpLinks([one<LinkRow>(qLinks.any, link.id)!])[0]!;
   },
 
   deleteLink(user, linkId) {
@@ -5297,6 +5355,12 @@ const mcpService: McpService = {
 
   restoreLink(user, linkId) {
     return toMcpLinks([restoreLink(user, linkId)])[0]!;
+  },
+
+  listTags(user, { projectId, private: onlyPrivate }) {
+    if (projectId !== undefined) return tagsInUse(user, projectId).sort((a, b) => a.localeCompare(b));
+    if (onlyPrivate) return tagsInUse(user, null).sort((a, b) => a.localeCompare(b));
+    return allTagsInUse(user);
   },
 };
 

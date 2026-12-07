@@ -108,6 +108,13 @@ Use **Links** or **New link** in the desktop command palette, or **A1** in any i
 [Deploy the Links branch to Render](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fagustindiazg%2Fa1%2Ftree%2Fpoc%2Flinks).
 Create a new Free service and set `A1_UAT_KEY` to a unique access key of at least 16 printable ASCII characters (no spaces). On the assigned HTTPS URL, enter username `uat` and that key, then use A1's guest mode. The separate SQLite database contains no production data and is lost when Render replaces the free instance. Do not reuse production passwords or import real data.
 
+## Tags
+
+Projects, tasks, notes and links can carry tags: free-form labels (up to 64 characters, matched ignoring case) that group items of different kinds. A project page's sort/filter menu filters its tasks, notes and links by tag; Inicio filters projects by theirs. Each item keeps its own tags, so moving or deleting it follows the item's own rules, and suggestions only show tags from places you can see.
+
+- **Agents:** `tags` when creating (`add_tasks`, `create_note`, `save_links`, `create_project`), `addTags`/`removeTags` on `update_task(s)`, `update_note`, `update_link` and `update_project`, a `tag` filter on `list_projects`, `get_tasks`, `list_notes` and `list_links`, and `list_tags` to reuse the labels already in use.
+- **API:** `PATCH /api/{projects,tasks,notes,links}/:id/tags` with `{ tag, action: "add" | "remove" }` or `{ add: [], remove: [] }`, and `GET /api/tag-suggestions?projectId=`. Tokens need the same scope as editing the item.
+
 ## How live sync works
 
 ```

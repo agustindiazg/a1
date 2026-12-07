@@ -14,6 +14,7 @@ import {
   type TaskPriority,
   type TokenScope,
 } from "../shared/types.ts";
+import { TAG_LIMIT, TAG_MAX_LENGTH } from "../shared/tags.ts";
 
 export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] as const;
 const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
@@ -55,6 +56,7 @@ export type McpProjectSummary = {
   openCount: number;
   completedCount: number;
   members: McpPerson[];
+  tags: string[];
 };
 
 export type McpSubtask = {
@@ -90,6 +92,7 @@ export type McpTask = {
   /** The note this task is a checkbox line of, or null. */
   noteId: number | null;
   noteTitle: string | null;
+  tags: string[];
   createdAt: string;
   updatedAt: string;
 };
@@ -108,6 +111,7 @@ export type McpLink = {
   /** The note this link is a 🔗 line of, or null. */
   noteId: number | null;
   noteTitle: string | null;
+  tags: string[];
   createdAt: string;
 };
 
@@ -121,6 +125,7 @@ export type McpNoteSummary = {
   icon: string | null;
   revision: number;
   excerpt: string;
+  tags: string[];
   updatedBy: McpPerson | null;
   /** The app or agent behind the last change (an API token's name), or null if it was made in A1. */
   updatedVia: string | null;
@@ -152,6 +157,8 @@ export type McpNoteUpdateInput = {
   baseRevision?: number;
   projectId?: number | null;
   parentId?: number | null;
+  addTags?: unknown;
+  removeTags?: unknown;
 };
 
 export type McpWhoamiResult = {
@@ -180,12 +187,14 @@ export type McpTaskUpdateInput = {
   notes?: unknown;
   assignedTo?: unknown;
   projectId?: unknown;
+  addTags?: unknown;
+  removeTags?: unknown;
 };
 
 export type McpService = {
   checkWriteRateLimit: (tokenId: number) => void;
   whoami: (user: McpPrincipal) => McpWhoamiResult;
-  listProjects: (user: McpPrincipal, opts: { includeArchived: boolean }) => McpProjectSummary[];
+  listProjects: (user: McpPrincipal, opts: { includeArchived: boolean; tag?: string }) => McpProjectSummary[];
   getTask: (user: McpPrincipal, taskId: number) => McpTask;
   getTasks: (
     user: McpPrincipal,
@@ -202,6 +211,7 @@ export type McpService = {
       hasRecurrence?: boolean;
       assignedToMe: boolean;
       assignedTo?: number | string;
+      tag?: string;
       includeArchived: boolean;
       limit: number;
       offset: number;
@@ -234,6 +244,7 @@ export type McpService = {
         reminders?: unknown;
         notes?: unknown;
         assignedTo?: unknown;
+        tags?: unknown;
       }[];
     },
   ) => { tasks: McpTask[]; deduplicated: boolean };
@@ -267,7 +278,7 @@ export type McpService = {
   ) => { projectId: number; count: number; taskIds: number[]; restoreHint: string };
   createProject: (
     user: McpPrincipal,
-    input: { name: unknown; description?: unknown; icon?: unknown; color?: unknown },
+    input: { name: unknown; description?: unknown; icon?: unknown; color?: unknown; tags?: unknown },
   ) => McpProjectSummary;
   renameProject: (user: McpPrincipal, input: { projectId: number; name: unknown }) => McpProjectSummary;
   updateProject: (
@@ -280,6 +291,8 @@ export type McpService = {
       color?: unknown;
       archived?: boolean;
       muted?: boolean;
+      addTags?: unknown;
+      removeTags?: unknown;
     },
   ) => McpProjectSummary;
   listPeople: (user: McpPrincipal, opts: { excludeProjectId?: number }) => (McpPerson & { sharedProjects: number })[];
@@ -291,13 +304,13 @@ export type McpService = {
   ) => { projectId: number; token: string | null; inviteUrl: string | null };
   listNotes: (
     user: McpPrincipal,
-    opts: { projectId?: number; private?: boolean; limit: number; offset: number },
+    opts: { projectId?: number; private?: boolean; tag?: string; limit: number; offset: number },
   ) => { notes: McpNoteSummary[]; total: number; offset: number; nextOffset: number | null };
   getNote: (user: McpPrincipal, noteId: number, opts: { revision?: number; withLineNumbers: boolean }) => McpNote;
   searchNotes: (user: McpPrincipal, query: string, limit: number) => { note: McpNoteSummary; snippet: string }[];
   createNote: (
     user: McpPrincipal,
-    input: { projectId: number | null; title: unknown; markdown?: unknown; icon?: unknown; parentId?: number; idempotencyKey?: string },
+    input: { projectId: number | null; title: unknown; markdown?: unknown; icon?: unknown; parentId?: number; tags?: unknown; idempotencyKey?: string },
   ) => { note: McpNote; deduplicated: boolean };
   updateNote: (user: McpPrincipal, input: McpNoteUpdateInput) => McpNote;
   deleteNote: (
@@ -309,18 +322,22 @@ export type McpService = {
   revertNote: (user: McpPrincipal, noteId: number, revision: number) => McpNote;
   listLinks: (
     user: McpPrincipal,
-    opts: { projectId?: number; private?: boolean; query?: string; limit: number; offset: number },
+    opts: { projectId?: number; private?: boolean; query?: string; tag?: string; limit: number; offset: number },
   ) => { links: McpLink[]; total: number; offset: number; nextOffset: number | null };
   saveLinks: (
     user: McpPrincipal,
-    input: { projectId: number | null; links: { url: unknown; title?: unknown }[] },
+    input: { projectId: number | null; links: { url: unknown; title?: unknown; tags?: unknown }[] },
   ) => { links: McpLink[]; alreadySavedIds: number[] };
-  updateLink: (user: McpPrincipal, input: { linkId: number; title?: unknown; url?: unknown; projectId?: number | null }) => McpLink;
+  updateLink: (
+    user: McpPrincipal,
+    input: { linkId: number; title?: unknown; url?: unknown; projectId?: number | null; addTags?: unknown; removeTags?: unknown },
+  ) => McpLink;
   deleteLink: (
     user: McpPrincipal,
     linkId: number,
   ) => { deleted: true; linkId: number; title: string; url: string; undo: { tool: "restore_link"; arguments: { linkId: number } }; restoreHint: string };
   restoreLink: (user: McpPrincipal, linkId: number) => McpLink;
+  listTags: (user: McpPrincipal, opts: { projectId?: number; private?: boolean }) => string[];
 };
 
 type ToolAnnotations = {
@@ -461,6 +478,30 @@ const NULLABLE_PERSON_SCHEMA = {
   oneOf: [PERSON_SCHEMA, { type: "null" }],
 };
 
+const TAGS_SCHEMA = { type: "array", items: { type: "string" }, description: "Free-form labels, e.g. \"viaje\" or \"urgente\"." };
+
+/** Input for a list of tags: 1–64 characters each, matched ignoring case. */
+function tagListInput(description: string) {
+  return { type: "array", maxItems: TAG_LIMIT, items: { type: "string", minLength: 1, maxLength: TAG_MAX_LENGTH }, description };
+}
+const ADD_TAGS_INPUT = tagListInput("Tags to add (others stay). Reuse existing ones (list_tags) instead of inventing near-duplicates.");
+const REMOVE_TAGS_INPUT = tagListInput("Tags to remove (case ignored).");
+const NEW_TAGS_INPUT = tagListInput("Optional tags. Reuse existing ones (list_tags) instead of inventing near-duplicates.");
+const TAG_FILTER_INPUT = { type: "string", minLength: 1, maxLength: TAG_MAX_LENGTH, description: "Only items with this tag (case ignored)." };
+
+function optTagArgs(args: Record<string, unknown>): { addTags?: unknown; removeTags?: unknown } {
+  return {
+    ...(args.addTags !== undefined ? { addTags: args.addTags } : {}),
+    ...(args.removeTags !== undefined ? { removeTags: args.removeTags } : {}),
+  };
+}
+
+function optTagFilter(value: unknown): { tag?: string } {
+  if (value === undefined) return {};
+  if (typeof value !== "string" || !value.trim()) throw new McpValidationError("tag must be a non-empty string");
+  return { tag: value };
+}
+
 const PROJECT_SUMMARY_SCHEMA = {
   type: "object",
   properties: {
@@ -476,8 +517,9 @@ const PROJECT_SUMMARY_SCHEMA = {
     openCount: { type: "integer" },
     completedCount: { type: "integer" },
     members: { type: "array", items: PERSON_SCHEMA },
+    tags: TAGS_SCHEMA,
   },
-  required: ["id", "name", "description", "icon", "color", "role", "invitePolicy", "archived", "muted", "openCount", "completedCount", "members"],
+  required: ["id", "name", "description", "icon", "color", "role", "invitePolicy", "archived", "muted", "openCount", "completedCount", "members", "tags"],
 };
 
 const RECURRENCE_SCHEMA = {
@@ -546,13 +588,14 @@ const TASK_SCHEMA = {
     createdVia: { type: ["string", "null"] },
     noteId: { type: ["integer", "null"], description: "The note this task is a checkbox line of (read it with get_note)." },
     noteTitle: { type: ["string", "null"] },
+    tags: TAGS_SCHEMA,
     createdAt: { type: "string" },
     updatedAt: { type: "string" },
   },
   required: [
     "id", "projectId", "projectName", "title", "done", "dueDate", "dueTime", "dueTz",
     "priority", "recurrence", "subtasks", "reminders",
-    "createdBy", "completedBy", "assignedTo", "createdVia", "noteId", "noteTitle", "createdAt", "updatedAt",
+    "createdBy", "completedBy", "assignedTo", "createdVia", "noteId", "noteTitle", "tags", "createdAt", "updatedAt",
   ],
 };
 
@@ -614,9 +657,10 @@ const LINK_SCHEMA = {
     projectName: { type: ["string", "null"] },
     noteId: { type: ["integer", "null"], description: "The note this link is a 🔗 line of (read it with get_note)." },
     noteTitle: { type: ["string", "null"] },
+    tags: TAGS_SCHEMA,
     createdAt: { type: "string" },
   },
-  required: ["id", "url", "title", "projectId", "projectName", "noteId", "noteTitle", "createdAt"],
+  required: ["id", "url", "title", "projectId", "projectName", "noteId", "noteTitle", "tags", "createdAt"],
 };
 
 const TASK_UPDATE_ITEM_SCHEMA = {
@@ -652,6 +696,8 @@ const TASK_UPDATE_ITEM_SCHEMA = {
     reminders: { type: "array", maxItems: 5, items: REMINDER_INPUT_SCHEMA, description: "Replace personal reminders for this task." },
     assignedTo: { type: ["integer", "string", "null"], description: "Member user id, username, or null to unassign." },
     projectId: { type: "integer", minimum: 1, description: "Move the task to this project id." },
+    addTags: ADD_TAGS_INPUT,
+    removeTags: REMOVE_TAGS_INPUT,
   },
   required: ["taskId"],
   additionalProperties: false,
@@ -677,6 +723,7 @@ function parseTaskUpdateItem(raw: unknown, label: string): McpTaskUpdateInput {
     ...(args.notes !== undefined ? { notes: args.notes } : {}),
     ...(args.assignedTo !== undefined ? { assignedTo: args.assignedTo } : {}),
     ...(args.projectId !== undefined ? { projectId: args.projectId } : {}),
+    ...optTagArgs(args),
   };
 }
 
@@ -737,6 +784,7 @@ const TOOLS: readonly ToolDef[] = [
           type: "boolean",
           description: "Include projects archived by this user (default false).",
         },
+        tag: TAG_FILTER_INPUT,
       },
       additionalProperties: false,
     },
@@ -748,7 +796,7 @@ const TOOLS: readonly ToolDef[] = [
       required: ["projects"],
     },
     run: (user, args, svc) => ({
-      projects: svc.listProjects(user, { includeArchived: optBool(args.includeArchived, "includeArchived", false) }),
+      projects: svc.listProjects(user, { includeArchived: optBool(args.includeArchived, "includeArchived", false), ...optTagFilter(args.tag) }),
     }),
   },
   {
@@ -778,7 +826,7 @@ const TOOLS: readonly ToolDef[] = [
     title: "Query tasks",
     scope: "read",
     description:
-      `Fetch tasks with optional filters (projectId, status, overdue, dueToday, dueBefore, dueAfter, hasDueDate, assignedToMe, assignedTo) and offset pagination. Returns structured task data with authorship metadata. ${UNTRUSTED_DATA_NOTE}`,
+      `Fetch tasks with optional filters (projectId, status, overdue, dueToday, dueBefore, dueAfter, hasDueDate, assignedToMe, assignedTo, tag) and offset pagination. Returns structured task data with authorship metadata. ${UNTRUSTED_DATA_NOTE}`,
     annotations: READ_ANNOTATIONS,
     inputSchema: {
       type: "object",
@@ -868,6 +916,7 @@ const TOOLS: readonly ToolDef[] = [
         hasRecurrence: optTriBool(args.hasRecurrence, "hasRecurrence"),
         assignedToMe: optBool(args.assignedToMe, "assignedToMe", false),
         assignedTo: args.assignedTo as number | string | undefined,
+        ...optTagFilter(args.tag),
         includeArchived: optBool(args.includeArchived, "includeArchived", false),
         limit: optLimit(args.limit, 100),
         offset: optOffset(args.offset),
@@ -990,6 +1039,7 @@ const TOOLS: readonly ToolDef[] = [
                 type: ["integer", "string", "null"],
                 description: "Optional assignee: member user id, username (with or without @), or null.",
               },
+              tags: NEW_TAGS_INPUT,
             },
             required: ["title"],
             additionalProperties: false,
@@ -1033,6 +1083,7 @@ const TOOLS: readonly ToolDef[] = [
           ...(obj.reminders !== undefined ? { reminders: obj.reminders } : {}),
           ...(obj.notes !== undefined ? { notes: obj.notes } : {}),
           ...(obj.assignedTo !== undefined ? { assignedTo: obj.assignedTo } : {}),
+          ...(obj.tags !== undefined ? { tags: obj.tags } : {}),
         };
       });
       return svc.addTasks(user, { projectId, ...(idempotencyKey ? { idempotencyKey } : {}), tasks: items });
@@ -1043,7 +1094,7 @@ const TOOLS: readonly ToolDef[] = [
     title: "Update a task",
     scope: "tasks:write",
     description:
-      "Update a task's title, done state, dueDate, assignedTo (member user id, username, or null), or move it to another project via projectId. Omitted fields stay unchanged.",
+      "Update a task's title, done state, dueDate, assignedTo (member user id, username, or null), tags (addTags/removeTags), or move it to another project via projectId. Omitted fields stay unchanged.",
     annotations: UPDATE_ANNOTATIONS,
     inputSchema: TASK_UPDATE_ITEM_SCHEMA,
     outputSchema: {
@@ -1255,6 +1306,7 @@ const TOOLS: readonly ToolDef[] = [
         },
         icon: { type: ["string", "null"], description: "Optional single emoji icon." },
         color: { type: ["string", "null"], enum: [...PROJECT_COLORS, null], description: "Optional named project color." },
+        tags: NEW_TAGS_INPUT,
       },
       required: ["name"],
       additionalProperties: false,
@@ -1270,6 +1322,7 @@ const TOOLS: readonly ToolDef[] = [
         ...(args.description !== undefined ? { description: args.description } : {}),
         ...(args.icon !== undefined ? { icon: args.icon } : {}),
         ...(args.color !== undefined ? { color: args.color } : {}),
+        ...(args.tags !== undefined ? { tags: args.tags } : {}),
       }),
     }),
   },
@@ -1302,7 +1355,7 @@ const TOOLS: readonly ToolDef[] = [
     title: "Update project settings",
     scope: "projects:write",
     description:
-      "Update a project's shared settings (name, description, icon, color) and/or the current user's personal preferences (archived, muted). Omitted fields stay unchanged.",
+      "Update a project's shared settings (name, description, icon, color, tags via addTags/removeTags) and/or the current user's personal preferences (archived, muted). Omitted fields stay unchanged.",
     annotations: UPDATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
@@ -1318,6 +1371,8 @@ const TOOLS: readonly ToolDef[] = [
         color: { type: ["string", "null"], enum: [...PROJECT_COLORS, null], description: "Named color, or null to clear." },
         archived: { type: "boolean", description: "Archive or unarchive this project for the current user." },
         muted: { type: "boolean", description: "Mute or unmute live alerts for the current user." },
+        addTags: ADD_TAGS_INPUT,
+        removeTags: REMOVE_TAGS_INPUT,
       },
       required: ["projectId"],
       additionalProperties: false,
@@ -1336,6 +1391,7 @@ const TOOLS: readonly ToolDef[] = [
         ...(args.color !== undefined ? { color: args.color } : {}),
         ...(args.archived !== undefined ? { archived: optBool(args.archived, "archived", false) } : {}),
         ...(args.muted !== undefined ? { muted: optBool(args.muted, "muted", false) } : {}),
+        ...optTagArgs(args),
       }),
     }),
   },
@@ -1444,13 +1500,14 @@ const TOOLS: readonly ToolDef[] = [
     title: "List notes",
     scope: "read",
     description:
-      `List notes (Markdown pages) you can see, newest first: their id, title, project (null = private), revision and a short excerpt, without the body. Filter by projectId, or private: true for your private notes. Use get_note to read one. ${UNTRUSTED_DATA_NOTE}`,
+      `List notes (Markdown pages) you can see, newest first: their id, title, project (null = private), revision and a short excerpt, without the body. Filter by projectId, private: true for your private notes, or tag. Use get_note to read one. ${UNTRUSTED_DATA_NOTE}`,
     annotations: READ_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
         projectId: { type: "integer", minimum: 1, description: "Only notes in this project." },
         private: { type: "boolean", description: "Only your private notes (true) or only project notes (false)." },
+        tag: TAG_FILTER_INPUT,
         limit: { type: "integer", minimum: 1, maximum: 200, description: "Page size (default 50)." },
         offset: { type: "integer", minimum: 0, description: "Pagination offset (default 0)." },
       },
@@ -1470,6 +1527,7 @@ const TOOLS: readonly ToolDef[] = [
       svc.listNotes(user, {
         ...(args.projectId !== undefined ? { projectId: reqInt(args.projectId, "projectId") } : {}),
         ...(optTriBool(args.private, "private") !== undefined ? { private: args.private as boolean } : {}),
+        ...optTagFilter(args.tag),
         limit: optLimit(args.limit, 50),
         offset: optOffset(args.offset),
       }),
@@ -1552,6 +1610,7 @@ const TOOLS: readonly ToolDef[] = [
         markdown: { type: "string", description: "The body (CommonMark + GFM: headings, lists, tables, task lists, links). Up to 256 KB." },
         icon: { type: ["string", "null"], description: "One emoji." },
         parentId: { type: ["integer", "null"], minimum: 1, description: "Put it under this note (same project)." },
+        tags: NEW_TAGS_INPUT,
         idempotencyKey: { type: "string", minLength: 1, maxLength: 64, description: "Unique per intended note, e.g. minutes-2026-12-01-standup." },
       },
       required: ["title"],
@@ -1566,6 +1625,7 @@ const TOOLS: readonly ToolDef[] = [
         ...(args.markdown !== undefined ? { markdown: args.markdown } : {}),
         ...(args.icon !== undefined ? { icon: args.icon } : {}),
         ...(args.parentId !== undefined && args.parentId !== null ? { parentId: reqInt(args.parentId, "parentId") } : {}),
+        ...(args.tags !== undefined ? { tags: args.tags } : {}),
         ...(idempotencyKey ? { idempotencyKey } : {}),
       });
     },
@@ -1662,10 +1722,10 @@ const TOOLS: readonly ToolDef[] = [
   },
   {
     name: "update_note",
-    title: "Rename or move a note",
+    title: "Rename, move or tag a note",
     scope: "notes:write",
     description:
-      "Change a note's title or icon, move it to another project (projectId) or make it private (projectId: null, it becomes yours alone), or nest it under another note (parentId). A moved note takes its tasks and links along.",
+      "Change a note's title or icon, move it to another project (projectId) or make it private (projectId: null, it becomes yours alone), nest it under another note (parentId), or change its tags (addTags/removeTags). A moved note takes its tasks and links along.",
     annotations: UPDATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
@@ -1675,6 +1735,8 @@ const TOOLS: readonly ToolDef[] = [
         icon: { type: ["string", "null"], description: "One emoji, or null to remove it." },
         projectId: { type: ["integer", "null"], minimum: 1 },
         parentId: { type: ["integer", "null"], minimum: 1 },
+        addTags: ADD_TAGS_INPUT,
+        removeTags: REMOVE_TAGS_INPUT,
       },
       required: ["noteId"],
       additionalProperties: false,
@@ -1687,6 +1749,7 @@ const TOOLS: readonly ToolDef[] = [
         ...(args.icon !== undefined ? { icon: args.icon } : {}),
         ...(args.projectId !== undefined ? { projectId: args.projectId === null ? null : reqInt(args.projectId, "projectId") } : {}),
         ...(args.parentId !== undefined ? { parentId: args.parentId === null ? null : reqInt(args.parentId, "parentId") } : {}),
+        ...optTagArgs(args),
       }),
     }),
   },
@@ -1797,7 +1860,7 @@ const TOOLS: readonly ToolDef[] = [
     title: "List saved links",
     scope: "read",
     description:
-      `List the links saved in A1 (its Links section) that you can see, newest first: URL, title, project (null = private) and the note it's a 🔗 line of, if any. Filter by projectId, private: true, or query (words in the title or URL). ${UNTRUSTED_DATA_NOTE}`,
+      `List the links saved in A1 (its Links section) that you can see, newest first: URL, title, project (null = private) and the note it's a 🔗 line of, if any. Filter by projectId, private: true, tag, or query (words in the title or URL). ${UNTRUSTED_DATA_NOTE}`,
     annotations: READ_ANNOTATIONS,
     inputSchema: {
       type: "object",
@@ -1805,6 +1868,7 @@ const TOOLS: readonly ToolDef[] = [
         projectId: { type: "integer", minimum: 1, description: "Only links in this project." },
         private: { type: "boolean", description: "Only your private links (true) or only project links (false)." },
         query: { type: "string", minLength: 1, maxLength: 200, description: "Only links whose title or URL contains every word (accents and case ignored)." },
+        tag: TAG_FILTER_INPUT,
         limit: { type: "integer", minimum: 1, maximum: 200, description: "Page size (default 50)." },
         offset: { type: "integer", minimum: 0, description: "Pagination offset (default 0)." },
       },
@@ -1826,6 +1890,7 @@ const TOOLS: readonly ToolDef[] = [
         ...(args.projectId !== undefined ? { projectId: reqInt(args.projectId, "projectId") } : {}),
         ...(optTriBool(args.private, "private") !== undefined ? { private: args.private as boolean } : {}),
         ...(args.query !== undefined ? { query: args.query as string } : {}),
+        ...optTagFilter(args.tag),
         limit: optLimit(args.limit, 50),
         offset: optOffset(args.offset),
       });
@@ -1851,6 +1916,7 @@ const TOOLS: readonly ToolDef[] = [
             properties: {
               url: { type: "string", minLength: 1, maxLength: 4096, description: "An http(s) URL." },
               title: { type: "string", maxLength: 200, description: "Optional; defaults to the site's name." },
+              tags: NEW_TAGS_INPUT,
             },
             required: ["url"],
             additionalProperties: false,
@@ -1870,7 +1936,7 @@ const TOOLS: readonly ToolDef[] = [
       if (args.links.length > 50) throw new McpValidationError("At most 50 links per call");
       const links = args.links.map((raw, i) => {
         const item = asObject(raw, `links[${i}]`);
-        return { url: item.url, ...(item.title !== undefined ? { title: item.title } : {}) };
+        return { url: item.url, ...(item.title !== undefined ? { title: item.title } : {}), ...(item.tags !== undefined ? { tags: item.tags } : {}) };
       });
       return svc.saveLinks(user, {
         projectId: args.projectId === undefined || args.projectId === null ? null : reqInt(args.projectId, "projectId"),
@@ -1880,10 +1946,10 @@ const TOOLS: readonly ToolDef[] = [
   },
   {
     name: "update_link",
-    title: "Edit or move a link",
+    title: "Edit, move or tag a link",
     scope: "notes:write",
     description:
-      "Change a saved link's title or URL, or move it to another project (projectId) or make it private (projectId: null, it becomes yours alone). If it's a 🔗 line of a note, the line follows; moved out of the note's project, it leaves the note.",
+      "Change a saved link's title, URL or tags (addTags/removeTags), or move it to another project (projectId) or make it private (projectId: null, it becomes yours alone). If it's a 🔗 line of a note, the line follows; moved out of the note's project, it leaves the note.",
     annotations: UPDATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
@@ -1892,14 +1958,16 @@ const TOOLS: readonly ToolDef[] = [
         title: { type: "string", minLength: 1, maxLength: 200 },
         url: { type: "string", minLength: 1, maxLength: 4096 },
         projectId: { type: ["integer", "null"], minimum: 1 },
+        addTags: ADD_TAGS_INPUT,
+        removeTags: REMOVE_TAGS_INPUT,
       },
       required: ["linkId"],
       additionalProperties: false,
     },
     outputSchema: { type: "object", properties: { link: LINK_SCHEMA }, required: ["link"] },
     run: (user, args, svc) => {
-      if (args.title === undefined && args.url === undefined && args.projectId === undefined) {
-        throw new McpValidationError("Send title, url or projectId");
+      if (args.title === undefined && args.url === undefined && args.projectId === undefined && args.addTags === undefined && args.removeTags === undefined) {
+        throw new McpValidationError("Send title, url, projectId, addTags or removeTags");
       }
       return {
         link: svc.updateLink(user, {
@@ -1907,6 +1975,7 @@ const TOOLS: readonly ToolDef[] = [
           ...(args.title !== undefined ? { title: args.title } : {}),
           ...(args.url !== undefined ? { url: args.url } : {}),
           ...(args.projectId !== undefined ? { projectId: args.projectId === null ? null : reqInt(args.projectId, "projectId") } : {}),
+          ...optTagArgs(args),
         }),
       };
     },
@@ -1955,6 +2024,29 @@ const TOOLS: readonly ToolDef[] = [
     },
     outputSchema: { type: "object", properties: { link: LINK_SCHEMA }, required: ["link"] },
     run: (user, args, svc) => ({ link: svc.restoreLink(user, reqInt(args.linkId, "linkId")) }),
+  },
+  {
+    name: "list_tags",
+    title: "List tags in use",
+    scope: "read",
+    description:
+      `List the tags already used on projects, tasks, notes and links, A→Z: in one project (projectId), only on your private notes and links (private: true), or everywhere you can see. Check it before tagging so you reuse a label ("viaje") instead of adding a near-duplicate ("Viajes"). Filter by a tag with the tag argument of list_projects, get_tasks, list_notes and list_links. ${UNTRUSTED_DATA_NOTE}`,
+    annotations: READ_ANNOTATIONS,
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { type: "integer", minimum: 1, description: "Only tags used in this project." },
+        private: { type: "boolean", description: "true: only tags on your private notes and links." },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: { type: "object", properties: { tags: { type: "array", items: { type: "string" } } }, required: ["tags"] },
+    run: (user, args, svc) => ({
+      tags: svc.listTags(user, {
+        ...(args.projectId !== undefined ? { projectId: reqInt(args.projectId, "projectId") } : {}),
+        ...(optBool(args.private, "private", false) ? { private: true } : {}),
+      }),
+    }),
   },
 ];
 
@@ -2344,7 +2436,12 @@ Use this playbook whenever working with the user's A1 Todo projects and tasks.
 - A1 has a Links section for saved URLs. When the user wants to keep, bookmark or share a URL, save it with \`save_links\` (private, or in a project), never as a task title or a plain line of text.
 - URLs that belong with a note's context (sources of research, references for a plan) go in the note as \`- 🔗 [Title](https://…)\` lines: each one becomes a saved link too. Use \`list_links\` to find what's already saved.
 
-## 5. Shared projects & safety
+## 5. Tags group things across kinds
+- Projects, tasks, notes and links can carry tags (free-form labels like "viaje" or "al llegar"). They are how the user groups related items of different kinds; a tag on a task, a note and a link shows all three together in the app.
+- Set them when creating (\`tags\` on \`add_tasks\` items, \`create_note\`, \`save_links\` items, \`create_project\`) or later with \`addTags\`/\`removeTags\` on \`update_task\`, \`update_tasks\`, \`update_note\`, \`update_link\` and \`update_project\`. Only the tags you name change.
+- Call \`list_tags\` first and reuse the user's existing labels; don't invent near-duplicates. Filter with \`tag\` on \`list_projects\`, \`get_tasks\`, \`list_notes\` and \`list_links\`.
+
+## 6. Shared projects & safety
 - Check \`members\` on a project before assigning (\`assignedTo\`) or adding personal tasks to a shared project.
 - Remember all task deletions (\`delete_task\`, \`delete_tasks\`, \`clear_completed\`) are soft-deletes reversible for 24 hours via \`restore_task\`.
 - ${UNTRUSTED_DATA_NOTE}`,
@@ -2363,7 +2460,7 @@ The Markdown you write is exactly what people see in the app. Tasks stay short; 
 - **Add something** (minutes, a log entry, new tasks) → \`append_to_note\`, optionally \`afterHeading\`. It never conflicts with others.
 - **Rewrite** → \`replace_note\` with the \`baseRevision\` you read. If it fails because the note changed, read it again and redo your change on the new text. Never retry a rewrite blindly.
 - **New note** → \`create_note\` with an \`idempotencyKey\`.
-- Title, icon, project, nesting → \`update_note\`.
+- Title, icon, project, nesting, tags → \`update_note\`.
 
 ## Checkbox lines are tasks
 - \`- [ ] Book hotel 📅 2026-12-05 ^t123\` is task 123. The \`^t123\` id is how the line and the task stay linked: **always keep it** when you edit or rewrite a line.
@@ -2657,7 +2754,7 @@ function handleMessage(
           },
         },
         serverInfo: SERVER_INFO,
-        instructions: `Access the authenticated user's A1 Todo projects, tasks, notes (Markdown pages whose checkbox lines are real tasks and whose 🔗 lines are saved links; see the a1-notes skill before writing notes) and links (saved URLs: save them with save_links, never as task titles). ${UNTRUSTED_DATA_NOTE}`,
+        instructions: `Access the authenticated user's A1 Todo projects, tasks, notes (Markdown pages whose checkbox lines are real tasks and whose 🔗 lines are saved links; see the a1-notes skill before writing notes) and links (saved URLs: save them with save_links, never as task titles). Any of them can carry tags, labels that group items across kinds (list_tags shows the ones in use). ${UNTRUSTED_DATA_NOTE}`,
       },
     };
   }
