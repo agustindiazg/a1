@@ -148,3 +148,12 @@ export async function subscribe(base: string, cookie: string, lastEventId?: stri
     },
   };
 }
+
+/** Calls one MCP tool as an API token; `text` is the first content block (the error message on errors). */
+export function mcpTool(base: string, secret: string) {
+  return async <T = Record<string, unknown>>(name: string, args: Record<string, unknown>) => {
+    const res = await asToken(base, secret)("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+    const body: { result: { isError?: boolean; structuredContent?: T; content: { text: string }[] } } = JSON.parse(await res.text());
+    return { isError: Boolean(body.result.isError), text: body.result.content[0]?.text ?? "", data: body.result.structuredContent };
+  };
+}

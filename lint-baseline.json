@@ -11,11 +11,11 @@
     "typescript(no-unsafe-type-assertion)": 5
   },
   "server/index.ts": {
-    "eslint(complexity)": 32,
+    "eslint(complexity)": 30,
     "eslint(max-depth)": 1,
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 2,
-    "eslint(max-params)": 5,
+    "eslint(max-params)": 4,
     "eslint(no-console)": 5,
     "eslint(no-control-regex)": 1,
     "typescript(no-base-to-string)": 2,
@@ -171,8 +171,7 @@
     "typescript(no-unsafe-type-assertion)": 1
   },
   "test/task-update.test.ts": {
-    "typescript(no-unnecessary-condition)": 1,
-    "typescript(no-unsafe-type-assertion)": 1
+    "typescript(no-unnecessary-condition)": 1
   },
   "test/tokens.test.ts": {
     "eslint(complexity)": 1,

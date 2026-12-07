@@ -808,13 +808,11 @@ function removeMember(projectId: number, userId: number): Task[] {
   return ids.map((tid) => toTask(getTask(tid)));
 }
 
-function createProject(
-  userId: number,
-  name: string,
-  icon: string | null = null,
-  color: ProjectColor | null = null,
-  description: string | null = null,
-): number {
+type NewProject = { name: string; description: string | null; icon: string | null; color: ProjectColor | null };
+
+const starterProject: NewProject = { name: "My tasks", description: null, icon: null, color: null };
+
+function createProject(userId: number, { name, description, icon, color }: NewProject): number {
   return tx(() => {
     const now = Date.now();
     const { lastInsertRowid } = db
@@ -1506,7 +1504,7 @@ publicRoute("POST", "/api/signup", async (req, res) => {
   const hash = await hashPassword(password);
   const userId = uniqueWrite(() =>
     tx(() => Number(db.prepare("INSERT INTO users (id, username, password_hash, default_completed, created_at) VALUES (?, ?, ?, ?, ?)").run(nextUserId(), username, hash, DEFAULT_COMPLETED_MODE, Date.now()).lastInsertRowid)));
-  createProject(userId, "My tasks");
+  createProject(userId, starterProject);
   startSession(req, res, userId);
 });
 
@@ -1530,7 +1528,7 @@ publicRoute("POST", "/api/guest", (req, res) => {
       .run(nextUserId(), username, DEFAULT_COMPLETED_MODE, now);
     return Number(lastInsertRowid);
   });
-  const projectId = createProject(userId, "My tasks");
+  const projectId = createProject(userId, starterProject);
   const insert = db.prepare("INSERT INTO tasks (project_id, title, position, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)");
   const base = Date.now();
   WELCOME_TASKS.forEach((title, i) => {
@@ -2324,16 +2322,81 @@ route("GET", "/api/users", (_req, res, { user, query }) => {
 
 route("GET", "/api/events", (req, res, { user }) => openStream(req, res, user), { scope: "read" });
 
-route("POST", "/api/projects", async (req, res, { user }) => {
+// Project operations: one implementation each for REST (web, iOS) and MCP (agents).
+type ProjectActor = { id: number; allowedProjectIds: ReadonlySet<number> | null };
+
+/** Creates a project owned by `user` and tells its (one) member. Project-restricted tokens can't. */
+function createProjectFor(user: ProjectActor, raw: { name: unknown; description?: unknown; icon?: unknown; color?: unknown }): Project {
   if (user.allowedProjectIds !== null) {
     throw new HttpError(403, "This token is restricted to specific projects and cannot create new projects");
   }
-  const body = await readJson(req);
-  const name = text(body["name"], "Name", 100);
-  const description = body["description"] === undefined ? null : parseDescription(body["description"]);
-  const project = getProject(createProject(user.id, name, null, null, description), user.id);
+  const id = createProject(user.id, {
+    name: text(raw.name, "Name", 100),
+    description: raw.description === undefined ? null : parseDescription(raw.description),
+    icon: raw.icon === undefined ? null : parseIcon(raw.icon),
+    color: raw.color === undefined ? null : parseColor(raw.color),
+  });
+  const project = getProject(id, user.id);
   broadcast(project.id, "project", { project, tasks: [] });
-  json(res, 201, project);
+  return project;
+}
+
+/** The shared project columns an edit may set, each with its validator, in validation order. */
+const PROJECT_FIELDS = [
+  ["name", (v: unknown) => text(v, "Name", 100)],
+  ["description", parseDescription],
+  ["icon", parseIcon],
+  ["color", parseColor],
+  ["cover", parseCover],
+] as const satisfies readonly (readonly [string, (v: unknown) => string | null])[];
+type ProjectFieldEdit = { [K in (typeof PROJECT_FIELDS)[number][0]]?: unknown };
+
+/** Validates the given fields (all of them, before any write) into SET clauses; absent fields stay. */
+function projectFieldSets(raw: ProjectFieldEdit): { sets: string[]; values: (string | null)[] } {
+  const given = PROJECT_FIELDS.filter(([column]) => raw[column] !== undefined);
+  return { sets: given.map(([column]) => `${column} = ?`), values: given.map(([column, parse]) => parse(raw[column])) };
+}
+
+const touchesProjectFields = (raw: ProjectFieldEdit): boolean => PROJECT_FIELDS.some(([column]) => raw[column] !== undefined);
+
+/** Stores one user's prefs for a project (no row when everything is default) and tells their devices. */
+function writeProjectPrefs(userId: number, projectId: number, p: { completed: CompletedMode | null; muted: boolean; archived: boolean; push: boolean }): ProjectPrefs {
+  if (p.completed === null && !p.muted && !p.archived && !p.push) q.deletePrefs.run(userId, projectId);
+  else q.upsertPrefs.run(userId, projectId, p.completed, p.muted ? 1 : 0, p.archived ? 1 : 0, p.push ? 1 : 0);
+  const prefs = prefsFrom(p);
+  sendTo([userId], "prefs", { projectId, prefs });
+  return prefs;
+}
+
+/** The wire form: only non-default prefs are present. */
+function prefsFrom({ completed, muted, archived, push }: { completed: CompletedMode | null; muted: boolean; archived: boolean; push: boolean }): ProjectPrefs {
+  return {
+    ...(completed ? { completed } : {}),
+    ...(muted ? { muted: true } : {}),
+    ...(archived ? { archived: true } : {}),
+    ...(push ? { push: true } : {}),
+  };
+}
+
+/** Adds `invitee` to the project, refreshes everyone's copy and hands the invitee its tasks. */
+function shareProjectWith(user: ProjectActor, projectId: number, invitee: UserRow): Project {
+  addProjectMember(projectId, invitee.id);
+  const project = getProject(projectId, user.id);
+  broadcast(projectId, "project", { project });
+  // The new member also needs the project's existing tasks.
+  sendTo([invitee.id], "project", { project: getProject(projectId, invitee.id), tasks: tasksOf(projectId) });
+  return project;
+}
+
+/** Seeing the link is inviting: with invitePolicy "owner", members can't read it to pass it on. */
+function inviteTokenFor(user: ProjectActor, projectId: number): string | null {
+  requireCan(user, projectId, "invite");
+  return one<{ token: string }>(q.inviteForProject, projectId)?.token ?? null;
+}
+
+route("POST", "/api/projects", async (req, res, { user }) => {
+  const body = await readJson(req);
+  json(res, 201, createProjectFor(user, { name: body["name"], description: body["description"] }));
 }, { scope: "projects:write" });
 
 route("PATCH", "/api/projects/order", async (req, res, { user }) => {
@@ -2358,39 +2421,12 @@ route("PATCH", "/api/projects/order", async (req, res, { user }) => {
 route("PATCH", "/api/projects/:id", async (req, res, { user, params }) => {
   const id = Number(params["id"]);
   const body = await readJson(req);
-  const styled =
-    body["name"] !== undefined ||
-    body["description"] !== undefined ||
-    body["icon"] !== undefined ||
-    body["color"] !== undefined ||
-    body["cover"] !== undefined;
-  requireCan(user, id, styled ? "edit-settings" : "view");
+  requireCan(user, id, touchesProjectFields(body) ? "edit-settings" : "view");
   if (body["invitePolicy"] !== undefined) {
     requireScope(user, "sharing");
     requireCan(user, id, "set-invite-policy");
   }
-  const sets: string[] = [];
-  const values: (string | null)[] = [];
-  if (body["name"] !== undefined) {
-    sets.push("name = ?");
-    values.push(text(body["name"], "Name", 100));
-  }
-  if (body["description"] !== undefined) {
-    sets.push("description = ?");
-    values.push(parseDescription(body["description"]));
-  }
-  if (body["icon"] !== undefined) {
-    sets.push("icon = ?");
-    values.push(parseIcon(body["icon"]));
-  }
-  if (body["color"] !== undefined) {
-    sets.push("color = ?");
-    values.push(parseColor(body["color"]));
-  }
-  if (body["cover"] !== undefined) {
-    sets.push("cover = ?");
-    values.push(parseCover(body["cover"]));
-  }
+  const { sets, values } = projectFieldSets(body);
   let rotateInvite = false;
   if (body["invitePolicy"] !== undefined) {
     const policy = parseInvitePolicy(body["invitePolicy"]);
@@ -2435,20 +2471,11 @@ route("POST", "/api/projects/:id/members", async (req, res, { user, params }) =>
     invitee = one<UserRow>(q.userByName, username);
     if (!invitee) throw new HttpError(404, `No user named "${username}"`);
   }
-  addProjectMember(id, invitee.id);
-  const project = getProject(id, user.id);
-  broadcast(id, "project", { project });
-  // The new member also needs the project's existing tasks.
-  sendTo([invitee.id], "project", { project: getProject(id, invitee.id), tasks: tasksOf(id) });
-  json(res, 200, project);
+  json(res, 200, shareProjectWith(user, id, invitee));
 }, { scope: "sharing" });
 
 route("GET", "/api/projects/:id/invite", (_req, res, { user, params }) => {
-  const id = Number(params["id"]);
-  // Seeing the link is inviting: with invitePolicy "owner", members can't read it to pass it on.
-  requireCan(user, id, "invite");
-  const row = one<{ token: string }>(q.inviteForProject, id);
-  json(res, 200, { token: row?.token ?? null });
+  json(res, 200, { token: inviteTokenFor(user, Number(params["id"])) });
 }, { scope: "sharing" });
 
 route("POST", "/api/projects/:id/invite", (_req, res, { user, params }) => {
@@ -2591,21 +2618,8 @@ route("PATCH", "/api/projects/:id/prefs", async (req, res, { user, params }) => 
     push = body["push"];
     changed = true;
   }
-  const next: ProjectPrefs = {
-    ...(completed ? { completed } : {}),
-    ...(muted ? { muted: true } : {}),
-    ...(archived ? { archived: true } : {}),
-    ...(push ? { push: true } : {}),
-  };
-  if (changed) {
-    if (completed === null && !muted && !archived && !push) {
-      q.deletePrefs.run(user.id, projectId);
-    } else {
-      q.upsertPrefs.run(user.id, projectId, completed, muted ? 1 : 0, archived ? 1 : 0, push ? 1 : 0);
-    }
-    sendTo([user.id], "prefs", { projectId, prefs: next });
-  }
-  json(res, 200, next);
+  const next = { completed, muted, archived, push };
+  json(res, 200, changed ? writeProjectPrefs(user.id, projectId, next) : prefsFrom(next));
 }, { scope: "projects:write" });
 
 type NewTask = {
@@ -3218,7 +3232,7 @@ function noteTaskProject(note: Pick<NoteRow, "project_id" | "owner_id">, create:
   const ownerId = note.owner_id!;
   const found = one<{ id: number }>(qNotes.ownedProject, ownerId) ?? one<{ id: number }>(qNotes.memberProject, ownerId);
   if (found) return found.id;
-  return create ? createProject(ownerId, "My tasks") : null;
+  return create ? createProject(ownerId, starterProject) : null;
 }
 
 /** Changing a note's checkbox lines changes tasks: members may; tokens also need tasks:write. */
@@ -4837,17 +4851,7 @@ const mcpService: McpService = {
   },
 
   createProject(user, input) {
-    if (user.allowedProjectIds !== null) {
-      throw new HttpError(403, "This token is restricted to specific projects and cannot create new projects");
-    }
-    const name = text(input.name, "Name", 100);
-    const description = input.description === undefined ? null : parseDescription(input.description);
-    const icon = input.icon === undefined ? null : parseIcon(input.icon);
-    const color = input.color === undefined ? null : parseColor(input.color);
-    const id = createProject(user.id, name, icon, color, description);
-    const project = getProject(id, user.id);
-    broadcast(project.id, "project", { project, tasks: [] });
-    return buildMcpProjectSummary(user.id, project.id);
+    return buildMcpProjectSummary(user.id, createProjectFor(user, input).id);
   },
 
   renameProject(user, { projectId, name: rawName }) {
@@ -4859,30 +4863,10 @@ const mcpService: McpService = {
   },
 
   updateProject(user, input) {
-    const sharedEdit =
-      input.name !== undefined ||
-      input.description !== undefined ||
-      input.icon !== undefined ||
-      input.color !== undefined;
-    requireCan(user, input.projectId, sharedEdit ? "edit-settings" : "view");
-    const sets: string[] = [];
-    const values: (string | null)[] = [];
-    if (input.name !== undefined) {
-      sets.push("name = ?");
-      values.push(text(input.name, "Name", 100));
-    }
-    if (input.description !== undefined) {
-      sets.push("description = ?");
-      values.push(parseDescription(input.description));
-    }
-    if (input.icon !== undefined) {
-      sets.push("icon = ?");
-      values.push(parseIcon(input.icon));
-    }
-    if (input.color !== undefined) {
-      sets.push("color = ?");
-      values.push(parseColor(input.color));
-    }
+    // MCP edits name, description, icon and color (never cover or invitePolicy).
+    const fields = { name: input.name, description: input.description, icon: input.icon, color: input.color };
+    requireCan(user, input.projectId, touchesProjectFields(fields) ? "edit-settings" : "view");
+    const { sets, values } = projectFieldSets(fields);
     if (sets.length > 0) {
       db.prepare(`UPDATE projects SET ${sets.join(", ")} WHERE id = ?`).run(...values, input.projectId);
       broadcast(input.projectId, "project", { project: getProject(input.projectId) });
@@ -4892,19 +4876,7 @@ const mcpService: McpService = {
       const completed: CompletedMode | null = current.completed ?? null;
       const muted = input.muted !== undefined ? input.muted : Boolean(current.muted);
       const archived = input.archived !== undefined ? input.archived : Boolean(current.archived);
-      const push = Boolean(current.push);
-      const next: ProjectPrefs = {
-        ...(completed ? { completed } : {}),
-        ...(muted ? { muted: true } : {}),
-        ...(archived ? { archived: true } : {}),
-        ...(push ? { push: true } : {}),
-      };
-      if (completed === null && !muted && !archived && !push) {
-        q.deletePrefs.run(user.id, input.projectId);
-      } else {
-        q.upsertPrefs.run(user.id, input.projectId, completed, muted ? 1 : 0, archived ? 1 : 0, push ? 1 : 0);
-      }
-      sendTo([user.id], "prefs", { projectId: input.projectId, prefs: next });
+      writeProjectPrefs(user.id, input.projectId, { completed, muted, archived, push: Boolean(current.push) });
     }
     return buildMcpProjectSummary(user.id, input.projectId);
   },
@@ -4931,17 +4903,12 @@ const mcpService: McpService = {
       invitee = one<UserRow>(q.userByName, cleaned);
       if (!invitee) throw new HttpError(404, `No user named "${cleaned}"`);
     }
-    addProjectMember(input.projectId, invitee.id);
-    const project = getProject(input.projectId, user.id);
-    broadcast(input.projectId, "project", { project });
-    sendTo([invitee.id], "project", { project: getProject(input.projectId, invitee.id), tasks: tasksOf(input.projectId) });
+    shareProjectWith(user, input.projectId, invitee);
     return buildMcpProjectSummary(user.id, input.projectId);
   },
 
   getInviteLink(user, projectId, origin) {
-    requireCan(user, projectId, "invite");
-    const row = one<{ token: string }>(q.inviteForProject, projectId);
-    const token = row?.token ?? null;
+    const token = inviteTokenFor(user, projectId);
     return {
       projectId,
       token,
