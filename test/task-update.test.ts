@@ -3,7 +3,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import type { Task } from "../shared/types.ts";
-import { asToken, newAccount, startServer, type TestServer } from "./helpers.ts";
+import { mcpTool, newAccount, startServer, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 before(async () => {
@@ -15,11 +15,7 @@ async function setup(username: string) {
   const alice = await newAccount(srv.base, username);
   const tok = await alice.c<{ secret: string }>("POST", "/api/tokens", { name: "Agent", scopes: ["read", "tasks:write"] });
   const created = await alice.c<Task>("POST", `/api/projects/${alice.projectId}/tasks`, { title: "Pinned" });
-  const callTool = async (name: string, args: Record<string, unknown>) => {
-    const res = await asToken(srv.base, tok.body.secret)("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
-    const body = (await res.json()) as { result: { isError?: boolean; content: { text: string }[] } };
-    return { isError: Boolean(body.result.isError), text: body.result.content[0]?.text ?? "" };
-  };
+  const callTool = mcpTool(srv.base, tok.body.secret);
   return { alice, task: created.body, callTool };
 }
 
