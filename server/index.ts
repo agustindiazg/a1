@@ -77,10 +77,13 @@ const SESSION_TOUCH_MS = 60_000;
  */
 type SessionUser =
   | { id: number; username: string; guest: boolean; via: "session"; token: string; scopes: null; allowedProjectIds: null; resource: null; tokenId: null; tokenName: null; tokenExpiresAt: null; renewed?: boolean }
-  | { id: number; username: string; guest: boolean; via: "token"; token: ""; scopes: ReadonlySet<TokenScope>; allowedProjectIds: ReadonlySet<number> | null; resource: string | null; tokenId: number; tokenName: string; tokenExpiresAt: number | null };
+  | { id: number; username: string; guest: boolean; via: "token"; scopes: ReadonlySet<TokenScope>; allowedProjectIds: ReadonlySet<number> | null; resource: string | null; tokenId: number; tokenName: string; tokenExpiresAt: number | null };
+/** A browser session. Its token-grant fields are null: a session acts with the user's full access. */
+type SessionPrincipal = Extract<SessionUser, { via: "session" }>;
 type PublicCtx = { params: Record<string, string>; query: URLSearchParams };
 type Ctx = PublicCtx & { user: SessionUser };
 type Handler = (req: IncomingMessage, res: ServerResponse, ctx: Ctx) => unknown;
+type SessionHandler = (req: IncomingMessage, res: ServerResponse, ctx: PublicCtx & { user: SessionPrincipal }) => unknown;
 type PublicHandler = (req: IncomingMessage, res: ServerResponse, ctx: PublicCtx) => unknown;
 
 class HttpError extends Error {
@@ -284,7 +287,6 @@ function currentTokenUser(req: IncomingMessage): Extract<SessionUser, { via: "to
     username: row.username,
     guest: row.is_guest === 1,
     via: "token",
-    token: "",
     scopes: new Set(parseStoredScopes(row.scopes)),
     allowedProjectIds: parsedAllowed ? new Set(parsedAllowed) : null,
     resource: row.resource ?? null,
@@ -831,7 +833,7 @@ function createProject(userId: number, { name, description, icon, color }: NewPr
 // In-memory fan-out with per-user sequence buffer for Last-Event-ID replay.
 
 /** `end()` unregisters the stream synchronously (so no event is written after it) and closes it. */
-type Stream = { res: ServerResponse; token: string; tokenId: number | null; allowedProjectIds: ReadonlySet<number> | null; end: () => void };
+type Stream = { res: ServerResponse; user: SessionUser; end: () => void };
 type BufferedEvent = { seq: number; projectId: number | null; type: ServerEventName; payload: string };
 const streams = new Map<number, Set<Stream>>();
 const eventHistory = new Map<number, BufferedEvent[]>();
@@ -873,7 +875,7 @@ function sendTo<K extends ServerEventName>(userIds: number[], type: K, data: Ser
     if (hist.length > HISTORY_LIMIT) hist.splice(0, hist.length - HISTORY_LIMIT);
     eventHistory.set(uid, hist);
     for (const s of streams.get(uid) ?? []) {
-      if (eventAllowedForStream(s, type, projectId)) s.res.write(payload);
+      if (eventAllowedForStream(s.user, type, projectId)) s.res.write(payload);
     }
   }
 }
@@ -920,17 +922,17 @@ function endSessionStreams(userId: number, tokens: Iterable<string>): void {
   const set = new Set(tokens);
   set.delete(""); // API-token streams aren't sessions
   if (set.size === 0) return;
-  for (const s of [...(streams.get(userId) ?? [])]) if (set.has(s.token)) s.end();
+  for (const s of [...(streams.get(userId) ?? [])]) if (s.user.via === "session" && set.has(s.user.token)) s.end();
 }
 
 /** Ends any open SSE streams authenticated with a revoked API token. */
 function endTokenStreams(userId: number, tokenId: number): void {
-  for (const s of [...(streams.get(userId) ?? [])]) if (s.tokenId === tokenId) s.end();
+  for (const s of [...(streams.get(userId) ?? [])]) if (s.user.tokenId === tokenId) s.end();
 }
 
 function endTokenStreamsByIds(userId: number, tokenIds: number[]): void {
   const set = new Set(tokenIds);
-  for (const s of [...(streams.get(userId) ?? [])]) if (s.tokenId !== null && set.has(s.tokenId)) s.end();
+  for (const s of [...(streams.get(userId) ?? [])]) if (s.user.tokenId !== null && set.has(s.user.tokenId)) s.end();
 }
 
 /** A profile changed: tell everyone who shares a project with this user, and their own devices. */
@@ -984,7 +986,7 @@ function openStream(req: IncomingMessage, res: ServerResponse, user: SessionUser
       if (peers.length > 0) sendTo(peers, "presence", { userId: user.id, online: false });
     }
   };
-  const entry: Stream = { res, token: user.token, tokenId: user.tokenId, allowedProjectIds: user.allowedProjectIds, end: () => { cleanup(); res.end(); } };
+  const entry: Stream = { res, user, end: () => { cleanup(); res.end(); } };
   res.on("close", cleanup);
   streams.set(user.id, set.add(entry));
   if (!wasOnline) {
@@ -1455,7 +1457,8 @@ function parseInvitePolicy(value: unknown): InvitePolicy {
 export type Access = "public" | "session-only" | TokenScope;
 export type Route = { method: string; pattern: string; regex: RegExp; maxBody?: number } & (
   | { access: "public"; handler: PublicHandler }
-  | { access: Exclude<Access, "public">; handler: Handler }
+  | { access: "session-only"; handler: SessionHandler }
+  | { access: TokenScope; handler: Handler }
 );
 export const routes: Route[] = [];
 
@@ -1463,12 +1466,29 @@ function routeRegex(pattern: string): RegExp {
   return new RegExp(`^${pattern.replace(/:(\w+)/g, (_, name: string) => `(?<${name}>${name === "token" || name === "familyId" ? "[a-zA-Z0-9_-]+" : "\\d+"})`)}$`);
 }
 
-/**
- * Registers an authenticated API route. Safe by default: omitting `scope` makes it session-only
- * (API tokens receive 403). Declaring `scope` allows tokens carrying that scope.
- */
-function route(method: string, pattern: string, handler: Handler, { scope, maxBody }: { scope?: TokenScope; maxBody?: number } = {}): void {
-  routes.push({ method, pattern, regex: routeRegex(pattern), handler, access: scope ?? "session-only", ...(maxBody ? { maxBody } : {}) });
+/** Runs an authenticated route after checking the principal may call it (session-only, or token scope). */
+function callRoute(r: Exclude<Route, { access: "public" }>, req: IncomingMessage, res: ServerResponse, ctx: Ctx): unknown {
+  const { user } = ctx;
+  if (r.access === "session-only") {
+    if (user.via === "token") throw new HttpError(403, "This endpoint requires a browser session");
+    return r.handler(req, res, { ...ctx, user });
+  }
+  if (user.via === "token" && !user.scopes.has(r.access)) {
+    throw new HttpError(403, `Missing required scope: ${r.access}`, {
+      "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${r.access}"`,
+    });
+  }
+  return r.handler(req, res, ctx);
+}
+
+/** Registers a route for browser sessions only (API tokens get 403); its handler gets a SessionPrincipal. */
+function sessionRoute(method: string, pattern: string, handler: SessionHandler): void {
+  routes.push({ method, pattern, regex: routeRegex(pattern), handler, access: "session-only" });
+}
+
+/** Registers a route for sessions and for API tokens carrying `scope` (which is required, so no route is open by accident). */
+function route(method: string, pattern: string, handler: Handler, { scope, maxBody }: { scope: TokenScope; maxBody?: number }): void {
+  routes.push({ method, pattern, regex: routeRegex(pattern), handler, access: scope, ...(maxBody ? { maxBody } : {}) });
 }
 
 /** Registers a route anyone may call; its handler gets no user. */
@@ -1544,7 +1564,7 @@ publicRoute("POST", "/api/login", async (req, res) => {
   startSession(req, res, row.id);
 });
 
-route("POST", "/api/logout", (req, res, { user }) => {
+sessionRoute("POST", "/api/logout", (req, res, { user }) => {
   // A guest has no password, so once signed out nobody can get back in: delete the account now
   // (projects shared with others pass to them, like any account deletion) instead of leaving it for
   // the inactive-guest cleanup.
@@ -1633,7 +1653,7 @@ function auditAdmin(actorId: number, targetId: number, action: AdminAction): voi
     VALUES (?, ?, (SELECT username FROM users WHERE id = ?), ?, ?)`).run(actorId, targetId, targetId, action, Date.now());
 }
 
-route("GET", "/api/admin/audit", (_req, res, { user, query }) => {
+sessionRoute("GET", "/api/admin/audit", (_req, res, { user, query }) => {
   requireAdmin(user);
   const page = Number(query.get("page") ?? 0);
   if (!Number.isSafeInteger(page) || page < 0 || page > 1e7) throw new HttpError(400, "Invalid page");
@@ -1646,7 +1666,7 @@ route("GET", "/api/admin/audit", (_req, res, { user, query }) => {
   json(res, 200, { entries: rows.slice(0, 20), more: rows.length > 20 }, { "Cache-Control": "no-store" });
 });
 
-route("GET", "/api/admin/summary", (_req, res, { user, query }) => {
+sessionRoute("GET", "/api/admin/summary", (_req, res, { user, query }) => {
   requireAdmin(user);
   const days = Number(query.get("days") ?? 7);
   if (days !== 7 && days !== 30) throw new HttpError(400, "Invalid period");
@@ -1684,7 +1704,7 @@ function guestAccessWindow() {
 
 const ADMIN_USER_FILTERS = ["all", "registered", "guests", "orphans", "suspended", "admins"] as const;
 
-route("GET", "/api/admin/users", (_req, res, { user, query }) => {
+sessionRoute("GET", "/api/admin/users", (_req, res, { user, query }) => {
   requireAdmin(user);
   const page = Number(query.get("page") ?? 0);
   if (!Number.isSafeInteger(page) || page < 0 || page > 1e7) throw new HttpError(400, "Invalid page");
@@ -1760,12 +1780,12 @@ function applyAdminAction(actorId: number, id: number, action: AdminAction): voi
   if (action === "promote" || action === "demote") announceMe(getMe(id));
   if (action === "suspend" || action === "revoke") {
     for (const stream of [...(streams.get(id) ?? [])]) {
-      if (action === "suspend" || stream.tokenId === null) stream.end();
+      if (action === "suspend" || stream.user.via === "session") stream.end();
     }
   }
 }
 
-route("POST", "/api/admin/users/:id", async (req, res, { user, params }) => {
+sessionRoute("POST", "/api/admin/users/:id", async (req, res, { user, params }) => {
   const body = await readJson(req);
   requireAdmin(user);
   applyAdminAction(user.id, Number(params["id"]), parseAdminAction(body["action"]));
@@ -1773,7 +1793,7 @@ route("POST", "/api/admin/users/:id", async (req, res, { user, params }) => {
 });
 
 // Each account succeeds or fails on its own (e.g. the last administrator stays protected), so one refusal doesn't block the rest.
-route("POST", "/api/admin/bulk", async (req, res, { user }) => {
+sessionRoute("POST", "/api/admin/bulk", async (req, res, { user }) => {
   const body = await readJson(req);
   requireAdmin(user);
   const action = parseAdminAction(body["action"]);
@@ -1797,7 +1817,7 @@ route("GET", "/api/me", (_req, res, { user }) => {
   json(res, 200, getMe(user.id));
 }, { scope: "read" });
 
-route("PATCH", "/api/me", async (req, res, { user }) => {
+sessionRoute("PATCH", "/api/me", async (req, res, { user }) => {
   const body = await readJson(req);
   const before = getMe(user.id);
   const sets: string[] = [];
@@ -1845,7 +1865,7 @@ route("PATCH", "/api/me", async (req, res, { user }) => {
   json(res, 200, after);
 });
 
-route("PUT", "/api/me/avatar", async (req, res, { user }) => {
+sessionRoute("PUT", "/api/me/avatar", async (req, res, { user }) => {
   const type = (req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
   if (!isOneOf(AVATAR_TYPES, type)) {
     throw new HttpError(415, `Photo must be one of: ${AVATAR_TYPES.join(", ")}`);
@@ -1860,7 +1880,7 @@ route("PUT", "/api/me/avatar", async (req, res, { user }) => {
   json(res, 200, after);
 });
 
-route("DELETE", "/api/me/avatar", (_req, res, { user }) => {
+sessionRoute("DELETE", "/api/me/avatar", (_req, res, { user }) => {
   const before = getMe(user.id);
   q.deleteAvatar.run(user.id);
   const after = getMe(user.id);
@@ -1868,7 +1888,7 @@ route("DELETE", "/api/me/avatar", (_req, res, { user }) => {
   json(res, 200, after);
 });
 
-route("GET", "/api/users/:id/avatar", (_req, res, { user, params }) => {
+sessionRoute("GET", "/api/users/:id/avatar", (_req, res, { user, params }) => {
   const ownerId = Number(params["id"]);
   // Only you and people you share a project with (the people who see your profile) get your photo.
   // Others get the same 404 as "no photo", so ids can't be probed.
@@ -1887,7 +1907,7 @@ route("GET", "/api/users/:id/avatar", (_req, res, { user, params }) => {
   res.end(row.image);
 });
 
-route("POST", "/api/me/temporary-password", (_req, res, { user }) => {
+sessionRoute("POST", "/api/me/temporary-password", (_req, res, { user }) => {
   checkRateLimit(`temporary-password:${user.id}`, 5, 15 * 60_000);
   if (user.guest) throw new HttpError(400, "Create an account first");
   const password = randomBytes(18).toString("base64url");
@@ -1899,7 +1919,7 @@ route("POST", "/api/me/temporary-password", (_req, res, { user }) => {
   json(res, 200, { password, expiresAt }, { "Cache-Control": "no-store" });
 });
 
-route("POST", "/api/me/password", async (req, res, { user }) => {
+sessionRoute("POST", "/api/me/password", async (req, res, { user }) => {
   checkRateLimit(`password:user:${user.id}`, 10, 5 * 60_000);
   checkRateLimit(`password-day:user:${user.id}`, 50, 24 * 60 * 60_000);
   const body = await readJson(req);
@@ -1934,7 +1954,7 @@ route("POST", "/api/me/password", async (req, res, { user }) => {
   json(res, 200, { ok: true, revokedSessions: revoked.length });
 });
 
-route("POST", "/api/me/upgrade", async (req, res, { user }) => {
+sessionRoute("POST", "/api/me/upgrade", async (req, res, { user }) => {
   const body = await readJson(req);
   const before = getMe(user.id);
   if (!before.guest) throw new HttpError(400, "This account already has a password");
@@ -1954,7 +1974,7 @@ route("POST", "/api/me/upgrade", async (req, res, { user }) => {
   json(res, 200, after);
 });
 
-route("GET", "/api/me/sessions", (_req, res, { user }) => {
+sessionRoute("GET", "/api/me/sessions", (_req, res, { user }) => {
   const rows = all<{ id: number; token: string; user_agent: string | null; created_at: number; last_used_at: number }>(
     q.sessionsForUser, user.id, Date.now() - SESSION_DAYS * 864e5,
   );
@@ -1968,7 +1988,7 @@ route("GET", "/api/me/sessions", (_req, res, { user }) => {
   json(res, 200, { sessions });
 });
 
-route("DELETE", "/api/me/sessions/:id", (_req, res, { user, params }) => {
+sessionRoute("DELETE", "/api/me/sessions/:id", (_req, res, { user, params }) => {
   const row = one<{ token: string }>(q.sessionById, Number(params["id"]), user.id);
   if (!row) throw new HttpError(404, "Session not found");
   if (row.token === user.token) throw new HttpError(400, "That's this device: sign out instead");
@@ -1977,7 +1997,7 @@ route("DELETE", "/api/me/sessions/:id", (_req, res, { user, params }) => {
   json(res, 200, { ok: true });
 });
 
-route("DELETE", "/api/me/sessions", (_req, res, { user }) => {
+sessionRoute("DELETE", "/api/me/sessions", (_req, res, { user }) => {
   const revoked = tx(() => {
     const tokens = all<{ token: string }>(q.otherSessionTokens, user.id, user.token).map((r) => r.token);
     db.prepare("DELETE FROM sessions WHERE user_id = ? AND token != ?").run(user.id, user.token);
@@ -2146,11 +2166,11 @@ async function readOptionalJson(req: IncomingMessage): Promise<Record<string, un
   return (req.headers["content-type"] ?? "").startsWith("application/json") ? readJson(req) : {};
 }
 
-route("GET", "/api/me/deletion-preview", (_req, res, { user }) => {
+sessionRoute("GET", "/api/me/deletion-preview", (_req, res, { user }) => {
   json(res, 200, deletionPreview(user.id));
 });
 
-route("DELETE", "/api/me", async (req, res, { user }) => {
+sessionRoute("DELETE", "/api/me", async (req, res, { user }) => {
   // Same budget as changing the password: both check the current password.
   checkRateLimit(`password:user:${user.id}`, 10, 5 * 60_000);
   checkRateLimit(`password-day:user:${user.id}`, 50, 24 * 60 * 60_000);
@@ -2170,7 +2190,7 @@ route("DELETE", "/api/me", async (req, res, { user }) => {
   json(res, 204, undefined, { "Set-Cookie": sessionCookie(req, "", 0) });
 });
 
-route("GET", "/api/me/export", (_req, res, { user }) => {
+sessionRoute("GET", "/api/me/export", (_req, res, { user }) => {
   checkRateLimit(`export:user:${user.id}`, 10, 10 * 60_000);
   const row = one<UserRow>(q.userById, user.id);
   if (!row) throw new HttpError(401, "Not signed in");
@@ -2212,12 +2232,12 @@ const oauthDeps: OAuthDeps = {
   endTokenStreamsByIds,
 };
 
-route("GET", "/api/tokens", (_req, res, { user }) => {
+sessionRoute("GET", "/api/tokens", (_req, res, { user }) => {
   const tokens = all<ApiTokenRow>(q.tokensForUser, user.id).map(toApiToken);
   json(res, 200, { tokens });
 });
 
-route("POST", "/api/tokens", async (req, res, { user }) => {
+sessionRoute("POST", "/api/tokens", async (req, res, { user }) => {
   const existingCount = all<ApiTokenRow>(q.tokensForUser, user.id).length;
   if (existingCount >= 20) throw new HttpError(400, "Maximum of 20 API tokens per account");
   const body = await readJson(req);
@@ -2235,7 +2255,7 @@ route("POST", "/api/tokens", async (req, res, { user }) => {
   json(res, 201, { token: toApiToken(row), secret });
 });
 
-route("DELETE", "/api/tokens/:id", (_req, res, { user, params }) => {
+sessionRoute("DELETE", "/api/tokens/:id", (_req, res, { user, params }) => {
   const id = Number(params["id"]);
   const resDel = db.prepare("DELETE FROM api_tokens WHERE id = ? AND user_id = ? AND oauth_client_id IS NULL").run(id, user.id);
   if (resDel.changes === 0) throw new HttpError(404, "Token not found");
@@ -2243,33 +2263,33 @@ route("DELETE", "/api/tokens/:id", (_req, res, { user, params }) => {
   json(res, 204);
 });
 
-route("GET", "/api/oauth/authorize/preview", async (req, res, { query }) => {
+sessionRoute("GET", "/api/oauth/authorize/preview", async (req, res, { query }) => {
   const preview = await previewOAuthAuthorization(req, query, oauthDeps);
   json(res, 200, preview);
 });
 
-route("POST", "/api/oauth/authorize", async (req, res, { user }) => {
+sessionRoute("POST", "/api/oauth/authorize", async (req, res, { user }) => {
   const body = await readJson(req);
   const result = await approveOAuthAuthorization(req, user.id, body, oauthDeps);
   json(res, 200, result);
 });
 
-route("GET", "/api/oauth/apps", (_req, res, { user }) => {
+sessionRoute("GET", "/api/oauth/apps", (_req, res, { user }) => {
   json(res, 200, { apps: listOAuthApps(user.id, oauthDeps) });
 });
 
-route("DELETE", "/api/oauth/apps/:familyId", (_req, res, { user, params }) => {
+sessionRoute("DELETE", "/api/oauth/apps/:familyId", (_req, res, { user, params }) => {
   if (!revokeOAuthApp(user.id, params["familyId"]!, oauthDeps)) {
     throw new HttpError(404, "Connected app not found");
   }
   json(res, 204);
 });
 
-route("GET", "/api/push/public-key", (_req, res) => {
+sessionRoute("GET", "/api/push/public-key", (_req, res) => {
   json(res, 200, { publicKey: getVapidPublicKey() });
 });
 
-route("POST", "/api/push/subscribe", async (req, res, { user }) => {
+sessionRoute("POST", "/api/push/subscribe", async (req, res, { user }) => {
   const body = await readJson(req);
   const endpoint = text(body["endpoint"], "Endpoint", 2048);
   if (!/^https?:\/\//.test(endpoint)) throw new HttpError(400, "Invalid endpoint URL");
@@ -2284,7 +2304,7 @@ route("POST", "/api/push/subscribe", async (req, res, { user }) => {
   json(res, 201, { ok: true });
 });
 
-route("DELETE", "/api/push/subscribe", async (req, res, { user }) => {
+sessionRoute("DELETE", "/api/push/subscribe", async (req, res, { user }) => {
   const body = await readJson(req);
   const endpoint = text(body["endpoint"], "Endpoint", 2048);
   db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?").run(endpoint, user.id);
@@ -4065,11 +4085,11 @@ function sendViews(userId: number): void {
   sendTo([userId], "views", { views: viewsOf(userId) });
 }
 
-route("GET", "/api/views", (_req, res, { user }) => {
+sessionRoute("GET", "/api/views", (_req, res, { user }) => {
   json(res, 200, viewsOf(user.id), { "Cache-Control": "no-store" });
 });
 
-route("POST", "/api/views", async (req, res, { user }) => {
+sessionRoute("POST", "/api/views", async (req, res, { user }) => {
   const body = await readJson(req);
   const name = text(body["name"], "name", VIEW_NAME_MAX);
   const icon = body["icon"] === undefined ? null : parseIcon(body["icon"]);
@@ -4082,7 +4102,7 @@ route("POST", "/api/views", async (req, res, { user }) => {
   json(res, 201, toCustomView(row));
 });
 
-route("PATCH", "/api/views/:id", async (req, res, { user, params }) => {
+sessionRoute("PATCH", "/api/views/:id", async (req, res, { user, params }) => {
   const body = await readJson(req);
   const before = requireView(user, Number(params["id"]));
   const name = body["name"] === undefined ? before.name : text(body["name"], "name", VIEW_NAME_MAX);
@@ -4095,7 +4115,7 @@ route("PATCH", "/api/views/:id", async (req, res, { user, params }) => {
 });
 
 /** body: { viewIds: number[] } — the user's views in their new order. */
-route("PATCH", "/api/views/order", async (req, res, { user }) => {
+sessionRoute("PATCH", "/api/views/order", async (req, res, { user }) => {
   const body = await readJson(req);
   if (!Array.isArray(body["viewIds"])) throw new HttpError(400, "viewIds is required");
   const ids = body["viewIds"].map(Number);
@@ -4105,7 +4125,7 @@ route("PATCH", "/api/views/order", async (req, res, { user }) => {
   json(res, 200, viewsOf(user.id));
 });
 
-route("DELETE", "/api/views/:id", (_req, res, { user, params }) => {
+sessionRoute("DELETE", "/api/views/:id", (_req, res, { user, params }) => {
   const row = requireView(user, Number(params["id"]));
   qViews.remove.run(row.id);
   sendViews(user.id);
@@ -5141,13 +5161,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
           hasBearer ? { "WWW-Authenticate": 'Bearer error="invalid_token"' } : undefined,
         );
       }
-      if (user.via === "token" && r.access === "session-only") throw new HttpError(403, "This endpoint requires a browser session");
-      if (user.via === "token" && r.access !== "session-only" && !user.scopes.has(r.access)) {
-        throw new HttpError(403, `Missing required scope: ${r.access}`, {
-          "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${r.access}"`,
-        });
-      }
-      return await r.handler(req, res, { ...ctx, user });
+      return await callRoute(r, req, res, { ...ctx, user });
     }
     throw new HttpError(404, "Not found");
   } catch (err) {
