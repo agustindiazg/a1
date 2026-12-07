@@ -152,20 +152,7 @@ test("route table exhaustiveness: every route has an explicit, reviewed auth/sco
     "route table changed — classify new/removed routes in EXPECTED_ROUTE_POLICIES",
   );
 
-  for (const r of routes) {
-    const key = `${r.method} ${r.pattern}`;
-    const expected = EXPECTED_ROUTE_POLICIES[key];
-    if (expected === "public") {
-      assert.equal(r.auth, false, `${key} should be public`);
-      assert.equal(r.scope, undefined, `${key} should not declare a scope`);
-    } else if (expected === "session-only") {
-      assert.equal(r.auth, true, `${key} should require auth`);
-      assert.equal(r.scope, undefined, `${key} should be session-only (no scope)`);
-    } else {
-      assert.equal(r.auth, true, `${key} should require auth`);
-      assert.equal(r.scope, expected, `${key} should require scope ${expected}`);
-    }
-  }
+  for (const r of routes) assert.equal(r.access, EXPECTED_ROUTE_POLICIES[`${r.method} ${r.pattern}`], `${r.method} ${r.pattern} access`);
 });
 
 test("route scope enforcement matrix: missing scope returns 403 + WWW-Authenticate; session-only rejects all tokens", async () => {
@@ -376,11 +363,11 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
   };
 
   for (const r of routes) {
-    if (!r.auth) continue;
+    if (r.access === "public") continue;
     const key = `${r.method} ${r.pattern}`;
     const sample = requestFor(r.method, r.pattern);
 
-    if (!r.scope) {
+    if (r.access === "session-only") {
       // Session-only: even a full-access token must be rejected with 403.
       const res = await bearerFetch(full.secret, r.method, sample.path, sample.body);
       assert.equal(res.status, 403, `${key} should reject full-access token with 403`);
@@ -388,7 +375,7 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
       continue;
     }
 
-    if (r.scope === "read") {
+    if (r.access === "read") {
       // Every token includes `read`. Verify read-only token succeeds (abort SSE stream promptly).
       const ctrl = new AbortController();
       const res = await fetch(BASE + sample.path, {
@@ -402,11 +389,11 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
     }
 
     // Scoped write route: token missing this scope gets 403 + RFC 6750 WWW-Authenticate header.
-    const denied = await bearerFetch(withoutScope[r.scope], r.method, sample.path, sample.body);
-    assert.equal(denied.status, 403, `${key} should reject token without ${r.scope}`);
+    const denied = await bearerFetch(withoutScope[r.access], r.method, sample.path, sample.body);
+    assert.equal(denied.status, 403, `${key} should reject token without ${r.access}`);
     assert.equal(
       denied.headers.get("www-authenticate"),
-      `Bearer error="insufficient_scope", scope="${r.scope}"`,
+      `Bearer error="insufficient_scope", scope="${r.access}"`,
       `${key} should return RFC 6750 WWW-Authenticate header`,
     );
 
@@ -415,14 +402,14 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
     assert.equal(deniedRead.status, 403, `${key} should reject read-only token`);
     assert.equal(
       deniedRead.headers.get("www-authenticate"),
-      `Bearer error="insufficient_scope", scope="${r.scope}"`,
+      `Bearer error="insufficient_scope", scope="${r.access}"`,
     );
 
     // Token carrying only `read` + this route's scope passes the scope gate.
-    const allowed = await bearerFetch(withScope[r.scope], r.method, sample.path, sample.body);
+    const allowed = await bearerFetch(withScope[r.access], r.method, sample.path, sample.body);
     assert.ok(
       allowed.status !== 401 && allowed.status !== 403,
-      `${key} should allow token with ${r.scope} (got ${allowed.status})`,
+      `${key} should allow token with ${r.access} (got ${allowed.status})`,
     );
   }
 });

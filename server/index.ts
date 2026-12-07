@@ -75,8 +75,10 @@ const SESSION_TOUCH_MS = 60_000;
 type SessionUser =
   | { id: number; username: string; guest: boolean; via: "session"; token: string; scopes: null; allowedProjectIds: null; resource: null; tokenId: null; tokenName: null; tokenExpiresAt: null; renewed?: boolean }
   | { id: number; username: string; guest: boolean; via: "token"; token: ""; scopes: ReadonlySet<TokenScope>; allowedProjectIds: ReadonlySet<number> | null; resource: string | null; tokenId: number; tokenName: string; tokenExpiresAt: number | null };
-type Ctx = { user: SessionUser; params: Record<string, string>; query: URLSearchParams };
+type PublicCtx = { params: Record<string, string>; query: URLSearchParams };
+type Ctx = PublicCtx & { user: SessionUser };
 type Handler = (req: IncomingMessage, res: ServerResponse, ctx: Ctx) => unknown;
+type PublicHandler = (req: IncomingMessage, res: ServerResponse, ctx: PublicCtx) => unknown;
 
 class HttpError extends Error {
   status: number;
@@ -1455,21 +1457,29 @@ function parseInvitePolicy(value: unknown): InvitePolicy {
 
 // ---------- routes ----------
 
-export type Route = { method: string; pattern: string; regex: RegExp; handler: Handler; auth: boolean; scope?: TokenScope; maxBody?: number };
+/** Who may call a route: anyone, browser sessions only, or sessions plus API tokens carrying that scope. */
+export type Access = "public" | "session-only" | TokenScope;
+export type Route = { method: string; pattern: string; regex: RegExp; maxBody?: number } & (
+  | { access: "public"; handler: PublicHandler }
+  | { access: Exclude<Access, "public">; handler: Handler }
+);
 export const routes: Route[] = [];
 
+function routeRegex(pattern: string): RegExp {
+  return new RegExp(`^${pattern.replace(/:(\w+)/g, (_, name: string) => `(?<${name}>${name === "token" || name === "familyId" ? "[a-zA-Z0-9_-]+" : "\\d+"})`)}$`);
+}
+
 /**
- * Registers an API route. Safe by default: omitting `scope` makes an authenticated route
- * session-only (API tokens receive 403). Declaring `scope` allows tokens carrying that scope.
+ * Registers an authenticated API route. Safe by default: omitting `scope` makes it session-only
+ * (API tokens receive 403). Declaring `scope` allows tokens carrying that scope.
  */
-function route(
-  method: string,
-  pattern: string,
-  handler: Handler,
-  { auth = true, scope, maxBody }: { auth?: boolean; scope?: TokenScope; maxBody?: number } = {},
-): void {
-  const regex = new RegExp(`^${pattern.replace(/:(\w+)/g, (_, name: string) => `(?<${name}>${name === "token" || name === "familyId" ? "[a-zA-Z0-9_-]+" : "\\d+"})`)}$`);
-  routes.push({ method, pattern, regex, handler, auth, ...(scope ? { scope } : {}), ...(maxBody ? { maxBody } : {}) });
+function route(method: string, pattern: string, handler: Handler, { scope, maxBody }: { scope?: TokenScope; maxBody?: number } = {}): void {
+  routes.push({ method, pattern, regex: routeRegex(pattern), handler, access: scope ?? "session-only", ...(maxBody ? { maxBody } : {}) });
+}
+
+/** Registers a route anyone may call; its handler gets no user. */
+function publicRoute(method: string, pattern: string, handler: PublicHandler): void {
+  routes.push({ method, pattern, regex: routeRegex(pattern), handler, access: "public" });
 }
 
 function startSession(req: IncomingMessage, res: ServerResponse, userId: number): void {
@@ -1481,7 +1491,7 @@ function startSession(req: IncomingMessage, res: ServerResponse, userId: number)
   json(res, 200, { ok: true }, { "Set-Cookie": sessionCookie(req, token, SESSION_DAYS * 86400) });
 }
 
-route("POST", "/api/signup", async (req, res) => {
+publicRoute("POST", "/api/signup", async (req, res) => {
   checkRateLimit(`signup:ip:${clientIp(req)}`, 50, 15 * 60_000);
   const body = await readJson(req);
   const username = parseUsername(body["username"]);
@@ -1492,7 +1502,7 @@ route("POST", "/api/signup", async (req, res) => {
     tx(() => Number(db.prepare("INSERT INTO users (id, username, password_hash, default_completed, created_at) VALUES (?, ?, ?, ?, ?)").run(nextUserId(), username, hash, DEFAULT_COMPLETED_MODE, Date.now()).lastInsertRowid)));
   createProject(userId, "My tasks");
   startSession(req, res, userId);
-}, { auth: false });
+});
 
 // One-click guest account: a random guest_xxxxxxxx user with no password, signed in right away.
 // It's a normal user otherwise (can share, be invited), so it can be upgraded in place (POST /api/me/upgrade).
@@ -1502,7 +1512,7 @@ const WELCOME_TASKS = [
   "Share a project: open it and press Share",
 ];
 
-route("POST", "/api/guest", (req, res) => {
+publicRoute("POST", "/api/guest", (req, res) => {
   checkRateLimit(`guest:ip:${clientIp(req)}`, 20, 60 * 60_000);
   const userId = tx(() => {
     let username = "";
@@ -1522,9 +1532,9 @@ route("POST", "/api/guest", (req, res) => {
     insert.run(projectId, title, ts, userId, ts, ts);
   });
   startSession(req, res, userId);
-}, { auth: false });
+});
 
-route("POST", "/api/login", async (req, res) => {
+publicRoute("POST", "/api/login", async (req, res) => {
   const ip = clientIp(req);
   checkRateLimit(`login:ip:${ip}`, 60, 5 * 60_000);
   const body = await readJson(req);
@@ -1538,7 +1548,7 @@ route("POST", "/api/login", async (req, res) => {
   }
   if (!db.prepare("SELECT 1 FROM users WHERE id = ? AND suspended = 0").get(row.id)) throw new HttpError(403, "Account suspended");
   startSession(req, res, row.id);
-}, { auth: false });
+});
 
 route("POST", "/api/logout", (req, res, { user }) => {
   // A guest has no password, so once signed out nobody can get back in: delete the account now
@@ -2450,12 +2460,12 @@ route("DELETE", "/api/projects/:id/invite", (_req, res, { user, params }) => {
   json(res, 204);
 }, { scope: "sharing" });
 
-route("GET", "/api/health", (_req, res) => {
+publicRoute("GET", "/api/health", (_req, res) => {
   one(db.prepare("SELECT 1"));
   json(res, 200, { ok: true });
-}, { auth: false });
+});
 
-route("GET", "/api/invites/:token", (req, res, { params }) => {
+publicRoute("GET", "/api/invites/:token", (req, res, { params }) => {
   const row = one<{ project_id: number; token: string; project_name: string; owner_username: string; member_count: number }>(
     q.inviteByToken,
     params["token"]!,
@@ -2472,7 +2482,7 @@ route("GET", "/api/invites/:token", (req, res, { params }) => {
     ...(alreadyMember ? { projectId: row.project_id } : {}),
   };
   json(res, 200, preview);
-}, { auth: false });
+});
 
 route("POST", "/api/invites/:token/join", (_req, res, { user, params }) => {
   if (user.allowedProjectIds !== null) {
@@ -5255,7 +5265,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       setRequestActor(user);
       // Sliding sessions: keep the cookie alive as long as the session is being used.
       if (user?.via === "session" && user.renewed) res.setHeader("Set-Cookie", sessionCookie(req, user.token, SESSION_DAYS * 86400));
-      if (r.auth && !user) {
+      const ctx = { params: match.groups ?? {}, query: searchParams };
+      if (r.access === "public") return await r.handler(req, res, ctx);
+      if (!user) {
         const hasBearer = typeof req.headers.authorization === "string" && /^Bearer\s+/i.test(req.headers.authorization);
         throw new HttpError(
           401,
@@ -5263,17 +5275,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
           hasBearer ? { "WWW-Authenticate": 'Bearer error="invalid_token"' } : undefined,
         );
       }
-      if (r.auth && user?.via === "token") {
-        if (!r.scope) {
-          throw new HttpError(403, "This endpoint requires a browser session");
-        }
-        if (!user.scopes.has(r.scope)) {
-          throw new HttpError(403, `Missing required scope: ${r.scope}`, {
-            "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${r.scope}"`,
-          });
-        }
+      if (user.via === "token" && r.access === "session-only") throw new HttpError(403, "This endpoint requires a browser session");
+      if (user.via === "token" && r.access !== "session-only" && !user.scopes.has(r.access)) {
+        throw new HttpError(403, `Missing required scope: ${r.access}`, {
+          "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${r.access}"`,
+        });
       }
-      return await r.handler(req, res, { user: user as SessionUser, params: match.groups ?? {}, query: searchParams });
+      return await r.handler(req, res, { ...ctx, user });
     }
     throw new HttpError(404, "Not found");
   } catch (err) {
