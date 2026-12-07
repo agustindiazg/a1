@@ -21,7 +21,7 @@ const FIX: Record<string, string> = {
 
 const BASELINE = "lint-baseline.json";
 // oxlint exits non-zero when it finds anything; the baseline, not its exit code, decides here.
-const out = spawnSync("npx", ["oxlint", "-f", "json"], { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "inherit"] }).stdout;
+const out = spawnSync("npx", ["--no-install", "oxlint", "-f", "json"], { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "inherit"] }).stdout;
 const diagnostics = (JSON.parse(out) as { diagnostics: Diagnostic[] }).diagnostics;
 
 const current: Baseline = {};
