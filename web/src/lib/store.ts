@@ -467,10 +467,50 @@ function remapBody(body: unknown): unknown {
   return { ...rest, ...(listId !== undefined && { projectId: listId }), ...(listIds !== undefined && { projectIds: listIds }) };
 }
 
-async function queueOfflineOp(op: Omit<OutboxOp, "opId" | "createdAt">, opId = newOpId()): Promise<void> {
-  await enqueueOutbox({ ...op, opId, createdAt: Date.now() });
-  const count = (await projectOutbox()).length;
-  set({ pendingOps: count, status: "offline" });
+/** Writes being queued right now (not yet counted in `pendingOps`). */
+let queueing = 0;
+/** The last `createdAt` given to a queued op: the outbox sends in this order, so it never repeats. */
+let lastQueuedAt = 0;
+
+/** A `createdAt` after every op already queued, even within the same millisecond. */
+function nextQueuedAt(): number {
+  lastQueuedAt = Math.max(Date.now(), lastQueuedAt + 1);
+  return lastQueuedAt;
+}
+
+/**
+ * A write must wait in the outbox: the device is offline, or earlier writes are still queued or being
+ * sent (sent directly, it would overtake them).
+ */
+function behindOutbox(): boolean {
+  return !navigator.onLine || flushing || queueing > 0 || state.pendingOps > 0;
+}
+
+/**
+ * Queues a write. `offline`: the network is why (the badge says so). Otherwise it only waits for the
+ * writes queued before it, and the outbox is sent now.
+ */
+async function queueOfflineOp(op: Omit<OutboxOp, "opId" | "createdAt">, opId = newOpId(), offline = !navigator.onLine): Promise<void> {
+  queueing++;
+  try {
+    await enqueueOutbox({ ...op, opId, createdAt: nextQueuedAt() });
+    const count = (await projectOutbox()).length;
+    set({ pendingOps: count, ...(offline ? { status: "offline" as const } : {}) });
+  } finally {
+    queueing--;
+  }
+  if (!offline) void flushOutbox();
+}
+
+/**
+ * Queued ops behind a creation that just went through name its task by the server's id from now on,
+ * so a reload (which forgets temporary ids) still sends them to the right task.
+ */
+async function rewriteQueuedPaths(): Promise<void> {
+  for (const op of await projectOutbox()) {
+    const path = remapPath(op.path);
+    if (path !== op.path) await enqueueOutbox({ ...op, path });
+  }
 }
 
 /** A queued task creation went through: the server's task takes the place of the one made here. */
@@ -494,38 +534,62 @@ async function dropOp(op: OutboxOp): Promise<void> {
   if (op.tempTaskId !== undefined) tempIds.rejected(op.tempTaskId);
 }
 
+/** Something was queued while the outbox was being sent: read it again before stopping. */
+let flushAgain = false;
+
+function takeFlushAgain(): boolean {
+  const again = flushAgain;
+  flushAgain = false;
+  return again;
+}
+
 async function flushOutbox(): Promise<boolean> {
+  if (flushing) flushAgain = true;
   if (flushing || !navigator.onLine) return false;
   flushing = true;
   let flushedAny = false;
   try {
-    const ops = await projectOutbox();
-    set({ pendingOps: ops.length });
-    for (const op of ops) {
-      const path = remapPath(op.path);
-      try {
-        const res = await api<Task | ProjectPrefs | { ok: boolean } | void>(op.method, path, remapBody(op.body));
-        if (op.tempTaskId !== undefined && res && typeof res === "object" && "id" in res) {
-          adoptCreatedTask(op.tempTaskId, normalizeTask(res));
-        }
-        await removeOutboxOp(op.opId);
-        flushedAny = true;
-      } catch (err) {
-        if (err instanceof UnauthorizedError) return false;
-        if (isNetworkError(err)) {
-          set({ status: "offline" });
-          return false;
-        }
-        // Server rejected with 4xx (e.g. task already deleted): drop bad op so queue doesn't jam.
-        await dropOp(op);
-      }
-      const remaining = (await projectOutbox()).length;
-      set({ pendingOps: remaining });
-    }
+    flushAgain = false;
+    do {
+      const sent = await flushQueued();
+      if (sent === null) return false;
+      flushedAny ||= sent;
+    } while (takeFlushAgain());
     return flushedAny;
   } finally {
     flushing = false;
   }
+}
+
+/** One pass over the outbox, oldest first: whether anything went through, or null if it stopped (offline, signed out). */
+async function flushQueued(): Promise<boolean | null> {
+  let flushedAny = false;
+  const ops = await projectOutbox();
+  for (const op of ops) lastQueuedAt = Math.max(lastQueuedAt, op.createdAt);
+  set({ pendingOps: ops.length });
+  for (const op of ops) {
+    const path = remapPath(op.path);
+    try {
+      const res = await api<Task | ProjectPrefs | { ok: boolean } | void>(op.method, path, remapBody(op.body));
+      if (op.tempTaskId !== undefined && res && typeof res === "object" && "id" in res) {
+        adoptCreatedTask(op.tempTaskId, normalizeTask(res));
+        await rewriteQueuedPaths();
+      }
+      await removeOutboxOp(op.opId);
+      flushedAny = true;
+    } catch (err) {
+      if (err instanceof UnauthorizedError) return null;
+      if (isNetworkError(err)) {
+        set({ status: "offline" });
+        return null;
+      }
+      // Server rejected with 4xx (e.g. task already deleted): drop bad op so queue doesn't jam.
+      await dropOp(op);
+    }
+    const remaining = (await projectOutbox()).length;
+    set({ pendingOps: remaining });
+  }
+  return flushedAny;
 }
 
 // ---------- sync ----------
@@ -1354,7 +1418,7 @@ export const actions = {
       ...(assignedTo !== null ? { assignedTo } : {}),
       clientOpId: opId,
     };
-    if (!navigator.onLine) {
+    if (behindOutbox()) {
       await queueOfflineOp({ method: "POST", path: `/api/projects/${projectId}/tasks`, body, tempTaskId: tempId }, opId);
       releaseCreated(optimistic, "queued");
       return true;
@@ -1374,7 +1438,7 @@ export const actions = {
       return true;
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "POST", path: `/api/projects/${projectId}/tasks`, body, tempTaskId: tempId }, opId);
+        await queueOfflineOp({ method: "POST", path: `/api/projects/${projectId}/tasks`, body, tempTaskId: tempId }, opId, true);
         releaseCreated(optimistic, "queued");
         return true;
       }
@@ -1507,7 +1571,7 @@ export const actions = {
     // A task still being created waits for its real id; one queued offline is queued behind its creation.
     const targetId = await tempIds.whenConfirmed(id);
     if (targetId === null) return null;
-    if (!navigator.onLine || isTempId(targetId)) {
+    if (behindOutbox() || isTempId(targetId)) {
       await queueOfflineOp({ method: "PATCH", path: queuedTaskPath(targetId), body: patch });
       return { task: optimistic };
     }
@@ -1526,7 +1590,7 @@ export const actions = {
       return { task: saved, ...(nextTask ? { nextTask } : {}) };
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "PATCH", path: queuedTaskPath(targetId), body: patch });
+        await queueOfflineOp({ method: "PATCH", path: queuedTaskPath(targetId), body: patch }, newOpId(), true);
         return { task: optimistic };
       }
       restoreRow(id, prev);
@@ -1781,7 +1845,7 @@ export const actions = {
     set((s) => ({ tasks: without(s.tasks, id) }));
     const targetId = await tempIds.whenConfirmed(id);
     if (targetId === null) return;
-    if (!navigator.onLine || isTempId(targetId)) {
+    if (behindOutbox() || isTempId(targetId)) {
       await queueOfflineOp({ method: "DELETE", path: queuedTaskPath(targetId) });
       toast("Task deleted", {
         description: prev.title,
@@ -1800,7 +1864,7 @@ export const actions = {
       });
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "DELETE", path: queuedTaskPath(targetId) });
+        await queueOfflineOp({ method: "DELETE", path: queuedTaskPath(targetId) }, newOpId(), true);
         return;
       }
       restoreRow(id, prev);
@@ -1811,7 +1875,7 @@ export const actions = {
   async restoreTask(id: number): Promise<void> {
     const targetId = await tempIds.whenConfirmed(id);
     if (targetId === null) return;
-    if (!navigator.onLine || isTempId(targetId)) {
+    if (behindOutbox() || isTempId(targetId)) {
       await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "restore") });
       return;
     }
@@ -1906,7 +1970,7 @@ export const actions = {
     const optimistic: Project = { ...prev, ...patch };
     set((s) => ({ projects: withEntry(s.projects, projectId, optimistic) }));
     const path = `/api/projects/${projectId}`;
-    if (!navigator.onLine) {
+    if (behindOutbox()) {
       await queueOfflineOp({ method: "PATCH", path, body: patch });
       return;
     }
@@ -1916,7 +1980,7 @@ export const actions = {
       if (state.projects.get(projectId) === optimistic) set((s) => ({ projects: withProject(s.projects, saved) }));
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "PATCH", path, body: patch });
+        await queueOfflineOp({ method: "PATCH", path, body: patch }, newOpId(), true);
         return;
       }
       if (state.projects.get(projectId) === optimistic) set((s) => ({ projects: withEntry(s.projects, projectId, prev) }));
@@ -1928,7 +1992,7 @@ export const actions = {
   async reorderProjects(projectIds: number[]): Promise<void> {
     const prev = state.projects;
     set((s) => ({ projects: reorderProjectMap(s.projects, projectIds) }));
-    if (!navigator.onLine) {
+    if (behindOutbox()) {
       await queueOfflineOp({ method: "PATCH", path: "/api/projects/order", body: { projectIds } });
       return;
     }
@@ -1936,7 +2000,7 @@ export const actions = {
       await api("PATCH", "/api/projects/order", { projectIds });
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "PATCH", path: "/api/projects/order", body: { projectIds } });
+        await queueOfflineOp({ method: "PATCH", path: "/api/projects/order", body: { projectIds } }, newOpId(), true);
         return;
       }
       set({ projects: prev });
@@ -1970,7 +2034,7 @@ export const actions = {
       ...(merged.push ? { push: true } : {}),
     };
     set((s) => ({ prefs: withEntry(s.prefs, projectId, optimistic) }));
-    if (!navigator.onLine) {
+    if (behindOutbox()) {
       await queueOfflineOp({ method: "PATCH", path: `/api/projects/${projectId}/prefs`, body: patch });
       return;
     }
@@ -1979,7 +2043,7 @@ export const actions = {
       if (state.prefs.get(projectId) === optimistic) set((s) => ({ prefs: withEntry(s.prefs, projectId, saved) }));
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "PATCH", path: `/api/projects/${projectId}/prefs`, body: patch });
+        await queueOfflineOp({ method: "PATCH", path: `/api/projects/${projectId}/prefs`, body: patch }, newOpId(), true);
         return;
       }
       // A newer choice may have been made (and saved) meanwhile; don't clobber it.
