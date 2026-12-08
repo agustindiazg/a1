@@ -1,0 +1,86 @@
+// Model-based property tests of the web store: the real web/src/lib/store.ts, bundled and run in
+// simulated pages (test/model), against a reference model of the server. Random sessions create,
+// rename, check and delete tasks, add and check subtasks, press Undo, go offline and online, reload,
+// and get the server's answers late or out of order. Deterministic: fixed seed, virtual time, seeded
+// ids. A failure prints the shrunk session; replay one with `examples`. Explore more with
+//   A1_MODEL_SEED=<n> A1_MODEL_RUNS=<n> node --test test/web-store-model.test.ts
+//
+// Known failures (real bugs these properties found; see KNOWN below) run as `todo`: they report but
+// don't fail `npm test` until fixed. When one is fixed, its todo starts passing: drop the `todo`.
+import { test } from "node:test";
+import fc from "fast-check";
+import { convergenceProblems, intentProblems, invariantProblems, quiesce, requestProblems } from "./model/checks.ts";
+import { opArb, Session, type Op } from "./model/scenario.ts";
+import { World } from "./model/world.ts";
+
+const SEED = Number(process.env["A1_MODEL_SEED"] ?? 20261208);
+const RUNS = Number(process.env["A1_MODEL_RUNS"] ?? 150);
+
+type Case = { ops: Op[]; uuidSeed: number };
+type Checker = (world: World, session: Session) => string[];
+
+const cases = fc.record({ ops: fc.array(opArb, { minLength: 4, maxLength: 40, size: "medium" }), uuidSeed: fc.nat() });
+const without = (...kinds: Op["kind"][]) => cases.map(({ ops, uuidSeed }) => ({ ops: ops.filter((op) => !kinds.includes(op.kind)), uuidSeed }));
+
+async function play({ ops, uuidSeed }: Case): Promise<{ world: World; session: Session }> {
+  const world = new World(uuidSeed);
+  await world.open();
+  await world.serveAll();
+  const session = new Session(world);
+  for (const op of ops) await session.apply(op);
+  await quiesce(world);
+  return { world, session };
+}
+
+function holds(arb: fc.Arbitrary<Case>, checker: Checker, examples: Case[] = []): Promise<void> {
+  const property = fc.asyncProperty(arb, async (c) => {
+    const { world, session } = await play(c);
+    const problems = checker(world, session);
+    if (problems.length > 0) throw new Error(problems.join("\n"));
+  });
+  return fc.assert(property, { seed: SEED, numRuns: RUNS, examples: examples.map((e) => [e]) });
+}
+
+/** The minimal sessions the properties shrank to for each known bug (uuidSeed fixes the outbox's id order). */
+const KNOWN = {
+  sameMsOutboxOrder: { ops: [{ kind: "create", subtasks: 0 }, { kind: "delete", pick: 0 }, { kind: "offline" }, { kind: "process" }, { kind: "create", subtasks: 0 }], uuidSeed: 896804705 },
+  queuedWhileOnline: { ops: [{ kind: "create", subtasks: 0 }, { kind: "offline" }, { kind: "online" }, { kind: "delete", pick: 0 }], uuidSeed: 0 },
+  directWriteOvertakesOutbox: {
+    ops: [{ kind: "create", subtasks: 0 }, { kind: "process" }, { kind: "offline" }, { kind: "delete", pick: 7 }, { kind: "online" }, { kind: "create", subtasks: 0 }, { kind: "check", pick: 0, done: false }, { kind: "undo" }],
+    uuidSeed: 0,
+  },
+  staleRollback: {
+    ops: [{ kind: "create", subtasks: 0 }, { kind: "process" }, { kind: "delete", pick: 0 }, { kind: "addSubtask", pick: 0 }, { kind: "respond", pick: 0 }, { kind: "serve" }, { kind: "addSubtask", pick: 0 }, { kind: "serve" }],
+    uuidSeed: 0,
+  },
+  cachedTempSubtask: { ops: [{ kind: "create", subtasks: 0 }, { kind: "serve" }, { kind: "addSubtask", pick: 0 }, { kind: "wait", ms: 1000 }, { kind: "reload" }], uuidSeed: 0 },
+  waitedEditOvertaken: { ops: [{ kind: "create", subtasks: 0 }, { kind: "edit", pick: 0 }, { kind: "process" }, { kind: "edit", pick: 1 }], uuidSeed: 0 },
+} satisfies Record<string, Case>;
+
+test("online, with late and out-of-order answers and reloads: no temporary id is sent, and client and server agree once quiet", async () => {
+  await holds(without("offline", "online"), (world) => [...requestProblems(world), ...convergenceProblems(world)]);
+});
+
+test(
+  "with network drops too: no temporary id is sent, and client and server agree once quiet",
+  { todo: "known bugs: ops queued in the same millisecond flush in random order (sameMsOutboxOrder); an op queued while online leaves the badge on Offline and waits for the next reconnect (queuedWhileOnline)" },
+  async () => {
+    await holds(cases, (world) => [...requestProblems(world), ...convergenceProblems(world)], [KNOWN.sameMsOutboxOrder, KNOWN.queuedWhileOnline]);
+  },
+);
+
+test(
+  "the store's invariants hold after every change, on every page",
+  { todo: "known bugs: a failed subtask write restores a stale copy of its task (staleRollback); a cached snapshot brings back an unconfirmed subtask after a reload (cachedTempSubtask)" },
+  async () => {
+    await holds(without("offline", "online"), (world) => invariantProblems(world), [KNOWN.staleRollback, KNOWN.cachedTempSubtask]);
+  },
+);
+
+test(
+  "without reloads, every task the user created, renamed, checked or deleted ends up that way on the server",
+  { todo: "known bugs: an edit waiting for its task's creation is overtaken by one made on the live-echo copy of the row (waitedEditOvertaken); a write made right after reconnecting overtakes the queued ones (directWriteOvertakesOutbox)" },
+  async () => {
+    await holds(without("reload"), (world, session) => intentProblems(world, session.intent), [KNOWN.waitedEditOvertaken, KNOWN.directWriteOvertakesOutbox]);
+  },
+);
