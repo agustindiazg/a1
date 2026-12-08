@@ -107,15 +107,24 @@ export function createTempIds(): TempIds {
   };
 }
 
+/** A confirmed task without the subtasks it was cached with that nothing will confirm any more. */
+function withoutLeftoverSubtasks(task: Task, unsynced: ReadonlySet<number>): Task {
+  const subtasks = task.subtasks.filter((st) => !isTempId(st.id) || unsynced.has(st.id));
+  return subtasks.length === task.subtasks.length ? task : { ...task, subtasks };
+}
+
 /**
  * The tasks after a snapshot arrives: the snapshot's own, plus tasks on this device that only exist
- * here. A task with a temporary id is kept only while something will still confirm it (`unsynced`: its
- * creation is queued in the outbox or in flight); otherwise it is a leftover (say, cached while a
- * request was on its way) and the server's list is the truth.
+ * here. A task or subtask with a temporary id is kept only while something will still confirm it
+ * (`unsynced`: its creation is queued in the outbox or in flight); otherwise it is a leftover (say,
+ * cached while a request was on its way) and the server's list is the truth.
  */
 export function mergeSnapshotTasks(fresh: readonly Task[], current: ReadonlyMap<number, Task>, unsynced: ReadonlySet<number>): Map<number, Task> {
   const tasks = new Map<number, Task>();
-  for (const task of fresh) if (!isTempId(task.id) || unsynced.has(task.id)) tasks.set(task.id, task);
+  for (const task of fresh) {
+    if (!isTempId(task.id)) tasks.set(task.id, withoutLeftoverSubtasks(task, unsynced));
+    else if (unsynced.has(task.id)) tasks.set(task.id, task);
+  }
   for (const [id, task] of current) if (isTempId(id) && unsynced.has(id) && !tasks.has(id)) tasks.set(id, task);
   return tasks;
 }

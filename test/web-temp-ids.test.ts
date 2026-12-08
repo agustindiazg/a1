@@ -35,6 +35,16 @@ test("the server's version of a task wins over the local one with the same id", 
   assert.equal(merged.get(7)?.title, "from server");
 });
 
+test("a cached task keeps only the temporary-id subtasks something will still confirm", () => {
+  // cachedTempSubtask: a subtask cached while its creation was on its way came back on every reload.
+  const sub = (id: number) => ({ id, taskId: 7, title: `Sub ${id}`, done: false, position: 1 });
+  const cached = { ...task(7), subtasks: [sub(3), sub(-4), sub(-5)] };
+  const merged = mergeSnapshotTasks([cached], new Map(), new Set([-5]));
+  assert.deepEqual(merged.get(7)?.subtasks.map((st) => st.id), [3, -5]);
+  const clean = task(8);
+  assert.equal(mergeSnapshotTasks([clean], new Map(), new Set()).get(8), clean, "a task without leftovers is kept as is");
+});
+
 test("isTempId: ids below zero are temporary", () => {
   assert.deepEqual([-1, 0, 5].map(isTempId), [true, false, false]);
 });
