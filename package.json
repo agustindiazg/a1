@@ -17,7 +17,8 @@
     "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\"",
     "lint": "node --disable-warning=ExperimentalWarning scripts/lint.ts",
     "measure": "node --disable-warning=ExperimentalWarning scripts/measure.ts",
-    "test:ui": "playwright test"
+    "test:ui": "playwright test",
+    "dead-code": "knip"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -44,6 +45,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "fast-check": "^4.11.0",
+    "knip": "^6.53.0",
     "oxlint": "^1.96.0",
     "oxlint-tsgolint": "^7.0.2009",
     "tailwindcss": "^4.3.5",

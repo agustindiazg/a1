@@ -31,14 +31,6 @@ export function parseIsoDate(iso: string): Date {
   return new Date(y!, m! - 1, d);
 }
 
-export function isOverdue(iso: string | null): boolean {
-  return iso !== null && iso < todayIso();
-}
-
-export function isDueToday(iso: string | null): boolean {
-  return iso !== null && iso === todayIso();
-}
-
 export function isDueTodayOrOverdue(iso: string | null): boolean {
   return iso !== null && iso <= todayIso();
 }
