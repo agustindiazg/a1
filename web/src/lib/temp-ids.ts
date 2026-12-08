@@ -4,21 +4,40 @@
 // still worth keeping when a snapshot arrives. Pure: no store, no DOM.
 import type { Task } from "../../../shared/types.ts";
 
-export const isTempId = (id: number): boolean => id < 0;
+declare const idKind: unique symbol;
+/** A task or subtask id made on this device (below zero) that the server has never seen. */
+export type TempId = number & { readonly [idKind]: "temp" };
+/** A task or subtask id the server gave out. API paths and payloads take only these (see api-paths.ts). */
+export type ServerId = number & { readonly [idKind]: "server" };
+
+export const isTempId = (id: number): id is TempId => id < 0;
+export const isServerId = (id: number): id is ServerId => id > 0;
+
+/** An id the server sent back, checked: a row id from the server is always above zero. */
+export function toServerId(id: number): ServerId {
+  if (!isServerId(id)) throw new RangeError(`Expected an id from the server, got ${id}`);
+  return id;
+}
+
+/** A row's id, as one of the two kinds (row ids are never zero). */
+function rowId(id: number): ServerId | TempId {
+  if (isServerId(id) || isTempId(id)) return id;
+  throw new RangeError(`A row id is never ${id}`);
+}
 
 /**
- * What a waiting action should do once its row's creation is over: send to this id (the real one, or
- * the temporary one again when the creation was queued to send later), or drop (the server refused it).
+ * What a waiting action should do once its row's creation is over: send to this server id, queue behind
+ * the creation with the temporary id (it was queued to send later), or drop (the server refused it).
  */
-export type Confirmation = number | null;
+export type Confirmation = ServerId | TempId | null;
 
 export type TempIds = {
   /** A new temporary id. */
-  next(): number;
+  next(): TempId;
   /** A creation request for `tempId` is on its way. */
   track(tempId: number): void;
   /** The server confirmed `tempId` as `realId`. */
-  settle(tempId: number, realId: number): void;
+  settle(tempId: number, realId: ServerId): void;
   /**
    * The creation is queued in the outbox, to send later (also how the outbox's ops are restored on a
    * new start); whoever waited carries on with the temporary id, to be queued behind it.
@@ -27,7 +46,7 @@ export type TempIds = {
   /** The server refused the creation; whoever waited drops its action. */
   rejected(tempId: number): void;
   /** The real id for `id`, or `id` itself when it isn't a confirmed temporary one. */
-  resolve(id: number): number;
+  resolve(id: number): ServerId | TempId;
   /** `id` once its creation is over: immediately unless a creation request for it is still in flight. */
   whenConfirmed(id: number): Promise<Confirmation>;
   /** Temporary ids that will still be confirmed: their creation is in flight or queued in the outbox. */
@@ -38,7 +57,7 @@ export type TempIds = {
 
 export function createTempIds(): TempIds {
   let last = 0;
-  const confirmed = new Map<number, number>();
+  const confirmed = new Map<number, ServerId>();
   const waiting = new Map<number, ((outcome: Confirmation) => void)[]>();
   const parked = new Set<number>();
 
@@ -48,10 +67,14 @@ export function createTempIds(): TempIds {
     for (const wake of waiters) wake(outcome);
   }
 
-  const resolve = (id: number): number => confirmed.get(id) ?? id;
+  const resolve = (id: number): ServerId | TempId => confirmed.get(id) ?? rowId(id);
 
   return {
-    next: () => --last,
+    next: () => {
+      last -= 1;
+      if (!isTempId(last)) throw new RangeError("Temporary ids count down from -1");
+      return last;
+    },
     track: (tempId) => {
       waiting.set(tempId, waiting.get(tempId) ?? []);
     },
@@ -63,7 +86,7 @@ export function createTempIds(): TempIds {
     queued: (tempId) => {
       parked.add(tempId);
       last = Math.min(last, tempId); // never hand out an id an older session left in the outbox
-      finish(tempId, tempId);
+      finish(tempId, rowId(tempId));
     },
     rejected: (tempId) => {
       parked.delete(tempId);
@@ -95,4 +118,21 @@ export function mergeSnapshotTasks(fresh: readonly Task[], current: ReadonlyMap<
   for (const task of fresh) if (!isTempId(task.id) || unsynced.has(task.id)) tasks.set(task.id, task);
   for (const [id, task] of current) if (isTempId(id) && unsynced.has(id) && !tasks.has(id)) tasks.set(id, task);
   return tasks;
+}
+
+/**
+ * Rows that break the rule above: a task with a temporary id must still be on its way to the server
+ * (`unsynced`), and so must a subtask with one, unless its task is. Empty when all is well; the store
+ * checks this in dev and test builds (see store.ts `checkInvariants`).
+ */
+export function tempIdViolations(tasks: Iterable<Task>, unsynced: ReadonlySet<number>): string[] {
+  const found: string[] = [];
+  for (const task of tasks) {
+    const taskPending = isTempId(task.id) && unsynced.has(task.id);
+    if (isTempId(task.id) && !taskPending) found.push(`task ${task.id} ("${task.title}") has a temporary id but no create in flight or queued`);
+    for (const st of task.subtasks) {
+      if (isTempId(st.id) && !taskPending && !unsynced.has(st.id)) found.push(`subtask ${st.id} ("${st.title}") of task ${task.id} has a temporary id but no create in flight or queued`);
+    }
+  }
+  return found;
 }

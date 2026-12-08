@@ -2,7 +2,7 @@
 // and how an action on an unconfirmed row waits for the server instead of sending a temporary id.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createTempIds, isTempId, mergeSnapshotTasks } from "../web/src/lib/temp-ids.ts";
+import { createTempIds, isServerId, isTempId, mergeSnapshotTasks, tempIdViolations, toServerId } from "../web/src/lib/temp-ids.ts";
 import type { Task } from "../shared/types.ts";
 
 function task(id: number, title = `Task ${id}`): Task {
@@ -55,7 +55,7 @@ test("an action on a row whose creation is in flight waits, then uses the real i
   const action = temp.whenConfirmed(id).then((target) => { sentTo = target; });
   await Promise.resolve();
   assert.equal(sentTo, undefined, "nothing is sent while the creation is in flight");
-  temp.settle(id, 42);
+  temp.settle(id, toServerId(42));
   await action;
   assert.equal(sentTo, 42);
   assert.equal(temp.resolve(id), 42);
@@ -69,7 +69,7 @@ test("every waiting action is woken, in order, and later ones are not held at al
   const order: string[] = [];
   const first = temp.whenConfirmed(id).then((t) => order.push(`first:${t}`));
   const second = temp.whenConfirmed(id).then((t) => order.push(`second:${t}`));
-  temp.settle(id, 9);
+  temp.settle(id, toServerId(9));
   await Promise.all([first, second]);
   assert.deepEqual(order, ["first:9", "second:9"]);
   assert.equal(await temp.whenConfirmed(id), 9);
@@ -99,7 +99,7 @@ test("a queued creation stays unsynced until it is confirmed, and its id is neve
   temp.queued(-5); // restored from the outbox of an earlier session
   assert.deepEqual([...temp.unsynced()], [-5]);
   assert.equal(temp.next(), -6);
-  temp.settle(-5, 70);
+  temp.settle(-5, toServerId(70));
   assert.deepEqual([...temp.unsynced()], []);
   temp.queued(-8);
   temp.rejected(-8);
@@ -119,8 +119,26 @@ test("clearing (sign-out) drops whoever waited and forgets the mapping", async (
   const pending = temp.whenConfirmed(id);
   const other = temp.next();
   temp.track(other);
-  temp.settle(other, 3);
+  temp.settle(other, toServerId(3));
   temp.clear();
   assert.equal(await pending, null);
   assert.equal(temp.resolve(other), other);
+});
+
+test("ids from the server are checked: above zero, never a temporary or zero id", () => {
+  assert.equal(toServerId(7), 7);
+  assert.throws(() => toServerId(-1), RangeError);
+  assert.throws(() => toServerId(0), RangeError);
+  assert.deepEqual([-1, 0, 5].map(isServerId), [false, false, true]);
+});
+
+test("invariant: a temporary-id task or subtask must still be on its way to the server", () => {
+  const withSub = (id: number, subId: number): Task => ({ ...task(id), subtasks: [{ id: subId, taskId: id, title: "sub", done: false, position: 1024 }] });
+  // All good: a real task, an in-flight task with its subtask, a real task with an in-flight subtask.
+  assert.deepEqual(tempIdViolations([task(5), withSub(-1, -2), withSub(6, -3)], new Set([-1, -3])), []);
+  // The ghost of SAM-4 (a temporary task nothing will confirm) and an orphaned temporary subtask.
+  const found = tempIdViolations([task(-4, "Ghost me"), withSub(6, -5)], new Set());
+  assert.equal(found.length, 2);
+  assert.match(found[0] ?? "", /task -4 \("Ghost me"\) has a temporary id/);
+  assert.match(found[1] ?? "", /subtask -5 .* of task 6/);
 });
