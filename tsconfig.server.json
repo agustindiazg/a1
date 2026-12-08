@@ -17,6 +17,7 @@
     "scripts"
   ],
   "exclude": [
-    "test/web-*.test.ts"
+    "test/web-*.test.ts",
+    "test/model"
   ]
 }
