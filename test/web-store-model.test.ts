@@ -61,13 +61,9 @@ test("online, with late and out-of-order answers and reloads: no temporary id is
   await holds(without("offline", "online"), (world) => [...requestProblems(world), ...convergenceProblems(world)]);
 });
 
-test(
-  "with network drops too: no temporary id is sent, and client and server agree once quiet",
-  { todo: "known bugs: ops queued in the same millisecond flush in random order (sameMsOutboxOrder); an op queued while online leaves the badge on Offline and waits for the next reconnect (queuedWhileOnline)" },
-  async () => {
-    await holds(cases, (world) => [...requestProblems(world), ...convergenceProblems(world)], [KNOWN.sameMsOutboxOrder, KNOWN.queuedWhileOnline]);
-  },
-);
+test("with network drops too: no temporary id is sent, and client and server agree once quiet", async () => {
+  await holds(cases, (world) => [...requestProblems(world), ...convergenceProblems(world)], [KNOWN.sameMsOutboxOrder, KNOWN.queuedWhileOnline]);
+});
 
 test(
   "the store's invariants hold after every change, on every page",
@@ -79,7 +75,7 @@ test(
 
 test(
   "without reloads, every task the user created, renamed, checked or deleted ends up that way on the server",
-  { todo: "known bugs: an edit waiting for its task's creation is overtaken by one made on the live-echo copy of the row (waitedEditOvertaken); a write made right after reconnecting overtakes the queued ones (directWriteOvertakesOutbox)" },
+  { todo: "known bug: an edit waiting for its task's creation is overtaken by one made on the live-echo copy of the row (waitedEditOvertaken)" },
   async () => {
     await holds(without("reload"), (world, session) => intentProblems(world, session.intent), [KNOWN.waitedEditOvertaken, KNOWN.directWriteOvertakesOutbox]);
   },
