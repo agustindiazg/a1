@@ -472,6 +472,14 @@
               "position": "number",
               "projectId": "null | number",
               "revision": "number",
+              "tags": {
+                "anyOf": [
+                  "absent",
+                  [
+                    "string"
+                  ]
+                ]
+              },
               "title": "string",
               "updatedAt": "number",
               "updatedBy": "number",
@@ -504,7 +512,15 @@
               ],
               "name": "string",
               "ownerId": "number",
-              "position": "number"
+              "position": "number",
+              "tagColors": {
+                "anyOf": [
+                  "absent",
+                  {
+                    "viaje": "string"
+                  }
+                ]
+              }
             }
           ],
           "tasks": [
@@ -551,6 +567,14 @@
                   "title": "string"
                 }
               ],
+              "tags": {
+                "anyOf": [
+                  "absent",
+                  [
+                    "string"
+                  ]
+                ]
+              },
               "title": "string",
               "updatedAt": "number"
             }
@@ -588,6 +612,22 @@
             }
           ]
         }
+      }
+    ],
+    "GET /api/tag-suggestions": [
+      {
+        "status": 200,
+        "request": null,
+        "response": [
+          "string"
+        ]
+      },
+      {
+        "status": 200,
+        "request": null,
+        "response": [
+          "string"
+        ]
       }
     ],
     "GET /api/tokens": [
@@ -686,6 +726,20 @@
         }
       }
     ],
+    "PATCH /api/links/:id/tags": [
+      {
+        "status": 200,
+        "request": {
+          "action": "string",
+          "tag": "string"
+        },
+        "response": {
+          "tags": [
+            "string"
+          ]
+        }
+      }
+    ],
     "PATCH /api/me": [
       {
         "status": 200,
@@ -742,6 +796,30 @@
         }
       }
     ],
+    "PATCH /api/me/tag-colors": [
+      {
+        "status": 200,
+        "request": {
+          "color": "string",
+          "tag": "string"
+        },
+        "response": {
+          "tagColors": {
+            "ideas": "string"
+          }
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "color": "null",
+          "tag": "string"
+        },
+        "response": {
+          "tagColors": {}
+        }
+      }
+    ],
     "PATCH /api/notes/:id": [
       {
         "status": 200,
@@ -788,6 +866,20 @@
           "updatedAt": "number",
           "updatedBy": "number",
           "updatedVia": "null"
+        }
+      }
+    ],
+    "PATCH /api/notes/:id/tags": [
+      {
+        "status": 200,
+        "request": {
+          "action": "string",
+          "tag": "string"
+        },
+        "response": {
+          "tags": [
+            "string"
+          ]
         }
       }
     ],
@@ -871,6 +963,20 @@
         },
         "response": {
           "muted": "boolean"
+        }
+      }
+    ],
+    "PATCH /api/projects/:id/tag-colors": [
+      {
+        "status": 200,
+        "request": {
+          "color": "string",
+          "tag": "string"
+        },
+        "response": {
+          "tagColors": {
+            "viaje": "string"
+          }
         }
       }
     ],
@@ -1135,6 +1241,32 @@
         }
       }
     ],
+    "PATCH /api/tasks/:id/tags": [
+      {
+        "status": 200,
+        "request": {
+          "action": "string",
+          "tag": "string"
+        },
+        "response": {
+          "tags": [
+            "string"
+          ]
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "action": "string",
+          "tag": "string"
+        },
+        "response": {
+          "tags": [
+            "string"
+          ]
+        }
+      }
+    ],
     "PATCH /api/views/:id": [
       {
         "status": 200,
@@ -1234,6 +1366,28 @@
           "title": "string",
           "url": "string"
         }
+      },
+      {
+        "status": 201,
+        "request": {
+          "projectId": "number",
+          "tags": [
+            "string"
+          ],
+          "url": "string"
+        },
+        "response": {
+          "createdAt": "number",
+          "id": "number",
+          "noteId": "null",
+          "ownerId": "null",
+          "projectId": "number",
+          "tags": [
+            "string"
+          ],
+          "title": "string",
+          "url": "string"
+        }
       }
     ],
     "POST /api/login": [
@@ -1310,6 +1464,31 @@
           "parentId": "null",
           "position": "number",
           "projectId": "number",
+          "revision": "number",
+          "title": "string",
+          "updatedAt": "number",
+          "updatedBy": "number",
+          "updatedVia": "null"
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "body": "string",
+          "projectId": "null",
+          "title": "string"
+        },
+        "response": {
+          "body": "string",
+          "createdAt": "number",
+          "createdBy": "number",
+          "excerpt": "string",
+          "icon": "null",
+          "id": "number",
+          "ownerId": "number",
+          "parentId": "null",
+          "position": "number",
+          "projectId": "null",
           "revision": "number",
           "title": "string",
           "updatedAt": "number",
@@ -1628,6 +1807,40 @@
           },
           "reminders": [],
           "subtasks": [],
+          "title": "string",
+          "updatedAt": "number"
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "clientOpId": "string",
+          "tags": [
+            "string"
+          ],
+          "title": "string"
+        },
+        "response": {
+          "assignedTo": "null",
+          "completedBy": "null",
+          "createdAt": "number",
+          "createdBy": "number",
+          "createdVia": "null",
+          "done": "boolean",
+          "dueDate": "null",
+          "dueTime": "null",
+          "dueTz": "null",
+          "id": "number",
+          "noteId": "null",
+          "position": "number",
+          "priority": "number",
+          "projectId": "number",
+          "recurrence": "null",
+          "reminders": [],
+          "subtasks": [],
+          "tags": [
+            "string"
+          ],
           "title": "string",
           "updatedAt": "number"
         }
@@ -2102,12 +2315,20 @@
       "me": {
         "avatarVersion": "null | number",
         "defaultCompleted": "string",
-        "displayName": "string",
+        "displayName": "null | string",
         "email": "null",
         "guest": "boolean",
         "id": "number",
         "startView": "string",
-        "timezone": "string",
+        "tagColors": {
+          "anyOf": [
+            "absent",
+            {
+              "ideas": "string"
+            }
+          ]
+        },
+        "timezone": "null | string",
         "username": "string"
       }
     },
@@ -2123,6 +2344,14 @@
         "position": "number",
         "projectId": "null | number",
         "revision": "number",
+        "tags": {
+          "anyOf": [
+            "absent",
+            [
+              "string"
+            ]
+          ]
+        },
         "title": "string",
         "updatedAt": "number",
         "updatedBy": "number",
@@ -2162,7 +2391,15 @@
         ],
         "name": "string",
         "ownerId": "number",
-        "position": "number"
+        "position": "number",
+        "tagColors": {
+          "anyOf": [
+            "absent",
+            {
+              "viaje": "string"
+            }
+          ]
+        }
       },
       "tasks": {
         "anyOf": [
@@ -2236,6 +2473,14 @@
             "title": "string"
           }
         ],
+        "tags": {
+          "anyOf": [
+            "absent",
+            [
+              "string"
+            ]
+          ]
+        },
         "title": "string",
         "updatedAt": "number"
       }

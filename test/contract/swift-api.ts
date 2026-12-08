@@ -26,9 +26,11 @@ function apiLiterals(source: string): Map<number, string> {
 }
 
 /**
- * Every "METHOD /api/route" the apps call: literal `"METHOD", "/api/…"` pairs, paths kept in a
- * variable first (`var path = "/api/users?q=…"`, then `send("GET", path)`), and any other /api
- * literal, which is a URL the apps load directly (a photo: `"/api/users/\(id)/avatar?v=…"`) — a GET.
+ * Every "METHOD /api/route" the apps call: literal `"METHOD", "/api/…"` pairs, any /api literal on the
+ * line of a `send("METHOD", …)` call, paths kept in a variable first (`var path = "/api/users?q=…"` or
+ * `let path = id.map { … } ?? "/api/…"`, then `send("GET", path)`), a computed `var path: String`
+ * sent as `send("PATCH", target.path)`, and any other /api literal, which is a URL the apps load
+ * directly (a photo: `"/api/users/\(id)/avatar?v=…"`) — a GET.
  */
 export async function swiftEndpoints(): Promise<string[]> {
   const found = new Set<string>();
@@ -41,7 +43,21 @@ export async function swiftEndpoints(): Promise<string[]> {
       literals.delete(offset);
     };
     for (const m of source.matchAll(new RegExp(`"(${METHODS})",(\\s*)"/api/`, "g"))) claim(m.index + (m[1] ?? "").length + 3 + (m[2] ?? "").length, m[1]);
-    for (const m of source.matchAll(/var path = "\/api\/[^"]*"[\s\S]{0,400}?\b(?:send|request)\("(GET|POST|PATCH|PUT|DELETE)", path/g)) claim(m.index + "var path = ".length, m[1]);
+    const claimIn = (start: number, end: number, method: string | undefined) => {
+      for (const offset of literals.keys()) if (offset >= start && offset < end) claim(offset, method);
+    };
+    // `send("GET", projectId.map { "/api/a?projectId=\($0)" } ?? "/api/a")`: every literal in the call's line.
+    for (const m of source.matchAll(new RegExp(`\\b(?:send|request)\\("(${METHODS})",[^\\n]*`, "g"))) claimIn(m.index, m.index + m[0].length, m[1]);
+    // `let path = projectId.map { "/api/a/\($0)" } ?? "/api/b"`, then `send("PATCH", path)`.
+    for (const m of source.matchAll(/(?:var|let) path = [^\n]*"\/api\/[^\n]*[\s\S]{0,400}?\b(?:send|request)\("(GET|POST|PATCH|PUT|DELETE)", path\b/g)) {
+      claimIn(m.index, m.index + m[0].indexOf("\n"), m[1]);
+    }
+    // A computed `var path: String { switch self { case …: "/api/…" } }` sent as `send("PATCH", target.path, …)`.
+    const sentPaths = new Set([...source.matchAll(new RegExp(`\\b(?:send|request)\\("(${METHODS})", \\w+\\.path\\b`, "g"))].map((m) => m[1]));
+    const [pathMethod] = sentPaths;
+    if (sentPaths.size === 1) {
+      for (const m of source.matchAll(/var path: String \{[\s\S]*?\n {2}\}/g)) claimIn(m.index, m.index + m[0].length, pathMethod);
+    }
     for (const path of literals.values()) found.add(`GET ${routeOf(path)}`);
   }
   return [...found].sort();

@@ -6,7 +6,7 @@ import { startServer, subscribe } from "../helpers.ts";
 import { signup, type Account, type Ctx } from "./context.ts";
 import { Recorder, type Exchange } from "./recorder.ts";
 import { authScenarios, meScenarios, sessionScenarios, tokenScenarios } from "./scenarios-account.ts";
-import { adminScenarios, leaveScenarios, linkScenarios, noteScenarios, sharingScenarios, viewScenarios } from "./scenarios-more.ts";
+import { adminScenarios, leaveScenarios, linkScenarios, noteScenarios, sharingScenarios, tagScenarios, viewScenarios } from "./scenarios-more.ts";
 import { dueReminder, projectScenarios, taskScenarios } from "./scenarios-tasks.ts";
 import { merge, shapeOf, type Shape } from "./shape.ts";
 
@@ -43,6 +43,7 @@ async function scenarios(ctx: Ctx, a: Account, b: Account): Promise<Stream> {
   const bStream = await subscribe(ctx.base, b.c.cookie); // b coming online: "presence" for a
   await noteScenarios(ctx, a, projectId);
   await linkScenarios(ctx, a, projectId);
+  await tagScenarios(ctx, a, projectId);
   await viewScenarios(ctx, a, projectId);
   await meScenarios(ctx, a);
   await tokenScenarios(ctx, a);

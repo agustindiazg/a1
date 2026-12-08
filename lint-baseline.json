@@ -11,7 +11,7 @@
     "typescript(no-unsafe-type-assertion)": 5
   },
   "server/index.ts": {
-    "eslint(complexity)": 29,
+    "eslint(complexity)": 31,
     "eslint(max-depth)": 1,
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 2,
@@ -21,15 +21,15 @@
     "typescript(no-base-to-string)": 2,
     "typescript(no-misused-promises)": 1,
     "typescript(no-misused-spread)": 1,
-    "typescript(no-non-null-assertion)": 69,
+    "typescript(no-non-null-assertion)": 75,
     "typescript(no-unnecessary-condition)": 7,
     "typescript(no-unnecessary-type-assertion)": 1,
-    "typescript(no-unsafe-type-assertion)": 27,
+    "typescript(no-unsafe-type-assertion)": 30,
     "typescript(prefer-nullish-coalescing)": 4,
     "unicorn(no-useless-spread)": 8
   },
   "server/mcp.ts": {
-    "eslint(complexity)": 3,
+    "eslint(complexity)": 4,
     "eslint(max-depth)": 2,
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 3,
@@ -72,6 +72,9 @@
     "eslint(complexity)": 3,
     "typescript(no-non-null-assertion)": 9,
     "typescript(no-unsafe-type-assertion)": 3
+  },
+  "shared/tags.ts": {
+    "typescript(no-non-null-assertion)": 1
   },
   "shared/text-merge.ts": {
     "eslint(complexity)": 2,
@@ -118,6 +121,11 @@
     "typescript(no-non-null-assertion)": 11,
     "typescript(no-unsafe-type-assertion)": 6,
     "typescript(require-array-sort-compare)": 1
+  },
+  "test/mcp-tags.test.ts": {
+    "eslint(complexity)": 1,
+    "typescript(no-non-null-assertion)": 6,
+    "typescript(no-unsafe-type-assertion)": 2
   },
   "test/mcp.test.ts": {
     "eslint(complexity)": 3,
@@ -168,6 +176,11 @@
     "eslint(max-lines)": 1,
     "typescript(no-non-null-assertion)": 10,
     "typescript(no-unsafe-type-assertion)": 1
+  },
+  "test/tags.test.ts": {
+    "eslint(max-params)": 1,
+    "typescript(no-non-null-assertion)": 2,
+    "typescript(no-unnecessary-condition)": 1
   },
   "test/task-update.test.ts": {
     "typescript(no-unnecessary-condition)": 1
@@ -334,6 +347,7 @@
     "eslint(max-lines-per-function)": 2,
     "react(purity)": 1,
     "react(refs)": 1,
+    "react(set-state-in-effect)": 1,
     "typescript(no-misused-promises)": 2,
     "typescript(no-non-null-assertion)": 9,
     "typescript(no-unsafe-type-assertion)": 2,
@@ -390,6 +404,12 @@
     "eslint(complexity)": 1,
     "typescript(no-unsafe-type-assertion)": 1
   },
+  "web/src/components/TagField.tsx": {
+    "eslint(max-lines)": 1,
+    "eslint(max-lines-per-function)": 1,
+    "typescript(no-misused-promises)": 1,
+    "typescript(no-unsafe-type-assertion)": 1
+  },
   "web/src/components/TaskDetailPane.tsx": {
     "eslint(complexity)": 2,
     "eslint(max-lines)": 1,
@@ -407,7 +427,7 @@
     "eslint(max-lines-per-function)": 1,
     "typescript(no-non-null-assertion)": 5,
     "typescript(no-unsafe-type-assertion)": 7,
-    "typescript(prefer-nullish-coalescing)": 7
+    "typescript(prefer-nullish-coalescing)": 8
   },
   "web/src/components/TaskQuickActions.tsx": {
     "eslint(complexity)": 1,
@@ -489,7 +509,7 @@
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 2,
     "eslint(no-unused-expressions)": 1,
-    "typescript(no-non-null-assertion)": 2,
+    "typescript(no-non-null-assertion)": 1,
     "typescript(no-unnecessary-condition)": 6,
     "typescript(no-unsafe-type-assertion)": 3,
     "typescript(prefer-nullish-coalescing)": 1
