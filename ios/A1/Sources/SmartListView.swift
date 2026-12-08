@@ -59,6 +59,16 @@ struct SmartListView: View {
   @AppStorage("a1.sort.today") private var todaySortRaw = TaskSort.manual.rawValue
   @AppStorage("a1.sort.all") private var allSortRaw = TaskSort.manual.rawValue
   @AppStorage("a1.sort.assigned") private var assignedSortRaw = TaskSort.manual.rawValue
+  /// Próximos as a list (by day) or as a calendar for organizing the week (iPhone and iPad). Saved on this device.
+  @AppStorage("a1.upcoming.calendar") private var upcomingAsCalendar = false
+
+  private var showsCalendar: Bool {
+    #if os(iOS)
+    kind == .upcoming && upcomingAsCalendar
+    #else
+    false
+    #endif
+  }
 
   /// This view's sort choice, or nil where there's no sort menu (Próximos is grouped by day).
   private var sortRaw: Binding<String>? {
@@ -85,7 +95,11 @@ struct SmartListView: View {
       #if os(macOS)
       macContent(g)
       #else
-      iosContent(g)
+      if showsCalendar {
+        PlanCalendarView()
+      } else {
+        iosContent(g)
+      }
       #endif
     }
     #if os(macOS)
@@ -95,6 +109,11 @@ struct SmartListView: View {
     .modifier(OptionalNavigationSubtitle(subtitle: kind == .today ? todaySubtitle : nil))
     #endif
     .toolbar {
+      #if os(iOS)
+      if kind == .upcoming {
+        ToolbarItem(placement: .a1Trailing) { ViewModeMenu(asCalendar: $upcomingAsCalendar) }
+      }
+      #endif
       if let sortRaw {
         ToolbarItem(placement: .a1Trailing) {
           Menu {

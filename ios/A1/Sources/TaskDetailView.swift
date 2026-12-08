@@ -165,7 +165,7 @@ struct TaskDetailView: View {
         .padding(.vertical, 2)
       }
 
-      // MARK: Primary task actions (due date, assignee, priority, project)
+      // MARK: Primary task actions (due date, assignee, priority, project, tags)
       Section {
         dueDateRow(task: task)
         if shared {
@@ -173,6 +173,9 @@ struct TaskDetailView: View {
         }
         priorityRow(task: task)
         projectRow(task: task, currentProject: project)
+        TagsRow(tags: task.tags, projectId: project.id) { tag, add in
+          store.setTag(.task(task.id), tag, add: add)
+        }
       }
 
       // MARK: Subtasks (hidden until there are some, or "Agregar subtarea" in ⋯)

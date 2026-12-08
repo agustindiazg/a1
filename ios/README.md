@@ -2,6 +2,8 @@
 
 A native multiplatform SwiftUI app that uses the same server as the web app: same API, same session cookie, and the same live sync over Server-Sent Events. Requires iOS 26 / iPadOS 26 / macOS 26 or later (Liquid Glass). The screens and menus follow the web app's mobile layout: tabs for Listas, Hoy, Perfil and Buscar (navigation only), "Nueva tarea" as the "+" action in the top bar, "Nueva lista" at the end of "Mis listas", settings under Perfil, and the same ⋯ project menu and task menu.
 
+On iPhone and iPad, Próximos and every project can also be shown as a calendar (the toolbar's Lista / Calendario button, saved per device): a week strip that opens into the month when pulled down, the selected day's tasks, and the undated tasks, which a swipe right schedules on that day (`PlanCalendarView`). The Mac keeps the list.
+
 On iPad (regular width) and macOS the same screens are arranged like Reminders: a sidebar with Buscar, Hoy, Próximos, Asignadas, every project and the profile, and the selected one beside it (`SplitRootView`). Narrow iPad windows (Split View, Slide Over, small Stage Manager windows) switch to the iPhone tab layout and keep the same screen open. Sheets open as centered forms, projects and tasks have right-click menus (plus a hover `⋯` button on macOS), and keyboard shortcuts are in the menu bar: ⌘N new task, ⇧⌘N new project, ⌘F search, ⌘1 Hoy, ⌘2 Próximos, ⌘3 Asignadas a mí, ⌘, profile/settings, ⌘R refresh (macOS).
 
 ```
@@ -41,7 +43,7 @@ PORT=3917 DATABASE_PATH=:memory: npm start &          # from the repo root
 A1_TEST_SERVER=http://localhost:3917 swift test       # adds live tests against a real server
 ```
 
-End-to-end UI tests (`A1UITests`) drive the real app in a simulator against the dev server on `:3000`. Run them on an iPhone and on an iPad simulator: each layout has its own tests and skips the other's. They cover notes (a checkbox line typed in a note becomes a task in "My tasks"), the guest flow (projects home, "+" new task, tap to complete, the task and project menus, delete and undo, project settings, share and invite link, Today, Search), the Perfil tab and settings, search from the top bar, the iPad sidebar (projects, new task, task menu, Hoy, search, profile, rotation), and a task written from "another device" over HTTP showing up live in the app:
+End-to-end UI tests (`A1UITests`) drive the real app in a simulator against the dev server on `:3000`. Run them on an iPhone and on an iPad simulator: each layout has its own tests and skips the other's. They cover the calendar view (week, month, scheduling an undated task, adding to a day, swiping between days), notes (a checkbox line typed in a note becomes a task in "My tasks"), the guest flow (projects home, "+" new task, tap to complete, the task and project menus, delete and undo, project settings, share and invite link, Today, Search), the Perfil tab and settings, search from the top bar, the iPad sidebar (projects, new task, task menu, Hoy, search, profile, rotation), and a task written from "another device" over HTTP showing up live in the app:
 
 ```sh
 cd ios
@@ -50,6 +52,8 @@ TEST_RUNNER_SHOTS=/tmp/a1-shots xcodebuild test -project A1.xcodeproj -scheme A1
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
   -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5)'
 ```
+
+To keep the simulator you use day to day signed in and your local data untouched, run them on another simulator against a throwaway server: start `PORT=3917 DATABASE_PATH=:memory: npm start` from the repo root and add `A1_SERVER_URL=http://localhost:3917` plus `TEST_RUNNER_A1_TEST_SERVER=http://localhost:3917` to the command.
 
 The `A1Kit` live tests sign in two "devices" as the same user, each with its own cookie jar. They check that adding, completing, editing, deleting, undoing and creating projects on one device all reach the other one live.
 

@@ -1,3 +1,4 @@
+import { EntityTags } from "@/components/TagField";
 import {
   useEffect,
   useLayoutEffect,
@@ -707,6 +708,9 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
               </MenuContent>
             </Menu>
           )}
+
+          {/* Tags chip */}
+          <EntityTags entity="tasks" id={task.id} tags={task.tags} projectId={project.id} />
         </div>
       </div>
 

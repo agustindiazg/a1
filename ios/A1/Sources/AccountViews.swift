@@ -85,8 +85,10 @@ struct ProfileView: View {
             if me.guest { nav.confirm = .guestSignOut } else { Task { await store.logout() } }
           } label: {
             ProfileActionRow(chevron: false) {
-              ProfileRowLabel("Cerrar sesión", systemImage: "rectangle.portrait.and.arrow.right", tint: .red)
-                .foregroundStyle(.red)
+              ProfileRowLabel(
+                "Cerrar sesión", systemImage: "rectangle.portrait.and.arrow.right", tint: .red, destructive: true
+              )
+              .foregroundStyle(.red)
             }
           }
           .buttonStyle(.plain)
@@ -168,38 +170,42 @@ struct ProfileView: View {
   }
 }
 
-/// A Perfil row: a white symbol on a colored rounded square, then the title (System Settings style).
+/// A Perfil row. Mac: a white symbol on a colored rounded square (System Settings style). iPhone and iPad: a
+/// plain accent-colored symbol, like the rows in Búsqueda (red when destructive).
 struct ProfileRowLabel: View {
   let title: String
   let systemImage: String
   let tint: Color
+  let destructive: Bool
 
-  init(_ title: String, systemImage: String, tint: Color) {
+  init(_ title: String, systemImage: String, tint: Color, destructive: Bool = false) {
     self.title = title
     self.systemImage = systemImage
     self.tint = tint
+    self.destructive = destructive
   }
 
-  #if os(macOS)
-  private let tile: CGFloat = 22
-  private let radius: CGFloat = 6
-  private let symbolSize: CGFloat = 11
-  #else
-  private let tile: CGFloat = 29
-  private let radius: CGFloat = 7
-  private let symbolSize: CGFloat = 14
-  #endif
-
   var body: some View {
+    #if os(macOS)
     Label {
       Text(title)
     } icon: {
       Image(systemName: systemImage)
-        .font(.system(size: symbolSize, weight: .semibold))
+        .font(.system(size: 11, weight: .semibold))
         .foregroundStyle(.white)
-        .frame(width: tile, height: tile)
-        .background(tint.gradient, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .frame(width: 22, height: 22)
+        .background(tint.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
+    #else
+    HStack(spacing: 12) {
+      Image(systemName: systemImage.replacingOccurrences(of: ".fill", with: ""))
+        .font(.body)
+        .foregroundStyle(destructive ? Color.red : Color.accentColor)
+        .frame(width: 28)
+      Text(title)
+        .foregroundStyle(destructive ? Color.red : Color.primary)
+    }
+    #endif
   }
 }
 

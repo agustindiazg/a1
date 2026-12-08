@@ -21,6 +21,7 @@ import { UserAvatar } from "@/components/ui/user-avatar";
 import { formatDueDateTime } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { actions, displayName, displayNameOf, getState, profileOf } from "@/lib/store";
+import { TagPills } from "@/components/TagField";
 import { cn } from "@/lib/utils";
 import { formatRecurrenceSummary } from "../../../shared/recurrence.ts";
 import type { Project, Task, TaskPriority } from "../../../shared/types.ts";
@@ -319,7 +320,8 @@ export function TaskItem({
   const hasDragSlot = draggable || reserveDragSpace;
   // The note this task is a checkbox line of (read at render: rows re-render with their task).
   const fromNote = task.noteId !== null ? getState().notes.get(task.noteId) : undefined;
-  const hasMetaLine = Boolean(meta || due || task.recurrence || hasPendingReminder || subtaskTotal > 0 || projectBadge || fromNote);
+  const tags = task.tags ?? [];
+  const hasMetaLine = Boolean(meta || due || task.recurrence || hasPendingReminder || subtaskTotal > 0 || projectBadge || fromNote || tags.length);
   const showQuickActions = Boolean(onAction && !editing && !task.done && dragState !== "dragging");
   // Desktop hover controls in the right-hand column (delete, ⋯ and, in shared projects, the assign circle).
   const deskControls = Boolean(onAction && showQuickActions);
@@ -606,6 +608,14 @@ export function TaskItem({
                     {fromNote.icon ? <span aria-hidden="true">{fromNote.icon}</span> : <NotebookTextIcon aria-hidden="true" className="size-3.5 md:size-3" />}
                     <span className="max-w-[16ch] truncate">{fromNote.title}</span>
                   </button>
+                )}
+                {tags.length > 0 && (
+                  <span
+                    aria-label={`${t("tags.label", locale)}: ${tags.join(", ")}`}
+                    className={cn("inline-flex min-w-0 max-w-[32ch] items-center", showQuickActions && "qa-hide-on-hover")}
+                  >
+                    <TagPills tags={tags} colors={getState().projects.get(task.projectId)?.tagColors} size="sm" className="flex-nowrap overflow-hidden" />
+                  </span>
                 )}
                 {meta && <span className={cn(showQuickActions && "qa-hide-on-hover")}>{meta}</span>}
                 {onAction && showQuickActions && (
