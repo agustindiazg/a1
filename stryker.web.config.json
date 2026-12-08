@@ -1,0 +1,42 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "_comment": "npm run mutation (not part of npm test): the web store and its temporary-id bookkeeping, against the tests that drive them.",
+  "testRunner": "command",
+  "commandRunner": {
+    "command": "node --disable-warning=ExperimentalWarning --test test/web-temp-ids.test.ts test/web-store-model.test.ts test/web-view-route.test.ts"
+  },
+  "mutate": [
+    "web/src/lib/temp-ids.ts",
+    "web/src/lib/api-paths.ts",
+    "web/src/lib/store.ts"
+  ],
+  "ignorePatterns": [
+    "ios",
+    "dist",
+    "design",
+    "assets",
+    "deploy",
+    "test-results",
+    "playwright-report",
+    "reports",
+    "data"
+  ],
+  "coverageAnalysis": "off",
+  "concurrency": 6,
+  "timeoutMS": 20000,
+  "reporters": [
+    "json",
+    "clear-text",
+    "progress-append-only"
+  ],
+  "jsonReporter": {
+    "fileName": "reports/mutation/web.json"
+  },
+  "tempDirName": ".stryker-tmp",
+  "cleanTempDir": "always",
+  "tsconfigFile": "no-tsconfig-for-stryker.json",
+  "disableTypeChecks": false,
+  "timeoutFactor": 1.5,
+  "incremental": true,
+  "incrementalFile": "reports/mutation/web-incremental.json"
+}

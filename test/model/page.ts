@@ -123,6 +123,15 @@ function browserGlobals(hooks: PageHooks, events: EventTarget, docEvents: EventT
   };
 }
 
+/**
+ * `npm run mutation` (StrykerJS) picks the mutant to switch on from process.env, which code in this
+ * vm can't see: hand the store the same choice through Stryker's global namespace.
+ */
+function mutationGlobals(): Record<string, unknown> {
+  const activeMutant = process.env["__STRYKER_ACTIVE_MUTANT__"];
+  return activeMutant === undefined ? {} : { __stryker__: { activeMutant } };
+}
+
 /** `events` are the window's (online, offline), `docEvents` the document's (visibilitychange). */
 export type Page = { id: number; api: PageApi; context: Context; events: EventTarget; docEvents: EventTarget; errors: string[] };
 
@@ -131,7 +140,7 @@ export async function openPage(hooks: PageHooks): Promise<Page> {
   const events = new EventTarget();
   const docEvents = new EventTarget();
   const errors: string[] = [];
-  const context = createContext({ ...browserGlobals(hooks, events, docEvents), reportError: (err: unknown) => errors.push(String(err)) });
+  const context = createContext({ ...browserGlobals(hooks, events, docEvents), ...mutationGlobals(), reportError: (err: unknown) => errors.push(String(err)) });
   runInContext(
     `globalThis.window = globalThis; globalThis.self = globalThis;
      const RealDate = Date;

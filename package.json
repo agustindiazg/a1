@@ -18,7 +18,8 @@
     "lint": "node --disable-warning=ExperimentalWarning scripts/lint.ts",
     "measure": "node --disable-warning=ExperimentalWarning scripts/measure.ts",
     "test:ui": "playwright test",
-    "dead-code": "knip"
+    "dead-code": "knip",
+    "mutation": "node --disable-warning=ExperimentalWarning scripts/mutation.ts"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -39,6 +40,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
+    "@stryker-mutator/core": "^10.1.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
