@@ -4,8 +4,6 @@
   "exports server/mcp.ts SUPPORTED_PROTOCOL_VERSIONS",
   "exports shared/recurrence.ts isValidIsoDate",
   "exports shared/types.ts PROJECT_SORT_MODES",
-  "exports web/src/lib/dates.ts isDueToday",
-  "exports web/src/lib/dates.ts isOverdue",
   "exports web/src/lib/dates.ts parseIsoDate",
   "exports web/src/lib/dates.ts toIsoDate",
   "exports web/src/lib/env.ts APP_ENV",
