@@ -275,7 +275,8 @@ private struct TaskRowContent: View {
     let subTotal = task.subtasks.count
     let subDone = task.subtasks.filter(\.done).count
     let note = task.noteId.flatMap { store.notes[$0] }
-    if showDue || showPriority || subTotal > 0 || project != nil || doneBy != nil || note != nil {
+    let tags = task.tags
+    if showDue || showPriority || subTotal > 0 || project != nil || doneBy != nil || note != nil || !tags.isEmpty {
       HStack(spacing: 6) {
         if showDue, let due = task.dueDate {
           DueLabel(iso: due, dueTime: task.dueTime, hasReminder: task.hasPendingReminder, hasRecurrence: task.recurrence != nil)
@@ -347,8 +348,14 @@ private struct TaskRowContent: View {
           }
           .foregroundStyle(.secondary)
         }
-        if let doneBy {
+        if !tags.isEmpty {
           if showDue || showPriority || subTotal > 0 || project != nil || note != nil {
+            Text("·").font(.caption).foregroundStyle(.tertiary)
+          }
+          TagPills(tags: tags, projectId: task.projectId)
+        }
+        if let doneBy {
+          if showDue || showPriority || subTotal > 0 || project != nil || note != nil || !tags.isEmpty {
             Text("·").font(.caption).foregroundStyle(.tertiary)
           }
           Text("Completada por \(doneBy.name)").font(.caption).foregroundStyle(.secondary).lineLimit(1)

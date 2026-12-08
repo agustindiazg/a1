@@ -1,6 +1,6 @@
 // Contract scenarios: sharing, notes, links, custom views and admin, with the bodies the Swift apps
-// send (APIClient+More.swift, APIClient+Notes.swift, Links.swift, CustomViews.swift, Admin.swift).
-import type { CustomView, Note, SavedLink } from "../../shared/types.ts";
+// send (APIClient+More.swift, APIClient+Notes.swift, Links.swift, Tags.swift, CustomViews.swift, Admin.swift).
+import type { CustomView, Note, SavedLink, Task } from "../../shared/types.ts";
 import { bodyOf, makeSuperAdmin, signup, type Account, type Ctx } from "./context.ts";
 
 /** Shares `projectId` with b (by username and by id), and has b come online and rename itself. */
@@ -40,6 +40,23 @@ export async function linkScenarios(ctx: Ctx, a: Account, projectId: number): Pr
   await rec.call(a.c, "GET /api/links");
   await rec.call(a.c, `PATCH /api/links/${link.id}`, { projectId: null });
   bodyOf(await rec.call(a.c, `DELETE /api/links/${link.id}`), "delete link");
+}
+
+/** Tags on a task, a note and a link, suggestions, and tag colors in a project and on private items (Tags.swift). */
+export async function tagScenarios(ctx: Ctx, a: Account, projectId: number): Promise<void> {
+  const { rec } = ctx;
+  const task = bodyOf(await rec.call<Task>(a.c, `POST /api/projects/${projectId}/tasks`, { title: "Tagged", tags: ["Viaje"], clientOpId: "contract-tagged" }), "tagged task");
+  bodyOf(await rec.call(a.c, `PATCH /api/tasks/${task.id}/tags`, { tag: "Urgente", action: "add" }), "tag task");
+  bodyOf(await rec.call(a.c, `PATCH /api/tasks/${task.id}/tags`, { tag: "Urgente", action: "remove" }), "untag task");
+  const note = bodyOf(await rec.call<Note>(a.c, "POST /api/notes", { projectId: null, title: "Tagged note", body: "" }), "note to tag");
+  bodyOf(await rec.call(a.c, `PATCH /api/notes/${note.id}/tags`, { tag: "Ideas", action: "add" }), "tag note");
+  const link = bodyOf(await rec.call<SavedLink>(a.c, "POST /api/links", { url: "https://example.com/tagged", projectId, tags: ["Viaje"] }), "tagged link");
+  bodyOf(await rec.call(a.c, `PATCH /api/links/${link.id}/tags`, { tag: "Leer", action: "add" }), "tag link");
+  await rec.call(a.c, `GET /api/tag-suggestions?projectId=${projectId}`);
+  await rec.call(a.c, "GET /api/tag-suggestions");
+  bodyOf(await rec.call(a.c, `PATCH /api/projects/${projectId}/tag-colors`, { tag: "Viaje", color: "green" }), "project tag color");
+  bodyOf(await rec.call(a.c, "PATCH /api/me/tag-colors", { tag: "Ideas", color: "blue" }), "private tag color");
+  bodyOf(await rec.call(a.c, "PATCH /api/me/tag-colors", { tag: "Ideas", color: null }), "reset private tag color");
 }
 
 export async function viewScenarios(ctx: Ctx, a: Account, projectId: number): Promise<void> {

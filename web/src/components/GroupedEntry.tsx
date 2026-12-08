@@ -4,10 +4,12 @@ import { ChevronRightIcon, PlusIcon } from "lucide-react";
 /** Body shared by note and link rows; the caller supplies its native button or anchor. */
 export const groupedEntryTargetClass = "flex min-h-[56px] w-full min-w-0 items-center gap-3 px-3.5 py-2.5 text-left";
 
-export function GroupedEntryContent({ icon, title, subtitle, trailing, chevron = false }: {
+export function GroupedEntryContent({ icon, title, subtitle, tags, trailing, chevron = false }: {
   icon: ReactNode;
   title: string;
   subtitle?: string;
+  /** A line under the subtitle (the item's tag pills). */
+  tags?: ReactNode;
   trailing?: ReactNode;
   chevron?: boolean;
 }) {
@@ -17,6 +19,7 @@ export function GroupedEntryContent({ icon, title, subtitle, trailing, chevron =
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-[16px] md:text-[14.5px] md:font-medium">{title}</span>
         {subtitle && <span className="truncate text-[13px] text-muted-foreground md:text-[12.5px]">{subtitle}</span>}
+        {tags}
       </span>
       {trailing && <span className="shrink-0 text-[12.5px] text-muted-foreground tabular-nums">{trailing}</span>}
       {chevron && <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/45 md:hidden" />}

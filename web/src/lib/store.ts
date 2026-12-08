@@ -1297,6 +1297,7 @@ export const actions = {
       subtasks?: string[];
       reminders?: ReminderInput[];
       assignedTo?: number | null;
+      tags?: string[];
     } = {},
   ): Promise<boolean> {
     const tempId = tempIds.next();
@@ -1328,6 +1329,7 @@ export const actions = {
       priority,
       recurrence,
       subtasks: optimisticSubtasks,
+      ...(opts.tags?.length ? { tags: opts.tags } : {}),
       reminders: [],
       assignedTo,
       noteId: null,
@@ -1348,6 +1350,7 @@ export const actions = {
       ...(recurrence ? { recurrence } : {}),
       ...(opts.subtasks && opts.subtasks.length > 0 ? { subtasks: opts.subtasks } : {}),
       ...(opts.reminders && opts.reminders.length > 0 ? { reminders: opts.reminders } : {}),
+      ...(opts.tags?.length ? { tags: opts.tags } : {}),
       ...(assignedTo !== null ? { assignedTo } : {}),
       clientOpId: opId,
     };

@@ -641,7 +641,18 @@ export type UserRow = {
   start_view: StartView;
   timezone: string | null;
 };
+// Labels belong to their entity. Moves, deletes and visibility use the existing lifecycle.
+// (Databases from the first tags prototype also have projects.tags; nothing reads it.)
+for (const table of ["tasks", "notes", "links"]) {
+  if (!hasColumn(table, "tags")) db.exec(`ALTER TABLE ${table} ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'`);
+}
+// Tag colors belong to the place the tags live in: a project, or a person's private notes and links.
+for (const table of ["projects", "users"]) {
+  if (!hasColumn(table, "tag_colors")) db.exec(`ALTER TABLE ${table} ADD COLUMN tag_colors TEXT NOT NULL DEFAULT '{}'`);
+}
+
 export type ProjectRow = {
+  tag_colors: string;
   id: number;
   name: string;
   description: string | null;
@@ -738,6 +749,7 @@ export type TaskReminderRow = {
   created_at: number;
 };
 export type NoteRow = {
+  tags: string;
   id: number;
   project_id: number | null;
   owner_id: number | null;
@@ -769,6 +781,7 @@ export type NoteRevisionRow = {
   updated_at: number;
 };
 export type TaskRow = {
+  tags: string;
   id: number;
   project_id: number;
   title: string;

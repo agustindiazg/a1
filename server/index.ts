@@ -11,6 +11,9 @@ import {
   type ApiTokenRow, type NoteRevisionRow, type NoteRow, type ProjectPrefsRow, type ProjectRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow,
 } from "./db.ts";
 import {
+  cleanTag, matchesTag, tagColor, tagKey, TAG_COLOR_LIMIT, TAG_COLORS, TAG_LIMIT, TAG_MAX_LENGTH, uniqueTags, type TagColor, type TagColors,
+} from "../shared/tags.ts";
+import {
   NoteOpError, appendMarkdown, applyEdits, cleanSnippet, excerptOf, ftsQuery, parseLinkLines, parseTaskLines, renderLinkLine, renderTaskLine,
   rewriteLines, type LinkLine, type TaskLine,
 } from "./notes.ts";
@@ -356,7 +359,10 @@ const q = {
     ORDER BY COALESCE(last_used_at, created_at) DESC, id DESC`),
   sessionById: db.prepare("SELECT token FROM sessions WHERE id = ? AND user_id = ?"),
   otherSessionTokens: db.prepare("SELECT token FROM sessions WHERE user_id = ? AND token != ?"),
-  me: db.prepare(`SELECT ${PROFILE_COLS}, u.super_admin, u.is_guest, u.email, u.default_completed, u.start_view, u.timezone FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id = ?`),
+  userTagColors: db.prepare("SELECT tag_colors FROM users WHERE id = ?"),
+  setUserTagColors: db.prepare("UPDATE users SET tag_colors = ? WHERE id = ?"),
+  setProjectTagColors: db.prepare("UPDATE projects SET tag_colors = ? WHERE id = ?"),
+  me: db.prepare(`SELECT ${PROFILE_COLS}, u.super_admin, u.is_guest, u.email, u.default_completed, u.start_view, u.timezone, u.tag_colors FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id = ?`),
   userById: db.prepare("SELECT * FROM users WHERE id = ?"),
   sharesProject: db.prepare(`
     SELECT 1 FROM project_members a JOIN project_members b ON b.project_id = a.project_id
@@ -557,7 +563,7 @@ function toProfile(r: ProfileRow): Profile {
 }
 
 function getMe(userId: number): Me {
-  const r = one<ProfileRow & { super_admin: number; is_guest: 0 | 1; email: string | null; default_completed: CompletedMode; start_view: StartView; timezone: string | null }>(q.me, userId);
+  const r = one<ProfileRow & { super_admin: number; is_guest: 0 | 1; email: string | null; default_completed: CompletedMode; start_view: StartView; timezone: string | null; tag_colors: string }>(q.me, userId);
   if (!r) throw new HttpError(401, "Not signed in");
   return {
     ...toProfile(r),
@@ -567,6 +573,7 @@ function getMe(userId: number): Me {
     defaultCompleted: r.default_completed,
     startView: r.start_view,
     timezone: r.timezone ?? null,
+    ...tagColorFields(r.tag_colors),
   };
 }
 
@@ -641,6 +648,7 @@ function toTask(
     reminders,
     assignedTo: t.assigned_to,
     noteId: t.note_id,
+    ...tagFields(t.tags),
     createdBy: t.created_by,
     completedBy: t.completed_by,
     createdVia: t.created_via_name ?? null,
@@ -653,7 +661,7 @@ function toTask(
 function toProject(l: ProjectRow, position: number, members: Profile[]): Project {
   return {
     id: l.id, name: l.name, description: l.description ?? null, icon: l.icon, color: l.color, cover: l.cover ?? null, invitePolicy: l.invite_policy,
-    ownerId: l.owner_id, position, members,
+    ownerId: l.owner_id, position, members, ...tagColorFields(l.tag_colors),
   };
 }
 
@@ -2694,6 +2702,7 @@ route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
   const projectId = Number(params["id"]);
   requireCan(user, projectId, "edit-tasks");
   const body = await readJson(req);
+  const tags = parseTags(body["tags"]);
   const clientOpId = typeof body["clientOpId"] === "string" && body["clientOpId"].trim() ? body["clientOpId"].trim().slice(0, 64) : null;
   if (clientOpId) {
     const seen = one<{ task_id: number }>(q.idempotency, user.id, clientOpId);
@@ -2717,8 +2726,9 @@ route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
   const item: NewTask = { title, dueDate, dueTime, dueTz, priority, recurrence, subtasks, reminders, assignedTo };
   const row = tx(() => {
     const created = insertTask(user, projectId, item, { position: nextTaskPosition(projectId), ts: now });
+    if (tags.length) setEntityTags.tasks.run(JSON.stringify(tags), created.id);
     if (clientOpId) q.insertIdempotency.run(clientOpId, user.id, created.id, now);
-    return created;
+    return tags.length ? getTask(created.id) : created;
   });
   const task = toTask(row, user.id);
   announceNewTasks(user.id, projectId, [row]);
@@ -3020,7 +3030,7 @@ const NOTE_REVISIONS_KEPT = 100;
 const NOTE_EDITS_MAX = 50;
 
 /** The snapshot only needs the start of each body (for the excerpt), never the whole thing. */
-const NOTE_META_COLS = `id, project_id, owner_id, parent_id, title, icon, substr(body, 1, 800) AS body, revision, position,
+const NOTE_META_COLS = `id, project_id, owner_id, parent_id, title, icon, tags, substr(body, 1, 800) AS body, revision, position,
   created_by, updated_by, updated_via_token_id, updated_via_name, created_at, updated_at, deleted_at`;
 const NOTES_VISIBLE_TO = `deleted_at IS NULL AND (owner_id = ?1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = ?1))`;
 
@@ -3095,6 +3105,7 @@ function toNoteMeta(r: NoteRow): NoteMeta {
     revision: r.revision,
     position: r.position,
     excerpt: excerptOf(r.body),
+    ...tagFields(r.tags),
     createdBy: r.created_by,
     updatedBy: r.updated_by,
     updatedVia: r.updated_via_name,
@@ -3725,7 +3736,7 @@ function revertNote(actor: NoteActor, id: number, revision: number): NoteRow {
 
 type LinkRow = {
   id: number; project_id: number | null; owner_id: number | null; url: string; title: string;
-  note_id: number | null; created_at: number; deleted_at: number | null;
+  note_id: number | null; created_at: number; deleted_at: number | null; tags: string;
 };
 
 const LINK_TITLE_MAX = 200;
@@ -3741,7 +3752,7 @@ const qLinks = {
   sameUrl: db.prepare(`
     SELECT * FROM links WHERE url = ? AND project_id IS ? AND owner_id IS ? AND deleted_at IS NULL
     ORDER BY note_id IS NOT NULL, id LIMIT 1`),
-  insert: db.prepare("INSERT INTO links (project_id, owner_id, url, title, note_id, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *"),
+  insert: db.prepare("INSERT INTO links (project_id, owner_id, url, title, note_id, created_at, tags) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *"),
   update: db.prepare("UPDATE links SET project_id = ?, owner_id = ?, url = ?, title = ?, note_id = ? WHERE id = ? RETURNING *"),
   trash: db.prepare("UPDATE links SET deleted_at = ? WHERE id = ?"),
   untrash: db.prepare("UPDATE links SET deleted_at = NULL WHERE id = ?"),
@@ -3754,7 +3765,7 @@ const qLinks = {
 function toSavedLink(link: LinkRow): SavedLink {
   return {
     id: link.id, projectId: link.project_id, ownerId: link.owner_id, url: link.url, title: link.title,
-    noteId: link.note_id, createdAt: link.created_at,
+    noteId: link.note_id, createdAt: link.created_at, ...tagFields(link.tags),
   };
 }
 
@@ -3835,7 +3846,7 @@ function announceLinkChange(before: LinkRow | null, after: LinkRow | null): void
  * Saves a URL privately (projectId null) or in a project. With `reuse`, a live link to the same URL
  * in the same place is returned instead of saving it twice (agents retry; the app doesn't ask).
  */
-function saveLink(actor: NoteActor, input: { url: unknown; title?: unknown; projectId: number | null }, opts: { reuse?: boolean } = {}): { link: LinkRow; existed: boolean } {
+function saveLink(actor: NoteActor, input: { url: unknown; title?: unknown; projectId: number | null; tags?: string[] }, opts: { reuse?: boolean } = {}): { link: LinkRow; existed: boolean } {
   requireLinkContainer(actor, input.projectId);
   const url = parseSavedUrl(input.url);
   const ownerId = input.projectId === null ? actor.id : null;
@@ -3843,7 +3854,7 @@ function saveLink(actor: NoteActor, input: { url: unknown; title?: unknown; proj
     const existing = one<LinkRow>(qLinks.sameUrl, url, input.projectId, ownerId);
     if (existing) return { link: existing, existed: true };
   }
-  const link = one<LinkRow>(qLinks.insert, input.projectId, ownerId, url, linkTitle(input.title, url), null, Date.now())!;
+  const link = one<LinkRow>(qLinks.insert, input.projectId, ownerId, url, linkTitle(input.title, url), null, Date.now(), JSON.stringify(input.tags ?? []))!;
   announceLinkChange(null, link);
   return { link, existed: false };
 }
@@ -3967,7 +3978,7 @@ function reconcileNoteLinks(actor: NoteActor, noteId: number, place: Pick<LinkRo
     if (adopted && adopted.note_id === null) {
       link = one<LinkRow>(qLinks.update, place.project_id, place.owner_id, adopted.url, line.title === null ? adopted.title : linkTitle(line.title, line.url), noteId, adopted.id)!;
     } else {
-      link = one<LinkRow>(qLinks.insert, place.project_id, place.owner_id, line.url, linkTitle(line.title, line.url), noteId, now)!;
+      link = one<LinkRow>(qLinks.insert, place.project_id, place.owner_id, line.url, linkTitle(line.title, line.url), noteId, now, "[]")!;
     }
     lineEdits.set(line.index, renderLinkLine({ ...line, title: link.title, id: link.id }));
   }
@@ -4013,7 +4024,7 @@ route("GET", "/api/links", (_req, res, { user }) => {
 
 route("POST", "/api/links", async (req, res, { user }) => {
   const body = await readJson(req);
-  const { link } = saveLink(user, { url: body["url"], title: body["title"], projectId: parseOptionalId(body["projectId"], "projectId") });
+  const { link } = saveLink(user, { url: body["url"], title: body["title"], projectId: parseOptionalId(body["projectId"], "projectId"), tags: parseTags(body["tags"]) });
   json(res, 201, toSavedLink(link));
 }, { scope: "notes:write" });
 
@@ -4132,15 +4143,209 @@ sessionRoute("DELETE", "/api/views/:id", (_req, res, { user, params }) => {
   json(res, 200, { ok: true });
 });
 
+function parseTag(value: unknown): string {
+  if (typeof value !== "string") throw new HttpError(400, "Tag must be text");
+  const label = cleanTag(value);
+  if (!label || label.length > TAG_MAX_LENGTH || /\p{Cc}/u.test(label)) {
+    throw new HttpError(400, `Tag must be 1–${TAG_MAX_LENGTH} characters`);
+  }
+  return label;
+}
+
+function parseTags(input: unknown): string[] {
+  if (input === undefined) return [];
+  if (!Array.isArray(input) || input.length > TAG_LIMIT) throw new HttpError(400, "Invalid tags");
+  return uniqueTags(input.map(parseTag));
+}
+
+function storedTags(raw: string): string[] {
+  return raw === "[]" ? [] : JSON.parse(raw) as string[];
+}
+
+function tagFields(raw: string): { tags?: string[] } {
+  const tags = storedTags(raw);
+  return tags.length ? { tags } : {};
+}
+
+function storedTagColors(raw: string): TagColors {
+  return raw === "{}" ? {} : JSON.parse(raw) as TagColors;
+}
+
+function tagColorFields(raw: string): { tagColors?: TagColors } {
+  return raw === "{}" ? {} : { tagColors: storedTagColors(raw) };
+}
+
+function parseTagColor(value: unknown): TagColor | null {
+  if (value === null) return null;
+  if (typeof value !== "string" || !(TAG_COLORS as readonly string[]).includes(value)) {
+    throw new HttpError(400, `color must be one of ${TAG_COLORS.join(", ")}, or null for the default`);
+  }
+  return value as TagColor;
+}
+
+/**
+ * Picks a tag's color where it lives: a project (everyone in it sees the color) or, with null, the
+ * actor's private notes and links. A null color goes back to the default one.
+ */
+function setTagColor(actor: NoteActor, projectId: number | null, tag: unknown, color: unknown): TagColors {
+  const key = tagKey(parseTag(tag));
+  const next = parseTagColor(color);
+  let colors: TagColors;
+  if (projectId !== null) {
+    requireCan(actor, projectId, "edit-settings");
+    colors = storedTagColors(one<ProjectRow>(q.project, projectId)!.tag_colors);
+  } else {
+    if (actor.allowedProjectIds) throw new HttpError(403, "This token is limited to specific projects, so it can't change private tags");
+    colors = storedTagColors(one<{ tag_colors: string }>(q.userTagColors, actor.id)!.tag_colors);
+  }
+  if ((colors[key] ?? null) === next) return colors;
+  if (next === null) delete colors[key];
+  else colors[key] = next;
+  if (Object.keys(colors).length > TAG_COLOR_LIMIT) throw new HttpError(400, `At most ${TAG_COLOR_LIMIT} tag colors per place`);
+  if (projectId !== null) {
+    q.setProjectTagColors.run(JSON.stringify(colors), projectId);
+    broadcast(projectId, "project", { project: getProject(projectId) });
+  } else {
+    q.setUserTagColors.run(JSON.stringify(colors), actor.id);
+    sendTo([actor.id], "me", { me: getMe(actor.id) });
+  }
+  return colors;
+}
+
+const setEntityTags = {
+  tasks: db.prepare("UPDATE tasks SET tags = ? WHERE id = ?"),
+  notes: db.prepare("UPDATE notes SET tags = ? WHERE id = ?"),
+  links: db.prepare("UPDATE links SET tags = ? WHERE id = ?"),
+};
+
+const privateTagSources = db.prepare(`
+  SELECT tags FROM notes WHERE owner_id = ?1 AND deleted_at IS NULL AND tags != '[]'
+  UNION ALL SELECT tags FROM links WHERE owner_id = ?1 AND deleted_at IS NULL AND tags != '[]'`);
+const projectTagSources = db.prepare(`
+  SELECT tags FROM tasks WHERE project_id = ?1 AND deleted_at IS NULL AND tags != '[]'
+  UNION ALL SELECT tags FROM notes WHERE project_id = ?1 AND deleted_at IS NULL AND tags != '[]'
+  UNION ALL SELECT tags FROM links WHERE project_id = ?1 AND deleted_at IS NULL AND tags != '[]'`);
+
+/** Tags already used in a project (or, with null, in the actor's private notes and links), for suggestions. */
+function tagsInUse(actor: NoteActor, projectId: number | null): string[] {
+  if (projectId !== null) requireCan(actor, projectId, "view");
+  else if (actor.allowedProjectIds) return [];
+  const rows = all<{ tags: string }>(projectId === null ? privateTagSources : projectTagSources, projectId ?? actor.id);
+  return uniqueTags(rows.flatMap((row) => storedTags(row.tags)));
+}
+
+type TagEntity = "tasks" | "notes" | "links";
+
+/**
+ * Adds and removes labels on one item, checking the same permission as editing it. Only the labels
+ * named change, so two people (or a person and an agent) can tag the same item at once.
+ */
+function changeTags(actor: NoteActor, entity: TagEntity, id: number, change: { add?: unknown; remove?: unknown }): string[] {
+  const { add, remove } = parseTagChange(change);
+  let raw: string;
+  let announce: () => void;
+  switch (entity) {
+    case "tasks": {
+      const task = getTask(id);
+      requireCan(actor, task.project_id, "edit-tasks");
+      raw = task.tags;
+      announce = () => broadcastTaskRow(task.project_id, getTask(id));
+      break;
+    }
+    case "notes":
+      raw = requireNote(actor, id, "edit").tags;
+      announce = () => announceNote(requireNote(actor, id, "view"));
+      break;
+    case "links": {
+      const link = requireLink(actor, id, "edit");
+      raw = link.tags;
+      announce = () => sendTo(linkAudience(link), "links-changed", {});
+      break;
+    }
+  }
+  const tags = retag(raw, { add, remove });
+  if (tags) {
+    setEntityTags[entity].run(JSON.stringify(tags), id);
+    announce();
+  }
+  return tags ?? storedTags(raw);
+}
+
+/** The stored tags with these added and removed, or null when nothing changes. */
+function retag(raw: string, change: { add: string[]; remove: ReadonlySet<string> }): string[] | null {
+  const tags = uniqueTags([...storedTags(raw).filter((tag) => !change.remove.has(tagKey(tag))), ...change.add]);
+  if (tags.length > TAG_LIMIT) throw new HttpError(400, `At most ${TAG_LIMIT} tags`);
+  return JSON.stringify(tags) === raw ? null : tags;
+}
+
+/** Parses an { add, remove } pair of tag lists (either may be missing). */
+function parseTagChange(change: { add?: unknown; remove?: unknown }): { add: string[]; remove: ReadonlySet<string> } {
+  return {
+    add: change.add === undefined ? [] : parseTags(change.add),
+    remove: new Set((change.remove === undefined ? [] : parseTags(change.remove)).map(tagKey)),
+  };
+}
+
+/** The tags in use in one place (a project, or null: the actor's private notes and links) with their colors, A→Z. */
+function placeTags(actor: NoteActor, projectId: number | null): { name: string; color: TagColor; projectId: number | null }[] {
+  const colors = projectId !== null
+    ? storedTagColors(one<ProjectRow>(q.project, projectId)?.tag_colors ?? "{}")
+    : storedTagColors(one<{ tag_colors: string }>(q.userTagColors, actor.id)!.tag_colors);
+  return tagsInUse(actor, projectId)
+    .sort((a, b) => a.localeCompare(b))
+    .map((name) => ({ name, color: tagColor(name, colors), projectId }));
+}
+
+/** Every place's tags this actor can see: their projects', then their private ones. */
+function allTagsInUse(actor: NoteActor): { name: string; color: TagColor; projectId: number | null }[] {
+  const projectIds = all<ProjectRow>(q.stateProjects, actor.id).map((p) => p.id).filter((id) => can(actor, id, "view"));
+  return [...projectIds.flatMap((id) => placeTags(actor, id)), ...(actor.allowedProjectIds ? [] : placeTags(actor, null))];
+}
+
+route("GET", "/api/tag-suggestions", (_req, res, { user, query }) => {
+  const projectId = parseOptionalId(query.has("projectId") ? Number(query.get("projectId")) : null, "projectId");
+  json(res, 200, tagsInUse(user, projectId), { "Cache-Control": "no-store" });
+}, { scope: "read" });
+
+// One label at a time from the apps ({ tag, action }); several at once with { add, remove }.
+const TAG_ROUTE_SCOPES = { tasks: "tasks:write", notes: "notes:write", links: "notes:write" } as const;
+for (const entity of ["tasks", "notes", "links"] as const) {
+  route("PATCH", `/api/${entity}/:id/tags`, async (req, res, { user, params }) => {
+    const body = await readJson(req);
+    let change: { add?: unknown; remove?: unknown };
+    if (body["action"] !== undefined) {
+      if (body["action"] !== "add" && body["action"] !== "remove") throw new HttpError(400, "Invalid tag action");
+      change = { [body["action"]]: [body["tag"]] };
+    } else {
+      change = { add: body["add"], remove: body["remove"] };
+    }
+    json(res, 200, { tags: changeTags(user, entity, Number(params["id"]), change) });
+  }, { scope: TAG_ROUTE_SCOPES[entity] });
+}
+
+// A tag's color, like a project's, is a setting of the place it's used in.
+route("PATCH", "/api/projects/:id/tag-colors", async (req, res, { user, params }) => {
+  const body = await readJson(req);
+  json(res, 200, { tagColors: setTagColor(user, Number(params["id"]), body["tag"], body["color"]) });
+}, { scope: "projects:write" });
+
+route("PATCH", "/api/me/tag-colors", async (req, res, { user }) => {
+  const body = await readJson(req);
+  json(res, 200, { tagColors: setTagColor(user, null, body["tag"], body["color"]) });
+}, { scope: "projects:write" });
+
 route("POST", "/api/notes", async (req, res, { user }) => {
   const body = await readJson(req);
-  const row = createNote(user, {
+  const tags = parseTags(body["tags"]);
+  const created = createNote(user, {
     projectId: parseOptionalId(body["projectId"], "projectId"),
     title: parseNoteTitle(body["title"]),
     icon: body["icon"] === undefined ? null : parseIcon(body["icon"]),
     body: body["body"] === undefined ? "" : parseNoteMarkdown(body["body"], "body"),
     parentId: parseOptionalId(body["parentId"], "parentId"),
   });
+  if (tags.length > 0) changeTags(user, "notes", created.id, { add: tags });
+  const row = tags.length > 0 ? (one<NoteRow>(qNotes.live, created.id) ?? created) : created;
   json(res, 201, toNote(row));
 }, { scope: "notes:write", maxBody: NOTE_REQUEST_MAX_CHARS });
 
@@ -4266,6 +4471,7 @@ function toMcpTasks(rows: TaskRow[], projectNames: Map<number, string>, forUserI
       createdVia: r.created_via_name ?? null,
       noteId: r.note_id,
       noteTitle: r.note_id !== null ? noteTitles.get(r.note_id) || null : null,
+      tags: storedTags(r.tags),
       createdAt: new Date(r.created_at).toISOString(),
       updatedAt: new Date(r.updated_at).toISOString(),
     };
@@ -4287,6 +4493,7 @@ function toMcpNoteSummaries(rows: NoteRow[]): McpNoteSummary[] {
     icon: r.icon,
     revision: r.revision,
     excerpt: excerptOf(r.body),
+    tags: storedTags(r.tags),
     updatedBy: r.updated_by !== null ? people.get(r.updated_by) ?? null : null,
     updatedVia: r.updated_via_name,
     createdAt: new Date(r.created_at).toISOString(),
@@ -4329,6 +4536,7 @@ function toMcpLinks(rows: LinkRow[]): McpLink[] {
     projectName: r.project_id !== null ? projectNames.get(r.project_id) ?? null : null,
     noteId: r.note_id,
     noteTitle: r.note_id !== null ? noteTitles.get(r.note_id) ?? null : null,
+    tags: storedTags(r.tags),
     createdAt: new Date(r.created_at).toISOString(),
   }));
 }
@@ -4464,6 +4672,7 @@ function applyTaskUpdate(
   const subtasksInput = input.subtasks === undefined ? undefined : parseSubtaskInputs(input.subtasks);
   const remindersInput = input.reminders === undefined ? undefined : parseReminderInputs(input.reminders);
   rejectTaskNotes(input.notes);
+  const tagChange = input.addTags === undefined && input.removeTags === undefined ? null : parseTagChange({ add: input.addTags, remove: input.removeTags });
   let nextProjectId = existing.project_id;
   if (input.projectId !== undefined) {
     nextProjectId = parseTargetProject(surface, input.projectId);
@@ -4506,6 +4715,8 @@ function applyTaskUpdate(
     existing.id,
   );
   if (subtasksInput !== undefined) replaceSubtasksForTask(existing.id, subtasksInput, now);
+  const tags = tagChange ? retag(existing.tags, tagChange) : null;
+  if (tags) setEntityTags.tasks.run(JSON.stringify(tags), existing.id);
   if (remindersInput !== undefined) {
     replaceRemindersForTask(existing.id, user.id, dueDate, dueTime, dueTz, remindersInput, now);
   } else if (dueChanged) {
@@ -4659,6 +4870,7 @@ const mcpService: McpService = {
     const dueBefore = opts.dueBefore === undefined ? undefined : parseDueDate(opts.dueBefore)!;
     const dueAfter = opts.dueAfter === undefined ? undefined : parseDueDate(opts.dueAfter)!;
     const assigneeFilter = opts.assignedTo === undefined ? null : resolveAssignedToFilter(user, opts.assignedTo);
+    const tag = opts.tag === undefined ? null : tagKey(parseTag(opts.tag));
     const projectNames = new Map<number, string>();
     const archivedIds = new Set(
       all<ProjectPrefsRow>(q.prefsForUser, user.id)
@@ -4692,6 +4904,7 @@ const mcpService: McpService = {
       if (opts.hasRecurrence === true && !r.recurrence) return false;
       if (opts.hasRecurrence === false && Boolean(r.recurrence)) return false;
       if (opts.assignedToMe && r.assigned_to !== user.id) return false;
+      if (tag !== null && !matchesTag({ tags: storedTags(r.tags) }, tag)) return false;
       if (assigneeFilter) {
         if (assigneeFilter.kind === "none") return false;
         if (assigneeFilter.kind === "unassigned" && r.assigned_to !== null) return false;
@@ -4770,12 +4983,18 @@ const mcpService: McpService = {
         subtasks: item.subtasks === undefined ? [] : parseSubtaskInputs(item.subtasks),
         reminders: item.reminders === undefined ? [] : parseReminderInputs(item.reminders),
         assignedTo: item.assignedTo === undefined ? null : parseMcpAssignee(item.assignedTo, projectId),
+        tags: parseTags(item.tags),
       };
     });
     const base = Date.now();
     const projectRow = one<ProjectRow>(q.project, projectId);
     const createdRows = tx(() => {
-      const rows = insertTasks(user, projectId, parsed, base);
+      const rows = insertTasks(user, projectId, parsed, base).map((row, i) => {
+        const tags = parsed[i]?.tags ?? [];
+        if (tags.length === 0) return row;
+        setEntityTags.tasks.run(JSON.stringify(tags), row.id);
+        return getTask(row.id);
+      });
       if (idempotencyKey) {
         const mcpResult = toMcpTasks(rows, new Map([[projectId, projectRow?.name ?? ""]]), user.id);
         rememberMcpOp(user.id, idempotencyKey, mcpResult, base);
@@ -4948,12 +5167,14 @@ const mcpService: McpService = {
     };
   },
 
-  listNotes(user, { projectId, private: onlyPrivate, limit, offset }) {
+  listNotes(user, { projectId, private: onlyPrivate, tag: rawTag, limit, offset }) {
     if (projectId !== undefined) requireCan(user, projectId, "view");
+    const tag = rawTag === undefined ? null : tagKey(parseTag(rawTag));
     const rows = notesVisibleTo(user).filter(
       (r) =>
         (projectId === undefined || r.project_id === projectId) &&
-        (onlyPrivate === undefined || (r.project_id === null) === onlyPrivate),
+        (onlyPrivate === undefined || (r.project_id === null) === onlyPrivate) &&
+        matchesTag({ tags: storedTags(r.tags) }, tag),
     );
     const { page, ...paging } = pageOf(rows, offset, limit);
     return { notes: toMcpNoteSummaries(page), ...paging };
@@ -4972,17 +5193,20 @@ const mcpService: McpService = {
     return results.map((r, i) => ({ note: summaries[i]!, snippet: r.snippet }));
   },
 
-  createNote(user, { projectId, title, markdown, icon, parentId, idempotencyKey }) {
+  createNote(user, { projectId, title, markdown, icon, parentId, tags: rawTags, idempotencyKey }) {
     const opKey = idempotencyKey ? `create_note:${idempotencyKey}` : null;
     const existing = opKey ? recalledNote(user, opKey) : null;
     if (existing) return { note: toMcpNote(existing), deduplicated: true };
-    const row = createNote(user, {
+    const tags = parseTags(rawTags);
+    const created = createNote(user, {
       projectId,
       title: parseNoteTitle(title),
       icon: icon === undefined ? null : parseIcon(icon),
       body: markdown === undefined ? "" : parseNoteMarkdown(markdown, "markdown"),
       parentId: parentId ?? null,
     });
+    if (tags.length > 0) changeTags(user, "notes", created.id, { add: tags });
+    const row = tags.length > 0 ? (one<NoteRow>(qNotes.live, created.id) ?? created) : created;
     if (opKey) rememberMcpOp(user.id, opKey, { noteId: row.id }, Date.now());
     return { note: toMcpNote(row), deduplicated: false };
   },
@@ -5001,7 +5225,12 @@ const mcpService: McpService = {
     if (input.baseRevision !== undefined) change.baseRevision = input.baseRevision;
     if (input.projectId !== undefined) change.projectId = input.projectId;
     if (input.parentId !== undefined) change.parentId = input.parentId;
-    return toMcpNote(explainNoteConflict(() => updateNote(user, existing, change)));
+    const tagChange = input.addTags === undefined && input.removeTags === undefined ? null : { add: input.addTags, remove: input.removeTags };
+    if (tagChange) parseTagChange(tagChange);
+    const updated = Object.keys(change).length > 0 ? explainNoteConflict(() => updateNote(user, existing, change)) : existing;
+    if (!tagChange) return toMcpNote(updated);
+    changeTags(user, "notes", updated.id, tagChange);
+    return toMcpNote(one<NoteRow>(qNotes.live, updated.id)!);
   },
 
   deleteNote(user, noteId) {
@@ -5030,12 +5259,14 @@ const mcpService: McpService = {
     return toMcpNote(revertNote(user, noteId, revision));
   },
 
-  listLinks(user, { projectId, private: onlyPrivate, query, limit, offset }) {
+  listLinks(user, { projectId, private: onlyPrivate, query, tag: rawTag, limit, offset }) {
     if (projectId !== undefined) requireCan(user, projectId, "view");
+    const tag = rawTag === undefined ? null : tagKey(parseTag(rawTag));
     const words = query === undefined ? [] : foldForSearch(query).split(/\s+/).filter(Boolean);
     const rows = linksVisibleTo(user).filter((l) => {
       if (projectId !== undefined && l.project_id !== projectId) return false;
       if (onlyPrivate !== undefined && (l.project_id === null) !== onlyPrivate) return false;
+      if (!matchesTag({ tags: storedTags(l.tags) }, tag)) return false;
       const haystack = foldForSearch(`${l.title} ${l.url}`);
       return words.every((w) => haystack.includes(w));
     });
@@ -5044,19 +5275,29 @@ const mcpService: McpService = {
   },
 
   saveLinks(user, { projectId, links }) {
-    const saved = tx(() => links.map((l) => saveLink(user, { url: l.url, title: l.title, projectId }, { reuse: true })));
+    const saved = tx(() => links.map((l) => {
+      const tags = parseTags(l.tags);
+      const result = saveLink(user, { url: l.url, title: l.title, projectId, tags }, { reuse: true });
+      if (!result.existed || tags.length === 0) return result;
+      changeTags(user, "links", result.link.id, { add: tags });
+      return { ...result, link: one<LinkRow>(qLinks.any, result.link.id)! };
+    }));
     return {
       links: toMcpLinks(saved.map((s) => s.link)),
       alreadySavedIds: saved.filter((s) => s.existed).map((s) => s.link.id),
     };
   },
 
-  updateLink(user, { linkId, title, url, projectId }) {
+  updateLink(user, { linkId, title, url, projectId, addTags, removeTags }) {
     const change: LinkChange = {};
     if (title !== undefined) change.title = title;
     if (url !== undefined) change.url = url;
     if (projectId !== undefined) change.projectId = projectId;
-    return toMcpLinks([changeLink(user, linkId, change)])[0]!;
+    const tagChange = addTags === undefined && removeTags === undefined ? null : { add: addTags, remove: removeTags };
+    if (tagChange) parseTagChange(tagChange);
+    const link = Object.keys(change).length > 0 ? changeLink(user, linkId, change) : requireLink(user, linkId, "edit");
+    if (tagChange) changeTags(user, "links", link.id, tagChange);
+    return toMcpLinks([one<LinkRow>(qLinks.any, link.id)!])[0]!;
   },
 
   deleteLink(user, linkId) {
@@ -5073,6 +5314,18 @@ const mcpService: McpService = {
 
   restoreLink(user, linkId) {
     return toMcpLinks([restoreLink(user, linkId)])[0]!;
+  },
+
+  listTags(user, { projectId, private: onlyPrivate }) {
+    if (projectId !== undefined) return placeTags(user, projectId);
+    if (onlyPrivate) return user.allowedProjectIds ? [] : placeTags(user, null);
+    return allTagsInUse(user);
+  },
+
+  setTagColor(user, { projectId, tag, color }) {
+    const colors = setTagColor(user, projectId, tag, color);
+    const name = parseTag(tag);
+    return { name, color: tagColor(name, colors), projectId, isDefault: colors[tagKey(name)] === undefined };
   },
 };
 

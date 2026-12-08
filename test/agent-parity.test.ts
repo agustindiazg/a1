@@ -18,14 +18,15 @@ type Coverage = { tools: string[] } | { appOnly: string };
 /** First path segment after /api → how agents get at it. */
 const API_RESOURCES: Record<string, Coverage> = {
   state: { tools: ["list_projects", "get_tasks", "list_notes", "list_links"] },
-  me: { tools: ["whoami"] },
-  projects: { tools: ["list_projects", "create_project", "rename_project", "update_project", "share_project", "get_invite_link", "add_tasks", "clear_completed", "uncheck_all_tasks"] },
+  me: { tools: ["whoami", "set_tag_color"] },
+  projects: { tools: ["list_projects", "create_project", "rename_project", "update_project", "share_project", "get_invite_link", "add_tasks", "clear_completed", "uncheck_all_tasks", "set_tag_color"] },
   tasks: { tools: ["get_task", "get_tasks", "search_tasks", "add_tasks", "update_task", "update_tasks", "delete_task", "delete_tasks", "restore_task"] },
   subtasks: { tools: ["update_task"] },
   reminders: { tools: ["update_task"] },
   notes: { tools: ["list_notes", "get_note", "search_notes", "create_note", "edit_note", "append_to_note", "replace_note", "update_note", "delete_note", "restore_note", "get_note_history", "revert_note"] },
   links: { tools: ["list_links", "save_links", "update_link", "delete_link", "restore_link"] },
   users: { tools: ["list_people"] },
+  "tag-suggestions": { tools: ["list_tags"] },
 
   views: { appOnly: "A custom view is one person's arrangement of the app (which projects show together); it holds no data of its own, and agents read those projects directly." },
   invites: { appOnly: "Joining a project through someone's invite link is the person's own decision, made in the app." },

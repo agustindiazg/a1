@@ -27,6 +27,8 @@ export type Me = Profile & {
   startView: StartView;
   /** Last known IANA timezone of this user (used as fallback when scheduling time reminders). */
   timezone?: string | null;
+  /** Colors you picked for the tags of your private notes and links, by tag key (see shared/tags.ts). */
+  tagColors?: Partial<Record<string, ProjectColor>>;
 };
 
 /** "last" = the project or view you had open last on this device (today's behavior). */
@@ -190,6 +192,8 @@ export type ProjectUpdate = {
 };
 
 export type Project = {
+  /** Colors picked for the tags used in this project's tasks, notes and links, by tag key. */
+  tagColors?: Partial<Record<string, ProjectColor>>;
   id: number;
   name: string;
   /** Optional short description shown under the title, or null. */
@@ -261,6 +265,7 @@ export const PROJECT_SORT_MODES = ["manual", "priority", "due"] as const;
 export type ProjectSortMode = (typeof PROJECT_SORT_MODES)[number];
 
 export type Task = {
+  tags?: string[];
   id: number;
   projectId: number;
   title: string;
@@ -440,6 +445,7 @@ export type UserSearchResponse = { users: UserSearchResult[] };
  *   POST   /api/links/:id/restore  → SavedLink
  */
 export type SavedLink = {
+  tags?: string[];
   id: number;
   projectId: number | null;
   ownerId: number | null;
@@ -550,6 +556,7 @@ export const NOTE_TITLE_MAX = 200;
 export const NOTE_BODY_MAX_BYTES = 256 * 1024;
 
 export type NoteMeta = {
+  tags?: string[];
   id: number;
   /** The project the note lives in, or null for a private note. */
   projectId: number | null;

@@ -1,7 +1,10 @@
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { CheckIcon, ListFilterIcon } from "lucide-react";
+import { useState } from "react";
+import { handleTagFilterAction, TagColorsDialog, TagFilterItems } from "@/components/TagField";
 import { buttonVariants } from "@/components/ui/button";
 import { t, useLocale } from "@/lib/i18n";
+import { tagKey } from "../../../shared/tags.ts";
 import type { ProjectSortMode } from "../../../shared/types.ts";
 
 const MODES = ["manual", "priority", "due"] as const;
@@ -17,8 +20,8 @@ function sortLabel(mode: ProjectSortMode, locale: ReturnType<typeof useLocale>, 
 export type ViewOption = { value: string; label: string; checked: boolean };
 
 /**
- * Manual / Priority / Due date (or Time) picker, plus optional on/off view options below it.
- * Collapses to a quiet filter icon while the view's default order is active.
+ * Manual / Priority / Due date (or Time) picker, plus optional on/off view options and a tag filter below it.
+ * Collapses to a quiet filter icon while the view's default order is active and no tag is filtered.
  */
 export function SortMenu({
   value,
@@ -29,6 +32,10 @@ export function SortMenu({
   onToggleOption,
   iconOnly = false,
   triggerClassName,
+  tags = [],
+  activeTag = null,
+  onTagChange,
+  tagPlace,
 }: {
   value: ProjectSortMode;
   onChange: (next: ProjectSortMode) => void;
@@ -38,13 +45,23 @@ export function SortMenu({
   onToggleOption?: (value: string) => void;
   iconOnly?: boolean;
   triggerClassName?: string;
+  /** Tags to filter by (the menu's "Filter by tag" group), the active one's key, and its setter. */
+  tags?: readonly string[];
+  activeTag?: string | null;
+  onTagChange?: (key: string | null) => void;
+  /** Where the tags live (a project), so the menu can offer "Tag colors…". */
+  tagPlace?: number | null;
 }) {
   const locale = useLocale();
-  const quiet = iconOnly || value === defaultMode;
+  const [coloring, setColoring] = useState(false);
+  const quiet = iconOnly || (value === defaultMode && activeTag === null);
+  const activeTagLabel = activeTag === null ? undefined : tags.find((tag) => tagKey(tag) === activeTag);
   return (
+    <>
     <Menu
       presentation="auto"
       onAction={(v) => {
+        if (onTagChange && handleTagFilterAction(v, activeTag, onTagChange, () => setColoring(true))) return;
         if (options.some((o) => o.value === v)) onToggleOption?.(v);
         else onChange(v as ProjectSortMode);
       }}
@@ -62,9 +79,9 @@ export function SortMenu({
         }
       >
         <ListFilterIcon aria-hidden="true" className={triggerClassName ? undefined : "size-3.5"} />
-        {!quiet && <span>{sortLabel(value, locale, dueLabel)}</span>}
+        {!quiet && <span className="max-w-[160px] truncate">{value === defaultMode && activeTagLabel ? activeTagLabel : sortLabel(value, locale, dueLabel)}</span>}
       </MenuTrigger>
-      <MenuContent align="end" collisionPadding={8}>
+      <MenuContent align="end" collisionPadding={8} className="max-h-[min(28rem,80vh)] overflow-y-auto">
         {MODES.map((m) => (
           <MenuItem key={m} value={m}>
             <span>{sortLabel(m, locale, dueLabel)}</span>
@@ -78,7 +95,11 @@ export function SortMenu({
             {o.checked && <CheckIcon aria-hidden="true" className="ml-auto size-3.5 text-muted-foreground" />}
           </MenuItem>
         ))}
+        {tags.length > 0 && <MenuSeparator />}
+        <TagFilterItems tags={tags} active={activeTag} colorsOf={tagPlace} />
       </MenuContent>
     </Menu>
+    {tagPlace !== undefined && <TagColorsDialog open={coloring} onOpenChange={setColoring} projectId={tagPlace} tags={tags} />}
+    </>
   );
 }

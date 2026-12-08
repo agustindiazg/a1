@@ -6,6 +6,9 @@ import SwiftUI
 struct ProjectDetailView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
+  #if os(iOS)
+  @Environment(\.horizontalSizeClass) private var sizeClass
+  #endif
   let projectId: ProjectID
 
   @AppStorage(ProjectNotesStyle.defaultKey) private var defaultNotesStyleRaw = ProjectNotesStyle.list.rawValue
@@ -13,8 +16,14 @@ struct ProjectDetailView: View {
   @AppStorage private var notesCollapsed: Bool
   @AppStorage private var tasksCollapsed: Bool
   @AppStorage private var linksCollapsed: Bool
+  /// This project shown as a calendar instead of a list (iPhone and iPad). Saved on this device: the view is the person's choice.
+  @AppStorage private var asCalendar: Bool
 
   @State private var filter: UserID?
+  /// Show only what has this tag (`Tags.key`), like the web's tag filter.
+  @State private var tagFilter: String?
+  /// "Colores de tags…" from the ⋯ menu's filter (the bar's filter button has its own sheet).
+  @State private var coloringTags = false
   @State private var completedOpen = false
   @State private var temporaryOpen: CompletedMode?
   @State private var clock = Date.now
@@ -42,10 +51,22 @@ struct ProjectDetailView: View {
     _notesCollapsed = AppStorage(wrappedValue: false, "a1.notesCollapsed.\(projectId)")
     _tasksCollapsed = AppStorage(wrappedValue: false, "a1.tasksCollapsed.\(projectId)")
     _linksCollapsed = AppStorage(wrappedValue: false, "a1.linksCollapsed.\(projectId)")
+    _asCalendar = AppStorage(wrappedValue: false, "a1.projectCalendar.\(projectId)")
   }
 
   private var notesStyle: ProjectNotesStyle {
     ProjectNotesStyle.effective(defaultRaw: defaultNotesStyleRaw, overrideRaw: notesStyleOverrideRaw)
+  }
+
+  /// iPhone: the bar only has room for a few buttons, and iOS hides the rest behind its own unlabeled ⋯ (the
+  /// Lista / Calendario button ended up there). Share and settings stay at hand; the agent and the tag filter go
+  /// into the project's ⋯ menu instead.
+  private var compactBar: Bool {
+    #if os(iOS)
+    sizeClass == .compact
+    #else
+    false
+    #endif
   }
 
   var body: some View {
@@ -54,6 +75,19 @@ struct ProjectDetailView: View {
     } else {
       ContentUnavailableView("Este proyecto ya no está disponible", systemImage: "list.bullet")
     }
+  }
+
+  /// Tags on this project's tasks, notes and links (what the filter offers).
+  private var availableTags: [String] {
+    filterTags(
+      store.tasks.values.filter { $0.projectId == projectId }.flatMap(\.tags)
+        + store.notes(in: projectId).flatMap { $0.tags ?? [] }
+        + store.links(in: projectId).flatMap { $0.tags ?? [] }
+    )
+  }
+
+  private func hasNotes(_ tagKey: String?) -> Bool {
+    store.notes(in: projectId).contains { Tags.matches($0.tags, tagKey) }
   }
 
   private func toggleCompleted(_ mode: CompletedMode) {
@@ -67,7 +101,9 @@ struct ProjectDetailView: View {
   private func content(_ project: TaskProject) -> some View {
     let shared = project.members.count > 1
     let mode = store.completedMode(for: projectId)
-    let matches: (TaskItem) -> Bool = { filter == nil || $0.assignedTo == filter }
+    let available = availableTags
+    let tagKey = tagFilter.flatMap { key in available.contains { Tags.key($0) == key } ? key : nil }
+    let matches: (TaskItem) -> Bool = { (filter == nil || $0.assignedTo == filter) && Tags.matches($0.tags, tagKey) }
     let open = store.openTasks(in: projectId).filter(matches)
     let done = store.completedTasks(in: projectId).filter(matches)
     let expanded = mode == .section ? completedOpen : temporaryOpen == mode
@@ -79,9 +115,13 @@ struct ProjectDetailView: View {
 
     return Group {
       #if os(macOS)
-      macContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded)
+      macContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tags: available, tagKey: tagKey)
       #else
-      iosContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded)
+      if asCalendar {
+        PlanCalendarView(projectId: projectId, include: matches)
+      } else {
+        iosContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tags: available, tagKey: tagKey)
+      }
       #endif
     }
     .task(id: expiry) {
@@ -98,12 +138,19 @@ struct ProjectDetailView: View {
     .navigationTitle("")
     #else
     // The big title is the editable header; the bar shows the name once it scrolls away.
-    .navigationTitle(headerScrolledAway ? project.displayName : "")
+    // The calendar shows the name big above the month, so the bar stays empty there.
+    .navigationTitle(headerScrolledAway && !asCalendar ? project.displayName : "")
     .navigationBarTitleDisplayMode(.inline)
     #endif
     .toolbar {
       ToolbarItemGroup(placement: .a1Trailing) {
-        AgentToolbarButton(target: .project(projectId))
+        // On the iPhone the filter lives in ⋯, but stays in the bar while it's on so it shows (and clears).
+        if !available.isEmpty && (!compactBar || tagFilter != nil) {
+          TagFilterMenu(tags: available, active: $tagFilter, projectId: projectId)
+        }
+        if !compactBar {
+          AgentToolbarButton(target: .project(projectId))
+        }
         Button { nav.sheet = .share(projectId) } label: { Image(systemName: "square.and.arrow.up") }
           .help("Compartir")
           .accessibilityLabel("Compartir")
@@ -112,6 +159,20 @@ struct ProjectDetailView: View {
           .accessibilityLabel("Ajustes del proyecto")
           .accessibilityIdentifier("project.settings")
         Menu {
+          if compactBar {
+            Section {
+              Button { nav.sheet = .agent(.project(projectId)) } label: {
+                Label("Abrir con agente…", systemImage: "sparkles")
+              }
+              if !available.isEmpty && tagFilter == nil {
+                Menu {
+                  TagFilterMenuItems(tags: available, active: $tagFilter, projectId: projectId) { coloringTags = true }
+                } label: {
+                  Label("Filtrar por tag", systemImage: "line.3.horizontal.decrease.circle")
+                }
+              }
+            }
+          }
           ProjectMenuItems(projectId: projectId, inProject: true)
         } label: {
           Image(systemName: "ellipsis")
@@ -120,12 +181,18 @@ struct ProjectDetailView: View {
         .help("Opciones del proyecto")
         .accessibilityLabel("Opciones del proyecto")
       }
+      #if os(iOS)
+      // Lista / Calendario: its own capsule after the project's actions, where Próximos has it.
+      ToolbarSpacer(.fixed, placement: .a1Trailing)
+      ToolbarItem(placement: .a1Trailing) { ViewModeMenu(asCalendar: $asCalendar) }
+      #endif
       if nav.split {
         ToolbarSpacer(.fixed, placement: .a1Trailing)
         NewTaskToolbarItem()
       }
     }
     .refreshable { store.resume() }
+    .sheet(isPresented: $coloringTags) { TagColorsSheet(projectId: projectId, tags: available) }
     .onAppear {
       nav.currentProjectId = projectId
       nav.rememberLastProject(projectId)
@@ -144,7 +211,8 @@ struct ProjectDetailView: View {
   #if os(macOS)
   private func macContent(
     project: TaskProject, shared: Bool, mode: CompletedMode,
-    open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool
+    open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool,
+    tags: [String], tagKey: String?
   ) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
@@ -226,9 +294,13 @@ struct ProjectDetailView: View {
           .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.08), lineWidth: 1))
         }
 
-        let hasNotes = !store.notes(in: projectId).isEmpty
-        ProjectNotesStack(projectId: projectId, style: notesStyle, collapsed: $notesCollapsed)
-        ProjectLinksStack(projectId: projectId, collapsed: $linksCollapsed)
+        if let tagKey, let tag = tags.first(where: { Tags.key($0) == tagKey }) {
+          TagFilterBanner(tag: tag, projectId: projectId) { tagFilter = nil }
+        }
+
+        let hasNotes = hasNotes(tagKey)
+        ProjectNotesStack(projectId: projectId, style: notesStyle, tagFilter: tagKey, collapsed: $notesCollapsed)
+        ProjectLinksStack(projectId: projectId, tagFilter: tagKey, collapsed: $linksCollapsed)
 
         VStack(alignment: .leading, spacing: 14) {
           if hasNotes {
@@ -238,12 +310,15 @@ struct ProjectDetailView: View {
 
           if !hasNotes || !tasksCollapsed {
             // Inline quick-add bar (same as A1 web on desktop).
-            quickAddBar
+            if tagKey == nil { quickAddBar }
 
             // Tasks
             if open.isEmpty && done.isEmpty {
               VStack(spacing: 6) {
-                if let filter {
+                if tagKey != nil {
+                  Text("No hay tareas con este tag.")
+                    .foregroundStyle(.secondary)
+                } else if let filter {
                   Text("No hay tareas asignadas a \(store.profile(filter)?.name ?? "Usuario eliminado") en este proyecto.")
                     .foregroundStyle(.secondary)
                 } else {
@@ -390,7 +465,8 @@ struct ProjectDetailView: View {
   #if os(iOS)
   private func iosContent(
     project: TaskProject, shared: Bool, mode: CompletedMode,
-    open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool
+    open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool,
+    tags: [String], tagKey: String?
   ) -> some View {
     List {
       ProjectCoverHeader(project: project, coverHeight: visibleCoverHeight)
@@ -440,9 +516,16 @@ struct ProjectDetailView: View {
         .listRowBackground(Color.a1SurfaceBackground)
       }
 
-      let hasNotes = !store.notes(in: projectId).isEmpty
-      ProjectNotesSection(projectId: projectId, style: notesStyle, collapsed: $notesCollapsed)
-      ProjectLinksSection(projectId: projectId, collapsed: $linksCollapsed)
+      if let tagKey, let tag = tags.first(where: { Tags.key($0) == tagKey }) {
+        TagFilterBanner(tag: tag, projectId: projectId) { tagFilter = nil }
+          .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 10, trailing: 20))
+          .listRowSeparator(.hidden)
+          .listRowBackground(Color.a1SurfaceBackground)
+      }
+
+      let hasNotes = hasNotes(tagKey)
+      ProjectNotesSection(projectId: projectId, style: notesStyle, tagFilter: tagKey, collapsed: $notesCollapsed)
+      ProjectLinksSection(projectId: projectId, tagFilter: tagKey, collapsed: $linksCollapsed)
 
       Section {
         if hasNotes {
@@ -455,7 +538,11 @@ struct ProjectDetailView: View {
         if !hasNotes || !tasksCollapsed {
           if open.isEmpty && done.isEmpty {
             VStack(spacing: 6) {
-              if let filter {
+              if tagKey != nil {
+                Text("No hay tareas con este tag.")
+                  .font(.subheadline)
+                  .foregroundStyle(.secondary)
+              } else if let filter {
                 Text("No hay tareas asignadas a \(store.profile(filter)?.name ?? "Usuario eliminado") en este proyecto.")
                   .font(.subheadline)
                   .foregroundStyle(.secondary)

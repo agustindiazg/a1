@@ -15,6 +15,8 @@ public struct NoteMeta: Codable, Hashable, Sendable, Identifiable {
   public var revision: Int
   public var position: Double
   public var excerpt: String
+  /// Optional labels (see `Tags`); nil when the note has none (the server leaves the key out).
+  public var tags: [String]? = nil
   public var createdBy: UserID?
   public var updatedBy: UserID?
   /// The app or agent behind the last change (an API token's name), or nil if made in A1.
