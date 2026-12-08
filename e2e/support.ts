@@ -28,6 +28,16 @@ type Fixtures = {
 };
 
 export const test = base.extend<Fixtures>({
+  // The local build checks the store's invariants (VITE_A1_INVARIANTS in playwright.config.ts) and
+  // reports each break as an uncaught error "a1 invariant: …"; any such error fails the test.
+  page: async ({ page }, use) => {
+    const broken: string[] = [];
+    page.on("pageerror", (err) => {
+      if (err.message.startsWith("a1 invariant:")) broken.push(err.message);
+    });
+    await use(page);
+    expect(broken, "store invariants held").toEqual([]);
+  },
   account: async ({ request }, use) => {
     const account = newAccount();
     await use(account);

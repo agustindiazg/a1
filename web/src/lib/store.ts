@@ -31,7 +31,8 @@ import {
 import { ensurePushSubscription, showLocalNotification } from "./push";
 import { checkForPwaUpdate } from "./pwa-update";
 import { storageGet, storageSet } from "./storage";
-import { createTempIds, mergeSnapshotTasks } from "./temp-ids";
+import { createTempIds, isTempId, mergeSnapshotTasks, tempIdViolations, toServerId, type ServerId, type TempId } from "./temp-ids";
+import { queuedTaskPath, subtaskPath, taskPath } from "./api-paths";
 import { classifyNavTransition, prefersReducedMotion, runNavTransition } from "./view-transition";
 import {
   DEFAULT_COMPLETED_MODE,
@@ -236,6 +237,7 @@ function set(patch: Partial<State> | ((s: State) => Partial<State>)): void {
     state = { ...state, selectedTaskId: null, detailFocus: null };
   }
   if (state.currentProjectId !== null) storageSet("projectId", String(state.currentProjectId));
+  if (CHECK_INVARIANTS) checkInvariants();
   for (const l of listeners) l();
   schedulePersistSnapshot();
 }
@@ -409,11 +411,11 @@ const tempIds = createTempIds();
 
 /** The temporary ids of a task and its subtasks, now that the server has given them real ones. */
 function settleCreated(temp: Task, saved: Task): void {
-  tempIds.settle(temp.id, saved.id);
+  tempIds.settle(temp.id, toServerId(saved.id));
   if (temp.subtasks.length !== saved.subtasks.length) return;
   for (const [i, st] of temp.subtasks.entries()) {
     const real = saved.subtasks[i];
-    if (real) tempIds.settle(st.id, real.id);
+    if (real) tempIds.settle(st.id, toServerId(real.id));
   }
 }
 
@@ -421,6 +423,26 @@ function settleCreated(temp: Task, saved: Task): void {
 function releaseCreated(temp: Task, release: "track" | "queued" | "rejected"): void {
   tempIds[release](temp.id);
   for (const st of temp.subtasks) tempIds[release](st.id);
+}
+
+/**
+ * A request that would name a row the server doesn't have yet (created offline, its creation still
+ * queued): it isn't sent, and the action fails as if offline.
+ */
+function sendable(id: ServerId | TempId): ServerId {
+  if (isTempId(id)) throw new ApiRequestError(t("err.offline"), 409);
+  return id;
+}
+
+/** Dev and test builds (VITE_A1_INVARIANTS=1, set by playwright.config.ts) check the store's invariants on every change; production doesn't. */
+const CHECK_INVARIANTS = import.meta.env.DEV || import.meta.env.VITE_A1_INVARIANTS === "1";
+
+/**
+ * Reports each broken invariant as an uncaught error "a1 invariant: …" (the console shows it, and the
+ * UI tests fail on any) without throwing into whatever action changed the state.
+ */
+function checkInvariants(): void {
+  for (const problem of tempIdViolations(state.tasks.values(), tempIds.unsynced())) reportError(new Error(`a1 invariant: ${problem}`));
 }
 
 /**
@@ -455,7 +477,7 @@ async function queueOfflineOp(op: Omit<OutboxOp, "opId" | "createdAt">, opId = n
 function adoptCreatedTask(tempTaskId: number, saved: Task): void {
   const temp = state.tasks.get(tempTaskId);
   if (temp) settleCreated(temp, saved);
-  else tempIds.settle(tempTaskId, saved.id);
+  else tempIds.settle(tempTaskId, toServerId(saved.id));
   set((s) => {
     const next = without(s.tasks, tempTaskId);
     next.set(saved.id, saved);
@@ -1315,8 +1337,8 @@ export const actions = {
       createdAt: now,
       updatedAt: now,
     };
-    set((s) => ({ tasks: withEntry(s.tasks, tempId, optimistic) }));
     releaseCreated(optimistic, "track");
+    set((s) => ({ tasks: withEntry(s.tasks, tempId, optimistic) }));
     const body = {
       title,
       ...(dueDate ? { dueDate } : {}),
@@ -1385,12 +1407,14 @@ export const actions = {
       if (!result || !done) return;
       if (originalRecurrence && result.nextTask) {
         const nextDueLabel = result.nextTask.dueDate ? formatDueDate(result.nextTask.dueDate).label : "";
-        const nextId = result.nextTask.id;
+        // The server's ids (the row may have been created on this device a moment ago).
+        const taskId = toServerId(result.task.id);
+        const nextId = toServerId(result.nextTask.id);
         toast.success(tf("repeat.nextToast", { date: nextDueLabel }), {
           description: task.title,
           action: {
             label: t("task.restore"),
-            onAction: () => void actions.undoRecurrence(id, nextId, originalRecurrence),
+            onAction: () => void actions.undoRecurrence(taskId, nextId, originalRecurrence),
           },
         });
         return;
@@ -1406,9 +1430,9 @@ export const actions = {
     });
   },
 
-  async undoRecurrence(taskId: number, nextTaskId: number | null, recurrence: RecurrenceRule): Promise<void> {
+  async undoRecurrence(taskId: ServerId, nextTaskId: ServerId | null, recurrence: RecurrenceRule): Promise<void> {
     try {
-      const res = await api<{ task: Task; removedTaskId: number | null }>("POST", `/api/tasks/${taskId}/undo-recurrence`, {
+      const res = await api<{ task: Task; removedTaskId: number | null }>("POST", taskPath(taskId, "undo-recurrence"), {
         nextTaskId,
         recurrence,
       });
@@ -1480,12 +1504,12 @@ export const actions = {
     // A task still being created waits for its real id; one queued offline is queued behind its creation.
     const targetId = await tempIds.whenConfirmed(id);
     if (targetId === null) return null;
-    if (!navigator.onLine || targetId < 0) {
-      await queueOfflineOp({ method: "PATCH", path: `/api/tasks/${targetId}`, body: patch });
+    if (!navigator.onLine || isTempId(targetId)) {
+      await queueOfflineOp({ method: "PATCH", path: queuedTaskPath(targetId), body: patch });
       return { task: optimistic };
     }
     try {
-      const savedRaw = await api<TaskPatchResponse>("PATCH", `/api/tasks/${targetId}`, patch);
+      const savedRaw = await api<TaskPatchResponse>("PATCH", taskPath(targetId), patch);
       const { nextTask: rawNext, ...savedBase } = savedRaw;
       const saved = normalizeTask(savedBase);
       const nextTask = rawNext ? normalizeTask(rawNext) : undefined;
@@ -1499,7 +1523,7 @@ export const actions = {
       return { task: saved, ...(nextTask ? { nextTask } : {}) };
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "PATCH", path: `/api/tasks/${targetId}`, body: patch });
+        await queueOfflineOp({ method: "PATCH", path: queuedTaskPath(targetId), body: patch });
         return { task: optimistic };
       }
       restoreRow(id, prev);
@@ -1519,18 +1543,18 @@ export const actions = {
     const tempSubId = tempIds.next();
     const maxPos = prev.subtasks.reduce((m, s) => Math.max(m, s.position), 0);
     const optimisticSub: Subtask = { id: tempSubId, taskId, title: clean, done: false, position: maxPos + 1024 };
-    set((s) => ({ tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: [...prev.subtasks, optimisticSub], updatedAt: Date.now() }) }));
     tempIds.track(tempSubId);
+    set((s) => ({ tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: [...prev.subtasks, optimisticSub], updatedAt: Date.now() }) }));
     const parentId = await tempIds.whenConfirmed(taskId);
     if (parentId === null) {
       tempIds.rejected(tempSubId);
       return false;
     }
     try {
-      const res = await api<{ task: Task; subtasks: Subtask[] }>("POST", `/api/tasks/${parentId}/subtasks`, { title: clean });
+      const res = await api<{ task: Task; subtasks: Subtask[] }>("POST", taskPath(sendable(parentId), "subtasks"), { title: clean });
       const saved = normalizeTask(res.task);
       const created = res.subtasks[0];
-      if (created) tempIds.settle(tempSubId, created.id);
+      if (created) tempIds.settle(tempSubId, toServerId(created.id));
       set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
       return true;
     } catch (err) {
@@ -1547,7 +1571,7 @@ export const actions = {
     const parentId = await tempIds.whenConfirmed(taskId);
     if (parentId === null) return 0;
     try {
-      const res = await api<{ task: Task; subtasks: Subtask[] }>("POST", `/api/tasks/${parentId}/subtasks`, { titles: clean });
+      const res = await api<{ task: Task; subtasks: Subtask[] }>("POST", taskPath(sendable(parentId), "subtasks"), { titles: clean });
       const saved = normalizeTask(res.task);
       set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
       return res.subtasks.length;
@@ -1565,7 +1589,7 @@ export const actions = {
     const targetId = await tempIds.whenConfirmed(subtaskId);
     if (targetId === null) return false;
     try {
-      const res = await api<{ task: Task }>("PATCH", `/api/subtasks/${targetId}`, patch);
+      const res = await api<{ task: Task }>("PATCH", subtaskPath(sendable(targetId)), patch);
       const saved = normalizeTask(res.task);
       set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
       // A task with subtasks is done exactly when all of them are: checking the last one completes it,
@@ -1592,7 +1616,7 @@ export const actions = {
     const targetId = await tempIds.whenConfirmed(subtaskId);
     if (targetId === null) return;
     try {
-      const res = await api<{ task: Task }>("DELETE", `/api/subtasks/${targetId}`);
+      const res = await api<{ task: Task }>("DELETE", subtaskPath(sendable(targetId)));
       const saved = normalizeTask(res.task);
       set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
     } catch (err) {
@@ -1605,7 +1629,7 @@ export const actions = {
     const targetId = await tempIds.whenConfirmed(subtaskId);
     if (targetId === null) return;
     try {
-      const res = await api<{ parentTask: Task; task: Task }>("POST", `/api/subtasks/${targetId}/promote`);
+      const res = await api<{ parentTask: Task; task: Task }>("POST", subtaskPath(sendable(targetId), "promote"));
       const parent = normalizeTask(res.parentTask);
       const created = normalizeTask(res.task);
       set((s) => {
@@ -1626,7 +1650,7 @@ export const actions = {
     const targetId = await tempIds.whenConfirmed(taskId);
     if (targetId === null) return null;
     try {
-      const res = await api<{ task: Task; reminder: TaskReminder }>("POST", `/api/tasks/${targetId}/reminders`, input);
+      const res = await api<{ task: Task; reminder: TaskReminder }>("POST", taskPath(sendable(targetId), "reminders"), input);
       const saved = normalizeTask(res.task);
       set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
       return res.reminder;
@@ -1754,8 +1778,8 @@ export const actions = {
     set((s) => ({ tasks: without(s.tasks, id) }));
     const targetId = await tempIds.whenConfirmed(id);
     if (targetId === null) return;
-    if (!navigator.onLine || targetId < 0) {
-      await queueOfflineOp({ method: "DELETE", path: `/api/tasks/${targetId}` });
+    if (!navigator.onLine || isTempId(targetId)) {
+      await queueOfflineOp({ method: "DELETE", path: queuedTaskPath(targetId) });
       toast("Task deleted", {
         description: prev.title,
         action: { label: "Undo", onAction: () => void actions.restoreTask(id) },
@@ -1763,7 +1787,7 @@ export const actions = {
       return;
     }
     try {
-      await api("DELETE", `/api/tasks/${targetId}`);
+      await api("DELETE", taskPath(targetId));
       toast("Task deleted", {
         description: prev.title,
         action: {
@@ -1773,7 +1797,7 @@ export const actions = {
       });
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "DELETE", path: `/api/tasks/${targetId}` });
+        await queueOfflineOp({ method: "DELETE", path: queuedTaskPath(targetId) });
         return;
       }
       restoreRow(id, prev);
@@ -1784,12 +1808,12 @@ export const actions = {
   async restoreTask(id: number): Promise<void> {
     const targetId = await tempIds.whenConfirmed(id);
     if (targetId === null) return;
-    if (!navigator.onLine || targetId < 0) {
-      await queueOfflineOp({ method: "POST", path: `/api/tasks/${targetId}/restore` });
+    if (!navigator.onLine || isTempId(targetId)) {
+      await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "restore") });
       return;
     }
     try {
-      const task = await api<Task>("POST", `/api/tasks/${targetId}/restore`);
+      const task = await api<Task>("POST", taskPath(targetId, "restore"));
       set((s) => ({ tasks: withEntry(s.tasks, task.id, task) }));
     } catch (err) {
       fail(err);
