@@ -13,10 +13,11 @@
     "dev:web": "vite",
     "build": "vite build",
     "start": "node --disable-warning=ExperimentalWarning server/index.ts",
-    "typecheck": "tsc -p tsconfig.web.json && tsc -p tsconfig.server.json && tsc -p tsconfig.web-tests.json",
+    "typecheck": "tsc -p tsconfig.web.json && tsc -p tsconfig.server.json && tsc -p tsconfig.web-tests.json && tsc -p tsconfig.e2e.json",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\"",
     "lint": "node --disable-warning=ExperimentalWarning scripts/lint.ts",
-    "measure": "node --disable-warning=ExperimentalWarning scripts/measure.ts"
+    "measure": "node --disable-warning=ExperimentalWarning scripts/measure.ts",
+    "test:ui": "playwright test"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -36,6 +37,7 @@
     "tailwind-merge": "^3.7.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",

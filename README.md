@@ -44,6 +44,7 @@ web/           Vite + React app
   src/lib/store.ts     Client state + live sync
   public/              PWA manifest, service worker, icon
 test/          End-to-end tests (real server, multiple clients)
+e2e/           Browser UI tests (Playwright, Chromium)
 ```
 
 ## Run it
@@ -52,6 +53,7 @@ test/          End-to-end tests (real server, multiple clients)
 npm install
 npm run dev        # API on :3000 + Vite on http://localhost:5173 (proxies /api)
 npm test           # realtime + auth end-to-end tests
+npm run test:ui    # browser UI tests (see below)
 npm run typecheck
 npm run lint       # oxlint (type-aware); fails on findings beyond lint-baseline.json, which only shrinks
 npm run measure    # LOC and branch count per area
@@ -60,6 +62,23 @@ npm run build && npm start   # production: one process serves everything on :300
 
 To try live sync, open the app in two browsers (or a normal and a private window), sign in as two users,
 share a project from one to the other, and toggle tasks.
+
+### Browser UI tests
+
+`npm run test:ui` drives the real app in headless Chromium: sign up and sign in, tasks (create, edit,
+complete, subtasks, delete and undo, clear completed, uncheck all), projects, smart views and their
+URLs (deep links, back/forward, reload), notes that become tasks, and sign out. Each test signs up its
+own `samwise_ui_<date>_<random>` account and deletes it afterwards.
+
+```sh
+npx playwright install chromium   # once
+npm run test:ui                   # builds, starts a local server on :4399 with a throwaway in-memory database
+A1_UI_BASE_URL=https://a1-dev.cientocincostudio.com npm run test:ui   # the same tests against the dev deploy
+```
+
+`A1_UI_BASE_URL` only accepts the dev host (the tests create and delete accounts). `A1_UI_PORT` changes the
+local port. Sign-up is rate limited to 50 per 15 minutes per IP and a run uses about ten accounts, so don't
+loop the suite more than four times in a row against one server.
 
 ### Test the administration panel locally
 
