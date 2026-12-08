@@ -5,8 +5,8 @@
 // ids. A failure prints the shrunk session; replay one with `examples`. Explore more with
 //   A1_MODEL_SEED=<n> A1_MODEL_RUNS=<n> node --test test/web-store-model.test.ts
 //
-// Known failures (real bugs these properties found; see KNOWN below) run as `todo`: they report but
-// don't fail `npm test` until fixed. When one is fixed, its todo starts passing: drop the `todo`.
+// KNOWN below: the real bugs these properties found, shrunk; they stay as examples so they can't come
+// back. A new known failure can run as `todo` (reports, doesn't fail `npm test`) until it is fixed.
 import { test } from "node:test";
 import fc from "fast-check";
 import { convergenceProblems, intentProblems, invariantProblems, quiesce, requestProblems } from "./model/checks.ts";
@@ -69,10 +69,6 @@ test("the store's invariants hold after every change, on every page", async () =
   await holds(without("offline", "online"), (world) => invariantProblems(world), [KNOWN.staleRollback, KNOWN.cachedTempSubtask]);
 });
 
-test(
-  "without reloads, every task the user created, renamed, checked or deleted ends up that way on the server",
-  { todo: "known bug: an edit waiting for its task's creation is overtaken by one made on the live-echo copy of the row (waitedEditOvertaken)" },
-  async () => {
-    await holds(without("reload"), (world, session) => intentProblems(world, session.intent), [KNOWN.waitedEditOvertaken, KNOWN.directWriteOvertakesOutbox]);
-  },
-);
+test("without reloads, every task the user created, renamed, checked or deleted ends up that way on the server", async () => {
+  await holds(without("reload"), (world, session) => intentProblems(world, session.intent), [KNOWN.waitedEditOvertaken, KNOWN.directWriteOvertakesOutbox]);
+});

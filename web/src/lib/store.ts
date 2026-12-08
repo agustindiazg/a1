@@ -409,6 +409,85 @@ let flushing = false;
 /** Rows made on this device have temporary (negative) ids until the server confirms them. */
 const tempIds = createTempIds();
 
+/**
+ * Tasks this device is creating, as it sent them (by temporary id). The server's own copy of such a task
+ * can come back (live event, snapshot) before the answer to its creation does; shown, it would be a
+ * second row for the same task, and edits to either could overtake each other. It is held back instead
+ * (`heldEchoes`) until the creation settles.
+ */
+const creating = new Map<number, { projectId: number; title: string }>();
+const heldEchoes = new Map<number, Task>();
+
+/**
+ * Tasks this device is deleting (sent or queued): a live copy or a snapshot from before the deletion
+ * reached the server doesn't bring one back.
+ */
+const deleting = new Set<number>();
+
+/** The server's copy of a task this device is still creating, not yet on screen. */
+function isEchoOfCreating(task: Task): boolean {
+  if (task.createdBy !== state.user?.id || state.tasks.has(task.id)) return false;
+  for (const c of creating.values()) if (c.projectId === task.projectId && c.title === task.title) return true;
+  return false;
+}
+
+/** Holds the task back if it is such a copy (keeping the newest); false if it isn't one. */
+function holdEcho(task: Task): boolean {
+  if (!isEchoOfCreating(task)) return false;
+  const held = heldEchoes.get(task.id);
+  if (!held || held.updatedAt <= task.updatedAt) heldEchoes.set(task.id, task);
+  return true;
+}
+
+/** A creation went through or failed: the copies no other creation explains appear (unless already newer here). */
+function stopCreating(tempId: number): void {
+  if (!creating.delete(tempId)) return;
+  for (const task of heldEchoes.values()) {
+    if (isEchoOfCreating(task)) continue;
+    heldEchoes.delete(task.id);
+    set((s) => {
+      const cur = s.tasks.get(task.id);
+      return cur && cur.updatedAt > task.updatedAt ? {} : { tasks: withEntry(s.tasks, task.id, task) };
+    });
+  }
+}
+
+/** The server's answer to a creation, or its copy held back meanwhile if that one is newer (the copy is used up). */
+function latestOf(saved: Task): Task {
+  const echo = heldEchoes.get(saved.id);
+  heldEchoes.delete(saved.id);
+  return echo && echo.updatedAt > saved.updatedAt ? echo : saved;
+}
+
+/** A queued task creation, by its path and body, for `creating`. */
+function queuedCreation(op: OutboxOp): { projectId: number; title: string } | null {
+  const projectId = Number(/^\/api\/(?:projects|lists)\/(\d+)\/tasks$/.exec(op.path)?.[1]);
+  const title = op.body && typeof op.body === "object" && "title" in op.body ? op.body.title : undefined;
+  return Number.isInteger(projectId) && typeof title === "string" ? { projectId, title: title.trim() } : null;
+}
+
+/** The task a queued op deletes (by the path it is sent to), if it is a deletion. */
+function queuedDeletion(method: string, path: string): number | null {
+  const id = Number(/^\/api\/tasks\/(\d+)$/.exec(path)?.[1]);
+  return method === "DELETE" && Number.isInteger(id) ? id : null;
+}
+
+/** A queued deletion was sent (or turned down): the server's word on the task counts again. */
+function deletionSent(method: string, path: string): void {
+  const id = queuedDeletion(method, path);
+  if (id !== null) deleting.delete(id);
+}
+
+/** After a reload: what queued ops still have on their way (a creation's temporary id and echo, a deletion). */
+function rememberQueued(op: OutboxOp): void {
+  const deleted = queuedDeletion(op.method, op.path);
+  if (deleted !== null) deleting.add(deleted);
+  if (op.tempTaskId === undefined) return;
+  tempIds.queued(op.tempTaskId);
+  const creation = queuedCreation(op);
+  if (creation) creating.set(op.tempTaskId, creation);
+}
+
 /** The temporary ids of a task and its subtasks, now that the server has given them real ones. */
 function settleCreated(temp: Task, saved: Task): void {
   tempIds.settle(temp.id, toServerId(saved.id));
@@ -556,29 +635,41 @@ async function queueOfflineOp(op: Omit<OutboxOp, "opId" | "createdAt">, opId = n
 async function rewriteQueuedPaths(): Promise<void> {
   for (const op of await projectOutbox()) {
     const path = remapPath(op.path);
-    if (path !== op.path) await enqueueOutbox({ ...op, path });
+    if (path === op.path) continue;
+    await enqueueOutbox({ ...op, path });
+    // A deletion queued behind the creation: the server's copy stays hidden until it is sent.
+    const deleted = queuedDeletion(op.method, path);
+    if (deleted !== null) deleting.add(deleted);
   }
 }
 
 /** A queued task creation went through: the server's task takes the place of the one made here. */
-function adoptCreatedTask(tempTaskId: number, saved: Task): void {
+async function adoptCreatedTask(tempTaskId: number, saved: Task): Promise<void> {
   const temp = state.tasks.get(tempTaskId);
   if (temp) settleCreated(temp, saved);
   else tempIds.settle(tempTaskId, toServerId(saved.id));
+  const latest = latestOf(saved);
+  await rewriteQueuedPaths();
   set((s) => {
     const next = without(s.tasks, tempTaskId);
-    next.set(saved.id, saved);
+    // Unless it was deleted here while its creation was queued (its deletion is queued behind it).
+    if (!deleting.has(latest.id)) next.set(latest.id, latest);
     return {
       tasks: next,
       ...(s.selectedTaskId === tempTaskId ? { selectedTaskId: saved.id } : {}),
     };
   });
+  stopCreating(tempTaskId);
 }
 
 /** The server turned a queued op down: drop it, and whoever waited on the task it would have created. */
 async function dropOp(op: OutboxOp): Promise<void> {
   await removeOutboxOp(op.opId);
-  if (op.tempTaskId !== undefined) tempIds.rejected(op.tempTaskId);
+  deletionSent(op.method, remapPath(op.path));
+  if (op.tempTaskId !== undefined) {
+    tempIds.rejected(op.tempTaskId);
+    stopCreating(op.tempTaskId);
+  }
 }
 
 /** Something was queued while the outbox was being sent: read it again before stopping. */
@@ -619,10 +710,10 @@ async function flushQueued(): Promise<boolean | null> {
     try {
       const res = await api<Task | ProjectPrefs | { ok: boolean } | void>(op.method, path, remapBody(op.body));
       if (op.tempTaskId !== undefined && res && typeof res === "object" && "id" in res) {
-        adoptCreatedTask(op.tempTaskId, normalizeTask(res));
-        await rewriteQueuedPaths();
+        await adoptCreatedTask(op.tempTaskId, normalizeTask(res));
       }
       await removeOutboxOp(op.opId);
+      deletionSent(op.method, path);
       flushedAny = true;
     } catch (err) {
       if (err instanceof UnauthorizedError) return null;
@@ -659,9 +750,13 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
   if (startView && !fromCache) startViewPending = false;
   // The server says "last" but the cache had jumped to another view: go back to the last project.
   const undoCachedStart = !fromCache && startView === "last" && startViewFromCache !== null && startViewFromCache !== "last";
+  // The server's list is the truth for the copies held back too: those it no longer has are gone.
+  const snapIds = new Set(snap.tasks.map((t) => t.id));
+  if (!fromCache) for (const id of heldEchoes.keys()) if (!snapIds.has(id)) heldEchoes.delete(id);
+  const fresh = snap.tasks.map(normalizeTask).filter((task) => !deleting.has(task.id) && !holdEcho(task));
   set((s) => {
     // Keep tasks made on this device (negative ids) only while the server is still to confirm them.
-    const tasks = mergeSnapshotTasks(snap.tasks.map(normalizeTask), s.tasks, tempIds.unsynced());
+    const tasks = mergeSnapshotTasks(fresh, s.tasks, tempIds.unsynced());
 
     const preferred = route.kind === "project" && projects.has(route.projectId) ? route.projectId : s.currentProjectId;
     const nextCurrent = preferred !== null && projects.has(preferred) ? preferred : firstProjectId(projects);
@@ -788,6 +883,7 @@ function connect(): void {
 
   on(source, "task", ({ task: raw }) => {
     const task = normalizeTask(raw);
+    if (deleting.has(task.id) || holdEcho(task)) return;
     const prev = state.tasks.get(task.id);
     if (prev && prev.updatedAt > task.updatedAt) return; // stale echo
     set((s) => ({ tasks: withEntry(s.tasks, task.id, task) }));
@@ -816,6 +912,7 @@ function connect(): void {
       const next = new Map(s.tasks);
       for (const raw of tasks) {
         const task = normalizeTask(raw);
+        if (deleting.has(task.id) || holdEcho(task)) continue;
         const prev = next.get(task.id);
         if (prev && prev.updatedAt > task.updatedAt) continue;
         next.set(task.id, task);
@@ -824,9 +921,13 @@ function connect(): void {
       return { tasks: next };
     });
   });
-  on(source, "task-removed", ({ taskId }) => set((s) => ({ tasks: without(s.tasks, taskId) })));
+  on(source, "task-removed", ({ taskId }) => {
+    heldEchoes.delete(taskId);
+    set((s) => ({ tasks: without(s.tasks, taskId) }));
+  });
   on(source, "tasks-removed", ({ taskIds }) => {
     const drop = new Set(taskIds);
+    for (const id of drop) heldEchoes.delete(id);
     set((s) => {
       const next = new Map(s.tasks);
       for (const id of drop) next.delete(id);
@@ -892,6 +993,9 @@ function signedOut(): void {
   storageSet("projectId", "");
   if (location.pathname.startsWith("/settings")) syncRouteUrl({ kind: "default" }, { replace: true });
   tempIds.clear();
+  creating.clear();
+  heldEchoes.clear();
+  deleting.clear();
   void clearOfflineData();
   set({
     phase: "signed-out",
@@ -1044,7 +1148,7 @@ async function finishPendingInvite(): Promise<void> {
 export const actions = {
   async boot(): Promise<void> {
     const [cached, queued] = await Promise.all([loadCachedSnapshot(), projectOutbox()]);
-    for (const op of queued) if (op.tempTaskId !== undefined) tempIds.queued(op.tempTaskId);
+    for (const op of queued) rememberQueued(op);
     if (cached) {
       applySnapshot(cached, { syncUrl: false, fromCache: true });
       set({ pendingOps: queued.length, status: navigator.onLine ? "connecting" : "offline" });
@@ -1451,6 +1555,7 @@ export const actions = {
       updatedAt: now,
     };
     releaseCreated(optimistic, "track");
+    creating.set(tempId, { projectId, title: title.trim() });
     set((s) => ({ tasks: withEntry(s.tasks, tempId, optimistic) }));
     const body = {
       title,
@@ -1471,17 +1576,22 @@ export const actions = {
       return true;
     }
     try {
-      const task = normalizeTask(await api<Task>("POST", `/api/projects/${projectId}/tasks`, body));
-      settleCreated(optimistic, task);
+      const saved = normalizeTask(await api<Task>("POST", `/api/projects/${projectId}/tasks`, body));
+      settleCreated(optimistic, saved);
+      const task = latestOf(saved);
+      // Deleted here while it was being created: the deletion waited for this answer and is on its way.
+      const deletedHere = !state.tasks.has(tempId);
+      if (deletedHere) deleting.add(task.id);
       set((s) => {
         const next = without(s.tasks, tempId);
         const cur = next.get(task.id);
-        if (!cur || cur.updatedAt <= task.updatedAt) next.set(task.id, task);
+        if (!deletedHere && (!cur || cur.updatedAt <= task.updatedAt)) next.set(task.id, task);
         return {
           tasks: next,
           ...(s.selectedTaskId === tempId ? { selectedTaskId: task.id } : {}),
         };
       });
+      stopCreating(tempId);
       return true;
     } catch (err) {
       if (isNetworkError(err)) {
@@ -1491,6 +1601,7 @@ export const actions = {
       }
       releaseCreated(optimistic, "rejected");
       set((s) => ({ tasks: without(s.tasks, tempId) }));
+      stopCreating(tempId);
       fail(err);
       return false;
     }
@@ -1903,6 +2014,7 @@ export const actions = {
     const targetId = await tempIds.whenConfirmed(id);
     if (targetId === null) return;
     if (behindOutbox() || isTempId(targetId)) {
+      if (!isTempId(targetId)) deleting.add(targetId);
       await queueOfflineOp({ method: "DELETE", path: queuedTaskPath(targetId) });
       toast("Task deleted", {
         description: prev.title,
@@ -1910,8 +2022,10 @@ export const actions = {
       });
       return;
     }
+    deleting.add(targetId);
     try {
       await api("DELETE", taskPath(targetId));
+      deleting.delete(targetId);
       toast("Task deleted", {
         description: prev.title,
         action: {
@@ -1924,6 +2038,7 @@ export const actions = {
         await queueOfflineOp({ method: "DELETE", path: queuedTaskPath(targetId) }, newOpId(), true);
         return;
       }
+      deleting.delete(targetId);
       restoreRow(id, prev);
       fail(err);
     }
@@ -1932,6 +2047,7 @@ export const actions = {
   async restoreTask(id: number): Promise<void> {
     const targetId = await tempIds.whenConfirmed(id);
     if (targetId === null) return;
+    deleting.delete(targetId);
     if (behindOutbox() || isTempId(targetId)) {
       await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "restore") });
       return;
@@ -1940,6 +2056,10 @@ export const actions = {
       const task = await api<Task>("POST", taskPath(targetId, "restore"));
       set((s) => ({ tasks: withEntry(s.tasks, task.id, task) }));
     } catch (err) {
+      if (isNetworkError(err)) {
+        await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "restore") }, newOpId(), true);
+        return;
+      }
       fail(err);
     }
   },
