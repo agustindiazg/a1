@@ -65,13 +65,9 @@ test("with network drops too: no temporary id is sent, and client and server agr
   await holds(cases, (world) => [...requestProblems(world), ...convergenceProblems(world)], [KNOWN.sameMsOutboxOrder, KNOWN.queuedWhileOnline]);
 });
 
-test(
-  "the store's invariants hold after every change, on every page",
-  { todo: "known bugs: a failed subtask write restores a stale copy of its task (staleRollback); a cached snapshot brings back an unconfirmed subtask after a reload (cachedTempSubtask)" },
-  async () => {
-    await holds(without("offline", "online"), (world) => invariantProblems(world), [KNOWN.staleRollback, KNOWN.cachedTempSubtask]);
-  },
-);
+test("the store's invariants hold after every change, on every page", async () => {
+  await holds(without("offline", "online"), (world) => invariantProblems(world), [KNOWN.staleRollback, KNOWN.cachedTempSubtask]);
+});
 
 test(
   "without reloads, every task the user created, renamed, checked or deleted ends up that way on the server",

@@ -31,7 +31,7 @@ import {
 import { ensurePushSubscription, showLocalNotification } from "./push";
 import { checkForPwaUpdate } from "./pwa-update";
 import { storageGet, storageSet } from "./storage";
-import { createTempIds, isTempId, mergeSnapshotTasks, tempIdViolations, toServerId, type ServerId, type TempId } from "./temp-ids";
+import { createTempIds, isServerId, isTempId, mergeSnapshotTasks, tempIdViolations, toServerId, type ServerId, type TempId } from "./temp-ids";
 import { queuedTaskPath, subtaskPath, taskPath } from "./api-paths";
 import { classifyNavTransition, prefersReducedMotion, runNavTransition } from "./view-transition";
 import {
@@ -450,8 +450,55 @@ function checkInvariants(): void {
  * confirmed version (a temporary id that is no longer around).
  */
 function restoreRow(id: number, prev: Task): void {
-  if (id < 0 && !state.tasks.has(id) && !tempIds.unsynced().has(id)) return;
-  set((s) => ({ tasks: withEntry(s.tasks, id, prev) }));
+  const unsynced = tempIds.unsynced();
+  if (id < 0 && !state.tasks.has(id) && !unsynced.has(id)) return;
+  set((s) => ({ tasks: withEntry(s.tasks, id, isTempId(id) ? prev : { ...prev, subtasks: settledSubtasks(prev.subtasks, unsynced) }) }));
+}
+
+/**
+ * Subtasks from a copy of a row made a while ago: those the server has confirmed since get their real
+ * ids, and those it turned down (no longer on their way) are left out.
+ */
+function settledSubtasks(subtasks: readonly Subtask[], unsynced: ReadonlySet<number>): Subtask[] {
+  return subtasks.flatMap((st) => {
+    if (!isTempId(st.id) || unsynced.has(st.id)) return [st];
+    const real = tempIds.resolve(st.id);
+    return isServerId(real) ? [{ ...st, id: real }] : [];
+  });
+}
+
+/**
+ * Undoes a failed subtask write on the task's row as it is now (under its real id once the server has
+ * confirmed it), not by restoring the copy from before: the server's answers to other writes, live
+ * events and a deletion may have landed since. `bumped` is the `updatedAt` the write gave the row.
+ */
+function undoSubtaskWrite(taskId: number, prev: Task, bumped: number, undo: (subtasks: Subtask[]) => Subtask[]): void {
+  const id = state.tasks.has(taskId) ? taskId : tempIds.resolve(taskId);
+  set((s) => {
+    const cur = s.tasks.get(id);
+    if (!cur) return {};
+    const updatedAt = cur.updatedAt === bumped ? prev.updatedAt : cur.updatedAt;
+    return { tasks: withEntry(s.tasks, id, { ...cur, subtasks: undo(cur.subtasks), updatedAt }) };
+  });
+}
+
+type SubtaskPatch = { title?: string; done?: boolean; position?: number };
+
+/** Undoes a failed subtask edit: the fields it changed go back to what they were (`ids`: the subtask's temporary and real id). */
+function undoSubtaskPatch({ taskId, prev, bumped, ids, patch }: { taskId: number; prev: Task; bumped: number; ids: readonly number[]; patch: SubtaskPatch }): void {
+  const before = prev.subtasks.find((st) => st.id === ids[0]);
+  if (!before) return;
+  const revert = revertedFields(before, patch);
+  undoSubtaskWrite(taskId, prev, bumped, (subtasks) => subtasks.map((st) => (ids.includes(st.id) ? { ...st, ...revert } : st)));
+}
+
+/** The fields of `patch` as `before` had them. */
+function revertedFields(before: Subtask, patch: SubtaskPatch): Partial<Subtask> {
+  return {
+    ...(patch.title !== undefined ? { title: before.title } : {}),
+    ...(patch.done !== undefined ? { done: before.done } : {}),
+    ...(patch.position !== undefined ? { position: before.position } : {}),
+  };
 }
 
 function remapPath(path: string): string {
@@ -1611,7 +1658,8 @@ export const actions = {
     const maxPos = prev.subtasks.reduce((m, s) => Math.max(m, s.position), 0);
     const optimisticSub: Subtask = { id: tempSubId, taskId, title: clean, done: false, position: maxPos + 1024 };
     tempIds.track(tempSubId);
-    set((s) => ({ tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: [...prev.subtasks, optimisticSub], updatedAt: Date.now() }) }));
+    const bumped = Date.now();
+    set((s) => ({ tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: [...prev.subtasks, optimisticSub], updatedAt: bumped }) }));
     const parentId = await tempIds.whenConfirmed(taskId);
     if (parentId === null) {
       tempIds.rejected(tempSubId);
@@ -1626,7 +1674,7 @@ export const actions = {
       return true;
     } catch (err) {
       tempIds.rejected(tempSubId);
-      restoreRow(taskId, prev);
+      undoSubtaskWrite(taskId, prev, bumped, (subtasks) => subtasks.filter((st) => st.id !== tempSubId));
       fail(err);
       return false;
     }
@@ -1652,7 +1700,8 @@ export const actions = {
     const prev = state.tasks.get(taskId);
     if (!prev) return false;
     const updatedSubs = prev.subtasks.map((st) => (st.id === subtaskId ? { ...st, ...patch } : st));
-    set((s) => ({ tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: updatedSubs, updatedAt: Date.now() }) }));
+    const bumped = Date.now();
+    set((s) => ({ tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: updatedSubs, updatedAt: bumped }) }));
     const targetId = await tempIds.whenConfirmed(subtaskId);
     if (targetId === null) return false;
     try {
@@ -1668,7 +1717,7 @@ export const actions = {
       }
       return true;
     } catch (err) {
-      restoreRow(taskId, prev);
+      undoSubtaskPatch({ taskId, prev, bumped, ids: [subtaskId, targetId], patch });
       fail(err);
       return false;
     }
@@ -1677,8 +1726,9 @@ export const actions = {
   async deleteSubtask(taskId: number, subtaskId: number): Promise<void> {
     const prev = state.tasks.get(taskId);
     if (!prev) return;
+    const bumped = Date.now();
     set((s) => ({
-      tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: prev.subtasks.filter((st) => st.id !== subtaskId), updatedAt: Date.now() }),
+      tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: prev.subtasks.filter((st) => st.id !== subtaskId), updatedAt: bumped }),
     }));
     const targetId = await tempIds.whenConfirmed(subtaskId);
     if (targetId === null) return;
@@ -1687,7 +1737,14 @@ export const actions = {
       const saved = normalizeTask(res.task);
       set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
     } catch (err) {
-      restoreRow(taskId, prev);
+      const index = prev.subtasks.findIndex((st) => st.id === subtaskId);
+      const before = prev.subtasks[index];
+      if (before) {
+        const back = { ...before, id: targetId };
+        undoSubtaskWrite(taskId, prev, bumped, (subtasks) =>
+          subtasks.some((st) => st.id === back.id) ? subtasks : [...subtasks.slice(0, index), back, ...subtasks.slice(index)],
+        );
+      }
       fail(err);
     }
   },
