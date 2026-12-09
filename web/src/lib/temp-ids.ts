@@ -2,7 +2,7 @@
 // zero until the server confirms them with a real one. This is the one place that knows the rules:
 // what a temporary id maps to, who is waiting for a confirmation, and which unconfirmed tasks are
 // still worth keeping when a snapshot arrives. Pure: no store, no DOM.
-import type { Task } from "../../../shared/types.ts";
+import type { Subtask, Task } from "../../../shared/types.ts";
 
 declare const idKind: unique symbol;
 /** A task or subtask id made on this device (below zero) that the server has never seen. */
@@ -122,6 +122,40 @@ export function createTempIds(): TempIds {
 function withoutLeftoverSubtasks(task: Task, unsynced: ReadonlySet<number>): Task {
   const subtasks = task.subtasks.filter((st) => !isTempId(st.id) || unsynced.has(st.id));
   return subtasks.length === task.subtasks.length ? task : { ...task, subtasks };
+}
+
+/** The task fields an edit can change (the reminders aside, which a row doesn't show before the server answers). */
+const EDITABLE_FIELDS = ["done", "title", "projectId", "position", "dueDate", "dueTime", "dueTz", "priority", "recurrence", "assignedTo"] as const satisfies readonly (keyof Task)[];
+
+/** The subtasks a task was made with (the first `made` of the answer's), as they are in the row made here: checked or renamed, and without the deleted. */
+function subtasksAsHere(saved: Task, temp: Task, made: number): { subtasks: Subtask[]; changed: boolean } {
+  let changed = false;
+  const subtasks = saved.subtasks.flatMap((st, place) => {
+    if (place >= made) return [st];
+    const here = temp.subtasks.find((x) => x.id === createdSubtaskId(temp.id, place));
+    const title = here?.title.trim();
+    if (here && title === st.title && here.done === st.done) return [st];
+    changed = true;
+    return here ? [{ ...st, title: here.title.trim(), done: here.done }] : [];
+  });
+  return { subtasks, changed };
+}
+
+/**
+ * The server's answer to a task's creation, with what was changed on the row here since (`temp`, the
+ * row made here): the fields in `edited` (edits on their way to the server), the subtasks it was made
+ * with as they are now (checked, renamed), and without those deleted. Otherwise the answer would show
+ * them as before until the edits' own answers come back. `subtasksMade`: how many subtasks it was made with.
+ */
+export function keepLocalEdits(saved: Task, temp: Task | undefined, edited: ReadonlySet<string>, subtasksMade: number): Task {
+  if (!temp) return saved;
+  const fields = EDITABLE_FIELDS.filter((field) => edited.has(field) || (field === "dueTime" && edited.has("dueDate")));
+  const mine = Object.fromEntries(fields.map((field) => [field, temp[field]]));
+  const completedBy = edited.has("done") ? { completedBy: temp.completedBy } : {};
+  const { subtasks, changed } = subtasksAsHere(saved, temp, subtasksMade);
+  // Newer than the answer (and than the edits' own bump), so the live copy of the task that comes with it, or after it, doesn't undo them.
+  const updatedAt = fields.length > 0 || changed ? Math.max(saved.updatedAt + 1, temp.updatedAt) : saved.updatedAt;
+  return { ...saved, ...mine, ...completedBy, subtasks, updatedAt };
 }
 
 /**

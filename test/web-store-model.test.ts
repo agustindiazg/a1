@@ -226,3 +226,35 @@ test("a subtask added and deleted while its task's creation waits is never creat
   assert.deepEqual(subtaskStates(world), { client: [[]], server: [[]] });
   assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
 });
+
+/** The task row with this id, as "title, done" and its subtasks as "title:x". */
+function rowOf(world: World, id: number): string {
+  const task = pageOf(world).api.getState().tasks.get(id);
+  return task ? `${task.title}${task.done ? " ✓" : ""} [${task.subtasks.map((st) => `${st.title}:${st.done ? "x" : " "}`).join(", ")}]` : "no row";
+}
+
+test("edits made while a task is being created stay on screen when the creation is confirmed", async () => {
+  for (const offline of [false, true]) {
+    const world = new World(0);
+    await world.open();
+    await world.serveAll();
+    if (offline) await world.goOffline();
+    const { actions } = pageOf(world).api;
+    void actions.addTask(1, "T1", { subtasks: ["a", "b"] });
+    await world.settle();
+    void actions.updateTask(-1, { title: "renamed" });
+    actions.checkTask(-1, false);
+    void actions.updateTask(-1, { done: true });
+    void actions.updateSubtask(-1, -2, { done: true });
+    void actions.deleteSubtask(-1, -3);
+    await world.settle();
+    const edited = "renamed ✓ [a:x]";
+    assert.equal(rowOf(world, -1), edited, "edited on screen at once");
+    if (offline) await world.goOnline();
+    while (world.process()); // the server creates the task
+    await world.respond(world.inFlight.filter((e) => e.reply !== null).findIndex((e) => e.method === "POST")); // its answer; the edits are only sent after it
+    assert.equal(rowOf(world, 1), edited, offline ? "when the queued creation is confirmed" : "when the creation is confirmed");
+    await quiesce(world);
+    assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
+  }
+});

@@ -56,7 +56,7 @@ export type PageApi = {
   actions: {
     boot(): Promise<void>;
     addTask(projectId: number, title: string, opts?: { subtasks?: string[] }): Promise<boolean>;
-    updateTask(id: number, patch: { title?: string }): Promise<boolean>;
+    updateTask(id: number, patch: { title?: string; done?: boolean }): Promise<boolean>;
     checkTask(id: number, done: boolean): void;
     addSubtask(taskId: number, title: string): Promise<boolean>;
     addSubtasksBulk(taskId: number, titles: string[]): Promise<number>;
