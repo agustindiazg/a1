@@ -172,3 +172,27 @@ test("several subtasks added at once whose answer was lost with the connection a
   assert.deepEqual(taskSummaries(world), { client: ["T1 [b1, b2] reminders:0"], server: ["T1 [b1, b2] reminders:0"] });
   assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
 });
+
+test("a queued op the server turns down shows the server's error; a deletion it says is already done stays quiet", async () => {
+  const world = new World(0);
+  await world.open();
+  await world.serveAll();
+  const session = new Session(world);
+  await session.apply({ kind: "create", subtasks: 1 });
+  await world.serveAll();
+  await session.apply({ kind: "create", subtasks: 0 });
+  await world.serveAll();
+  await world.goOffline();
+  const { api } = pageOf(world);
+  const sub = api.getState().tasks.get(1)?.subtasks[0];
+  assert.ok(sub);
+  void api.actions.updateSubtask(1, sub.id, { done: true }); // sent later (with the completion of its task): the task is gone by then
+  void api.actions.deleteTask(2); // sent later: it is gone already
+  await world.settle();
+  for (const path of ["/api/tasks/1", "/api/tasks/2"]) world.server.handle({ method: "DELETE", path, body: null }, world.clock.now); // deleted elsewhere
+  await world.goOnline();
+  await quiesce(world);
+  const errors = Array.from(pageOf(world).api.shownToasts(), (t) => `${t.kind}:${t.message}`);
+  assert.deepEqual(errors.filter((message) => message.startsWith("error")), ["error:Subtask not found", "error:Task not found"], "one per refused op, none for the deletion");
+  assert.equal(pageOf(world).api.getState().pendingOps, 0, "nothing left queued");
+});
