@@ -208,3 +208,15 @@ struct A1Shortcuts: AppShortcutsProvider {
     )
   }
 }
+
+/// Opens A1 on "Nueva sesión" (or the session running). For Shortcuts and the Action Button.
+struct StartSessionIntent: AppIntent {
+  static let title: LocalizedStringResource = "Empezar sesión"
+  static let description = IntentDescription("Abre A1 para elegir tareas y empezar una sesión con tiempo.")
+  static let openAppWhenRun = true
+
+  func perform() async throws -> some IntentResult {
+    await MainActor.run { SessionController.shared.presentRequested = true }
+    return .result()
+  }
+}
