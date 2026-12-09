@@ -21,3 +21,9 @@ export const queuedTaskPath = (id: ServerId | TempId, action?: "restore" | "subt
  * created offline, or created with it) by its temporary id: sent after that creation, with the real id.
  */
 export const queuedSubtaskPath = (id: ServerId | TempId, action?: "promote"): string => `/api/subtasks/${id}${action ? `/${action}` : ""}`;
+
+/** A reminder path (a reminder id is the server's: reminders shown here before the server confirms them have a temporary one). */
+export const reminderPath = (id: ServerId, action?: "snooze"): string => `/api/reminders/${id}${action ? `/${action}` : ""}`;
+
+/** A reminder path for the offline outbox, which may name a reminder added here and still queued by its temporary id (sent after that add, with the real id). */
+export const queuedReminderPath = (id: ServerId | TempId, action?: "snooze"): string => `/api/reminders/${id}${action ? `/${action}` : ""}`;

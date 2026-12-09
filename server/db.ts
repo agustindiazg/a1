@@ -329,7 +329,7 @@ db.exec(`
     PRIMARY KEY (user_id, op_key)
   );
 
-  -- Optional client keys on subtask and reminder adds (the PWA's outbox sends one, so a request it sends
+  -- Optional client keys on subtask and reminder adds and on snoozes (the PWA's outbox sends one, so a request it sends
   -- again after losing the answer gets the first answer instead of adding twice); kept a day, like the above.
   CREATE TABLE IF NOT EXISTS task_op_keys (
     op_key      TEXT NOT NULL,

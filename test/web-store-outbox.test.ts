@@ -3,7 +3,7 @@
 // simulated pages of test/model (see web-store-model.test.ts for the random ones).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Task } from "../shared/types.ts";
+import type { Task, TaskReminder } from "../shared/types.ts";
 import { convergenceProblems, invariantProblems, quiesce, requestProblems } from "./model/checks.ts";
 import { Session, type Op } from "./model/scenario.ts";
 import { World } from "./model/world.ts";
@@ -195,4 +195,127 @@ test("a queued op the server turns down shows the server's error; a deletion it 
   const errors = Array.from(pageOf(world).api.shownToasts(), (t) => `${t.kind}:${t.message}`);
   assert.deepEqual(errors.filter((message) => message.startsWith("error")), ["error:Subtask not found", "error:Task not found"], "one per refused op, none for the deletion");
   assert.equal(pageOf(world).api.getState().pendingOps, 0, "nothing left queued");
+});
+
+/** A task with two reminders the server has confirmed, on a page that is open. */
+async function worldWithReminders(): Promise<{ world: World; session: Session }> {
+  const world = new World(0);
+  await world.open();
+  await world.serveAll();
+  const session = new Session(world);
+  await session.apply({ kind: "create", subtasks: 0 });
+  await world.serveAll();
+  const { actions } = pageOf(world).api;
+  void actions.addReminder(1, { remindAt: 5_000_000_000_000 });
+  void actions.addReminder(1, { remindAt: 5_000_000_100_000 });
+  await world.settle();
+  await world.serveAll();
+  return { world, session };
+}
+
+/** The reminders of the first task as "id@time", on the page and on the server. */
+function reminderTimes(world: World): { client: string[]; server: string[] } {
+  const times = (task?: Task) => (task?.reminders ?? []).map((r) => `${r.id < 0 ? "temp" : r.id}@${r.remindAt}`).sort();
+  return { client: times([...pageOf(world).api.getState().tasks.values()][0]), server: times(world.server.liveTasks()[0]) };
+}
+
+/** The reminders of a task on the page. */
+function remindersOf(world: World, taskId: number): TaskReminder[] {
+  return pageOf(world).api.getState().tasks.get(taskId)?.reminders ?? [];
+}
+
+/** The kinds of the toasts shown on the page (errors, successes). */
+function toastKinds(world: World): string[] {
+  return Array.from(pageOf(world).api.shownToasts(), (t) => t.kind);
+}
+
+test("deleting and snoozing a reminder offline show at once and are sent when the connection is back, also after a reload", async () => {
+  for (const reload of [false, true]) {
+    const { world, session } = await worldWithReminders();
+    const { api } = pageOf(world);
+    const [first, second] = remindersOf(world, 1);
+    assert.ok(first && second, "two confirmed reminders");
+    await session.apply({ kind: "offline" });
+    void api.actions.deleteReminder(first.id);
+    void api.actions.snoozeReminder(second.id, 30);
+    await world.settle();
+    const shown = remindersOf(world, 1);
+    assert.deepEqual(shown.map((r) => r.id), [second.id], "the deleted one is gone at once");
+    assert.ok(Number(shown[0]?.remindAt) < second.remindAt, "the snoozed one moved at once");
+    assert.deepEqual(toastKinds(world), ["success"], "only the snooze confirmation, no error");
+    if (reload) await session.apply({ kind: "reload" });
+    await session.apply({ kind: "online" });
+    await quiesce(world);
+    const times = reminderTimes(world);
+    assert.equal(times.server.length, 1, reload ? "after a reload" : "");
+    assert.ok(Number(times.server[0]?.split("@")[1]) < second.remindAt, "snoozed on the server");
+    assert.deepEqual(times.client, times.server);
+    assert.ok(!toastKinds(world).includes("error"));
+    assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
+  }
+});
+
+test("a reminder added offline can be snoozed or deleted before it is sent: those wait behind its add and get its real id", async () => {
+  for (const reload of [false, true]) {
+    const world = new World(0);
+    await world.open();
+    await world.serveAll();
+    const session = new Session(world);
+    await session.apply({ kind: "offline" });
+    await session.apply({ kind: "create", subtasks: 0 });
+    const { api } = pageOf(world);
+    void api.actions.addReminder(-1, { remindAt: 5_000_000_000_000 });
+    void api.actions.addReminder(-1, { remindAt: 5_000_000_100_000 });
+    await world.settle();
+    const [kept, dropped] = remindersOf(world, -1);
+    assert.ok(kept && dropped && kept.id < 0 && dropped.id < 0, "both show at once with temporary ids");
+    void api.actions.snoozeReminder(kept.id, 45);
+    void api.actions.deleteReminder(dropped.id);
+    await world.settle();
+    assert.equal(remindersOf(world, -1).length, 1, "the deleted one is gone at once");
+    assert.deepEqual(toastKinds(world), ["success"], "no error");
+    if (reload) await session.apply({ kind: "reload" });
+    await session.apply({ kind: "online" });
+    await quiesce(world);
+    const times = reminderTimes(world);
+    assert.equal(times.server.length, 1, reload ? "after a reload" : "");
+    assert.ok(Number(times.server[0]?.split("@")[1]) < 5_000_000_000_000, "snoozed, not the time it was added with");
+    assert.deepEqual(times.client, times.server);
+    assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
+  }
+});
+
+test("a snooze or deletion whose answer was lost with the connection is sent again without applying twice or showing an error", async () => {
+  const { world, session } = await worldWithReminders();
+  const { api } = pageOf(world);
+  const [first, second] = remindersOf(world, 1);
+  assert.ok(first && second);
+  void api.actions.snoozeReminder(first.id, 30);
+  void api.actions.deleteReminder(second.id);
+  await world.settle();
+  while (world.process()); // the server applies both; the answers are still on their way
+  const snoozedAt = world.server.liveTasks()[0]?.reminders[0]?.remindAt;
+  await world.goOffline(); // and are lost
+  await world.clock.advance(60_000);
+  await session.apply({ kind: "online" });
+  await quiesce(world);
+  assert.deepEqual(reminderTimes(world).server, [`${first.id}@${snoozedAt}`], "snoozed once, at the first time");
+  assert.deepEqual(reminderTimes(world).client, reminderTimes(world).server);
+  assert.ok(!toastKinds(world).includes("error"), "the retried deletion's 404 is quiet");
+  assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
+});
+
+test("a queued snooze the server turns down shows its error and leaves the reminder as the server has it", async () => {
+  const { world, session } = await worldWithReminders();
+  const { api } = pageOf(world);
+  const [first] = remindersOf(world, 1);
+  assert.ok(first);
+  await session.apply({ kind: "offline" });
+  void api.actions.snoozeReminder(first.id, 30);
+  await world.settle();
+  world.server.handle({ method: "DELETE", path: `/api/reminders/${first.id}`, body: null }, world.clock.now); // deleted elsewhere
+  await session.apply({ kind: "online" });
+  await quiesce(world);
+  assert.deepEqual(Array.from(pageOf(world).api.shownToasts(), (t) => t.message).filter((m) => m === "Reminder not found"), ["Reminder not found"]);
+  assert.deepEqual(reminderTimes(world), { client: [`${first.id + 1}@5000000100000`], server: [`${first.id + 1}@5000000100000`] });
 });
