@@ -41,6 +41,7 @@ struct ProjectMenuItems: View {
             Label("Abrir con agente…", systemImage: "sparkles")
           }
         }
+        Button { nav.sheet = .session(.project(projectId)) } label: { Label("Empezar sesión…", systemImage: "timer") }
         Button {
           Pasteboard.copy(store.markdown(for: projectId))
           nav.show("Proyecto copiado como Markdown")
