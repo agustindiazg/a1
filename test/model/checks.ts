@@ -71,5 +71,14 @@ function taskIntentProblems(name: string, want: Intent, got: Task[]): string[] {
   const problems: string[] = [];
   if (task.title !== want.title) problems.push(`${name}: title "${task.title}", expected "${want.title}"`);
   if (want.done !== null && task.done !== want.done) problems.push(`${name}: done ${task.done}, expected ${want.done}`);
+  problems.push(...subtaskIntentProblems(name, want, task));
   return problems;
+}
+
+function subtaskIntentProblems(name: string, want: Intent, task: Task): string[] {
+  return task.subtasks.flatMap((st) => {
+    const checked = want.subtasks[st.title];
+    const twins = task.subtasks.filter((other) => other.title === st.title).length; // two subtasks with one title can't be told apart
+    return checked !== undefined && twins === 1 && st.done !== checked ? [`${name}: subtask "${st.title}" done ${st.done}, expected ${checked}`] : [];
+  });
 }

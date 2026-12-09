@@ -70,6 +70,14 @@ const KNOWN = {
     uuidSeed: 0,
   },
   waitedEditOvertaken: { ops: [{ kind: "create", subtasks: 0 }, { kind: "edit", pick: 0 }, { kind: "process" }, { kind: "edit", pick: 1 }], uuidSeed: 0 },
+  subtaskEditOvertakenWhileWaiting: {
+    ops: [{ kind: "online" }, { kind: "create", subtasks: 0 }, { kind: "serve" }, { kind: "addSubtask", pick: 4 }, { kind: "process" }, { kind: "checkSubtask", pick: 7, sub: 1, done: false }, { kind: "serve" }, { kind: "process" }, { kind: "checkSubtask", pick: 1, sub: 0, done: true }],
+    uuidSeed: 0,
+  },
+  subtaskEditOvertakenAfterLostAnswer: {
+    ops: [{ kind: "create", subtasks: 0 }, { kind: "process" }, { kind: "addSubtask", pick: 6 }, { kind: "checkSubtask", pick: 3, sub: 2, done: false }, { kind: "respond", pick: 0 }, { kind: "create", subtasks: 1 }, { kind: "create", subtasks: 1 }, { kind: "process" }, { kind: "serve" }, { kind: "checkSubtask", pick: 7, sub: 0, done: true }],
+    uuidSeed: 0,
+  },
 } satisfies Record<string, Case>;
 
 test("online, with late and out-of-order answers and reloads: no temporary id is sent, and client and server agree once quiet", async () => {
@@ -85,7 +93,7 @@ test("the store's invariants hold after every change, on every page", async () =
 });
 
 test("without reloads, every task the user created, renamed, checked or deleted ends up that way on the server", async () => {
-  await holds(without("reload"), (world, session) => intentProblems(world, session.intent), [KNOWN.waitedEditOvertaken, KNOWN.directWriteOvertakesOutbox, KNOWN.subtaskAddedWhileCreating, KNOWN.lostAnswerRetriedOverLaterEdit, KNOWN.answerRevivesDeletedTask]);
+  await holds(without("reload"), (world, session) => intentProblems(world, session.intent), [KNOWN.waitedEditOvertaken, KNOWN.directWriteOvertakesOutbox, KNOWN.subtaskAddedWhileCreating, KNOWN.lostAnswerRetriedOverLaterEdit, KNOWN.answerRevivesDeletedTask, KNOWN.subtaskEditOvertakenWhileWaiting, KNOWN.subtaskEditOvertakenAfterLostAnswer]);
 });
 
 test("a subtask added to a task whose creation is still on its way stays on screen when the creation is confirmed", async () => {
@@ -257,4 +265,55 @@ test("edits made while a task is being created stay on screen when the creation 
     await quiesce(world);
     assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
   }
+});
+
+test("subtask edits on a confirmed task made offline show at once and are sent when the connection is back", async () => {
+  for (const reload of [false, true]) {
+    const world = new World(0);
+    await world.open();
+    await world.serveAll();
+    const session = new Session(world);
+    await session.apply({ kind: "create", subtasks: 3 });
+    await world.serveAll();
+    await session.apply({ kind: "offline" });
+    const { api } = pageOf(world);
+    const [first, second, third] = api.getState().tasks.get(1)?.subtasks ?? [];
+    assert.ok(first && second && third, "a confirmed task with three subtasks");
+    void api.actions.updateSubtask(1, first.id, { done: true });
+    void api.actions.updateSubtask(1, second.id, { title: "renamed" });
+    void api.actions.deleteSubtask(1, third.id);
+    void api.actions.addSubtask(1, "added");
+    await world.settle();
+    const expected = ["T1.s1:x", "renamed: ", "added: "];
+    assert.deepEqual(subtaskStates(world).client, [expected], "shown at once while offline");
+    assert.deepEqual(Array.from(api.shownToasts(), (t) => t.message), [], "no error");
+    if (reload) await session.apply({ kind: "reload" });
+    await session.apply({ kind: "online" });
+    await quiesce(world);
+    assert.deepEqual(subtaskStates(world), { client: [expected], server: [expected] }, reload ? "after a reload" : "");
+    assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
+  }
+});
+
+test("a subtask edit whose answer was lost with the connection isn't sent again over a later edit of the same field", async () => {
+  const world = new World(0);
+  await world.open();
+  await world.serveAll();
+  const session = new Session(world);
+  await session.apply({ kind: "create", subtasks: 1 });
+  await world.serveAll();
+  const { api } = pageOf(world);
+  const sub = api.getState().tasks.get(1)?.subtasks[0];
+  assert.ok(sub);
+  void api.actions.updateSubtask(1, sub.id, { done: true });
+  await world.settle();
+  void api.actions.updateSubtask(1, sub.id, { done: false });
+  await world.settle();
+  while (world.process()); // the server applies both, in order
+  await world.respond(1); // the second answer arrives; the first is lost with the connection
+  await world.goOffline();
+  await session.apply({ kind: "online" });
+  await quiesce(world);
+  assert.deepEqual(subtaskStates(world), { client: [["T1.s1: "]], server: [["T1.s1: "]] });
+  assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
 });

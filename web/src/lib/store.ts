@@ -578,6 +578,12 @@ function undoSubtaskWrite(taskId: number, prev: Task, bumped: number, undo: (sub
 
 type SubtaskPatch = { title?: string; done?: boolean; position?: number };
 
+/** A subtask edit that is queued: checking the last subtask still completes the task, on the row as it is here. */
+function completeQueuedSubtask(taskId: number, patch: SubtaskPatch): void {
+  const row = state.tasks.get(taskId);
+  if (row) completeWithSubtasks(row, patch);
+}
+
 /**
  * A task with subtasks is done exactly when all of them are: after a subtask edit, checking the last one
  * completes the task, unchecking one reopens it (`task`: the row after the edit).
@@ -588,6 +594,32 @@ function completeWithSubtasks(task: Task, patch: SubtaskPatch): void {
   } else if (patch.done === false && task.done) {
     actions.checkTask(task.id, false);
   }
+}
+
+/**
+ * Subtask edits made here: for each field of each subtask (by its server id), the number (in the order
+ * the edits were made) of the latest edit that is sending it. An edit that waited for its subtask's
+ * creation to be answered may find a later edit of the same field already on its way: that one wins.
+ */
+const subtaskWrites = new Map<string, number>();
+let subtaskWriteCount = 0;
+
+/** `patch` without the fields a later edit already sends (null if nothing is left); the rest is now this edit's to send. */
+function claimSubtaskFields(write: number, subtaskId: number, patch: SubtaskPatch): SubtaskPatch | null {
+  const mine: SubtaskPatch = { ...patch };
+  for (const field of Object.keys(patch)) {
+    const key = `${subtaskId}:${field}`;
+    if ((subtaskWrites.get(key) ?? 0) > write) Reflect.deleteProperty(mine, field);
+    else subtaskWrites.set(key, write);
+  }
+  return Object.keys(mine).length > 0 ? mine : null;
+}
+
+/** `patch` without the fields a later edit of the same subtask has taken over (null if nothing is left). */
+function unsupersededSubtaskPatch(write: number, subtaskId: number, patch: SubtaskPatch): SubtaskPatch | null {
+  const left: SubtaskPatch = { ...patch };
+  for (const field of Object.keys(patch)) if (subtaskWrites.get(`${subtaskId}:${field}`) !== write) Reflect.deleteProperty(left, field);
+  return Object.keys(left).length > 0 ? left : null;
 }
 
 /** Undoes a failed subtask edit: the fields it changed go back to what they were (`ids`: the subtask's temporary and real id). */
@@ -1126,6 +1158,7 @@ function signedOut(): void {
   tempIds.clear();
   creating.clear();
   queuedSubtasks.clear();
+  subtaskWrites.clear();
   heldEchoes.clear();
   deleting.clear();
   void clearOfflineData();
@@ -1928,8 +1961,8 @@ export const actions = {
       tempIds.rejected(tempSubId);
       return false;
     }
-    if (isTempId(parentId)) {
-      // Its task's creation is queued (offline): so is the subtask, behind it, sent with the real id.
+    if (behindOutbox() || isTempId(parentId)) {
+      // Offline, behind queued ops, or its task's creation is queued: so is the subtask (behind the creation, sent with the real id).
       tempIds.queued(tempSubId);
       queuedSubtasks.add(tempSubId);
       await queueOfflineOp({ method: "POST", path: queuedTaskPath(parentId, "subtasks"), body: { title: clean }, tempSubtaskId: tempSubId });
@@ -1969,25 +2002,35 @@ export const actions = {
   async updateSubtask(taskId: number, subtaskId: number, patch: { title?: string; done?: boolean; position?: number }): Promise<boolean> {
     const prev = state.tasks.get(taskId);
     if (!prev) return false;
+    const write = ++subtaskWriteCount;
     const updatedSubs = prev.subtasks.map((st) => (st.id === subtaskId ? { ...st, ...patch } : st));
     const bumped = Date.now();
     set((s) => ({ tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: updatedSubs, updatedAt: bumped }) }));
     const targetId = await tempIds.whenConfirmed(subtaskId);
     if (targetId === null) return false;
-    if (isTempId(targetId)) {
-      // Its task's creation is queued (offline): so is this, behind it, sent with the real id.
-      await queueOfflineOp({ method: "PATCH", path: queuedSubtaskPath(targetId), body: patch });
-      const row = state.tasks.get(taskId);
-      if (row) completeWithSubtasks(row, patch);
+    const sending = claimSubtaskFields(write, targetId, patch);
+    if (!sending) return true; // a later edit of the same fields is on its way
+    // Offline, behind queued ops, or its task's creation is queued: this is queued too (behind the creation, sent with the real id).
+    if (behindOutbox() || isTempId(targetId)) {
+      await queueOfflineOp({ method: "PATCH", path: queuedSubtaskPath(targetId), body: sending });
+      completeQueuedSubtask(taskId, patch);
       return true;
     }
     try {
-      const res = await api<{ task: Task }>("PATCH", subtaskPath(sendable(targetId)), patch);
+      const res = await api<{ task: Task }>("PATCH", subtaskPath(sendable(targetId)), sending);
       const saved = normalizeTask(res.task);
       applySavedTask(saved);
       completeWithSubtasks(saved, patch);
       return true;
     } catch (err) {
+      if (isNetworkError(err)) {
+        // The request may have gone through before the connection dropped, and a later edit of the same
+        // fields may have too: send again only what nothing later has changed since.
+        const retry = unsupersededSubtaskPatch(write, targetId, sending);
+        if (retry) await queueOfflineOp({ method: "PATCH", path: queuedSubtaskPath(targetId), body: retry }, newOpId(), true);
+        completeQueuedSubtask(taskId, patch);
+        return true;
+      }
       undoSubtaskPatch({ taskId, prev, bumped, ids: [subtaskId, targetId], patch });
       fail(err);
       return false;
@@ -2003,7 +2046,7 @@ export const actions = {
     }));
     const targetId = await tempIds.whenConfirmed(subtaskId);
     if (targetId === null) return;
-    if (isTempId(targetId)) {
+    if (behindOutbox() || isTempId(targetId)) {
       await queueOfflineOp({ method: "DELETE", path: queuedSubtaskPath(targetId) });
       return;
     }
@@ -2012,6 +2055,11 @@ export const actions = {
       const saved = normalizeTask(res.task);
       applySavedTask(saved);
     } catch (err) {
+      if (isNetworkError(err)) {
+        // Sent again when the connection is back (if it had gone through, the server says "not found" and the op is dropped).
+        await queueOfflineOp({ method: "DELETE", path: queuedSubtaskPath(targetId) }, newOpId(), true);
+        return;
+      }
       const index = prev.subtasks.findIndex((st) => st.id === subtaskId);
       const before = prev.subtasks[index];
       if (before) {
