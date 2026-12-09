@@ -114,6 +114,27 @@ function withoutLeftoverSubtasks(task: Task, unsynced: ReadonlySet<number>): Tas
 }
 
 /**
+ * The server's copy of a task, plus the subtasks added to the row here that the server hasn't answered
+ * yet (`unsynced`: their request is on its way or waiting for the task's creation to be answered), so
+ * a copy that was made before they were added doesn't make them vanish. A copy that already has one
+ * (same title, not among the confirmed ones here) is the server's version of it: the one here goes.
+ */
+export function keepPendingSubtasks(incoming: Task, current: Task | undefined, unsynced: ReadonlySet<number>): Task {
+  if (!current) return incoming;
+  const pending = current.subtasks.filter((st) => isTempId(st.id) && unsynced.has(st.id));
+  if (pending.length === 0) return incoming;
+  const echoed = new Map<string, number>();
+  for (const st of incoming.subtasks) echoed.set(st.title, (echoed.get(st.title) ?? 0) + 1);
+  for (const st of current.subtasks) if (!pending.includes(st)) echoed.set(st.title, (echoed.get(st.title) ?? 0) - 1);
+  const kept = pending.filter((st) => {
+    const left = echoed.get(st.title) ?? 0;
+    if (left > 0) echoed.set(st.title, left - 1);
+    return left <= 0;
+  });
+  return kept.length > 0 ? { ...incoming, subtasks: [...incoming.subtasks, ...kept.map((st) => ({ ...st, taskId: incoming.id }))] } : incoming;
+}
+
+/**
  * The tasks after a snapshot arrives: the snapshot's own, plus tasks on this device that only exist
  * here. A task or subtask with a temporary id is kept only while something will still confirm it
  * (`unsynced`: its creation is queued in the outbox or in flight); otherwise it is a leftover (say,
@@ -122,7 +143,7 @@ function withoutLeftoverSubtasks(task: Task, unsynced: ReadonlySet<number>): Tas
 export function mergeSnapshotTasks(fresh: readonly Task[], current: ReadonlyMap<number, Task>, unsynced: ReadonlySet<number>): Map<number, Task> {
   const tasks = new Map<number, Task>();
   for (const task of fresh) {
-    if (!isTempId(task.id)) tasks.set(task.id, withoutLeftoverSubtasks(task, unsynced));
+    if (!isTempId(task.id)) tasks.set(task.id, keepPendingSubtasks(withoutLeftoverSubtasks(task, unsynced), current.get(task.id), unsynced));
     else if (unsynced.has(task.id)) tasks.set(task.id, task);
   }
   for (const [id, task] of current) if (isTempId(id) && unsynced.has(id) && !tasks.has(id)) tasks.set(id, task);
