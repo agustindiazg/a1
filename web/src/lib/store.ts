@@ -424,6 +424,31 @@ const heldEchoes = new Map<number, Task>();
  */
 const deleting = new Set<number>();
 
+/**
+ * Tasks deleted here (by server id) whose Undo may still come, and the subtask edits that came due
+ * meanwhile (they waited for their subtask's creation): sent after the task is restored, onto the
+ * server's copy, instead of failing against the deleted task.
+ */
+const heldForRestore = new Map<number, { subtaskId: ServerId; patch: SubtaskPatch }[]>();
+
+/** A subtask edit whose task was deleted here: kept for its Undo (false if the task isn't one deleted here). */
+function holdForRestore(taskId: ServerId | TempId, subtaskId: ServerId | TempId, patch: SubtaskPatch): boolean {
+  const held = heldForRestore.get(taskId);
+  if (!held || isTempId(subtaskId) || state.tasks.has(taskId)) return false;
+  held.push({ subtaskId, patch });
+  return true;
+}
+
+/** The task deleted here is back: the subtask edits held for it are made again on it (queued when the restore is). */
+async function sendHeldEdits(taskId: ServerId, queued: boolean): Promise<void> {
+  const held = heldForRestore.get(taskId) ?? [];
+  heldForRestore.delete(taskId);
+  for (const { subtaskId, patch } of held) {
+    if (queued) await queueOfflineOp({ method: "PATCH", path: queuedSubtaskPath(subtaskId), body: patch });
+    else void actions.updateSubtask(taskId, subtaskId, patch);
+  }
+}
+
 /** The server's copy of a task this device is still creating, not yet on screen. */
 function isEchoOfCreating(task: Task): boolean {
   if (task.createdBy !== state.user?.id || state.tasks.has(task.id)) return false;
@@ -505,18 +530,37 @@ function rememberQueued(op: OutboxOp): void {
  * task's (one below the other); so each is known by its place, even if some were deleted here since.
  */
 function settleCreated(tempTaskId: number, saved: Task): void {
-  tempIds.settle(tempTaskId, toServerId(saved.id));
-  const count = creating.get(tempTaskId)?.subtasks ?? 0;
-  for (let place = 0; place < count; place++) {
-    const real = saved.subtasks[place];
-    if (real) tempIds.settle(createdSubtaskId(tempTaskId, place), toServerId(real.id));
-  }
+  addedWhileCreating.delete(tempTaskId); // they wait for their own requests' answers
+  tempIds.together(() => {
+    tempIds.settle(tempTaskId, toServerId(saved.id));
+    const count = creating.get(tempTaskId)?.subtasks ?? 0;
+    for (let place = 0; place < count; place++) {
+      const real = saved.subtasks[place];
+      if (real) tempIds.settle(createdSubtaskId(tempTaskId, place), toServerId(real.id));
+    }
+  });
+}
+
+/**
+ * Subtasks added to a task while its creation is on its way, by the task's temporary id: when that
+ * creation ends up queued or refused, so do they, together with it (see `releaseCreated`).
+ */
+const addedWhileCreating = new Map<number, number[]>();
+
+function addingWhileCreating(taskId: number, tempSubId: number): void {
+  if (isTempId(taskId)) addedWhileCreating.set(taskId, [...(addedWhileCreating.get(taskId) ?? []), tempSubId]);
 }
 
 /** Something that happens to a task made on this device (and to its subtasks): tracked, queued to send later, or refused. */
 function releaseCreated(temp: Task, release: "track" | "queued" | "rejected"): void {
-  tempIds[release](temp.id);
-  for (const st of temp.subtasks) tempIds[release](st.id);
+  const added = release === "track" ? [] : (addedWhileCreating.get(temp.id) ?? []);
+  if (release !== "track") addedWhileCreating.delete(temp.id);
+  tempIds.together(() => {
+    tempIds[release](temp.id);
+    for (const st of temp.subtasks) tempIds[release](st.id);
+    // So an edit waiting on one of them is woken in its turn: before a deletion of the task made after it.
+    for (const id of added) tempIds[release](id);
+  });
 }
 
 /**
@@ -1194,6 +1238,8 @@ function signedOut(): void {
   creating.clear();
   queuedSubtasks.clear();
   subtaskWrites.clear();
+  heldForRestore.clear();
+  addedWhileCreating.clear();
   heldEchoes.clear();
   deleting.clear();
   void clearOfflineData();
@@ -1991,6 +2037,7 @@ export const actions = {
     tempIds.track(tempSubId);
     const bumped = Date.now();
     set((s) => ({ tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: [...prev.subtasks, optimisticSub], updatedAt: bumped }) }));
+    addingWhileCreating(taskId, tempSubId);
     const parentId = await tempIds.whenConfirmed(taskId);
     if (parentId === null) {
       tempIds.rejected(tempSubId);
@@ -2056,6 +2103,7 @@ export const actions = {
     if (targetId === null) return false;
     const sending = claimSubtaskFields(write, targetId, patch);
     if (!sending) return true; // a later edit of the same fields is on its way
+    if (holdForRestore(tempIds.resolve(taskId), targetId, sending)) return true; // its task was deleted here meanwhile
     // Offline, behind queued ops, or its task's creation is queued: this is queued too (behind the creation, sent with the real id).
     if (behindOutbox() || isTempId(targetId)) {
       await queueOfflineOp({ method: "PATCH", path: queuedSubtaskPath(targetId), body: sending });
@@ -2273,6 +2321,7 @@ export const actions = {
     set((s) => ({ tasks: without(s.tasks, id) }));
     const targetId = await tempIds.whenConfirmed(id);
     if (targetId === null) return;
+    if (!isTempId(targetId)) heldForRestore.set(targetId, []);
     if (behindOutbox() || isTempId(targetId)) {
       if (!isTempId(targetId)) deleting.add(targetId);
       await queueOfflineOp({ method: "DELETE", path: queuedTaskPath(targetId) });
@@ -2310,16 +2359,20 @@ export const actions = {
     deleting.delete(targetId);
     if (behindOutbox() || isTempId(targetId)) {
       await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "restore") });
+      if (!isTempId(targetId)) await sendHeldEdits(targetId, true);
       return;
     }
     try {
       const task = await api<Task>("POST", taskPath(targetId, "restore"));
       set((s) => ({ tasks: withEntry(s.tasks, task.id, task) }));
+      await sendHeldEdits(targetId, false);
     } catch (err) {
       if (isNetworkError(err)) {
         await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "restore") }, newOpId(), true);
+        await sendHeldEdits(targetId, true);
         return;
       }
+      heldForRestore.delete(targetId);
       fail(err);
     }
   },

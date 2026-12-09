@@ -61,18 +61,29 @@ export type TempIds = {
   unsynced(): ReadonlySet<number>;
   /** Forgets everything (sign-out); whoever waited drops its action. */
   clear(): void;
+  /**
+   * Runs `change` (which settles, queues or refuses several ids: a task and the subtasks made with it)
+   * and then wakes whoever waited on any of them in the order they started waiting, so their requests
+   * go out in the order the person made them (a subtask checked before its task was deleted is sent first).
+   */
+  together(change: () => void): void;
 };
 
 export function createTempIds(): TempIds {
   let last = 0;
   const confirmed = new Map<number, ServerId>();
-  const waiting = new Map<number, ((outcome: Confirmation) => void)[]>();
+  type Waiter = { order: number; wake: (outcome: Confirmation) => void };
+  const waiting = new Map<number, Waiter[]>();
   const parked = new Set<number>();
+  let waits = 0;
+  /** Inside `together`: who is to be woken at its end, and with what. */
+  let held: { waiter: Waiter; outcome: Confirmation }[] | null = null;
 
   function finish(tempId: number, outcome: Confirmation): void {
     const waiters = waiting.get(tempId) ?? [];
     waiting.delete(tempId);
-    for (const wake of waiters) wake(outcome);
+    if (held) held.push(...waiters.map((waiter) => ({ waiter, outcome })));
+    else for (const { wake } of waiters) wake(outcome);
   }
 
   const resolve = (id: number): ServerId | TempId => confirmed.get(id) ?? rowId(id);
@@ -107,13 +118,24 @@ export function createTempIds(): TempIds {
     whenConfirmed: (id) => {
       const waiters = waiting.get(id);
       if (!waiters) return Promise.resolve(resolve(id));
-      return new Promise((wake) => waiters.push(wake));
+      return new Promise((wake) => waiters.push({ order: ++waits, wake }));
     },
     unsynced: () => new Set([...waiting.keys(), ...parked]),
     clear: () => {
       confirmed.clear();
       parked.clear();
       for (const tempId of waiting.keys()) finish(tempId, null);
+    },
+    together: (change) => {
+      if (held) return change();
+      held = [];
+      try {
+        change();
+      } finally {
+        const woken = held.sort((a, b) => a.waiter.order - b.waiter.order);
+        held = null;
+        for (const { waiter, outcome } of woken) waiter.wake(outcome);
+      }
     },
   };
 }

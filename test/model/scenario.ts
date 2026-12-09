@@ -147,9 +147,9 @@ export class Session {
     const task = this.row(op.pick);
     const sub = task?.subtasks[op.sub % Math.max(1, task.subtasks.length)];
     if (!task || !sub) return;
-    // Only for subtasks the server already has: one still being added or created with its task depends on that request's answer (see the notes in the PR).
+    // Also for subtasks still being added or created with their task: the edit waits for that and is sent after it.
     const was = this.intent.get(task.title.split("·")[0] ?? task.title);
-    this.remember(task, { done: null, ...(sub.id > 0 ? { subtasks: { ...was?.subtasks, [sub.title]: op.done } } : {}) });
+    this.remember(task, { done: null, subtasks: { ...was?.subtasks, [sub.title]: op.done } });
     void actions.updateSubtask(task.id, sub.id, { done: op.done });
   }
 
