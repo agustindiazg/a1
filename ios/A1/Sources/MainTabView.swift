@@ -119,8 +119,10 @@ struct MainTabView: View {
           .labelStyle(.iconOnly)
       }
     }
+    .sessionAccessory()
     .sheet(item: selectedTaskSheet) { task in
       TaskDetailView(taskId: task.id, sheetDetent: $taskSheetDetent)
+        .hostsTagSheets()
         .id(task.id)
         .presentationDetents([.medium, .large], selection: $taskSheetDetent)
         .presentationDragIndicator(.visible)
@@ -269,8 +271,14 @@ struct AppPresentations: ViewModifier {
   func body(content: Content) -> some View {
     @Bindable var nav = nav
     content
+      .hostsTagSheets()
       // Above the bottom dock, so it never covers the back button or the top actions.
-      .overlay(alignment: .bottom) { ToastView().padding(.bottom, nav.split ? 24 : (nav.isEditingNote ? 16 : 82)) }
+      .overlay(alignment: .bottom) {
+        if FloatingSessionPill.needed(split: nav.split) {
+          FloatingSessionPill().padding(.bottom, nav.split ? 16 : 82)
+        }
+      }
+      .overlay(alignment: .bottom) { ToastView().padding(.bottom, toastInset) }
       .sheet(item: $nav.sheet) { sheet in
         Group {
           switch sheet {
@@ -286,8 +294,10 @@ struct AppPresentations: ViewModifier {
           case .newView: CustomViewSheet(viewId: nil)
           case let .editView(id): CustomViewSheet(viewId: id)
           case let .agent(target): AgentSheet(target: target)
+          case let .session(source): SessionSheet(source: source)
           }
         }
+        .hostsTagSheets()
         .presentationSizing(.form) // iPad: a centered form, not a full page
       }
       // An alert, not a confirmationDialog: since iOS 26 that one is a popover pointing at its source,
@@ -332,7 +342,21 @@ struct AppPresentations: ViewModifier {
       }
       .onChange(of: store.tasks) { _, allTasks in
         syncLocalReminders(tasks: Array(allTasks.values))
+        SessionController.shared.reconcile(with: store)
       }
+      .onChange(of: store.connection) { _, _ in SessionController.shared.reconcile(with: store) }
+      // A session notification was tapped.
+      .task(id: SessionController.shared.presentRequested) {
+        guard SessionController.shared.presentRequested else { return }
+        SessionController.shared.presentRequested = false
+        nav.sheet = .session(nil)
+      }
+  }
+
+  /// Above the dock, and above the session's line when it shows.
+  private var toastInset: CGFloat {
+    let base: CGFloat = nav.split ? 24 : (nav.isEditingNote ? 16 : 82)
+    return SessionController.shared.session != nil && !nav.isEditingNote ? base + 56 : base
   }
 
   // MARK: confirmations (same wording as the web's confirm dialogs)
