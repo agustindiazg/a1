@@ -59,7 +59,12 @@ export type PageApi = {
     updateTask(id: number, patch: { title?: string }): Promise<boolean>;
     checkTask(id: number, done: boolean): void;
     addSubtask(taskId: number, title: string): Promise<boolean>;
-    updateSubtask(taskId: number, subtaskId: number, patch: { done?: boolean }): Promise<boolean>;
+    addSubtasksBulk(taskId: number, titles: string[]): Promise<number>;
+    updateSubtask(taskId: number, subtaskId: number, patch: { title?: string; done?: boolean }): Promise<boolean>;
+    deleteSubtask(taskId: number, subtaskId: number): Promise<void>;
+    addReminder(taskId: number, input: { offsetMinutes?: number | null; remindAt?: number }): Promise<unknown>;
+    deleteReminder(reminderId: number): Promise<void>;
+    snoozeReminder(reminderId: number, minutes?: number): Promise<void>;
     deleteTask(id: number): Promise<void>;
     restoreTask(id: number): Promise<void>;
   };

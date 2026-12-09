@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
+import type { Task } from "../shared/types.ts";
 import { convergenceProblems, intentProblems, invariantProblems, quiesce, requestProblems } from "./model/checks.ts";
 import { opArb, Session, type Op } from "./model/scenario.ts";
 import { World } from "./model/world.ts";
@@ -121,4 +122,49 @@ test("a subtask added to a task created offline shows at once, waits behind the 
     assert.deepEqual(subtaskViews(world), { client: ["T1/T1.s1@1", "T1/T1.s2@1"], server: ["T1/T1.s1@1", "T1/T1.s2@1"] }, reload ? "after a reload" : "");
     assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
   }
+});
+
+type PageActions = NonNullable<World["page"]>["api"]["actions"];
+
+/** Requests a person can make on a task that answer with the task as the server has it now. */
+const answersWithTask = {
+  "adding a subtask": (a, task) => void a.addSubtask(task.id, "late"),
+  "adding several subtasks": (a, task) => void a.addSubtasksBulk(task.id, ["late 1", "late 2"]),
+  "checking a subtask": (a, task) => void a.updateSubtask(task.id, task.subtasks[0]?.id ?? 0, { done: true }),
+  "deleting a subtask": (a, task) => void a.deleteSubtask(task.id, task.subtasks[0]?.id ?? 0),
+  "adding a reminder": (a, task) => void a.addReminder(task.id, { remindAt: 5_000_000_000_000 }),
+  "deleting a reminder": (a, task) => void a.deleteReminder(task.reminders[0]?.id ?? 0),
+  "snoozing a reminder": (a, task) => void a.snoozeReminder(task.reminders[0]?.id ?? 0, 15),
+} satisfies Record<string, (actions: PageActions, task: Task) => void>;
+
+test("a late answer to a subtask or reminder request doesn't bring back a task deleted meanwhile", async () => {
+  const revived: string[] = [];
+  for (const [name, request] of Object.entries(answersWithTask)) {
+    const world = new World(0);
+    await world.open();
+    await world.serveAll();
+    const session = new Session(world);
+    await session.apply({ kind: "create", subtasks: 1 });
+    await world.serveAll();
+    const actions = world.page?.api.actions;
+    assert.ok(actions);
+    void actions.addReminder(1, { remindAt: 4_000_000_000_000 });
+    await world.settle();
+    await world.serveAll();
+    const task = world.page?.api.getState().tasks.get(1);
+    assert.ok(task, `${name}: the task is there`);
+    request(actions, task);
+    await world.settle();
+    world.process(); // the server has handled it; its answer is still on its way
+    void actions.deleteTask(1);
+    await world.settle();
+    world.process();
+    await world.clock.advance(0); // the live event of the deletion arrives first
+    await world.respond(0); // the late answer to the request, after the deletion
+    await world.settle();
+    if ((world.page?.api.getState().tasks.size ?? 0) > 0) revived.push(name);
+    await world.serveAll();
+    assert.deepEqual([...requestProblems(world), ...invariantProblems(world)], [], name);
+  }
+  assert.deepEqual(revived, [], "answers that brought the deleted task back");
 });

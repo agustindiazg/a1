@@ -601,6 +601,14 @@ function remapBody(body: unknown): unknown {
 }
 
 /**
+ * The server's copy of a task, answering a subtask or reminder request, takes the row's place; if the
+ * row is gone meanwhile (deleted here) the answer doesn't bring the task back.
+ */
+function applySavedTask(saved: Task): void {
+  set((s) => (s.tasks.has(saved.id) ? { tasks: withEntry(s.tasks, saved.id, saved) } : {}));
+}
+
+/**
  * Task edits made here, by number in the order they were made: which task (as named then) and which
  * fields. Kept while an earlier edit is still unanswered, which may need to know it was overtaken.
  */
@@ -1891,7 +1899,7 @@ export const actions = {
       const saved = normalizeTask(res.task);
       const created = res.subtasks[0];
       if (created) tempIds.settle(tempSubId, toServerId(created.id));
-      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      applySavedTask(saved);
       return true;
     } catch (err) {
       tempIds.rejected(tempSubId);
@@ -1909,7 +1917,7 @@ export const actions = {
     try {
       const res = await api<{ task: Task; subtasks: Subtask[] }>("POST", taskPath(sendable(parentId), "subtasks"), { titles: clean });
       const saved = normalizeTask(res.task);
-      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      applySavedTask(saved);
       return res.subtasks.length;
     } catch (err) {
       fail(err);
@@ -1928,7 +1936,7 @@ export const actions = {
     try {
       const res = await api<{ task: Task }>("PATCH", subtaskPath(sendable(targetId)), patch);
       const saved = normalizeTask(res.task);
-      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      applySavedTask(saved);
       // A task with subtasks is done exactly when all of them are: checking the last one completes it,
       // unchecking one reopens it.
       if (patch.done === true && !saved.done && saved.subtasks.length > 0 && saved.subtasks.every((st) => st.done)) {
@@ -1956,7 +1964,7 @@ export const actions = {
     try {
       const res = await api<{ task: Task }>("DELETE", subtaskPath(sendable(targetId)));
       const saved = normalizeTask(res.task);
-      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      applySavedTask(saved);
     } catch (err) {
       const index = prev.subtasks.findIndex((st) => st.id === subtaskId);
       const before = prev.subtasks[index];
@@ -1979,7 +1987,7 @@ export const actions = {
       const created = normalizeTask(res.task);
       set((s) => {
         const next = new Map(s.tasks);
-        next.set(parent.id, parent);
+        if (next.has(parent.id)) next.set(parent.id, parent);
         next.set(created.id, created);
         return { tasks: next };
       });
@@ -1997,7 +2005,7 @@ export const actions = {
     try {
       const res = await api<{ task: Task; reminder: TaskReminder }>("POST", taskPath(sendable(targetId), "reminders"), input);
       const saved = normalizeTask(res.task);
-      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      applySavedTask(saved);
       return res.reminder;
     } catch (err) {
       fail(err);
@@ -2009,7 +2017,7 @@ export const actions = {
     try {
       const res = await api<{ task: Task }>("DELETE", `/api/reminders/${reminderId}`);
       const saved = normalizeTask(res.task);
-      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      applySavedTask(saved);
     } catch (err) {
       fail(err);
     }
@@ -2019,7 +2027,7 @@ export const actions = {
     try {
       const res = await api<{ task: Task }>("POST", `/api/reminders/${reminderId}/snooze`, { minutes });
       const saved = normalizeTask(res.task);
-      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      applySavedTask(saved);
       toast.success(t("reminder.snoozed"));
     } catch (err) {
       fail(err);
