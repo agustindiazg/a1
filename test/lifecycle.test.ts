@@ -65,6 +65,7 @@ function referencesTo(userId: number): Record<string, number> {
       push_subscriptions: "SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?1",
       project_invites: "SELECT COUNT(*) AS n FROM project_invites WHERE created_by = ?1",
       idempotency_keys: "SELECT COUNT(*) AS n FROM idempotency_keys WHERE user_id = ?1",
+      task_op_keys: "SELECT COUNT(*) AS n FROM task_op_keys WHERE user_id = ?1",
       avatars: "SELECT COUNT(*) AS n FROM avatars WHERE user_id = ?1",
     };
     const left: Record<string, number> = {};

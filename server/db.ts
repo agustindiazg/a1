@@ -328,6 +328,18 @@ db.exec(`
     created_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, op_key)
   );
+
+  -- Optional client keys on subtask and reminder adds (the PWA's outbox sends one, so a request it sends
+  -- again after losing the answer gets the first answer instead of adding twice); kept a day, like the above.
+  CREATE TABLE IF NOT EXISTS task_op_keys (
+    op_key      TEXT NOT NULL,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    task_id     INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (user_id, task_id, kind, op_key)
+  );
 `);
 
 // ---------- accounts (Phase 1): profiles, email, avatars, session management ----------
