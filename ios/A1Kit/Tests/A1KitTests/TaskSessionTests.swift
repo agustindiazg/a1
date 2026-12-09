@@ -67,6 +67,20 @@ import Testing
     #expect(s.results.map(\.outcome) == [.removed])
   }
 
+  @Test func theEstimateFromADecisionPutsNoBreakBeforeTheTaskAskedAbout() {
+    var s = session([30], breakMinutes: 5)
+    s.skip(now: at(1))
+    #expect(s.phase == .deciding)
+    // "Hacerla ahora" starts it at once: no break comes first.
+    #expect(s.estimatedEnd(now: at(2)) == at(32))
+    s = session([30, 15], breakMinutes: 5)
+    s.skip(now: at(1))
+    s.complete(now: at(16))
+    s.endBreak(now: at(16))
+    #expect(s.phase == .deciding)
+    #expect(s.estimatedEnd(now: at(17)) == at(47))
+  }
+
   @Test func extendingCountsFromTheEndOrFromNow() {
     var s = session([30])
     s.extend(minutes: 10, now: at(10))
