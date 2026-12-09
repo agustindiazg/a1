@@ -59,6 +59,14 @@ const KNOWN = {
     ops: [{ kind: "create", subtasks: 0 }, { kind: "addSubtask", pick: 3 }, { kind: "checkSubtask", pick: 1, sub: 1, done: true }, { kind: "create", subtasks: 1 }, { kind: "serve" }, { kind: "create", subtasks: 2 }, { kind: "check", pick: 2, done: false }],
     uuidSeed: 0,
   },
+  lostAnswerRetriedOverLaterEdit: {
+    ops: [{ kind: "create", subtasks: 0 }, { kind: "check", pick: 1, done: true }, { kind: "online" }, { kind: "check", pick: 6, done: false }, { kind: "create", subtasks: 0 }, { kind: "process" }, { kind: "online" }, { kind: "respond", pick: 3 }, { kind: "serve" }, { kind: "process" }, { kind: "serve" }, { kind: "serve" }, { kind: "process" }, { kind: "serve" }, { kind: "offline" }],
+    uuidSeed: 0,
+  },
+  answerRevivesDeletedTask: {
+    ops: [{ kind: "create", subtasks: 2 }, { kind: "process" }, { kind: "check", pick: 5, done: true }, { kind: "respond", pick: 2 }, { kind: "delete", pick: 7 }, { kind: "serve" }, { kind: "edit", pick: 3 }, { kind: "process" }, { kind: "respond", pick: 4 }, { kind: "undo" }],
+    uuidSeed: 0,
+  },
   waitedEditOvertaken: { ops: [{ kind: "create", subtasks: 0 }, { kind: "edit", pick: 0 }, { kind: "process" }, { kind: "edit", pick: 1 }], uuidSeed: 0 },
 } satisfies Record<string, Case>;
 
@@ -75,7 +83,7 @@ test("the store's invariants hold after every change, on every page", async () =
 });
 
 test("without reloads, every task the user created, renamed, checked or deleted ends up that way on the server", async () => {
-  await holds(without("reload"), (world, session) => intentProblems(world, session.intent), [KNOWN.waitedEditOvertaken, KNOWN.directWriteOvertakesOutbox, KNOWN.subtaskAddedWhileCreating]);
+  await holds(without("reload"), (world, session) => intentProblems(world, session.intent), [KNOWN.waitedEditOvertaken, KNOWN.directWriteOvertakesOutbox, KNOWN.subtaskAddedWhileCreating, KNOWN.lostAnswerRetriedOverLaterEdit, KNOWN.answerRevivesDeletedTask]);
 });
 
 test("a subtask added to a task whose creation is still on its way stays on screen when the creation is confirmed", async () => {
