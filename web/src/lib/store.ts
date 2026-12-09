@@ -818,11 +818,39 @@ async function adoptCreatedTask(tempTaskId: number, saved: Task): Promise<void> 
 async function dropOp(op: OutboxOp): Promise<void> {
   await removeOutboxOp(op.opId);
   deletionSent(op.method, remapPath(op.path));
-  if (op.tempTaskId !== undefined) {
-    tempIds.rejected(op.tempTaskId);
-    stopCreating(op.tempTaskId);
-  }
+  if (op.tempTaskId !== undefined) await dropCreation(op.tempTaskId);
   if (op.tempSubtaskId !== undefined) dropQueuedSubtask(op.tempSubtaskId);
+}
+
+/** Queued ops dropped with a creation the server turned down, while the outbox was being sent: skipped. */
+const droppedWithCreation = new Set<string>();
+
+/** Whether a queued op's path names one of these rows by temporary id. */
+function namesRow(op: OutboxOp, ids: ReadonlySet<number>): boolean {
+  const named = /\/(?:tasks|subtasks)\/(-\d+)(?:\/|$)/.exec(remapPath(op.path))?.[1];
+  return named !== undefined && ids.has(Number(named));
+}
+
+/**
+ * A queued task creation the server turned down: the row made here goes, with what waited on it
+ * (actions waiting for it are dropped, and so are the ops queued behind it on the task or its subtasks).
+ */
+async function dropCreation(tempTaskId: number): Promise<void> {
+  const made = creating.get(tempTaskId)?.subtasks ?? 0;
+  const rows = new Set([tempTaskId, ...Array.from({ length: made }, (_, place) => createdSubtaskId(tempTaskId, place))]);
+  const behind = (await projectOutbox()).filter((op) => namesRow(op, rows) || (op.tempSubtaskId !== undefined && rows.has(op.tempSubtaskId)));
+  for (const op of behind) if (op.tempSubtaskId !== undefined) rows.add(op.tempSubtaskId);
+  const dependents = (await projectOutbox()).filter((op) => namesRow(op, rows));
+  for (const op of new Set([...behind, ...dependents])) {
+    droppedWithCreation.add(op.opId);
+    await removeOutboxOp(op.opId);
+    if (op.tempSubtaskId !== undefined) queuedSubtasks.delete(op.tempSubtaskId);
+  }
+  tempIds.together(() => {
+    for (const id of rows) tempIds.rejected(id);
+  });
+  set((s) => ({ tasks: without(s.tasks, tempTaskId), ...(s.selectedTaskId === tempTaskId ? { selectedTaskId: null } : {}) }));
+  stopCreating(tempTaskId);
 }
 
 /** A queued subtask won't be created (its task's creation or itself was turned down): it goes. */
@@ -942,10 +970,12 @@ async function flushOutbox(): Promise<boolean> {
 /** One pass over the outbox, oldest first: whether anything went through, or null if it stopped (offline, signed out). */
 async function flushQueued(): Promise<boolean | null> {
   let flushedAny = false;
+  droppedWithCreation.clear();
   const ops = await projectOutbox();
   for (const op of ops) lastQueuedAt = Math.max(lastQueuedAt, op.createdAt);
   set({ pendingOps: ops.length });
   for (const op of ops) {
+    if (droppedWithCreation.has(op.opId)) continue;
     const path = remapPath(op.path);
     if (orphanedSubtask(op, path)) {
       await dropOp(op);
@@ -965,6 +995,7 @@ async function flushQueued(): Promise<boolean | null> {
       }
       // Server rejected with 4xx (e.g. task already deleted): drop bad op so queue doesn't jam.
       await dropOp(op);
+      if (op.tempTaskId !== undefined) fail(err); // a task made offline won't be created: say why, as when online
     }
     const remaining = (await projectOutbox()).length;
     set({ pendingOps: remaining });
