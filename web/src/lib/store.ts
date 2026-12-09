@@ -593,6 +593,37 @@ function remapBody(body: unknown): unknown {
   return { ...rest, ...(listId !== undefined && { projectId: listId }), ...(listIds !== undefined && { projectIds: listIds }) };
 }
 
+/**
+ * Task edits made here, by number in the order they were made: which task (as named then) and which
+ * fields. Kept while an earlier edit is still unanswered, which may need to know it was overtaken.
+ */
+const taskWrites = new Map<number, { id: number; fields: readonly string[] }>();
+const openTaskWrites = new Set<number>();
+let taskWriteCount = 0;
+
+function startTaskWrite(id: number, fields: readonly string[]): number {
+  const write = ++taskWriteCount;
+  taskWrites.set(write, { id, fields });
+  openTaskWrites.add(write);
+  return write;
+}
+
+/** A task edit is over; a refused one (rolled back) overtakes nothing. */
+function endTaskWrite(write: number, rejected: boolean): void {
+  openTaskWrites.delete(write);
+  if (rejected) taskWrites.delete(write);
+  const oldest = Math.min(...openTaskWrites);
+  for (const n of taskWrites.keys()) if (n < oldest) taskWrites.delete(n);
+}
+
+/** `patch` without the fields a later edit of the same task changed again (null if nothing is left). */
+function unsupersededPatch<P extends object>(write: number, targetId: number, patch: P): Partial<P> | null {
+  const later = new Set([...taskWrites].filter(([n, w]) => n > write && tempIds.resolve(w.id) === targetId).flatMap(([, w]) => w.fields));
+  const left: Partial<P> = { ...patch };
+  for (const field of later) Reflect.deleteProperty(left, field);
+  return Object.keys(left).length > 0 ? left : null;
+}
+
 /** Writes being queued right now (not yet counted in `pendingOps`). */
 let queueing = 0;
 /** The last `createdAt` given to a queued op: the outbox sends in this order, so it never repeats. */
@@ -1140,6 +1171,62 @@ async function finishPendingInvite(): Promise<void> {
     toast.success(`Joined "${project.name}"`);
   } catch (err) {
     fail(err);
+  }
+}
+
+/** What `updateTaskWithResult` can change on a task. */
+type TaskPatch = {
+  done?: boolean;
+  title?: string;
+  projectId?: number;
+  position?: number;
+  dueDate?: string | null;
+  dueTime?: string | null;
+  dueTz?: string | null;
+  priority?: TaskPriority;
+  recurrence?: RecurrenceRule | null;
+  reminders?: ReminderInput[];
+  assignedTo?: number | null;
+};
+
+type TaskUpdate = { id: number; prev: Task; optimistic: Task; patch: TaskPatch; write: number };
+type TaskUpdateResult = { result: { task: Task; nextTask?: Task } | null; rejected: boolean };
+
+/** Sends a task edit (`updateTaskWithResult`, its row already updated here); `rejected`: it was refused and rolled back. */
+async function sendTaskEdit({ id, prev, optimistic, patch, write }: TaskUpdate): Promise<TaskUpdateResult> {
+  // A task still being created waits for its real id; one queued offline is queued behind its creation.
+  const targetId = await tempIds.whenConfirmed(id);
+  if (targetId === null) return { result: null, rejected: true };
+  if (behindOutbox() || isTempId(targetId)) {
+    await queueOfflineOp({ method: "PATCH", path: queuedTaskPath(targetId), body: patch });
+    return { result: { task: optimistic }, rejected: false };
+  }
+  try {
+    const savedRaw = await api<TaskPatchResponse>("PATCH", taskPath(targetId), patch);
+    const { nextTask: rawNext, ...savedBase } = savedRaw;
+    const saved = normalizeTask(savedBase);
+    const nextTask = rawNext ? normalizeTask(rawNext) : undefined;
+    set((s) => {
+      const next = new Map(s.tasks);
+      const cur = next.get(saved.id);
+      // Not if the row is gone meanwhile (deleted here): the answer doesn't bring it back.
+      if (cur && cur.updatedAt <= saved.updatedAt) next.set(saved.id, saved);
+      if (nextTask) next.set(nextTask.id, nextTask);
+      return { tasks: next };
+    });
+    return { result: { task: saved, ...(nextTask ? { nextTask } : {}) }, rejected: false };
+  } catch (err) {
+    if (isNetworkError(err)) {
+      // The request may have gone through before the connection dropped, and a later edit of the
+      // same fields may have too: send again only what nothing later has changed since.
+      const retry = unsupersededPatch(write, targetId, patch);
+      if (retry) await queueOfflineOp({ method: "PATCH", path: queuedTaskPath(targetId), body: retry }, newOpId(), true);
+      return { result: { task: optimistic }, rejected: false };
+    }
+    restoreRow(id, prev);
+    if (!prev.done) stopSettling(id);
+    fail(err);
+    return { result: null, rejected: true };
   }
 }
 
@@ -1697,19 +1784,7 @@ export const actions = {
 
   async updateTaskWithResult(
     id: number,
-    patch: {
-      done?: boolean;
-      title?: string;
-      projectId?: number;
-      position?: number;
-      dueDate?: string | null;
-      dueTime?: string | null;
-      dueTz?: string | null;
-      priority?: TaskPriority;
-      recurrence?: RecurrenceRule | null;
-      reminders?: ReminderInput[];
-      assignedTo?: number | null;
-    },
+    patch: TaskPatch,
   ): Promise<{ task: Task; nextTask?: Task } | null> {
     const prev = state.tasks.get(id);
     if (!prev || !state.user) return null;
@@ -1726,36 +1801,10 @@ export const actions = {
       updatedAt: Date.now(),
     };
     set((s) => ({ tasks: withEntry(s.tasks, id, optimistic) }));
-    // A task still being created waits for its real id; one queued offline is queued behind its creation.
-    const targetId = await tempIds.whenConfirmed(id);
-    if (targetId === null) return null;
-    if (behindOutbox() || isTempId(targetId)) {
-      await queueOfflineOp({ method: "PATCH", path: queuedTaskPath(targetId), body: patch });
-      return { task: optimistic };
-    }
-    try {
-      const savedRaw = await api<TaskPatchResponse>("PATCH", taskPath(targetId), patch);
-      const { nextTask: rawNext, ...savedBase } = savedRaw;
-      const saved = normalizeTask(savedBase);
-      const nextTask = rawNext ? normalizeTask(rawNext) : undefined;
-      set((s) => {
-        const next = new Map(s.tasks);
-        const cur = next.get(saved.id);
-        if (!cur || cur.updatedAt <= saved.updatedAt) next.set(saved.id, saved);
-        if (nextTask) next.set(nextTask.id, nextTask);
-        return { tasks: next };
-      });
-      return { task: saved, ...(nextTask ? { nextTask } : {}) };
-    } catch (err) {
-      if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "PATCH", path: queuedTaskPath(targetId), body: patch }, newOpId(), true);
-        return { task: optimistic };
-      }
-      restoreRow(id, prev);
-      if (!prev.done) stopSettling(id);
-      fail(err);
-      return null;
-    }
+    const write = startTaskWrite(id, Object.keys(patch));
+    const { result, rejected } = await sendTaskEdit({ id, prev, optimistic, patch, write });
+    endTaskWrite(write, rejected);
+    return result;
   },
 
   // ---------- subtasks ----------
