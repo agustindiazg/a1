@@ -12,6 +12,15 @@ enum SmartKind: Hashable {
     case .assigned: "Asignadas a mí"
     }
   }
+
+  var sessionSource: SessionSource {
+    switch self {
+    case .today: .today
+    case .upcoming: .upcoming
+    case .all: .all
+    case .assigned: .assigned
+    }
+  }
 }
 
 /// How Hoy, Todas and Asignadas are ordered (web: the Manual / Prioridad / Fecha sort menu). Saved on
@@ -119,6 +128,10 @@ struct SmartListView: View {
           Menu {
             Picker("Ordenar", selection: sortRaw) {
               ForEach(TaskSort.allCases) { Text($0.label(for: kind)).tag($0.rawValue) }
+            }
+            Section {
+              Button("Empezar sesión…", systemImage: "timer") { nav.sheet = .session(kind.sessionSource) }
+                .accessibilityIdentifier("action.startSession")
             }
           } label: {
             Image(systemName: "line.3.horizontal.decrease")

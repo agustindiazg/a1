@@ -133,6 +133,8 @@ final class Nav {
     case editView(ViewID)
     /// "Abrir con agente…" on a project or a view.
     case agent(AgentTarget)
+    /// "Empezar sesión…" (picking from this list), or the session already running.
+    case session(SessionSource?)
 
     var id: String {
       switch self {
@@ -149,6 +151,7 @@ final class Nav {
       case let .editView(id): "edit-view-\(id)"
       case let .agent(.project(id)): "agent-project-\(id)"
       case let .agent(.view(id)): "agent-view-\(id)"
+      case .session: "session"
       }
     }
   }
@@ -390,6 +393,20 @@ final class Nav {
     if case let .customView(id)? = currentPath.last { return id }
     if currentPath.isEmpty, case let .view(id) = tab { return id }
     return nil
+  }
+
+  /// Where "Empezar sesión…" picks from when started from the menu bar: the project, view or list on screen.
+  var sessionSourceOnScreen: SessionSource? {
+    if let id = projectOnScreen { return .project(id) }
+    if let id = viewOnScreen { return .view(id) }
+    guard split, detailPath.isEmpty else { return onToday ? .today : nil }
+    switch selection {
+    case .today: return .today
+    case .upcoming: return .upcoming
+    case .all: return .all
+    case .assigned: return .assigned
+    default: return nil
+    }
   }
 
   /// "Hoy" is on screen (new tasks then default to today).

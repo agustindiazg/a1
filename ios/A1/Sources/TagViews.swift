@@ -117,10 +117,57 @@ struct TagColorsSheet: View {
   }
 }
 
+/// "Nuevo tag" or "Colores de tags", asked for by a tags menu.
+struct TagSheetRequest: Identifiable {
+  enum Kind {
+    case create(_ done: (_ tag: String, _ color: ProjectColor?) -> Void)
+    case colors(_ tags: [String])
+  }
+
+  let id = UUID()
+  let projectId: ProjectID?
+  let kind: Kind
+}
+
+/// Presents the tags menu's sheets from the root of a screen or sheet. A sheet attached to the Tags row
+/// itself goes away whenever the form drops that row: the keyboard of "Nuevo tag" pushes the task sheet's
+/// form up, the row leaves the screen, and the sheet closed and opened again when the row came back.
+@MainActor @Observable
+final class TagSheetHost {
+  var request: TagSheetRequest?
+}
+
+extension EnvironmentValues {
+  @Entry var tagSheetHost: TagSheetHost?
+}
+
+private struct TagSheetHosting: ViewModifier {
+  @State private var host = TagSheetHost()
+
+  func body(content: Content) -> some View {
+    @Bindable var host = host
+    content
+      .environment(\.tagSheetHost, host)
+      .sheet(item: $host.request) { request in
+        switch request.kind {
+        case let .create(done): NewTagSheet(projectId: request.projectId, create: done)
+        case let .colors(tags): TagColorsSheet(projectId: request.projectId, tags: tags)
+        }
+      }
+  }
+}
+
+extension View {
+  /// Every screen root and sheet with a tags menu in it needs one: menus inside a sheet would otherwise
+  /// reach the host of the screen under it, which can't present while that sheet is up.
+  func hostsTagSheets() -> some View { modifier(TagSheetHosting()) }
+}
+
 /// Tags, built like the due date row (web: TagField): a menu of the tags already used where the item
 /// lives, ✓ on the applied ones (tap to remove), then "Nuevo tag…" asks for a name and a color.
 struct TagsMenu<MenuLabel: View>: View {
   @Environment(AppStore.self) private var store
+  @Environment(\.tagSheetHost) private var host
   let tags: [String]
   /// Where the item lives (nil: private), for the tags to offer.
   let projectId: ProjectID?
@@ -154,7 +201,9 @@ struct TagsMenu<MenuLabel: View>: View {
         .disabled(full)
       }
       if !tags.isEmpty || !others.isEmpty { Divider() }
-      Button("Nuevo tag…", systemImage: "plus") { creating = true }
+      Button("Nuevo tag…", systemImage: "plus") {
+        present(.create { label, color in create(label, color: color, matching: others) }) { creating = true }
+      }
       .disabled(full)
       if !tags.isEmpty {
         Button("Quitar tags", systemImage: "xmark", role: .destructive) {
@@ -162,7 +211,9 @@ struct TagsMenu<MenuLabel: View>: View {
         }
       }
       if editsColors && !(tags.isEmpty && others.isEmpty) {
-        Button("Colores de tags…", systemImage: "paintpalette") { coloring = true }
+        Button("Colores de tags…", systemImage: "paintpalette") {
+          present(.colors(Tags.unique(tags + others))) { coloring = true }
+        }
       }
     } label: {
       label()
@@ -173,6 +224,15 @@ struct TagsMenu<MenuLabel: View>: View {
     }
     .sheet(isPresented: $creating) {
       NewTagSheet(projectId: projectId) { label, color in create(label, color: color, matching: others) }
+    }
+  }
+
+  /// From the screen's or sheet's root when there's a host; from here only as a fallback.
+  private func present(_ kind: TagSheetRequest.Kind, fallback: () -> Void) {
+    if let host {
+      host.request = TagSheetRequest(projectId: projectId, kind: kind)
+    } else {
+      fallback()
     }
   }
 
