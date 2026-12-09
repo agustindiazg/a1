@@ -118,3 +118,57 @@ test("a task made offline whose creation the server turns down goes from the scr
     assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
   }
 });
+
+test("several subtasks added at once while offline show at once and are sent as one add when the connection is back, also after a reload", async () => {
+  for (const [name, task] of [["a confirmed task", false], ["a task created offline", true]] as const) {
+    for (const reload of [false, true]) {
+      const world = new World(0);
+      await world.open();
+      await world.serveAll();
+      const session = new Session(world);
+      if (!task) {
+        await session.apply({ kind: "create", subtasks: 1 });
+        await world.serveAll();
+      }
+      await session.apply({ kind: "offline" });
+      if (task) await session.apply({ kind: "create", subtasks: 1 });
+      const { api } = pageOf(world);
+      const id = task ? -1 : 1;
+      void api.actions.addSubtasksBulk(id, ["b1", "b2", "b3"]);
+      await world.settle();
+      assert.deepEqual(taskSummaries(world).client, ["T1 [T1.s1, b1, b2, b3] reminders:0"], `${name}: shown while offline`);
+      assert.deepEqual(Array.from(api.shownToasts(), (t) => t.message), [], `${name}: no error`);
+      const second = api.getState().tasks.get(id)?.subtasks[2];
+      assert.ok(second, "a queued subtask");
+      void api.actions.updateSubtask(id, second.id, { done: true }); // an edit on one of them waits behind the add
+      await world.settle();
+      if (reload) await session.apply({ kind: "reload" });
+      await session.apply({ kind: "online" });
+      await quiesce(world);
+      const where = `${name}${reload ? ", after a reload" : ""}`;
+      assert.deepEqual(taskSummaries(world).server, ["T1 [T1.s1, b1, b2, b3] reminders:0"], where);
+      assert.deepEqual(taskSummaries(world).client, taskSummaries(world).server, where);
+      assert.deepEqual(world.server.liveTasks()[0]?.subtasks.map((st) => st.done), [false, false, true, false], `${where}: the edit reached the right subtask`);
+      assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], [], where);
+    }
+  }
+});
+
+test("several subtasks added at once whose answer was lost with the connection are sent again with their key and aren't added twice", async () => {
+  const world = new World(0);
+  await world.open();
+  await world.serveAll();
+  const session = new Session(world);
+  await session.apply({ kind: "create", subtasks: 0 });
+  await world.serveAll();
+  const { api } = pageOf(world);
+  void api.actions.addSubtasksBulk(1, ["b1", "b2"]);
+  await world.settle();
+  while (world.process()); // the server adds them; the answer is still on its way
+  await world.goOffline(); // and is lost
+  assert.deepEqual(taskSummaries(world).client, ["T1 [b1, b2] reminders:0"], "still on screen");
+  await session.apply({ kind: "online" });
+  await quiesce(world);
+  assert.deepEqual(taskSummaries(world), { client: ["T1 [b1, b2] reminders:0"], server: ["T1 [b1, b2] reminders:0"] });
+  assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
+});
