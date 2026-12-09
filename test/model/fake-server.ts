@@ -49,6 +49,7 @@ export class FakeServer {
     { method: "POST", pattern: /^\/api\/tasks\/(-?\d+)\/subtasks$/, handle: (id, body, now) => this.addSubtasks(id, body, now) },
     { method: "PATCH", pattern: /^\/api\/subtasks\/(-?\d+)$/, handle: (id, body, now) => this.patchSubtask(id, body, now) },
     { method: "DELETE", pattern: /^\/api\/subtasks\/(-?\d+)$/, handle: (id, _body, now) => this.deleteSubtask(id, now) },
+    { method: "POST", pattern: /^\/api\/subtasks\/(-?\d+)\/promote$/, handle: (id, _body, now) => this.promoteSubtask(id, now) },
     { method: "POST", pattern: /^\/api\/tasks\/(-?\d+)\/reminders$/, handle: (id, body, now) => this.addReminder(id, body, now) },
     { method: "DELETE", pattern: /^\/api\/reminders\/(-?\d+)$/, handle: (id, _body, now) => this.deleteReminder(id, now) },
     { method: "POST", pattern: /^\/api\/reminders\/(-?\d+)\/snooze$/, handle: (id, _body, now) => this.snoozeReminder(id, now) },
@@ -163,6 +164,17 @@ export class FakeServer {
     if (!row) return notFound("Subtask");
     const task = this.touch(row, { subtasks: row.task.subtasks.filter((st) => st.id !== id) }, now);
     return ok({ task }, [taskEvent(task)]);
+  }
+
+  private promoteSubtask(id: number, now: number): Handled {
+    const row = [...this.rows.values()].find((r) => !r.deleted && r.task.subtasks.some((st) => st.id === id));
+    const sub = row?.task.subtasks.find((st) => st.id === id);
+    if (!row || !sub) return notFound("Subtask");
+    const parentTask = this.touch(row, { subtasks: row.task.subtasks.filter((st) => st.id !== id) }, now);
+    const taskId = this.nextTask++;
+    const task: Task = { ...parentTask, id: taskId, title: sub.title, done: sub.done, position: taskId * 1024, subtasks: [], reminders: [], completedBy: sub.done ? USER.id : null, createdAt: now, updatedAt: now };
+    this.rows.set(taskId, { task, deleted: false });
+    return ok({ parentTask, task }, [taskEvent(parentTask), taskEvent(task)], 201);
   }
 
   private addReminder(id: number, body: unknown, now: number): Handled {
