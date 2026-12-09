@@ -813,11 +813,11 @@ function adoptCreatedSubtask(tempSubtaskId: number, res: SubtaskAnswer): void {
 
 type SubtaskAnswer = { task: Task; subtasks: Subtask[] };
 /** What the server answers to a queued op. */
-type QueuedAnswer = Task | SubtaskAnswer | ProjectPrefs | { ok: boolean } | void;
+type QueuedAnswer = Task | SubtaskAnswer | ReminderAnswer | PromotionAnswer | ProjectPrefs | { ok: boolean } | void;
 
-/** A queued op on a subtask whose creation was turned down: nowhere to go (its path still names a temporary id). */
+/** A queued op on a subtask, or a reminder on a task, whose creation was turned down: nowhere to go (its path still names a temporary id). */
 function orphanedSubtask(op: OutboxOp, path: string): boolean {
-  return (op.tempSubtaskId !== undefined && /\/-\d+(?:\/|$)/.test(path)) || /^\/api\/subtasks\/-\d+(?:\/|$)/.test(path);
+  return (op.tempSubtaskId !== undefined && /\/-\d+(?:\/|$)/.test(path)) || /^\/api\/subtasks\/-\d+(?:\/|$)/.test(path) || /^\/api\/tasks\/-\d+\/reminders$/.test(path);
 }
 
 /** A queued creation (of a task or of a subtask) went through: the server's rows take the place of the ones made here. */
@@ -827,6 +827,41 @@ async function adoptAnswer(op: OutboxOp, res: QueuedAnswer): Promise<void> {
     adoptCreatedSubtask(op.tempSubtaskId, res);
     await rewriteQueuedPaths();
   }
+  if (isReminderAnswer(res)) adoptReminders(normalizeTask(res.task));
+  if (isPromotionAnswer(res)) showPromotion(res);
+}
+
+type ReminderAnswer = { task: Task; reminder: TaskReminder };
+type PromotionAnswer = { parentTask: Task; task: Task };
+
+function isReminderAnswer(res: unknown): res is ReminderAnswer {
+  return typeof res === "object" && res !== null && "task" in res && "reminder" in res;
+}
+
+function isPromotionAnswer(res: unknown): res is PromotionAnswer {
+  return typeof res === "object" && res !== null && "task" in res && "parentTask" in res;
+}
+
+/** A queued reminder went through: the task has the server's reminders now (and whatever else was edited here since stays). */
+function adoptReminders(saved: Task): void {
+  set((s) => {
+    const cur = s.tasks.get(saved.id);
+    return cur ? { tasks: withEntry(s.tasks, saved.id, { ...cur, reminders: saved.reminders }) } : {};
+  });
+}
+
+/** A subtask became a task: the server's copy of its task, and the new task, take their places (if the parent is still here). */
+function showPromotion(res: PromotionAnswer): void {
+  const parent = normalizeTask(res.parentTask);
+  const created = normalizeTask(res.task);
+  set((s) => {
+    const next = new Map(s.tasks);
+    const cur = next.get(parent.id);
+    if (cur) next.set(parent.id, keepPendingSubtasks(parent, cur, tempIds.unsynced()));
+    next.set(created.id, created);
+    return { tasks: next };
+  });
+  toast.success(t("subtask.promoted"), { description: created.title });
 }
 
 function isSubtaskAnswer(res: unknown): res is SubtaskAnswer {
@@ -2075,17 +2110,13 @@ export const actions = {
   async promoteSubtask(_taskId: number, subtaskId: number): Promise<void> {
     const targetId = await tempIds.whenConfirmed(subtaskId);
     if (targetId === null) return;
+    // Offline, behind queued ops, or its subtask's creation is queued: so is this (behind the creation, sent with the real id); the task appears when the server answers.
+    if (behindOutbox() || isTempId(targetId)) {
+      await queueOfflineOp({ method: "POST", path: queuedSubtaskPath(targetId, "promote") });
+      return;
+    }
     try {
-      const res = await api<{ parentTask: Task; task: Task }>("POST", subtaskPath(sendable(targetId), "promote"));
-      const parent = normalizeTask(res.parentTask);
-      const created = normalizeTask(res.task);
-      set((s) => {
-        const next = new Map(s.tasks);
-        if (next.has(parent.id)) next.set(parent.id, parent);
-        next.set(created.id, created);
-        return { tasks: next };
-      });
-      toast.success(t("subtask.promoted"), { description: created.title });
+      showPromotion(await api<PromotionAnswer>("POST", subtaskPath(sendable(targetId), "promote")));
     } catch (err) {
       fail(err);
     }
@@ -2096,8 +2127,13 @@ export const actions = {
   async addReminder(taskId: number, input: ReminderInput): Promise<TaskReminder | null> {
     const targetId = await tempIds.whenConfirmed(taskId);
     if (targetId === null) return null;
+    // Offline, behind queued ops, or its task's creation is queued: so is this (behind the creation, sent with the real id); the reminder shows when the server answers.
+    if (behindOutbox() || isTempId(targetId)) {
+      await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "reminders"), body: input });
+      return null;
+    }
     try {
-      const res = await api<{ task: Task; reminder: TaskReminder }>("POST", taskPath(sendable(targetId), "reminders"), input);
+      const res = await api<ReminderAnswer>("POST", taskPath(sendable(targetId), "reminders"), input);
       const saved = normalizeTask(res.task);
       applySavedTask(saved);
       return res.reminder;
