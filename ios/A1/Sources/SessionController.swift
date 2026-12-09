@@ -243,20 +243,40 @@ final class SessionNotifications: NSObject, UNUserNotificationCenterDelegate, @u
     return UNNotificationRequest(identifier: alert.id, content: content, trigger: trigger)
   }
 
+  // The completion-handler forms, not the `async` ones: Swift's thunk for an async delegate method calls
+  // UIKit's completion handler from a background thread, and UIKit aborts the app when that happens
+  // (it crashed on tapping a session notification).
+
   // Session alerts show with the app open too (time's up while on another screen). Reminders stay as
   // before: in-app they're a toast, not a banner.
   func userNotificationCenter(
     _ center: UNUserNotificationCenter,
-    willPresent notification: UNNotification
-  ) async -> UNNotificationPresentationOptions {
-    notification.request.identifier.hasPrefix(SessionAlert.prefix) ? [.banner, .list, .sound] : []
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    completionHandler(notification.request.identifier.hasPrefix(SessionAlert.prefix) ? [.banner, .list, .sound] : [])
   }
 
-  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
     let id = response.notification.request.identifier
-    guard id.hasPrefix(SessionAlert.prefix) else { return }
+    guard id.hasPrefix(SessionAlert.prefix) else { return completionHandler() }
     let action = response.actionIdentifier
     let taskId = response.notification.request.content.userInfo["taskId"] as? Int
-    await SessionController.shared.handle(action: action, taskId: taskId)
+    let done = MainThreadCallback(completionHandler)
+    Task { @MainActor in
+      await SessionController.shared.handle(action: action, taskId: taskId)
+      done.call()
+    }
   }
+}
+
+/// UIKit's completion handler, carried into a main-actor task and called there.
+private struct MainThreadCallback: @unchecked Sendable {
+  private let callback: () -> Void
+  init(_ callback: @escaping () -> Void) { self.callback = callback }
+  @MainActor func call() { callback() }
 }
