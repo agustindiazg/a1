@@ -32,10 +32,12 @@ struct A1App: App {
   }()
 
   init() {
+    SessionNotifications.install()
     #if DEBUG
     // UI tests start signed out.
     if CommandLine.arguments.contains("-uiTestReset") {
       HTTPCookieStorage.shared.cookies?.forEach(HTTPCookieStorage.shared.deleteCookie)
+      UserDefaults.standard.removeObject(forKey: "a1.session")
     }
     #endif
   }
@@ -50,6 +52,7 @@ struct A1App: App {
         .preferredColorScheme((AppTheme(rawValue: themeRaw) ?? .system).colorScheme)
         .task {
           QuickCaptureCoordinator.shared.store = store
+          SessionController.shared.store = store
           A1Shortcuts.updateAppShortcutParameters()
           await store.start()
         }
@@ -81,6 +84,9 @@ struct A1App: App {
         }
         .keyboardShortcut("k", modifiers: [.command, .shift])
         .disabled(store.phase != .ready || (nav.projectOnScreen == nil && nav.viewOnScreen == nil))
+        Button("Empezar sesión…") { nav.sheet = .session(nav.sessionSourceOnScreen) }
+          .keyboardShortcut("e", modifiers: [.command, .shift])
+          .disabled(store.phase != .ready)
       }
       #if os(macOS)
       CommandGroup(replacing: .appSettings) {
@@ -116,7 +122,9 @@ struct A1App: App {
     }
     .onChange(of: scenePhase) { _, phase in
       switch phase {
-      case .active: store.resume()
+      case .active:
+        store.resume()
+        SessionController.shared.refresh()
       #if os(iOS)
       // iOS suspends background apps and their sockets; reconnect (with a fresh snapshot) on return.
       case .background: store.suspend()
@@ -234,6 +242,7 @@ struct RootView: View {
     }
     .onChange(of: store.phase) { _, phase in
       if phase == .signedOut {
+        SessionController.shared.discard()
         appliedStartView = false
         nav.reset()
       } else if phase == .ready {
