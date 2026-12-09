@@ -1996,21 +1996,32 @@ export const actions = {
       tempIds.rejected(tempSubId);
       return false;
     }
-    if (behindOutbox() || isTempId(parentId)) {
-      // Offline, behind queued ops, or its task's creation is queued: so is the subtask (behind the creation, sent with the real id).
+    // The key lets the server tell a request sent again (its answer lost with the connection) from a new add.
+    const opId = newOpId();
+    const body = { title: clean, clientOpId: opId };
+    const queue = async (offline?: boolean) => {
       tempIds.queued(tempSubId);
       queuedSubtasks.add(tempSubId);
-      await queueOfflineOp({ method: "POST", path: queuedTaskPath(parentId, "subtasks"), body: { title: clean }, tempSubtaskId: tempSubId });
+      await queueOfflineOp({ method: "POST", path: queuedTaskPath(parentId, "subtasks"), body, tempSubtaskId: tempSubId }, opId, offline);
+    };
+    if (behindOutbox() || isTempId(parentId)) {
+      // Offline, behind queued ops, or its task's creation is queued: so is the subtask (behind the creation, sent with the real id).
+      await queue();
       return true;
     }
     try {
-      const res = await api<{ task: Task; subtasks: Subtask[] }>("POST", taskPath(sendable(parentId), "subtasks"), { title: clean });
+      const res = await api<{ task: Task; subtasks: Subtask[] }>("POST", taskPath(sendable(parentId), "subtasks"), body);
       const saved = normalizeTask(res.task);
       const created = res.subtasks[0];
       if (created) tempIds.settle(tempSubId, toServerId(created.id));
       applySavedTask(saved);
       return true;
     } catch (err) {
+      if (isNetworkError(err)) {
+        // Sent again when the connection is back, with the same key: if it had gone through, the server answers with that subtask.
+        await queue(true);
+        return true;
+      }
       tempIds.rejected(tempSubId);
       undoSubtaskWrite(taskId, prev, bumped, (subtasks) => subtasks.filter((st) => st.id !== tempSubId));
       fail(err);
@@ -2129,7 +2140,8 @@ export const actions = {
     if (targetId === null) return null;
     // Offline, behind queued ops, or its task's creation is queued: so is this (behind the creation, sent with the real id); the reminder shows when the server answers.
     if (behindOutbox() || isTempId(targetId)) {
-      await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "reminders"), body: input });
+      const opId = newOpId(); // the server answers a request sent again with this key with the reminder it already added
+      await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "reminders"), body: { ...input, clientOpId: opId } }, opId);
       return null;
     }
     try {

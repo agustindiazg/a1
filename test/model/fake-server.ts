@@ -33,6 +33,8 @@ const taskEvent = (task: Task): LiveEvent => ({ event: "task", data: { task } })
 export class FakeServer {
   private readonly rows = new Map<number, Row>();
   private readonly byClientOp = new Map<string, number>();
+  /** Subtask and reminder adds by their client key (kind, task and key), with what they added. */
+  private readonly addedByClientOp = new Map<string, unknown>();
   private nextTask = 1;
   private nextSub = 1;
   private nextReminder = 1;
@@ -142,10 +144,14 @@ export class FakeServer {
     const row = this.live(id);
     if (!row) return notFound("Task");
     const many = field(body, "titles");
+    const opKey = text(field(body, "clientOpId"));
+    const seen = opKey === null ? undefined : this.addedByClientOp.get(`subtasks:${id}:${opKey}`);
+    if (seen !== undefined) return ok({ task: row.task, subtasks: seen });
     const titles = Array.isArray(many) ? many.map(String) : [text(field(body, "title")) ?? ""];
     const base = row.task.subtasks.reduce((max, st) => Math.max(max, st.position), 0);
     const created = titles.map((t, i) => this.newSubtask(id, t, base + (i + 1) * 1024));
     const task = this.touch(row, { subtasks: [...row.task.subtasks, ...created] }, now);
+    if (opKey !== null) this.addedByClientOp.set(`subtasks:${id}:${opKey}`, created);
     return ok({ task, subtasks: created }, [taskEvent(task)], 201);
   }
 
@@ -180,6 +186,9 @@ export class FakeServer {
   private addReminder(id: number, body: unknown, now: number): Handled {
     const row = this.live(id);
     if (!row) return notFound("Task");
+    const opKey = text(field(body, "clientOpId"));
+    const seen = opKey === null ? undefined : this.addedByClientOp.get(`reminder:${id}:${opKey}`);
+    if (seen !== undefined) return ok({ task: row.task, reminder: seen });
     const offset = field(body, "offsetMinutes");
     const at = field(body, "remindAt");
     const reminder: TaskReminder = {
@@ -190,6 +199,7 @@ export class FakeServer {
       sentAt: null,
     };
     const task = this.touch(row, { reminders: [...row.task.reminders, reminder] }, now);
+    if (opKey !== null) this.addedByClientOp.set(`reminder:${id}:${opKey}`, reminder);
     return ok({ task, reminder }, [taskEvent(task)], 201);
   }
 

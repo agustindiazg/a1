@@ -390,3 +390,30 @@ test("a reminder queued for a task whose creation the server turns down is dropp
   assert.deepEqual(taskSummaries(world).server, []);
   assert.deepEqual(requestProblems(world), []); // (the row made here stays on screen until a reload: not this test's business)
 });
+
+test("a subtask add whose answer was lost with the connection stays, is sent again with its key, and isn't added twice", async () => {
+  for (const reload of [false, true]) {
+    const world = new World(0);
+    await world.open();
+    await world.serveAll();
+    const session = new Session(world);
+    await session.apply({ kind: "create", subtasks: 0 });
+    await world.serveAll();
+    const { api } = pageOf(world);
+    void api.actions.addSubtask(1, "added");
+    await world.settle();
+    while (world.process()); // the server adds it; the answer is still on its way
+    await world.goOffline(); // and is lost
+    const added = api.getState().tasks.get(1)?.subtasks[0];
+    assert.ok(added, "still on screen");
+    void api.actions.updateSubtask(1, added.id, { done: true });
+    await world.settle();
+    assert.deepEqual(subtaskStates(world).client, [["added:x"]], "checked on screen");
+    assert.deepEqual(Array.from(api.shownToasts(), (t) => t.message), [], "no error");
+    if (reload) await session.apply({ kind: "reload" });
+    await session.apply({ kind: "online" });
+    await quiesce(world);
+    assert.deepEqual(subtaskStates(world), { client: [["added:x"]], server: [["added:x"]] }, reload ? "after a reload" : "");
+    assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
+  }
+});

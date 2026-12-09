@@ -144,6 +144,7 @@ function purgeDeletedTasks(): void {
   db.prepare("DELETE FROM notes WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM links WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").run(cutoff);
+  db.prepare("DELETE FROM task_op_keys WHERE created_at < ?").run(cutoff);
   db.prepare("DELETE FROM mcp_idempotency_keys WHERE created_at < ?").run(cutoff);
   purgeExpiredOAuthArtifacts();
 }
@@ -462,6 +463,8 @@ const q = {
   deleteInvite: db.prepare("DELETE FROM project_invites WHERE project_id = ?"),
   idempotency: db.prepare("SELECT task_id FROM idempotency_keys WHERE user_id = ? AND op_key = ?"),
   insertIdempotency: db.prepare("INSERT OR IGNORE INTO idempotency_keys (op_key, user_id, task_id, created_at) VALUES (?, ?, ?, ?)"),
+  taskOpRecall: db.prepare("SELECT result_json FROM task_op_keys WHERE user_id = ? AND task_id = ? AND kind = ? AND op_key = ?"),
+  taskOpRemember: db.prepare("INSERT OR IGNORE INTO task_op_keys (op_key, user_id, task_id, kind, result_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"),
   mcpOpRecall: db.prepare("SELECT response_json FROM mcp_idempotency_keys WHERE user_id = ? AND op_key = ?"),
   mcpOpRemember: db.prepare("INSERT OR IGNORE INTO mcp_idempotency_keys (op_key, user_id, response_json, created_at) VALUES (?, ?, ?, ?)"),
   trashTask: db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?"),
@@ -2054,6 +2057,7 @@ const qLife = {
     "DELETE FROM project_prefs WHERE user_id = ?",
     "DELETE FROM avatars WHERE user_id = ?",
     "DELETE FROM idempotency_keys WHERE user_id = ?",
+    "DELETE FROM task_op_keys WHERE user_id = ?",
     "DELETE FROM project_members WHERE user_id = ?",
   ].map((sql) => db.prepare(sql)),
   deleteUser: db.prepare("DELETE FROM users WHERE id = ?"),
@@ -2698,12 +2702,32 @@ function announceNewTasks(actorId: number, projectId: number, rows: TaskRow[]): 
   if (projectRow) notifyProjectPush(projectId, actorId, { action: "added to", projectName: projectRow.name, body: only.title });
 }
 
+/** The optional key a client sends with a creation so that sending it again doesn't create twice (`clientOpId`). */
+function clientOpIdOf(body: Record<string, unknown>): string | null {
+  const raw = body["clientOpId"];
+  return typeof raw === "string" && raw.trim() ? raw.trim().slice(0, 64) : null;
+}
+
+/** An add on a task by a user, with the client key it came with (null: none); `kind` is "subtasks" or "reminder". */
+type TaskOp = { userId: number; taskId: number; kind: "subtasks" | "reminder"; opKey: string | null };
+
+/** What an earlier add of this kind on this task with the same client key answered, if any. */
+function recallTaskOp({ userId, taskId, kind, opKey }: TaskOp): { value: unknown } | null {
+  if (!opKey) return null;
+  const row = one<{ result_json: string }>(q.taskOpRecall, userId, taskId, kind, opKey);
+  return row ? { value: JSON.parse(row.result_json) } : null;
+}
+
+function rememberTaskOp({ userId, taskId, kind, opKey }: TaskOp, value: unknown, now: number): void {
+  if (opKey) q.taskOpRemember.run(opKey, userId, taskId, kind, JSON.stringify(value), now);
+}
+
 route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
   const projectId = Number(params["id"]);
   requireCan(user, projectId, "edit-tasks");
   const body = await readJson(req);
   const tags = parseTags(body["tags"]);
-  const clientOpId = typeof body["clientOpId"] === "string" && body["clientOpId"].trim() ? body["clientOpId"].trim().slice(0, 64) : null;
+  const clientOpId = clientOpIdOf(body);
   if (clientOpId) {
     const seen = one<{ task_id: number }>(q.idempotency, user.id, clientOpId);
     if (seen) {
@@ -2806,6 +2830,9 @@ route("POST", "/api/tasks/:id/subtasks", async (req, res, { user, params }) => {
   const parent = getTask(Number(params["id"]));
   requireCan(user, parent.project_id, "edit-tasks");
   const body = await readJson(req);
+  const op: TaskOp = { userId: user.id, taskId: parent.id, kind: "subtasks", opKey: clientOpIdOf(body) };
+  const replay = recallTaskOp(op);
+  if (replay) return json(res, 200, { task: toTask(parent, user.id), subtasks: replay.value });
   const titles: string[] = Array.isArray(body["titles"])
     ? body["titles"].map((t) => text(t, "Subtask title"))
     : [text(body["title"], "Subtask title")];
@@ -2824,6 +2851,7 @@ route("POST", "/api/tasks/:id/subtasks", async (req, res, { user, params }) => {
       return toSubtask(one<SubtaskRow>(q.subtaskById, Number(lastInsertRowid))!);
     });
     db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now, parent.id);
+    rememberTaskOp(op, added, now);
     return { updatedParent: getTask(parent.id), created: added };
   });
   broadcastTaskRow(parent.project_id, updatedParent);
@@ -2899,6 +2927,9 @@ route("POST", "/api/tasks/:id/reminders", async (req, res, { user, params }) => 
   const parent = getTask(Number(params["id"]));
   requireCan(user, parent.project_id, "view");
   const body = await readJson(req);
+  const op: TaskOp = { userId: user.id, taskId: parent.id, kind: "reminder", opKey: clientOpIdOf(body) };
+  const replay = recallTaskOp(op);
+  if (replay) return json(res, 200, { task: toTask(parent, user.id), reminder: replay.value });
   const [input] = parseReminderInputs([body]);
   const existingCount = all<TaskReminderRow>(q.remindersForTaskUser, parent.id, user.id).length;
   if (existingCount >= 5) throw new HttpError(400, "At most 5 reminders per task");
@@ -2910,7 +2941,9 @@ route("POST", "/api/tasks/:id/reminders", async (req, res, { user, params }) => 
         "INSERT INTO task_reminders (task_id, user_id, offset_minutes, remind_at, sent_at, created_at) VALUES (?, ?, ?, ?, NULL, ?)",
       )
       .run(parent.id, user.id, offsetMinutes, remindAt, now);
-    return toReminder(one<TaskReminderRow>(q.reminderById, Number(lastInsertRowid))!);
+    const added = toReminder(one<TaskReminderRow>(q.reminderById, Number(lastInsertRowid))!);
+    rememberTaskOp(op, added, now);
+    return added;
   });
   const task = toTask(parent, user.id);
   sendTo([user.id], "task", { task });
