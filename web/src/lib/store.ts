@@ -31,7 +31,7 @@ import {
 import { ensurePushSubscription, showLocalNotification } from "./push";
 import { checkForPwaUpdate } from "./pwa-update";
 import { storageGet, storageSet } from "./storage";
-import { createdSubtaskId, createTempIds, isServerId, isTempId, keepPendingSubtasks, mergeSnapshotTasks, tempIdViolations, toServerId, type ServerId, type TempId } from "./temp-ids";
+import { createdSubtaskId, createTempIds, isServerId, isTempId, keepLocalEdits, keepPendingSubtasks, mergeSnapshotTasks, tempIdViolations, toServerId, type ServerId, type TempId } from "./temp-ids";
 import { queuedSubtaskPath, queuedTaskPath, subtaskPath, taskPath } from "./api-paths";
 import { classifyNavTransition, prefersReducedMotion, runNavTransition } from "./view-transition";
 import {
@@ -462,8 +462,9 @@ function latestOf(saved: Task): Task {
 /** A queued task creation, by its path and body, for `creating`. */
 function queuedCreation(op: OutboxOp): { projectId: number; title: string; subtasks: number } | null {
   const projectId = Number(/^\/api\/(?:projects|lists)\/(\d+)\/tasks$/.exec(op.path)?.[1]);
-  const title = op.body && typeof op.body === "object" && "title" in op.body ? op.body.title : undefined;
-  const subtasks = op.body && typeof op.body === "object" && "subtasks" in op.body && Array.isArray(op.body.subtasks) ? op.body.subtasks.length : 0;
+  const body = op.body && typeof op.body === "object" ? op.body : {};
+  const title = "title" in body ? body.title : undefined;
+  const subtasks = "subtasks" in body && Array.isArray(body.subtasks) ? body.subtasks.length : 0;
   return Number.isInteger(projectId) && typeof title === "string" ? { projectId, title: title.trim(), subtasks } : null;
 }
 
@@ -658,6 +659,14 @@ function unsupersededPatch<P extends object>(write: number, targetId: number, pa
   return Object.keys(left).length > 0 ? left : null;
 }
 
+/** The fields of a task being created that edits on their way to the server will change, by the task's temporary id. */
+function editsUnderway(tempTaskId: number, queued: readonly OutboxOp[]): Set<string> {
+  const path = isTempId(tempTaskId) ? queuedTaskPath(tempTaskId) : null;
+  const writes = [...openTaskWrites].map((w) => taskWrites.get(w)).filter((write) => write?.id === tempTaskId);
+  const bodies = queued.filter((op) => op.method === "PATCH" && op.path === path).map((op) => op.body);
+  return new Set([...writes.flatMap((write) => write?.fields ?? []), ...bodies.flatMap((body) => (body && typeof body === "object" ? Object.keys(body) : []))]);
+}
+
 /** Writes being queued right now (not yet counted in `pendingOps`). */
 let queueing = 0;
 /** The last `createdAt` given to a queued op: the outbox sends in this order, so it never repeats. */
@@ -710,10 +719,12 @@ async function rewriteQueuedPaths(): Promise<void> {
 
 /** A queued task creation went through: the server's task takes the place of the one made here. */
 async function adoptCreatedTask(tempTaskId: number, saved: Task): Promise<void> {
+  const queued = await projectOutbox();
   const temp = state.tasks.get(tempTaskId);
   // Subtasks added after the creation was queued are queued behind it, and settle on their own.
   settleCreated(tempTaskId, saved);
-  const latest = keepPendingSubtasks(latestOf(saved), temp, tempIds.unsynced());
+  const made = keepLocalEdits(latestOf(saved), temp, editsUnderway(tempTaskId, queued), creating.get(tempTaskId)?.subtasks ?? 0);
+  const latest = keepPendingSubtasks(made, temp, tempIds.unsynced());
   await rewriteQueuedPaths();
   set((s) => {
     const next = without(s.tasks, tempTaskId);
@@ -1755,7 +1766,9 @@ export const actions = {
     try {
       const answer = normalizeTask(await api<Task>("POST", `/api/projects/${projectId}/tasks`, body));
       settleCreated(tempId, answer);
-      const task = keepPendingSubtasks(latestOf(answer), state.tasks.get(tempId), tempIds.unsynced());
+      const here = state.tasks.get(tempId);
+      const made = keepLocalEdits(latestOf(answer), here, editsUnderway(tempId, []), optimisticSubtasks.length);
+      const task = keepPendingSubtasks(made, here, tempIds.unsynced());
       // Deleted here while it was being created: the deletion waited for this answer and is on its way.
       const deletedHere = !state.tasks.has(tempId);
       if (deletedHere) deleting.add(task.id);
