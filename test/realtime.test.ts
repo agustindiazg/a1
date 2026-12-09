@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import type { ApiToken, InvitePreview, Project, ProjectPrefs, Snapshot, Task, UserSearchResponse } from "../shared/types.ts";
-import { client as clientAt, newAccount, startServer, subscribe as subscribeAt, type TestServer } from "./helpers.ts";
+import { client as clientAt, newAccount, PW, startServer, subscribe as subscribeAt, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 let BASE = "";
@@ -307,6 +307,48 @@ test("uncheck-all gives each member their own reminders with the tasks, in the a
   assert.deepEqual((await owner.c<{ tasks: Task[] }>("POST", `/api/projects/${owner.projectId}/uncheck-all`)).body.tasks, []);
   ownerStream.close();
   peerStream.close();
+});
+
+test("tasks-batch events from member removal, account deletion and bulk paste carry each member's own reminders", async () => {
+  const host = await signup("tb_host");
+  const guest = await signup("tb_guest");
+  const leaver = await signup("tb_leaver");
+  for (const m of ["tb_guest", "tb_leaver"]) await host.c("POST", `/api/projects/${host.projectId}/members`, { username: m });
+  const soon = Date.now() + 3_600_000;
+  const mine = (tasks: Task[], id: number) => tasks.find((t) => t.id === id)?.reminders.map((r) => r.remindAt);
+  const hostStream = await subscribe(host.c.cookie);
+  const guestStream = await subscribe(guest.c.cookie);
+
+  // A member leaves: the tasks assigned to them are freed, each remaining member keeps their own reminders on them.
+  const { body: assigned } = await host.c<Task>("POST", `/api/projects/${host.projectId}/tasks`, { title: "Assigned to the leaver", assignedTo: leaver.id });
+  assert.equal((await host.c("POST", `/api/tasks/${assigned.id}/reminders`, { remindAt: soon })).status, 201);
+  assert.equal((await guest.c("POST", `/api/tasks/${assigned.id}/reminders`, { remindAt: soon + 1000 })).status, 201);
+  assert.equal((await host.c("DELETE", `/api/projects/${host.projectId}/members/${leaver.id}`)).status, 204);
+  const hostLeft = await hostStream.next("tasks-batch", (d) => d.tasks.some((t) => t.id === assigned.id));
+  const guestLeft = await guestStream.next("tasks-batch", (d) => d.tasks.some((t) => t.id === assigned.id));
+  assert.equal(hostLeft.tasks.find((t) => t.id === assigned.id)?.assignedTo, null);
+  assert.deepEqual(mine(hostLeft.tasks, assigned.id), [soon]);
+  assert.deepEqual(mine(guestLeft.tasks, assigned.id), [soon + 1000]);
+
+  // An account is deleted: tasks that mentioned it are sent again, with each member's own reminders.
+  const author = await signup("tb_author");
+  await host.c("POST", `/api/projects/${host.projectId}/members`, { username: "tb_author" });
+  const { body: authored } = await author.c<Task>("POST", `/api/projects/${host.projectId}/tasks`, { title: "By the author" });
+  assert.equal((await host.c("POST", `/api/tasks/${authored.id}/reminders`, { remindAt: soon })).status, 201);
+  assert.equal((await guest.c("POST", `/api/tasks/${authored.id}/reminders`, { remindAt: soon + 1000 })).status, 201);
+  assert.equal((await author.c("DELETE", "/api/me", { password: PW })).status, 204);
+  const hostGone = await hostStream.next("tasks-batch", (d) => d.tasks.some((t) => t.id === authored.id));
+  const guestGone = await guestStream.next("tasks-batch", (d) => d.tasks.some((t) => t.id === authored.id));
+  assert.equal(hostGone.tasks.find((t) => t.id === authored.id)?.createdBy, null);
+  assert.deepEqual(mine(hostGone.tasks, authored.id), [soon]);
+  assert.deepEqual(mine(guestGone.tasks, authored.id), [soon + 1000]);
+
+  // Bulk paste: new tasks have no reminders yet; same event as before.
+  const bulk = await host.c<{ tasks: Task[] }>("POST", `/api/projects/${host.projectId}/tasks/bulk`, { titles: ["x", "y"] });
+  const bulkEvent = await guestStream.next("tasks-batch", (d) => d.tasks.length === 2 && d.tasks.every((t) => bulk.body.tasks.some((b) => b.id === t.id)));
+  assert.deepEqual(bulkEvent.tasks.map((t) => t.reminders), [[], []]);
+  hostStream.close();
+  guestStream.close();
 });
 
 test("moving a task between projects updates SSE audiences accurately", async () => {

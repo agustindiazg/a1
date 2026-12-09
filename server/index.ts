@@ -806,7 +806,7 @@ function transferOwnership(projectId: number, nextOwnerId: number): void {
  * Takes `userId` out of a project: unassigns their tasks there and drops their prefs for it (so a
  * re-invite starts from the defaults). Returns the unassigned tasks. Run it inside a transaction.
  */
-function removeMember(projectId: number, userId: number): Task[] {
+function removeMember(projectId: number, userId: number): TaskRow[] {
   const ids = all<{ id: number }>(
     db.prepare("SELECT id FROM tasks WHERE project_id = ? AND assigned_to = ? AND deleted_at IS NULL"),
     projectId,
@@ -818,7 +818,7 @@ function removeMember(projectId: number, userId: number): Task[] {
   }
   db.prepare("DELETE FROM project_members WHERE project_id = ? AND user_id = ?").run(projectId, userId);
   q.deletePrefs.run(userId, projectId);
-  return ids.map((tid) => toTask(getTask(tid)));
+  return ids.map((tid) => getTask(tid));
 }
 
 type NewProject = { name: string; description: string | null; icon: string | null; color: ProjectColor | null };
@@ -2139,12 +2139,12 @@ export function deleteUser(userId: number, admin?: { orphanDeletionBy: number })
     for (const stmt of qLife.deleteRows) stmt.run(userId);
     qLife.deleteUser.run(userId);
     rememberDeletedUserId(userId);
-    return [...touched].map(([projectId, ids]) => ({ projectId, tasks: ids.map((id) => toTask(getTask(id))) }));
+    return [...touched].map(([projectId, ids]) => ({ projectId, rows: ids.map((id) => getTask(id)) }));
   });
   if (!done) return false;
-  for (const { projectId, tasks } of done) {
+  for (const { projectId, rows } of done) {
     broadcast(projectId, "project", { project: getProject(projectId) });
-    if (tasks.length > 0) broadcast(projectId, "tasks-batch", { projectId, tasks });
+    broadcastTaskRows(projectId, rows);
   }
   const wasOnline = (streams.get(userId)?.size ?? 0) > 0;
   for (const s of [...(streams.get(userId) ?? [])]) s.end();
@@ -2584,14 +2584,14 @@ route("DELETE", "/api/projects/:id/members/:userId", (_req, res, { user, params,
     });
     sendTo([target], "project-removed", { projectId: id });
     broadcast(id, "project", { project: getProject(id) });
-    if (cleared.length > 0) broadcast(id, "tasks-batch", { projectId: id, tasks: cleared });
+    broadcastTaskRows(id, cleared);
     return json(res, 204);
   }
   if (target !== user.id) requireCan(user, id, "remove-member");
   const clearedTasks = tx(() => removeMember(id, target));
   sendTo([target], "project-removed", { projectId: id });
   broadcast(id, "project", { project: getProject(id) });
-  if (clearedTasks.length > 0) broadcast(id, "tasks-batch", { projectId: id, tasks: clearedTasks });
+  broadcastTaskRows(id, clearedTasks);
   json(res, 204);
 }, { scope: "sharing" });
 
@@ -2742,9 +2742,9 @@ route("POST", "/api/projects/:id/tasks/bulk", async (req, res, { user, params })
   if (!Array.isArray(body["titles"]) || body["titles"].length === 0) throw new HttpError(400, "At least one title is required");
   if (body["titles"].length > 50) throw new HttpError(400, "At most 50 tasks can be added at once");
   const titles = body["titles"].map((raw) => text(raw, "Title"));
-  const tasks = tx(() => insertTasks(user, projectId, titles.map(blankTask), Date.now())).map((row) => toTask(row));
-  broadcast(projectId, "tasks-batch", { projectId, tasks });
-  json(res, 201, { tasks });
+  const rows = tx(() => insertTasks(user, projectId, titles.map(blankTask), Date.now()));
+  broadcastTaskRows(projectId, rows);
+  json(res, 201, { tasks: rows.map((row) => toTask(row)) });
 }, { scope: "tasks:write" });
 
 route("DELETE", "/api/projects/:id/tasks", (_req, res, { user, params, query }) => {
