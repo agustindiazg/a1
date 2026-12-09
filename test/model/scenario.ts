@@ -11,6 +11,7 @@ type Steps = {
   edit: { pick: number };
   check: { pick: number; done: boolean };
   addSubtask: { pick: number };
+  addSubtasksBulk: { pick: number };
   checkSubtask: { pick: number; sub: number; done: boolean };
   delete: { pick: number };
   undo: object;
@@ -23,7 +24,7 @@ type Steps = {
   wait: { ms: number };
 };
 export type Op<K extends keyof Steps = keyof Steps> = { [P in K]: { kind: P } & Steps[P] }[K];
-const USER_STEPS = new Set<keyof Steps>(["create", "edit", "check", "addSubtask", "checkSubtask", "delete", "undo"]);
+const USER_STEPS = new Set<keyof Steps>(["create", "edit", "check", "addSubtask", "addSubtasksBulk", "checkSubtask", "delete", "undo"]);
 
 const pick = fc.nat(7);
 export const opArb: fc.Arbitrary<Op> = fc.oneof(
@@ -31,6 +32,7 @@ export const opArb: fc.Arbitrary<Op> = fc.oneof(
   { arbitrary: fc.record({ kind: fc.constant("edit"), pick }), weight: 2 },
   { arbitrary: fc.record({ kind: fc.constant("check"), pick, done: fc.boolean() }), weight: 3 },
   { arbitrary: fc.record({ kind: fc.constant("addSubtask"), pick }), weight: 2 },
+  { arbitrary: fc.record({ kind: fc.constant("addSubtasksBulk"), pick }), weight: 1 },
   { arbitrary: fc.record({ kind: fc.constant("checkSubtask"), pick, sub: fc.nat(3), done: fc.boolean() }), weight: 2 },
   { arbitrary: fc.record({ kind: fc.constant("delete"), pick }), weight: 1 },
   { arbitrary: fc.constant({ kind: "undo" as const }), weight: 1 },
@@ -92,6 +94,7 @@ export class Session {
     edit: (op) => this.withActions((a) => this.edit(op.pick, a)),
     check: (op) => this.withActions((a) => this.check(op.pick, op.done, a)),
     addSubtask: (op) => this.withActions((a) => this.addSubtask(op.pick, a)),
+    addSubtasksBulk: (op) => this.withActions((a) => this.addSubtasksBulk(op.pick, a)),
     checkSubtask: (op) => this.withActions((a) => this.checkSubtask(op, a)),
     delete: (op) => this.withActions((a) => this.delete(op.pick, a)),
     undo: () => this.undo(),
@@ -141,6 +144,14 @@ export class Session {
     if (!task) return;
     this.remember(task, { done: null });
     void actions.addSubtask(task.id, `${task.title}.s${task.subtasks.length + 1}`);
+  }
+
+  private addSubtasksBulk(index: number, actions: Actions): void {
+    const task = this.row(index);
+    if (!task) return;
+    this.remember(task, { done: null });
+    const next = task.subtasks.length + 1;
+    void actions.addSubtasksBulk(task.id, [`${task.title}.s${next}`, `${task.title}.s${next + 1}`]);
   }
 
   private checkSubtask(op: { pick: number; sub: number; done: boolean }, actions: Actions): void {
