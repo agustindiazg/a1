@@ -439,6 +439,14 @@ function holdForRestore(taskId: ServerId | TempId, subtaskId: ServerId | TempId,
   return true;
 }
 
+/**
+ * The Undo toast of a task deleted here closed without Undo (pressing it is `reason` "action", and
+ * restoring then needs what was held): the task can't be restored from here any more, so nothing is kept for it.
+ */
+function undoWindowClosed(taskId: ServerId, reason: string): void {
+  if (reason !== "action") heldForRestore.delete(taskId);
+}
+
 /** The task deleted here is back: the subtask edits held for it are made again on it (queued when the restore is). */
 async function sendHeldEdits(taskId: ServerId, queued: boolean): Promise<void> {
   const held = heldForRestore.get(taskId) ?? [];
@@ -590,13 +598,21 @@ function checkInvariants(): void {
 }
 
 /**
- * Puts a row back as it was after its action failed, unless it has since been replaced by the server's
- * confirmed version (a temporary id that is no longer around).
+ * Puts a row back as it was after its action failed (`removed`: the action took it off the screen), under
+ * its real id if the server has confirmed it since. Not if the server turned its creation down, nor (for an
+ * edit) if the task was deleted here meanwhile: neither brings it back.
  */
-function restoreRow(id: number, prev: Task): void {
+function restoreRow(id: number, prev: Task, removed = false): void {
   const unsynced = tempIds.unsynced();
-  if (id < 0 && !state.tasks.has(id) && !unsynced.has(id)) return;
-  set((s) => ({ tasks: withEntry(s.tasks, id, isTempId(id) ? prev : { ...prev, subtasks: settledSubtasks(prev.subtasks, unsynced) }) }));
+  const target = tempIds.resolve(id);
+  if (isTempId(target)) {
+    if (!state.tasks.has(target) && !unsynced.has(target)) return;
+    set((s) => ({ tasks: withEntry(s.tasks, target, prev) }));
+    return;
+  }
+  if (!removed && (!state.tasks.has(target) || deleting.has(target))) return;
+  const row = { ...prev, id: target, subtasks: settledSubtasks(prev.subtasks, unsynced).map((st) => ({ ...st, taskId: target })) };
+  set((s) => ({ tasks: withEntry(s.tasks, target, row) }));
 }
 
 /**
@@ -630,7 +646,7 @@ type SubtaskPatch = { title?: string; done?: boolean; position?: number };
 
 /** A subtask edit that is queued: checking the last subtask still completes the task, on the row as it is here. */
 function completeQueuedSubtask(taskId: number, patch: SubtaskPatch): void {
-  const row = state.tasks.get(taskId);
+  const row = state.tasks.get(taskId) ?? state.tasks.get(tempIds.resolve(taskId));
   if (row) completeWithSubtasks(row, patch);
 }
 
@@ -707,7 +723,10 @@ function remapBody(body: unknown): unknown {
  * row is gone meanwhile (deleted here) the answer doesn't bring the task back.
  */
 function applySavedTask(saved: Task): void {
-  set((s) => (s.tasks.has(saved.id) ? { tasks: withEntry(s.tasks, saved.id, saved) } : {}));
+  set((s) => {
+    const cur = s.tasks.get(saved.id);
+    return cur ? { tasks: withEntry(s.tasks, saved.id, keepPendingRows(saved, cur, tempIds.unsynced())) } : {};
+  });
 }
 
 /**
@@ -2448,6 +2467,9 @@ export const actions = {
       toast("Task deleted", {
         description: prev.title,
         action: { label: "Undo", onAction: () => void actions.restoreTask(id) },
+        onDismiss: ({ reason }) => {
+          if (!isTempId(targetId)) undoWindowClosed(targetId, reason);
+        },
       });
       return;
     }
@@ -2461,6 +2483,7 @@ export const actions = {
           label: "Undo",
           onAction: () => void actions.restoreTask(targetId),
         },
+        onDismiss: ({ reason }) => undoWindowClosed(targetId, reason),
       });
     } catch (err) {
       if (isNetworkError(err)) {
@@ -2468,7 +2491,7 @@ export const actions = {
         return;
       }
       deleting.delete(targetId);
-      restoreRow(id, prev);
+      restoreRow(id, prev, true);
       fail(err);
     }
   },

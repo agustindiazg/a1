@@ -21,6 +21,7 @@ type Steps = {
   reload: object;
   process: object;
   respond: { pick: number };
+  reject: object;
   serve: object;
   wait: { ms: number };
 };
@@ -43,12 +44,13 @@ export const opArb: fc.Arbitrary<Op> = fc.oneof(
   { arbitrary: fc.constant({ kind: "reload" as const }), weight: 1 },
   { arbitrary: fc.constant({ kind: "process" as const }), weight: 3 },
   { arbitrary: fc.record({ kind: fc.constant("respond"), pick }), weight: 3 },
+  { arbitrary: fc.constant({ kind: "reject" as const }), weight: 1 },
   { arbitrary: fc.constant({ kind: "serve" as const }), weight: 3 },
   { arbitrary: fc.record({ kind: fc.constant("wait"), ms: fc.constantFrom(0, 100, 1000, 5000) }), weight: 1 },
 );
 
 /** What the user meant each task to be, by the name it was created with ("T3"). */
-export type Intent = { title: string; done: boolean | null; deleted: boolean; subtasks: Readonly<Record<string, boolean>> };
+export type Intent = { title: string; done: boolean | null; deleted: boolean; subtasks: Readonly<Record<string, boolean>>; refused?: boolean };
 
 /** A person needs at least this long between two actions. */
 const HUMAN_MS = 50;
@@ -106,6 +108,7 @@ export class Session {
     reload: () => this.world.open(),
     process: () => this.world.process(),
     respond: (op) => this.world.respond(op.pick),
+    reject: () => this.reject(),
     serve: () => this.serveOne(),
     wait: (op) => this.world.clock.advance(op.ms),
   };
@@ -182,6 +185,16 @@ export class Session {
     if (!task) return;
     this.remember(task, { deleted: true });
     void actions.deleteTask(task.id);
+  }
+
+  /** The server turns down the oldest task edit or deletion on its way: what that task should be is no longer known, only that it still exists. */
+  private reject(): void {
+    const hit = this.world.inFlight.find((e) => e.reply === null && (e.method === "PATCH" || e.method === "DELETE") && /^\/api\/tasks\/\d+$/.test(e.path));
+    if (!hit || !this.world.reject((e) => e === hit)) return;
+    const id = Number(hit.path.split("/").pop());
+    const name = this.world.server.liveTasks().find((t) => t.id === id)?.title.split("·")[0];
+    const was = name === undefined ? undefined : this.intent.get(name);
+    if (name !== undefined && was) this.intent.set(name, { ...was, refused: true });
   }
 
   /** Presses Undo on the latest "Task deleted" toast that still has it. */

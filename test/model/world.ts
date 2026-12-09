@@ -6,7 +6,7 @@ import { FakeServer, type LiveEvent, type Reply } from "./fake-server.ts";
 import { newDisk } from "./fake-idb.ts";
 import { openPage, type Page } from "./page.ts";
 
-type Exchange = {
+export type Exchange = {
   seq: number;
   page: number;
   method: string;
@@ -152,6 +152,23 @@ export class World {
     const { reply, events } = this.server.handle(exchange, this.clock.now);
     exchange.reply = reply;
     this.broadcast(events);
+    return true;
+  }
+
+  /** The server turns down (400) the oldest request `match` picks that it hasn't handled yet, as if it had refused it. */
+  reject(match: (request: Exchange) => boolean): boolean {
+    const exchange = this.pending.find((e) => e.reply === null && match(e));
+    if (!exchange) return false;
+    exchange.reply = { status: 400, body: { error: "Rejected" } };
+    return true;
+  }
+
+  /** The connection fails for the oldest request `match` picks (the others are unaffected, and the device stays online). */
+  cut(match: (request: Exchange) => boolean): boolean {
+    const exchange = this.pending.find(match);
+    if (!exchange) return false;
+    this.pending.splice(this.pending.indexOf(exchange), 1);
+    exchange.reject(this.networkError(exchange.page));
     return true;
   }
 

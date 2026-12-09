@@ -66,6 +66,7 @@ export function intentProblems(world: World, intent: ReadonlyMap<string, Intent>
 }
 
 function taskIntentProblems(name: string, want: Intent, got: Task[]): string[] {
+  if (want.refused) return got.length > 1 ? [`${name}: the server has ${got.length} copies, expected at most 1`] : []; // a refused write: what it should be is unknown
   if (want.deleted) return got.length > 0 ? [`${name} was deleted but the server has it`] : [];
   const [task] = got;
   if (got.length !== 1 || !task) return [`${name}: the server has ${got.length} copies, expected 1`];
