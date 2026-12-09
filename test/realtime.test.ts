@@ -281,6 +281,34 @@ test("soft-delete restore, bulk paste, uncheck-all, and clear-completed sync liv
   peerStream.close();
 });
 
+test("uncheck-all gives each member their own reminders with the tasks, in the answer and in the live event", async () => {
+  const owner = await signup("uc_owner");
+  const peer = await signup("uc_peer");
+  await owner.c("POST", `/api/projects/${owner.projectId}/members`, { username: "uc_peer" });
+  const { body: task } = await owner.c<Task>("POST", `/api/projects/${owner.projectId}/tasks`, { title: "Water the plants" });
+  const soon = Date.now() + 3_600_000;
+  assert.equal((await owner.c("POST", `/api/tasks/${task.id}/reminders`, { remindAt: soon })).status, 201);
+  assert.equal((await peer.c("POST", `/api/tasks/${task.id}/reminders`, { remindAt: soon + 60_000 })).status, 201);
+  assert.equal((await owner.c("PATCH", `/api/tasks/${task.id}`, { done: true })).status, 200);
+  const ownerStream = await subscribe(owner.c.cookie);
+  const peerStream = await subscribe(peer.c.cookie);
+
+  const res = await owner.c<{ tasks: Task[] }>("POST", `/api/projects/${owner.projectId}/uncheck-all`);
+  assert.equal(res.status, 200);
+  const remindAts = (tasks: Task[]) => tasks.flatMap((t) => t.reminders.map((r) => r.remindAt));
+  assert.deepEqual(remindAts(res.body.tasks), [soon], "the answer has the caller's reminder");
+  const ownEvent = await ownerStream.next("tasks-batch", (d) => d.tasks.some((t) => t.id === task.id));
+  assert.deepEqual(remindAts(ownEvent.tasks), [soon]);
+  const peerEvent = await peerStream.next("tasks-batch", (d) => d.tasks.some((t) => t.id === task.id));
+  assert.deepEqual(remindAts(peerEvent.tasks), [soon + 60_000], "a member gets only their own reminders");
+  assert.ok(peerEvent.tasks.every((t) => !t.done));
+
+  // Nothing to uncheck: no event.
+  assert.deepEqual((await owner.c<{ tasks: Task[] }>("POST", `/api/projects/${owner.projectId}/uncheck-all`)).body.tasks, []);
+  ownerStream.close();
+  peerStream.close();
+});
+
 test("moving a task between projects updates SSE audiences accurately", async () => {
   const alice = await signup("mv_alice");
   const bob = await signup("mv_bob");

@@ -2756,9 +2756,9 @@ route("DELETE", "/api/projects/:id/tasks", (_req, res, { user, params, query }) 
 
 route("POST", "/api/projects/:id/uncheck-all", (_req, res, { user, params }) => {
   const projectId = Number(params["id"]);
-  const tasks = uncheckDoneTasks(user, projectId).map((row) => toTask(row));
-  if (tasks.length > 0) broadcast(projectId, "tasks-batch", { projectId, tasks });
-  json(res, 200, { tasks });
+  const rows = uncheckDoneTasks(user, projectId);
+  broadcastTaskRows(projectId, rows); // each member gets their own reminders with the tasks, as from MCP uncheck_all_tasks
+  json(res, 200, { tasks: rows.map((row) => toTask(row, user.id)) });
 }, { scope: "tasks:write" });
 
 route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
