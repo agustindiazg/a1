@@ -2,7 +2,7 @@
 // zero until the server confirms them with a real one. This is the one place that knows the rules:
 // what a temporary id maps to, who is waiting for a confirmation, and which unconfirmed tasks are
 // still worth keeping when a snapshot arrives. Pure: no store, no DOM.
-import type { Subtask, Task } from "../../../shared/types.ts";
+import type { Subtask, Task, TaskReminder } from "../../../shared/types.ts";
 
 declare const idKind: unique symbol;
 /** A task or subtask id made on this device (below zero) that the server has never seen. */
@@ -140,10 +140,11 @@ export function createTempIds(): TempIds {
   };
 }
 
-/** A confirmed task without the subtasks it was cached with that nothing will confirm any more. */
-function withoutLeftoverSubtasks(task: Task, unsynced: ReadonlySet<number>): Task {
+/** A confirmed task without the subtasks and reminders it was cached with that nothing will confirm any more. */
+function withoutLeftoverRows(task: Task, unsynced: ReadonlySet<number>): Task {
   const subtasks = task.subtasks.filter((st) => !isTempId(st.id) || unsynced.has(st.id));
-  return subtasks.length === task.subtasks.length ? task : { ...task, subtasks };
+  const reminders = task.reminders.filter((r) => !isTempId(r.id) || unsynced.has(r.id));
+  return subtasks.length === task.subtasks.length && reminders.length === task.reminders.length ? task : { ...task, subtasks, reminders };
 }
 
 /** The task fields an edit can change (the reminders aside, which a row doesn't show before the server answers). */
@@ -181,15 +182,20 @@ export function keepLocalEdits(saved: Task, temp: Task | undefined, edited: Read
 }
 
 /**
- * The server's copy of a task, plus the subtasks added to the row here that the server hasn't answered
- * yet (`unsynced`: their request is on its way or waiting for the task's creation to be answered), so
- * a copy that was made before they were added doesn't make them vanish. A copy that already has one
- * (same title, not among the confirmed ones here) is the server's version of it: the one here goes.
+ * The server's copy of a task, plus the subtasks and reminders added to the row here that the server
+ * hasn't answered yet (`unsynced`: their request is on its way or waiting for the task's creation to be
+ * answered), so a copy that was made before they were added doesn't make them vanish. A copy that already
+ * has one (a subtask of the same title, a reminder at the same time, not among the confirmed ones here)
+ * is the server's version of it: the one here goes.
  */
-export function keepPendingSubtasks(incoming: Task, current: Task | undefined, unsynced: ReadonlySet<number>): Task {
+export function keepPendingRows(incoming: Task, current: Task | undefined, unsynced: ReadonlySet<number>): Task {
   if (!current) return incoming;
   const pending = current.subtasks.filter((st) => isTempId(st.id) && unsynced.has(st.id));
-  if (pending.length === 0) return incoming;
+  const withSubtasks = pending.length === 0 ? incoming : keepSubtasks(incoming, current, pending);
+  return keepReminders(withSubtasks, current, unsynced);
+}
+
+function keepSubtasks(incoming: Task, current: Task, pending: readonly Subtask[]): Task {
   const echoed = new Map<string, number>();
   for (const st of incoming.subtasks) echoed.set(st.title, (echoed.get(st.title) ?? 0) + 1);
   for (const st of current.subtasks) if (!pending.includes(st)) echoed.set(st.title, (echoed.get(st.title) ?? 0) - 1);
@@ -201,6 +207,23 @@ export function keepPendingSubtasks(incoming: Task, current: Task | undefined, u
   return kept.length > 0 ? { ...incoming, subtasks: [...incoming.subtasks, ...kept.map((st) => ({ ...st, taskId: incoming.id }))] } : incoming;
 }
 
+/** What makes two reminders the same one: the offset from the due time when it has one, else the time. */
+const reminderKey = (r: TaskReminder): string => (r.offsetMinutes !== null ? `offset ${r.offsetMinutes}` : `at ${r.remindAt}`);
+
+export function keepReminders(incoming: Task, current: Task, unsynced: ReadonlySet<number>): Task {
+  const pending = current.reminders.filter((r) => isTempId(r.id) && unsynced.has(r.id));
+  if (pending.length === 0) return incoming;
+  const echoed = new Map<string, number>();
+  for (const r of incoming.reminders) echoed.set(reminderKey(r), (echoed.get(reminderKey(r)) ?? 0) + 1);
+  for (const r of current.reminders) if (!pending.includes(r)) echoed.set(reminderKey(r), (echoed.get(reminderKey(r)) ?? 0) - 1);
+  const kept = pending.filter((r) => {
+    const left = echoed.get(reminderKey(r)) ?? 0;
+    if (left > 0) echoed.set(reminderKey(r), left - 1);
+    return left <= 0;
+  });
+  return kept.length > 0 ? { ...incoming, reminders: [...incoming.reminders, ...kept.map((r) => ({ ...r, taskId: incoming.id }))] } : incoming;
+}
+
 /**
  * The tasks after a snapshot arrives: the snapshot's own, plus tasks on this device that only exist
  * here. A task or subtask with a temporary id is kept only while something will still confirm it
@@ -210,11 +233,16 @@ export function keepPendingSubtasks(incoming: Task, current: Task | undefined, u
 export function mergeSnapshotTasks(fresh: readonly Task[], current: ReadonlyMap<number, Task>, unsynced: ReadonlySet<number>): Map<number, Task> {
   const tasks = new Map<number, Task>();
   for (const task of fresh) {
-    if (!isTempId(task.id)) tasks.set(task.id, keepPendingSubtasks(withoutLeftoverSubtasks(task, unsynced), current.get(task.id), unsynced));
+    if (!isTempId(task.id)) tasks.set(task.id, keepPendingRows(withoutLeftoverRows(task, unsynced), current.get(task.id), unsynced));
     else if (unsynced.has(task.id)) tasks.set(task.id, task);
   }
   for (const [id, task] of current) if (isTempId(id) && unsynced.has(id) && !tasks.has(id)) tasks.set(id, task);
   return tasks;
+}
+
+/** Reminders of a task with a temporary id that nothing will confirm. */
+function reminderViolations(task: Task, unsynced: ReadonlySet<number>): string[] {
+  return task.reminders.filter((r) => isTempId(r.id) && !unsynced.has(r.id)).map((r) => `reminder ${r.id} of task ${task.id} has a temporary id but no create in flight or queued`);
 }
 
 /**
@@ -230,6 +258,7 @@ export function tempIdViolations(tasks: Iterable<Task>, unsynced: ReadonlySet<nu
     for (const st of task.subtasks) {
       if (isTempId(st.id) && !taskPending && !unsynced.has(st.id)) found.push(`subtask ${st.id} ("${st.title}") of task ${task.id} has a temporary id but no create in flight or queued`);
     }
+    if (!taskPending) found.push(...reminderViolations(task, unsynced));
   }
   return found;
 }

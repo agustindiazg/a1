@@ -19,6 +19,8 @@ export type OutboxOp = {
   tempSubtaskId?: number;
   /** Temporary negative ids of the subtasks an add made here is to create, in the order of the request's titles. */
   tempSubtaskIds?: number[];
+  /** Temporary negative id of the reminder an add made here is to create. */
+  tempReminderId?: number;
   createdAt: number;
 };
 

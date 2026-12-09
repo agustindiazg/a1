@@ -54,7 +54,7 @@ export class FakeServer {
     { method: "POST", pattern: /^\/api\/subtasks\/(-?\d+)\/promote$/, handle: (id, _body, now) => this.promoteSubtask(id, now) },
     { method: "POST", pattern: /^\/api\/tasks\/(-?\d+)\/reminders$/, handle: (id, body, now) => this.addReminder(id, body, now) },
     { method: "DELETE", pattern: /^\/api\/reminders\/(-?\d+)$/, handle: (id, _body, now) => this.deleteReminder(id, now) },
-    { method: "POST", pattern: /^\/api\/reminders\/(-?\d+)\/snooze$/, handle: (id, _body, now) => this.snoozeReminder(id, now) },
+    { method: "POST", pattern: /^\/api\/reminders\/(-?\d+)\/snooze$/, handle: (id, body, now) => this.snoozeReminder(id, body, now) },
     { method: "GET", pattern: /^\/api\/state$/, handle: () => ok(this.snapshot()) },
     { method: "GET", pattern: /^\/version\.json(\?|$)/, handle: () => ok({ buildId: "model" }) },
     { method: "PATCH", pattern: /^\/api\/me$/, handle: () => ok(USER) },
@@ -210,10 +210,17 @@ export class FakeServer {
     return ok({ task }, [taskEvent(task)]);
   }
 
-  private snoozeReminder(id: number, now: number): Handled {
+  private snoozeReminder(id: number, body: unknown, now: number): Handled {
     const row = [...this.rows.values()].find((r) => !r.deleted && r.task.reminders.some((rm) => rm.id === id));
     if (!row) return notFound("Reminder");
-    const task = this.touch(row, { reminders: row.task.reminders.map((rm) => (rm.id === id ? { ...rm, remindAt: now + 15 * 60_000 } : rm)) }, now);
-    return ok({ task }, [taskEvent(task)]);
+    const opKey = text(field(body, "clientOpId"));
+    const seen = opKey === null ? undefined : this.addedByClientOp.get(`snooze:${row.task.id}:${opKey}`);
+    if (seen !== undefined) return ok({ task: row.task, reminder: seen });
+    const minutes = field(body, "minutes");
+    const remindAt = now + (typeof minutes === "number" ? minutes : 15) * 60_000;
+    const task = this.touch(row, { reminders: row.task.reminders.map((rm) => (rm.id === id ? { ...rm, remindAt, sentAt: null, offsetMinutes: null } : rm)) }, now);
+    const reminder = task.reminders.find((rm) => rm.id === id);
+    if (opKey !== null) this.addedByClientOp.set(`snooze:${row.task.id}:${opKey}`, reminder);
+    return ok({ task, reminder }, [taskEvent(task)]);
   }
 }

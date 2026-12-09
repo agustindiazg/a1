@@ -10,6 +10,7 @@ const view = (t: Task) => ({
   title: t.title,
   done: t.done,
   subtasks: [...t.subtasks].sort((a, b) => a.position - b.position || a.id - b.id).map((s) => `${s.title}:${s.done ? "x" : " "}`),
+  reminders: t.reminders.map((r) => `${r.id}@${r.remindAt}${r.sentAt === null ? "" : " sent"}`).sort(),
 });
 
 /** Back online, every request answered, every timer run, and one resync (as when the tab comes back). */

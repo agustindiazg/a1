@@ -31,8 +31,8 @@ import {
 import { ensurePushSubscription, showLocalNotification } from "./push";
 import { checkForPwaUpdate } from "./pwa-update";
 import { storageGet, storageSet } from "./storage";
-import { createdSubtaskId, createTempIds, isServerId, isTempId, keepLocalEdits, keepPendingSubtasks, mergeSnapshotTasks, tempIdViolations, toServerId, type ServerId, type TempId } from "./temp-ids";
-import { queuedSubtaskPath, queuedTaskPath, subtaskPath, taskPath } from "./api-paths";
+import { createdSubtaskId, createTempIds, isServerId, isTempId, keepLocalEdits, keepPendingRows, keepReminders, mergeSnapshotTasks, tempIdViolations, toServerId, type ServerId, type TempId } from "./temp-ids";
+import { queuedReminderPath, queuedSubtaskPath, queuedTaskPath, reminderPath, subtaskPath, taskPath } from "./api-paths";
 import { classifyNavTransition, prefersReducedMotion, runNavTransition } from "./view-transition";
 import {
   DEFAULT_COMPLETED_MODE,
@@ -521,6 +521,7 @@ function rememberQueued(op: OutboxOp): void {
     tempIds.queued(id);
     queuedSubtasks.add(id);
   }
+  if (op.tempReminderId !== undefined) tempIds.queued(op.tempReminderId);
   if (op.tempTaskId === undefined) return;
   tempIds.queued(op.tempTaskId);
   const creation = queuedCreation(op);
@@ -691,7 +692,7 @@ function revertedFields(before: Subtask, patch: SubtaskPatch): Partial<Subtask> 
 function remapPath(path: string): string {
   return path
     .replace(/^\/api\/lists(?=\/)/, "/api/projects") // queued by the app before lists became projects
-    .replace(/\/(tasks|subtasks)\/(-\d+)/, (_, kind: string, neg: string) => `/${kind}/${tempIds.resolve(Number(neg))}`);
+    .replace(/\/(tasks|subtasks|reminders)\/(-\d+)/, (_, kind: string, neg: string) => `/${kind}/${tempIds.resolve(Number(neg))}`);
 }
 
 /** A body queued before lists became projects, in today's terms (task descriptions are gone). */
@@ -805,7 +806,7 @@ async function adoptCreatedTask(tempTaskId: number, saved: Task): Promise<void> 
   // Subtasks added after the creation was queued are queued behind it, and settle on their own.
   settleCreated(tempTaskId, saved);
   const made = keepLocalEdits(latestOf(saved), temp, editsUnderway(tempTaskId, queued), creating.get(tempTaskId)?.subtasks ?? 0);
-  const latest = keepPendingSubtasks(made, temp, tempIds.unsynced());
+  const latest = keepPendingRows(made, temp, tempIds.unsynced());
   await rewriteQueuedPaths();
   set((s) => {
     const next = without(s.tasks, tempTaskId);
@@ -825,6 +826,16 @@ async function dropOp(op: OutboxOp): Promise<void> {
   deletionSent(op.method, remapPath(op.path));
   if (op.tempTaskId !== undefined) await dropCreation(op.tempTaskId);
   for (const id of subtaskIdsOf(op)) dropQueuedSubtask(id);
+  if (op.tempReminderId !== undefined) dropQueuedReminder(op.tempReminderId);
+}
+
+/** A queued reminder won't be added (its task's creation or itself was turned down): it goes. */
+function dropQueuedReminder(tempReminderId: number): void {
+  tempIds.rejected(tempReminderId);
+  set((s) => {
+    const task = [...s.tasks.values()].find((t) => t.reminders.some((r) => r.id === tempReminderId));
+    return task ? { tasks: withEntry(s.tasks, task.id, { ...task, reminders: task.reminders.filter((r) => r.id !== tempReminderId) }) } : {};
+  });
 }
 
 /** A deletion the server says is already done (a retry after its answer was lost): nothing to report. */
@@ -837,7 +848,7 @@ const droppedWithCreation = new Set<string>();
 
 /** Whether a queued op's path names one of these rows by temporary id. */
 function namesRow(op: OutboxOp, ids: ReadonlySet<number>): boolean {
-  const named = /\/(?:tasks|subtasks)\/(-\d+)(?:\/|$)/.exec(remapPath(op.path))?.[1];
+  const named = /\/(?:tasks|subtasks|reminders)\/(-\d+)(?:\/|$)/.exec(remapPath(op.path))?.[1];
   return named !== undefined && ids.has(Number(named));
 }
 
@@ -848,8 +859,11 @@ function namesRow(op: OutboxOp, ids: ReadonlySet<number>): boolean {
 async function dropCreation(tempTaskId: number): Promise<void> {
   const made = creating.get(tempTaskId)?.subtasks ?? 0;
   const rows = new Set([tempTaskId, ...Array.from({ length: made }, (_, place) => createdSubtaskId(tempTaskId, place))]);
-  const behind = (await projectOutbox()).filter((op) => namesRow(op, rows) || subtaskIdsOf(op).some((id) => rows.has(id)));
-  for (const op of behind) for (const id of subtaskIdsOf(op)) rows.add(id);
+  const behind = (await projectOutbox()).filter((op) => namesRow(op, rows) || subtaskIdsOf(op).some((id) => rows.has(id)) || (op.tempReminderId !== undefined && rows.has(op.tempReminderId)));
+  for (const op of behind) {
+    for (const id of subtaskIdsOf(op)) rows.add(id);
+    if (op.tempReminderId !== undefined) rows.add(op.tempReminderId);
+  }
   const dependents = (await projectOutbox()).filter((op) => namesRow(op, rows));
   for (const op of new Set([...behind, ...dependents])) {
     droppedWithCreation.add(op.opId);
@@ -894,7 +908,7 @@ function adoptCreatedSubtasks(tempSubtaskIds: readonly number[], res: SubtaskAns
       const mine = own && cur.subtasks.find((x) => x.id === own.tempId);
       return !own ? [st] : mine ? [{ ...st, title: mine.title, done: mine.done }] : [];
     });
-    return { tasks: withEntry(s.tasks, saved.id, keepPendingSubtasks({ ...saved, subtasks }, cur, tempIds.unsynced())) };
+    return { tasks: withEntry(s.tasks, saved.id, keepPendingRows({ ...saved, subtasks }, cur, tempIds.unsynced())) };
   });
 }
 
@@ -953,7 +967,7 @@ type QueuedAnswer = Task | SubtaskAnswer | ReminderAnswer | PromotionAnswer | Pr
 
 /** A queued op on a subtask, or a reminder on a task, whose creation was turned down: nowhere to go (its path still names a temporary id). */
 function orphanedSubtask(op: OutboxOp, path: string): boolean {
-  return (subtaskIdsOf(op).length > 0 && /\/-\d+(?:\/|$)/.test(path)) || /^\/api\/subtasks\/-\d+(?:\/|$)/.test(path) || /^\/api\/tasks\/-\d+\/reminders$/.test(path);
+  return (subtaskIdsOf(op).length > 0 && /\/-\d+(?:\/|$)/.test(path)) || /^\/api\/subtasks\/-\d+(?:\/|$)/.test(path) || /^\/api\/tasks\/-\d+\/reminders$/.test(path) || /^\/api\/reminders\/-\d+(?:\/|$)/.test(path);
 }
 
 /** A queued creation (of a task or of a subtask) went through: the server's rows take the place of the ones made here. */
@@ -963,11 +977,56 @@ async function adoptAnswer(op: OutboxOp, res: QueuedAnswer): Promise<void> {
     adoptCreatedSubtasks(subtaskIdsOf(op), res);
     await rewriteQueuedPaths();
   }
-  if (isReminderAnswer(res)) adoptReminders(normalizeTask(res.task));
+  if (isReminderAnswer(res)) {
+    if (op.tempReminderId !== undefined) tempIds.settle(op.tempReminderId, toServerId(res.reminder.id));
+    adoptReminders(normalizeTask(res.task));
+    await rewriteQueuedPaths();
+  }
   if (isPromotionAnswer(res)) showPromotion(res);
 }
 
 type ReminderAnswer = { task: Task; reminder: TaskReminder };
+
+/** The reminder with this id as the page shows it, and its task. */
+function reminderOf(reminderId: number): { task: Task; reminder: TaskReminder } | null {
+  for (const task of state.tasks.values()) {
+    const reminder = task.reminders.find((r) => r.id === reminderId);
+    if (reminder) return { task, reminder };
+  }
+  return null;
+}
+
+/** Shows a task's reminders changed (before the server says so). */
+function showReminders(taskId: number, change: (reminders: TaskReminder[]) => TaskReminder[]): void {
+  set((s) => {
+    const task = s.tasks.get(taskId);
+    return task ? { tasks: withEntry(s.tasks, taskId, { ...task, reminders: change(task.reminders) }) } : {};
+  });
+}
+
+/** The server turned a change of this reminder down: it is shown as it was. */
+function putBackReminder(taskId: number, was: TaskReminder): void {
+  showReminders(taskId, (rs) => (rs.some((r) => r.id === was.id) ? rs.map((r) => (r.id === was.id ? was : r)) : [...rs, was]));
+}
+
+/** What the server will make of a reminder to add, as far as can be told here (the server's own answer replaces it). */
+function guessedReminder(task: Task, id: number, input: ReminderInput): TaskReminder {
+  const offset = input.offsetMinutes ?? null;
+  const due = task.dueDate ? Date.parse(`${task.dueDate}T${task.dueTime ?? "09:00"}`) : Number.NaN;
+  const remindAt = input.remindAt ?? (Number.isNaN(due) ? Date.now() + 60_000 : due - (offset ?? 0) * 60_000);
+  return { id, taskId: task.id, offsetMinutes: input.remindAt === undefined ? offset : null, remindAt, sentAt: null };
+}
+
+/** Queues a reminder to add (to a task by its server or temporary id), shown at once with a temporary id of its own. */
+async function queueReminder(taskId: number, targetId: ServerId | TempId, input: ReminderInput): Promise<void> {
+  const task = state.tasks.get(taskId);
+  const tempReminderId = tempIds.next();
+  // The key lets the server tell a request sent again (its answer lost with the connection) from a new add.
+  const opId = newOpId();
+  tempIds.queued(tempReminderId);
+  if (task) showReminders(taskId, (rs) => [...rs, guessedReminder(task, tempReminderId, input)]);
+  await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "reminders"), body: { ...input, clientOpId: opId }, tempReminderId }, opId);
+}
 type PromotionAnswer = { parentTask: Task; task: Task };
 
 function isReminderAnswer(res: unknown): res is ReminderAnswer {
@@ -978,11 +1037,11 @@ function isPromotionAnswer(res: unknown): res is PromotionAnswer {
   return typeof res === "object" && res !== null && "task" in res && "parentTask" in res;
 }
 
-/** A queued reminder went through: the task has the server's reminders now (and whatever else was edited here since stays). */
+/** A queued reminder add, snooze or deletion went through: the task has the server's reminders now (those added here and still queued, and whatever else was edited here since, stay). */
 function adoptReminders(saved: Task): void {
   set((s) => {
     const cur = s.tasks.get(saved.id);
-    return cur ? { tasks: withEntry(s.tasks, saved.id, { ...cur, reminders: saved.reminders }) } : {};
+    return cur ? { tasks: withEntry(s.tasks, saved.id, keepReminders({ ...cur, reminders: saved.reminders }, cur, tempIds.unsynced())) } : {};
   });
 }
 
@@ -993,7 +1052,7 @@ function showPromotion(res: PromotionAnswer): void {
   set((s) => {
     const next = new Map(s.tasks);
     const cur = next.get(parent.id);
-    if (cur) next.set(parent.id, keepPendingSubtasks(parent, cur, tempIds.unsynced()));
+    if (cur) next.set(parent.id, keepPendingRows(parent, cur, tempIds.unsynced()));
     next.set(created.id, created);
     return { tasks: next };
   });
@@ -1223,7 +1282,7 @@ function connect(): void {
     if (deleting.has(task.id) || holdEcho(task)) return;
     const prev = state.tasks.get(task.id);
     if (prev && prev.updatedAt > task.updatedAt) return; // stale echo
-    set((s) => ({ tasks: withEntry(s.tasks, task.id, keepPendingSubtasks(task, prev, tempIds.unsynced())) }));
+    set((s) => ({ tasks: withEntry(s.tasks, task.id, keepPendingRows(task, prev, tempIds.unsynced())) }));
     if (!task.done) stopSettling(task.id);
     if (prev && prev.done !== task.done) flash(task.id);
     if (prev && !prev.done && task.done && task.completedBy !== state.user?.id && !prefsOf(task.projectId).muted) {
@@ -1252,7 +1311,7 @@ function connect(): void {
         if (deleting.has(task.id) || holdEcho(task)) continue;
         const prev = next.get(task.id);
         if (prev && prev.updatedAt > task.updatedAt) continue;
-        next.set(task.id, keepPendingSubtasks(task, prev, tempIds.unsynced()));
+        next.set(task.id, keepPendingRows(task, prev, tempIds.unsynced()));
         if (!task.done) stopSettling(task.id);
       }
       return { tasks: next };
@@ -1977,7 +2036,7 @@ export const actions = {
       settleCreated(tempId, answer);
       const here = state.tasks.get(tempId);
       const made = keepLocalEdits(latestOf(answer), here, editsUnderway(tempId, []), optimisticSubtasks.length);
-      const task = keepPendingSubtasks(made, here, tempIds.unsynced());
+      const task = keepPendingRows(made, here, tempIds.unsynced());
       // Deleted here while it was being created: the deletion waited for this answer and is on its way.
       const deletedHere = !state.tasks.has(tempId);
       if (deletedHere) deleting.add(task.id);
@@ -2225,10 +2284,9 @@ export const actions = {
   async addReminder(taskId: number, input: ReminderInput): Promise<TaskReminder | null> {
     const targetId = await tempIds.whenConfirmed(taskId);
     if (targetId === null) return null;
-    // Offline, behind queued ops, or its task's creation is queued: so is this (behind the creation, sent with the real id); the reminder shows when the server answers.
+    // Offline, behind queued ops, or its task's creation is queued: so is this (behind the creation, sent with the real id); it shows at once.
     if (behindOutbox() || isTempId(targetId)) {
-      const opId = newOpId(); // the server answers a request sent again with this key with the reminder it already added
-      await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "reminders"), body: { ...input, clientOpId: opId } }, opId);
+      await queueReminder(taskId, targetId, input);
       return null;
     }
     try {
@@ -2243,22 +2301,45 @@ export const actions = {
   },
 
   async deleteReminder(reminderId: number): Promise<void> {
+    const found = reminderOf(reminderId);
+    if (found) showReminders(found.task.id, (rs) => rs.filter((r) => r.id !== reminderId));
+    const targetId = await tempIds.whenConfirmed(reminderId);
+    if (targetId === null) return;
+    if (behindOutbox() || isTempId(targetId)) {
+      await queueOfflineOp({ method: "DELETE", path: queuedReminderPath(targetId) });
+      return;
+    }
     try {
-      const res = await api<{ task: Task }>("DELETE", `/api/reminders/${reminderId}`);
-      const saved = normalizeTask(res.task);
-      applySavedTask(saved);
+      const res = await api<{ task: Task }>("DELETE", reminderPath(sendable(targetId)));
+      applySavedTask(normalizeTask(res.task));
     } catch (err) {
+      // Sent again when the connection is back (if it had gone through, the server says "not found" and that is quiet).
+      if (isNetworkError(err)) return queueOfflineOp({ method: "DELETE", path: queuedReminderPath(targetId) }, newOpId(), true);
+      if (found && !(err instanceof ApiRequestError && err.status === 404)) putBackReminder(found.task.id, found.reminder);
       fail(err);
     }
   },
 
   async snoozeReminder(reminderId: number, minutes = 15): Promise<void> {
+    const found = reminderOf(reminderId);
+    if (found) showReminders(found.task.id, (rs) => rs.map((r) => (r.id === reminderId ? { ...r, remindAt: Date.now() + minutes * 60_000, sentAt: null, offsetMinutes: null } : r)));
+    const targetId = await tempIds.whenConfirmed(reminderId);
+    if (targetId === null) return;
+    // The key lets the server tell a request sent again (its answer lost with the connection) from a new snooze.
+    const opId = newOpId();
+    const body = { minutes, clientOpId: opId };
+    const queue = async (offline?: boolean) => {
+      await queueOfflineOp({ method: "POST", path: queuedReminderPath(targetId, "snooze"), body }, opId, offline);
+      toast.success(t("reminder.snoozed"));
+    };
+    if (behindOutbox() || isTempId(targetId)) return queue();
     try {
-      const res = await api<{ task: Task }>("POST", `/api/reminders/${reminderId}/snooze`, { minutes });
-      const saved = normalizeTask(res.task);
-      applySavedTask(saved);
+      const res = await api<{ task: Task }>("POST", reminderPath(sendable(targetId), "snooze"), body);
+      applySavedTask(normalizeTask(res.task));
       toast.success(t("reminder.snoozed"));
     } catch (err) {
+      if (isNetworkError(err)) return queue(true);
+      if (found) putBackReminder(found.task.id, found.reminder);
       fail(err);
     }
   },

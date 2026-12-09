@@ -2708,8 +2708,8 @@ function clientOpIdOf(body: Record<string, unknown>): string | null {
   return typeof raw === "string" && raw.trim() ? raw.trim().slice(0, 64) : null;
 }
 
-/** An add on a task by a user, with the client key it came with (null: none); `kind` is "subtasks" or "reminder". */
-type TaskOp = { userId: number; taskId: number; kind: "subtasks" | "reminder"; opKey: string | null };
+/** An add on a task by a user, with the client key it came with (null: none); `kind` is "subtasks", "reminder" or "snooze". */
+type TaskOp = { userId: number; taskId: number; kind: "subtasks" | "reminder" | "snooze"; opKey: string | null };
 
 /** What an earlier add of this kind on this task with the same client key answered, if any. */
 function recallTaskOp({ userId, taskId, kind, opKey }: TaskOp): { value: unknown } | null {
@@ -2961,25 +2961,33 @@ route("DELETE", "/api/reminders/:id", (_req, res, { user, params }) => {
   json(res, 200, { task });
 }, { scope: "tasks:write" });
 
+/** When a snooze request says the reminder fires again: `until` (a time) or `minutes` (from now, 15 by default). */
+function snoozeUntil(body: Record<string, unknown>): number {
+  if (body["until"] !== undefined) {
+    const ts = Number(body["until"]);
+    if (!Number.isFinite(ts) || ts <= Date.now() - 60_000) throw new HttpError(400, "until must be a valid future timestamp");
+    return Math.round(ts);
+  }
+  const mins = body["minutes"] === undefined ? 15 : Number(body["minutes"]);
+  if (!Number.isFinite(mins) || mins < 1 || mins > 43200) throw new HttpError(400, "minutes must be between 1 and 43200");
+  return Date.now() + Math.round(mins * 60_000);
+}
+
 route("POST", "/api/reminders/:id/snooze", async (req, res, { user, params }) => {
   const existing = one<TaskReminderRow>(q.reminderById, Number(params["id"]));
   if (!existing || existing.user_id !== user.id) throw new HttpError(404, "Reminder not found");
   const parent = getTask(existing.task_id);
   requireCan(user, parent.project_id, "view");
   const body = await readJson(req);
-  let nextAt: number;
-  if (body["until"] !== undefined) {
-    const ts = Number(body["until"]);
-    if (!Number.isFinite(ts) || ts <= Date.now() - 60_000) throw new HttpError(400, "until must be a valid future timestamp");
-    nextAt = Math.round(ts);
-  } else {
-    const mins = body["minutes"] === undefined ? 15 : Number(body["minutes"]);
-    if (!Number.isFinite(mins) || mins < 1 || mins > 43200) throw new HttpError(400, "minutes must be between 1 and 43200");
-    nextAt = Date.now() + Math.round(mins * 60_000);
-  }
+  // A snooze sent again with the same client key (its answer was lost) answers the first one's reminder.
+  const op: TaskOp = { userId: user.id, taskId: parent.id, kind: "snooze", opKey: clientOpIdOf(body) };
+  const replay = recallTaskOp(op);
+  if (replay) return json(res, 200, { task: toTask(parent, user.id), reminder: replay.value });
+  const nextAt = snoozeUntil(body);
   db.prepare("UPDATE task_reminders SET remind_at = ?, sent_at = NULL, offset_minutes = NULL WHERE id = ? AND user_id = ?")
     .run(nextAt, existing.id, user.id);
   const reminder = toReminder(one<TaskReminderRow>(q.reminderById, existing.id)!);
+  rememberTaskOp(op, reminder, Date.now());
   const task = toTask(parent, user.id);
   sendTo([user.id], "task", { task });
   json(res, 200, { task, reminder });

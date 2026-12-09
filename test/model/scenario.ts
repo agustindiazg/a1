@@ -12,6 +12,7 @@ type Steps = {
   check: { pick: number; done: boolean };
   addSubtask: { pick: number };
   addSubtasksBulk: { pick: number };
+  reminder: { pick: number; change: "add" | "delete" | "snooze" };
   checkSubtask: { pick: number; sub: number; done: boolean };
   delete: { pick: number };
   undo: object;
@@ -24,7 +25,7 @@ type Steps = {
   wait: { ms: number };
 };
 export type Op<K extends keyof Steps = keyof Steps> = { [P in K]: { kind: P } & Steps[P] }[K];
-const USER_STEPS = new Set<keyof Steps>(["create", "edit", "check", "addSubtask", "addSubtasksBulk", "checkSubtask", "delete", "undo"]);
+const USER_STEPS = new Set<keyof Steps>(["create", "edit", "check", "addSubtask", "addSubtasksBulk", "reminder", "checkSubtask", "delete", "undo"]);
 
 const pick = fc.nat(7);
 export const opArb: fc.Arbitrary<Op> = fc.oneof(
@@ -33,6 +34,7 @@ export const opArb: fc.Arbitrary<Op> = fc.oneof(
   { arbitrary: fc.record({ kind: fc.constant("check"), pick, done: fc.boolean() }), weight: 3 },
   { arbitrary: fc.record({ kind: fc.constant("addSubtask"), pick }), weight: 2 },
   { arbitrary: fc.record({ kind: fc.constant("addSubtasksBulk"), pick }), weight: 1 },
+  { arbitrary: fc.record({ kind: fc.constant("reminder"), pick, change: fc.constantFrom("add" as const, "delete" as const, "snooze" as const) }), weight: 2 },
   { arbitrary: fc.record({ kind: fc.constant("checkSubtask"), pick, sub: fc.nat(3), done: fc.boolean() }), weight: 2 },
   { arbitrary: fc.record({ kind: fc.constant("delete"), pick }), weight: 1 },
   { arbitrary: fc.constant({ kind: "undo" as const }), weight: 1 },
@@ -95,6 +97,7 @@ export class Session {
     check: (op) => this.withActions((a) => this.check(op.pick, op.done, a)),
     addSubtask: (op) => this.withActions((a) => this.addSubtask(op.pick, a)),
     addSubtasksBulk: (op) => this.withActions((a) => this.addSubtasksBulk(op.pick, a)),
+    reminder: (op) => this.withActions((a) => this.reminder(op, a)),
     checkSubtask: (op) => this.withActions((a) => this.checkSubtask(op, a)),
     delete: (op) => this.withActions((a) => this.delete(op.pick, a)),
     undo: () => this.undo(),
@@ -152,6 +155,16 @@ export class Session {
     this.remember(task, { done: null });
     const next = task.subtasks.length + 1;
     void actions.addSubtasksBulk(task.id, [`${task.title}.s${next}`, `${task.title}.s${next + 1}`]);
+  }
+
+  private reminder(op: { pick: number; change: "add" | "delete" | "snooze" }, actions: Actions): void {
+    const task = this.row(op.pick);
+    if (!task) return;
+    this.remember(task, { done: null });
+    const existing = task.reminders[op.pick % Math.max(1, task.reminders.length)];
+    if (op.change === "add") void actions.addReminder(task.id, { remindAt: 5_000_000_000_000 + ++this.edits * 1000 });
+    else if (existing && op.change === "delete") void actions.deleteReminder(existing.id);
+    else if (existing) void actions.snoozeReminder(existing.id, 30);
   }
 
   private checkSubtask(op: { pick: number; sub: number; done: boolean }, actions: Actions): void {
