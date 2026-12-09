@@ -576,6 +576,134 @@ final class A1UITests: XCTestCase {
     shot("cal-08-swiped-back")
   }
 
+  /// "Nuevo tag…" from a task's sheet opens once and applies the tag. It used to drop and come back when
+  /// the on-screen keyboard pushed the Tags row out of the task's form (its sheet hung from that row).
+  /// The simulator here types with the Mac's keyboard, so this guards the flow rather than that exact case.
+  func testNewTagOpensOnce() throws {
+    try skipOnPad()
+    signInAsGuest()
+    row("My tasks").tap()
+    waitFor(row("Check me off ✓"))
+    row("Check me off ✓").tap()
+    waitFor(app.buttons["detail.close"])
+    app.buttons["tags.menu"].tap()
+    waitFor(app.buttons["Nuevo tag…"])
+    app.buttons["Nuevo tag…"].tap()
+    // Watch it settle: the task sheet stays under it and it never leaves the screen.
+    var missing: [Int] = []
+    for i in 0..<20 {
+      shot("newtag-\(String(format: "%02d", i))")
+      if !app.navigationBars["Nuevo tag"].exists { missing.append(i) }
+      Thread.sleep(forTimeInterval: 0.1)
+    }
+    let firstSeen = (0..<20).first { !missing.contains($0) } ?? 20
+    XCTAssertTrue(missing.allSatisfy { $0 < firstSeen }, "Nuevo tag left the screen after opening: \(missing)")
+    app.typeText("Papelera")
+    app.buttons["Crear"].tap()
+    waitFor(app.buttons["detail.close"])
+    XCTAssertFalse(app.navigationBars["Nuevo tag"].waitForExistence(timeout: 2))
+    shot("newtag-created")
+  }
+
+  /// Session: pick three of Hoy's tasks in order, plan them, then skip one, complete the rest and decide
+  /// on the skipped one when it comes back. Completing in the session completes the real tasks.
+  func testSession() async throws {
+    try skipOnPad()
+    let username = "ses_\(UUID().uuidString.prefix(8).lowercased())"
+    let password = "correct horse"
+    let laptop = URLSession(configuration: .ephemeral)
+    try await post(laptop, "/api/signup", ["username": username, "password": password])
+    let (stateData, _) = try await laptop.data(from: server.appending(path: "/api/state"))
+    let state = try JSONSerialization.jsonObject(with: stateData) as! [String: Any]
+    let projectId = ((state["projects"] as! [[String: Any]]).first!["id"] as! Int)
+    let today: String = {
+      let f = DateFormatter()
+      f.locale = Locale(identifier: "en_US_POSIX")
+      f.dateFormat = "yyyy-MM-dd"
+      return f.string(from: .now)
+    }()
+    for title in ["Escribir propuesta", "Llamar al contador", "Pagar alquiler"] {
+      try await post(laptop, "/api/projects/\(projectId)/tasks", ["title": title, "dueDate": today])
+    }
+
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    func dismissSystemAlerts() {
+      for button in [springboard.buttons["Allow"], springboard.buttons["Not Now"], app.buttons["Not Now"]] where button.exists {
+        button.tap()
+      }
+    }
+
+    waitFor(app.textFields["Usuario"])
+    app.textFields["Usuario"].tap()
+    app.textFields["Usuario"].typeText(username)
+    app.secureTextFields["Contraseña"].tap()
+    app.secureTextFields["Contraseña"].typeText(password)
+    app.buttons["Iniciar sesión"].tap()
+    waitFor(row("Hoy"))
+    try await Task.sleep(for: .seconds(3))
+    dismissSystemAlerts()
+
+    // Hoy from Inicio (the dock may not have it).
+    for _ in 0..<3 where !row("Pagar alquiler").exists {
+      dismissSystemAlerts()
+      app.staticTexts["Hoy"].firstMatch.tap()
+      _ = row("Pagar alquiler").waitForExistence(timeout: 3)
+    }
+    waitFor(row("Pagar alquiler"))
+    app.buttons["action.sort"].tap()
+    waitFor(app.buttons["Empezar sesión…"])
+    app.buttons["Empezar sesión…"].tap()
+    waitFor(app.navigationBars["Nueva sesión"])
+
+    // The order they're tapped in is the order of the session.
+    for title in ["Pagar alquiler", "Escribir propuesta", "Llamar al contador"] {
+      app.buttons["session.pick.\(title)"].tap()
+    }
+    shot("session-01-picked")
+    app.buttons["session.next"].tap()
+    waitFor(app.navigationBars["Planificar"])
+    shot("session-02-plan")
+    app.buttons["Empezar sesión"].tap()
+    try await Task.sleep(for: .seconds(2))
+    dismissSystemAlerts()
+
+    let current = app.staticTexts["session.current"]
+    waitFor(current)
+    XCTAssertEqual(current.label, "Pagar alquiler")
+    shot("session-03-running")
+
+    app.buttons["session.skip"].tap()
+    XCTAssertTrue(app.staticTexts["Escribir propuesta"].waitForExistence(timeout: 5))
+    app.buttons["session.complete"].tap()
+    XCTAssertTrue(app.staticTexts["Llamar al contador"].waitForExistence(timeout: 5))
+    app.buttons["session.complete"].tap()
+
+    // The skipped one comes back and asks.
+    waitFor(app.buttons["session.doItNow"])
+    XCTAssertEqual(current.label, "Pagar alquiler")
+    shot("session-04-deciding")
+    app.buttons["session.doItNow"].tap()
+    waitFor(app.buttons["session.complete"])
+    app.buttons["session.complete"].tap()
+    waitFor(app.staticTexts["Sesión terminada"])
+    shot("session-05-finished")
+
+    // The line above the tab bar opens it again; "Listo" closes it.
+    app.buttons["Cerrar"].firstMatch.tap()
+    waitFor(app.buttons["session.pill"])
+    shot("session-06-pill")
+    app.buttons["session.pill"].tap()
+    waitFor(app.buttons["Listo"])
+    app.buttons["Listo"].tap()
+    XCTAssertFalse(app.buttons["session.pill"].waitForExistence(timeout: 2))
+
+    // All three were completed for real.
+    let (after, _) = try await laptop.data(from: server.appending(path: "/api/state"))
+    let tasks = (try JSONSerialization.jsonObject(with: after) as! [String: Any])["tasks"] as! [[String: Any]]
+    let done = Set(tasks.filter { $0["done"] as? Bool == true }.compactMap { $0["title"] as? String })
+    XCTAssertTrue(done.isSuperset(of: ["Escribir propuesta", "Llamar al contador", "Pagar alquiler"]))
+  }
+
   @discardableResult
   func post(_ session: URLSession, _ path: String, _ body: [String: String]) async throws -> Int {
     var req = URLRequest(url: server.appending(path: path))

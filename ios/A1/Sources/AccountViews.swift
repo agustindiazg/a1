@@ -263,7 +263,7 @@ private struct AccountForm<Content: View>: View {
 
 /// A form's main button. iPhone and iPad: a button row of its own. Mac: a prominent button at the trailing edge,
 /// below the fields (Return presses it), like the system's own settings panes.
-private struct FormSubmitSection: View {
+struct FormSubmitSection: View {
   let title: String
   var disabled = false
   let action: () -> Void

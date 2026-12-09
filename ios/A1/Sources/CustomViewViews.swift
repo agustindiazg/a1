@@ -112,6 +112,7 @@ struct CustomViewMenuItems: View {
 
   var body: some View {
     Button("Editar vista", systemImage: "pencil") { nav.sheet = .editView(view.id) }
+    Button("Empezar sesión…", systemImage: "timer") { nav.sheet = .session(.view(view.id)) }
     if !inView {
       Button("Abrir con agente…", systemImage: "sparkles") { nav.sheet = .agent(.view(view.id)) }
     }
