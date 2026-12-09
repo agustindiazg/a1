@@ -827,6 +827,11 @@ async function dropOp(op: OutboxOp): Promise<void> {
   for (const id of subtaskIdsOf(op)) dropQueuedSubtask(id);
 }
 
+/** A deletion the server says is already done (a retry after its answer was lost): nothing to report. */
+function alreadyDone(op: OutboxOp, err: unknown): boolean {
+  return op.method === "DELETE" && err instanceof ApiRequestError && err.status === 404;
+}
+
 /** Queued ops dropped with a creation the server turned down, while the outbox was being sent: skipped. */
 const droppedWithCreation = new Set<string>();
 
@@ -1054,7 +1059,7 @@ async function flushQueued(): Promise<boolean | null> {
       }
       // Server rejected with 4xx (e.g. task already deleted): drop bad op so queue doesn't jam.
       await dropOp(op);
-      if (op.tempTaskId !== undefined) fail(err); // a task made offline won't be created: say why, as when online
+      if (!alreadyDone(op, err)) fail(err); // say why, as when online (nothing is rolled back: what was shown stays as the server's copy corrects it)
     }
     const remaining = (await projectOutbox()).length;
     set({ pendingOps: remaining });
