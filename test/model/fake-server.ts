@@ -1,7 +1,7 @@
 // The reference model of the server's state for the store model tests: tasks and subtasks of one
 // user's one project, held in plain maps, answering the endpoints the web store calls for them the
 // way server/index.ts does (same status codes, response shapes and live events).
-import type { Me, Project, Snapshot, Subtask, Task } from "../../shared/types.ts";
+import type { Me, Project, Snapshot, Subtask, Task, TaskReminder } from "../../shared/types.ts";
 
 export type Request = { method: string; path: string; body: unknown };
 export type Reply = { status: number; body: unknown };
@@ -35,6 +35,7 @@ export class FakeServer {
   private readonly byClientOp = new Map<string, number>();
   private nextTask = 1;
   private nextSub = 1;
+  private nextReminder = 1;
   /** Requests whose path named a negative (temporary) id: the client must never send one. */
   readonly tempIdPaths: string[] = [];
   /** Requests to endpoints this model doesn't know. */
@@ -47,6 +48,10 @@ export class FakeServer {
     { method: "POST", pattern: /^\/api\/tasks\/(-?\d+)\/restore$/, handle: (id, _body, now) => this.restoreTask(id, now) },
     { method: "POST", pattern: /^\/api\/tasks\/(-?\d+)\/subtasks$/, handle: (id, body, now) => this.addSubtasks(id, body, now) },
     { method: "PATCH", pattern: /^\/api\/subtasks\/(-?\d+)$/, handle: (id, body, now) => this.patchSubtask(id, body, now) },
+    { method: "DELETE", pattern: /^\/api\/subtasks\/(-?\d+)$/, handle: (id, _body, now) => this.deleteSubtask(id, now) },
+    { method: "POST", pattern: /^\/api\/tasks\/(-?\d+)\/reminders$/, handle: (id, body, now) => this.addReminder(id, body, now) },
+    { method: "DELETE", pattern: /^\/api\/reminders\/(-?\d+)$/, handle: (id, _body, now) => this.deleteReminder(id, now) },
+    { method: "POST", pattern: /^\/api\/reminders\/(-?\d+)\/snooze$/, handle: (id, _body, now) => this.snoozeReminder(id, now) },
     { method: "GET", pattern: /^\/api\/state$/, handle: () => ok(this.snapshot()) },
     { method: "GET", pattern: /^\/version\.json(\?|$)/, handle: () => ok({ buildId: "model" }) },
     { method: "PATCH", pattern: /^\/api\/me$/, handle: () => ok(USER) },
@@ -151,5 +156,42 @@ export class FakeServer {
     const subtasks = row.task.subtasks.map((st) => (st.id === id ? { ...st, ...(typeof done === "boolean" ? { done } : {}), ...(title === null ? {} : { title }) } : st));
     const task = this.touch(row, { subtasks }, now);
     return ok({ task, subtask: subtasks.find((st) => st.id === id) }, [taskEvent(task)]);
+  }
+
+  private deleteSubtask(id: number, now: number): Handled {
+    const row = [...this.rows.values()].find((r) => !r.deleted && r.task.subtasks.some((st) => st.id === id));
+    if (!row) return notFound("Subtask");
+    const task = this.touch(row, { subtasks: row.task.subtasks.filter((st) => st.id !== id) }, now);
+    return ok({ task }, [taskEvent(task)]);
+  }
+
+  private addReminder(id: number, body: unknown, now: number): Handled {
+    const row = this.live(id);
+    if (!row) return notFound("Task");
+    const offset = field(body, "offsetMinutes");
+    const at = field(body, "remindAt");
+    const reminder: TaskReminder = {
+      id: this.nextReminder++,
+      taskId: id,
+      offsetMinutes: typeof offset === "number" ? offset : null,
+      remindAt: typeof at === "number" ? at : now + 60_000,
+      sentAt: null,
+    };
+    const task = this.touch(row, { reminders: [...row.task.reminders, reminder] }, now);
+    return ok({ task, reminder }, [taskEvent(task)], 201);
+  }
+
+  private deleteReminder(id: number, now: number): Handled {
+    const row = [...this.rows.values()].find((r) => !r.deleted && r.task.reminders.some((rm) => rm.id === id));
+    if (!row) return notFound("Reminder");
+    const task = this.touch(row, { reminders: row.task.reminders.filter((rm) => rm.id !== id) }, now);
+    return ok({ task }, [taskEvent(task)]);
+  }
+
+  private snoozeReminder(id: number, now: number): Handled {
+    const row = [...this.rows.values()].find((r) => !r.deleted && r.task.reminders.some((rm) => rm.id === id));
+    if (!row) return notFound("Reminder");
+    const task = this.touch(row, { reminders: row.task.reminders.map((rm) => (rm.id === id ? { ...rm, remindAt: now + 15 * 60_000 } : rm)) }, now);
+    return ok({ task }, [taskEvent(task)]);
   }
 }
