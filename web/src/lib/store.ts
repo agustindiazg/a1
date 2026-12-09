@@ -478,10 +478,17 @@ function deletionSent(method: string, path: string): void {
   if (id !== null) deleting.delete(id);
 }
 
+/** Subtasks added to a task whose creation is queued: queued behind it (by temporary id). */
+const queuedSubtasks = new Set<number>();
+
 /** After a reload: what queued ops still have on their way (a creation's temporary id and echo, a deletion). */
 function rememberQueued(op: OutboxOp): void {
   const deleted = queuedDeletion(op.method, op.path);
   if (deleted !== null) deleting.add(deleted);
+  if (op.tempSubtaskId !== undefined) {
+    tempIds.queued(op.tempSubtaskId);
+    queuedSubtasks.add(op.tempSubtaskId);
+  }
   if (op.tempTaskId === undefined) return;
   tempIds.queued(op.tempTaskId);
   const creation = queuedCreation(op);
@@ -646,9 +653,10 @@ async function rewriteQueuedPaths(): Promise<void> {
 /** A queued task creation went through: the server's task takes the place of the one made here. */
 async function adoptCreatedTask(tempTaskId: number, saved: Task): Promise<void> {
   const temp = state.tasks.get(tempTaskId);
-  if (temp) settleCreated(temp, saved);
+  // Subtasks added after the creation was queued are queued behind it, and settle on their own.
+  if (temp) settleCreated({ ...temp, subtasks: temp.subtasks.filter((st) => !queuedSubtasks.has(st.id)) }, saved);
   else tempIds.settle(tempTaskId, toServerId(saved.id));
-  const latest = latestOf(saved);
+  const latest = keepPendingSubtasks(latestOf(saved), temp, tempIds.unsynced());
   await rewriteQueuedPaths();
   set((s) => {
     const next = without(s.tasks, tempTaskId);
@@ -670,6 +678,49 @@ async function dropOp(op: OutboxOp): Promise<void> {
     tempIds.rejected(op.tempTaskId);
     stopCreating(op.tempTaskId);
   }
+  if (op.tempSubtaskId !== undefined) dropQueuedSubtask(op.tempSubtaskId);
+}
+
+/** A queued subtask won't be created (its task's creation or itself was turned down): it goes. */
+function dropQueuedSubtask(tempSubtaskId: number): void {
+  queuedSubtasks.delete(tempSubtaskId);
+  tempIds.rejected(tempSubtaskId);
+  set((s) => {
+    const task = [...s.tasks.values()].find((t) => t.subtasks.some((st) => st.id === tempSubtaskId));
+    return task ? { tasks: withEntry(s.tasks, task.id, { ...task, subtasks: task.subtasks.filter((st) => st.id !== tempSubtaskId) }) } : {};
+  });
+}
+
+/** A queued subtask went through: the server's task (with it) takes the row's place. */
+function adoptCreatedSubtask(tempSubtaskId: number, res: SubtaskAnswer): void {
+  queuedSubtasks.delete(tempSubtaskId);
+  const created = res.subtasks[0];
+  if (created) tempIds.settle(tempSubtaskId, toServerId(created.id));
+  else tempIds.rejected(tempSubtaskId);
+  const saved = normalizeTask(res.task);
+  set((s) => {
+    const cur = s.tasks.get(saved.id);
+    return cur ? { tasks: withEntry(s.tasks, saved.id, keepPendingSubtasks(saved, cur, tempIds.unsynced())) } : {};
+  });
+}
+
+type SubtaskAnswer = { task: Task; subtasks: Subtask[] };
+/** What the server answers to a queued op. */
+type QueuedAnswer = Task | SubtaskAnswer | ProjectPrefs | { ok: boolean } | void;
+
+/** A queued subtask whose task's creation was turned down: nowhere to go (its path still names a temporary id). */
+function orphanedSubtask(op: OutboxOp, path: string): boolean {
+  return op.tempSubtaskId !== undefined && /\/-\d+(?:\/|$)/.test(path);
+}
+
+/** A queued creation (of a task or of a subtask) went through: the server's rows take the place of the ones made here. */
+async function adoptAnswer(op: OutboxOp, res: QueuedAnswer): Promise<void> {
+  if (op.tempTaskId !== undefined && res && typeof res === "object" && "id" in res) await adoptCreatedTask(op.tempTaskId, normalizeTask(res));
+  if (op.tempSubtaskId !== undefined && isSubtaskAnswer(res)) adoptCreatedSubtask(op.tempSubtaskId, res);
+}
+
+function isSubtaskAnswer(res: unknown): res is SubtaskAnswer {
+  return typeof res === "object" && res !== null && "task" in res && "subtasks" in res && Array.isArray(res.subtasks);
 }
 
 /** Something was queued while the outbox was being sent: read it again before stopping. */
@@ -707,11 +758,13 @@ async function flushQueued(): Promise<boolean | null> {
   set({ pendingOps: ops.length });
   for (const op of ops) {
     const path = remapPath(op.path);
+    if (orphanedSubtask(op, path)) {
+      await dropOp(op);
+      continue;
+    }
     try {
-      const res = await api<Task | ProjectPrefs | { ok: boolean } | void>(op.method, path, remapBody(op.body));
-      if (op.tempTaskId !== undefined && res && typeof res === "object" && "id" in res) {
-        await adoptCreatedTask(op.tempTaskId, normalizeTask(res));
-      }
+      const res = await api<QueuedAnswer>(op.method, path, remapBody(op.body));
+      await adoptAnswer(op, res);
       await removeOutboxOp(op.opId);
       deletionSent(op.method, path);
       flushedAny = true;
@@ -994,6 +1047,7 @@ function signedOut(): void {
   if (location.pathname.startsWith("/settings")) syncRouteUrl({ kind: "default" }, { replace: true });
   tempIds.clear();
   creating.clear();
+  queuedSubtasks.clear();
   heldEchoes.clear();
   deleting.clear();
   void clearOfflineData();
@@ -1775,6 +1829,13 @@ export const actions = {
     if (parentId === null) {
       tempIds.rejected(tempSubId);
       return false;
+    }
+    if (isTempId(parentId)) {
+      // Its task's creation is queued (offline): so is the subtask, behind it, sent with the real id.
+      tempIds.queued(tempSubId);
+      queuedSubtasks.add(tempSubId);
+      await queueOfflineOp({ method: "POST", path: queuedTaskPath(parentId, "subtasks"), body: { title: clean }, tempSubtaskId: tempSubId });
+      return true;
     }
     try {
       const res = await api<{ task: Task; subtasks: Subtask[] }>("POST", taskPath(sendable(parentId), "subtasks"), { title: clean });
