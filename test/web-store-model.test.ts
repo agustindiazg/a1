@@ -64,6 +64,7 @@ const KNOWN = {
     ops: [{ kind: "create", subtasks: 0 }, { kind: "check", pick: 1, done: true }, { kind: "online" }, { kind: "check", pick: 6, done: false }, { kind: "create", subtasks: 0 }, { kind: "process" }, { kind: "online" }, { kind: "respond", pick: 3 }, { kind: "serve" }, { kind: "process" }, { kind: "serve" }, { kind: "serve" }, { kind: "process" }, { kind: "serve" }, { kind: "offline" }],
     uuidSeed: 0,
   },
+  queuedCreationSubtaskIdsReused: { ops: [{ kind: "create", subtasks: 2 }, { kind: "offline" }, { kind: "reload" }, { kind: "create", subtasks: 2 }], uuidSeed: 0 },
   answerRevivesDeletedTask: {
     ops: [{ kind: "create", subtasks: 2 }, { kind: "process" }, { kind: "check", pick: 5, done: true }, { kind: "respond", pick: 2 }, { kind: "delete", pick: 7 }, { kind: "serve" }, { kind: "edit", pick: 3 }, { kind: "process" }, { kind: "respond", pick: 4 }, { kind: "undo" }],
     uuidSeed: 0,
@@ -76,11 +77,11 @@ test("online, with late and out-of-order answers and reloads: no temporary id is
 });
 
 test("with network drops too: no temporary id is sent, and client and server agree once quiet", async () => {
-  await holds(cases, (world) => [...requestProblems(world), ...convergenceProblems(world)], [KNOWN.sameMsOutboxOrder, KNOWN.queuedWhileOnline]);
+  await holds(cases, (world) => [...requestProblems(world), ...convergenceProblems(world)], [KNOWN.sameMsOutboxOrder, KNOWN.queuedWhileOnline, KNOWN.queuedCreationSubtaskIdsReused]);
 });
 
 test("the store's invariants hold after every change, on every page", async () => {
-  await holds(without("offline", "online"), (world) => invariantProblems(world), [KNOWN.staleRollback, KNOWN.cachedTempSubtask]);
+  await holds(without("offline", "online"), (world) => invariantProblems(world), [KNOWN.staleRollback, KNOWN.cachedTempSubtask, KNOWN.queuedCreationSubtaskIdsReused]);
 });
 
 test("without reloads, every task the user created, renamed, checked or deleted ends up that way on the server", async () => {
@@ -167,4 +168,61 @@ test("a late answer to a subtask or reminder request doesn't bring back a task d
     assert.deepEqual([...requestProblems(world), ...invariantProblems(world)], [], name);
   }
   assert.deepEqual(revived, [], "answers that brought the deleted task back");
+});
+
+/** Each task's subtasks as "title:x" (done) or "title: ", on the page and on the server. */
+function subtaskStates(world: World): { client: string[][]; server: string[][] } {
+  const states = (tasks: Iterable<Task>) => [...tasks].map((task) => [...task.subtasks].sort((a, b) => a.position - b.position).map((st) => `${st.title}:${st.done ? "x" : " "}`));
+  return { client: states(world.page?.api.getState().tasks.values() ?? []), server: states(world.server.liveTasks()) };
+}
+
+/** The page of a world that is open. */
+function pageOf(world: World): NonNullable<World["page"]> {
+  assert.ok(world.page, "an open page");
+  return world.page;
+}
+
+test("subtasks that wait for their task's creation can be checked, renamed and deleted offline: the edits are queued behind it and sent with the real ids", async () => {
+  for (const reload of [false, true]) {
+    const world = new World(0);
+    await world.open();
+    await world.serveAll();
+    const session = new Session(world);
+    for (const op of [{ kind: "offline" }, { kind: "create", subtasks: 2 }, { kind: "addSubtask", pick: 0 }] satisfies Op[]) await session.apply(op);
+    const { api } = pageOf(world);
+    const { actions } = api;
+    const [first, second, added] = api.getState().tasks.get(-1)?.subtasks ?? [];
+    assert.ok(first && second && added, "a task with two subtasks of its own and one added");
+    void actions.updateSubtask(-1, first.id, { done: true }); // made with the task
+    void actions.deleteSubtask(-1, second.id); // made with the task
+    void actions.updateSubtask(-1, added.id, { title: "renamed" }); // added later, still queued itself
+    void actions.updateSubtask(-1, added.id, { done: true });
+    await world.settle();
+    const expected = ["T1.s1:x", "renamed:x"];
+    assert.deepEqual(subtaskStates(world).client, [expected], "shown at once while offline");
+    assert.deepEqual(Array.from(api.shownToasts(), (t) => t.message), [], "no error");
+    if (reload) await session.apply({ kind: "reload" });
+    await session.apply({ kind: "online" });
+    await quiesce(world);
+    assert.deepEqual(subtaskStates(world), { client: [expected], server: [expected] }, reload ? "after a reload" : "");
+    assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
+  }
+});
+
+test("a subtask added and deleted while its task's creation waits is never created", async () => {
+  const world = new World(0);
+  await world.open();
+  await world.serveAll();
+  const session = new Session(world);
+  for (const op of [{ kind: "offline" }, { kind: "create", subtasks: 0 }, { kind: "addSubtask", pick: 0 }] satisfies Op[]) await session.apply(op);
+  const { api } = pageOf(world);
+  const { actions } = api;
+  const added = api.getState().tasks.get(-1)?.subtasks[0];
+  assert.ok(added);
+  void actions.deleteSubtask(-1, added.id);
+  await world.settle();
+  await session.apply({ kind: "online" });
+  await quiesce(world);
+  assert.deepEqual(subtaskStates(world), { client: [[]], server: [[]] });
+  assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
 });

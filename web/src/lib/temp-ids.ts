@@ -31,6 +31,12 @@ function rowId(id: number): ServerId | TempId {
  */
 export type Confirmation = ServerId | TempId | null;
 
+/**
+ * The temporary id of the subtask made together with its task at `place` (0 is the first): they get the
+ * ids right below the task's, in order (see store.ts `addTask`).
+ */
+export const createdSubtaskId = (taskId: number, place: number): number => taskId - 1 - place;
+
 export type TempIds = {
   /** A new temporary id. */
   next(): TempId;
@@ -43,6 +49,8 @@ export type TempIds = {
    * new start); whoever waited carries on with the temporary id, to be queued behind it.
    */
   queued(tempId: number): void;
+  /** `tempId` is taken (by a row an older session left in the outbox): never hand it out. */
+  reserve(tempId: number): void;
   /** The server refused the creation; whoever waited drops its action. */
   rejected(tempId: number): void;
   /** The real id for `id`, or `id` itself when it isn't a confirmed temporary one. */
@@ -82,6 +90,9 @@ export function createTempIds(): TempIds {
       confirmed.set(tempId, realId);
       parked.delete(tempId);
       finish(tempId, realId);
+    },
+    reserve: (tempId) => {
+      last = Math.min(last, tempId);
     },
     queued: (tempId) => {
       parked.add(tempId);

@@ -31,8 +31,8 @@ import {
 import { ensurePushSubscription, showLocalNotification } from "./push";
 import { checkForPwaUpdate } from "./pwa-update";
 import { storageGet, storageSet } from "./storage";
-import { createTempIds, isServerId, isTempId, keepPendingSubtasks, mergeSnapshotTasks, tempIdViolations, toServerId, type ServerId, type TempId } from "./temp-ids";
-import { queuedTaskPath, subtaskPath, taskPath } from "./api-paths";
+import { createdSubtaskId, createTempIds, isServerId, isTempId, keepPendingSubtasks, mergeSnapshotTasks, tempIdViolations, toServerId, type ServerId, type TempId } from "./temp-ids";
+import { queuedSubtaskPath, queuedTaskPath, subtaskPath, taskPath } from "./api-paths";
 import { classifyNavTransition, prefersReducedMotion, runNavTransition } from "./view-transition";
 import {
   DEFAULT_COMPLETED_MODE,
@@ -415,7 +415,7 @@ const tempIds = createTempIds();
  * second row for the same task, and edits to either could overtake each other. It is held back instead
  * (`heldEchoes`) until the creation settles.
  */
-const creating = new Map<number, { projectId: number; title: string }>();
+const creating = new Map<number, { projectId: number; title: string; subtasks: number }>();
 const heldEchoes = new Map<number, Task>();
 
 /**
@@ -460,10 +460,11 @@ function latestOf(saved: Task): Task {
 }
 
 /** A queued task creation, by its path and body, for `creating`. */
-function queuedCreation(op: OutboxOp): { projectId: number; title: string } | null {
+function queuedCreation(op: OutboxOp): { projectId: number; title: string; subtasks: number } | null {
   const projectId = Number(/^\/api\/(?:projects|lists)\/(\d+)\/tasks$/.exec(op.path)?.[1]);
   const title = op.body && typeof op.body === "object" && "title" in op.body ? op.body.title : undefined;
-  return Number.isInteger(projectId) && typeof title === "string" ? { projectId, title: title.trim() } : null;
+  const subtasks = op.body && typeof op.body === "object" && "subtasks" in op.body && Array.isArray(op.body.subtasks) ? op.body.subtasks.length : 0;
+  return Number.isInteger(projectId) && typeof title === "string" ? { projectId, title: title.trim(), subtasks } : null;
 }
 
 /** The task a queued op deletes (by the path it is sent to), if it is a deletion. */
@@ -492,16 +493,22 @@ function rememberQueued(op: OutboxOp): void {
   if (op.tempTaskId === undefined) return;
   tempIds.queued(op.tempTaskId);
   const creation = queuedCreation(op);
-  if (creation) creating.set(op.tempTaskId, creation);
+  if (!creation) return;
+  creating.set(op.tempTaskId, creation);
+  tempIds.reserve(createdSubtaskId(op.tempTaskId, creation.subtasks - 1)); // the ids of the subtasks it was made with
 }
 
-/** The temporary ids of a task and its subtasks, now that the server has given them real ones. */
-function settleCreated(temp: Task, saved: Task): void {
-  tempIds.settle(temp.id, toServerId(saved.id));
-  if (temp.subtasks.length !== saved.subtasks.length) return;
-  for (const [i, st] of temp.subtasks.entries()) {
-    const real = saved.subtasks[i];
-    if (real) tempIds.settle(st.id, toServerId(real.id));
+/**
+ * The temporary ids of a task and of the subtasks it was created with, now that the server has given
+ * them real ones. Those subtasks are in the order they were made, and their temporary ids follow the
+ * task's (one below the other); so each is known by its place, even if some were deleted here since.
+ */
+function settleCreated(tempTaskId: number, saved: Task): void {
+  tempIds.settle(tempTaskId, toServerId(saved.id));
+  const count = creating.get(tempTaskId)?.subtasks ?? 0;
+  for (let place = 0; place < count; place++) {
+    const real = saved.subtasks[place];
+    if (real) tempIds.settle(createdSubtaskId(tempTaskId, place), toServerId(real.id));
   }
 }
 
@@ -569,6 +576,18 @@ function undoSubtaskWrite(taskId: number, prev: Task, bumped: number, undo: (sub
 }
 
 type SubtaskPatch = { title?: string; done?: boolean; position?: number };
+
+/**
+ * A task with subtasks is done exactly when all of them are: after a subtask edit, checking the last one
+ * completes the task, unchecking one reopens it (`task`: the row after the edit).
+ */
+function completeWithSubtasks(task: Task, patch: SubtaskPatch): void {
+  if (patch.done === true && !task.done && task.subtasks.length > 0 && task.subtasks.every((st) => st.done)) {
+    actions.checkTask(task.id, true);
+  } else if (patch.done === false && task.done) {
+    actions.checkTask(task.id, false);
+  }
+}
 
 /** Undoes a failed subtask edit: the fields it changed go back to what they were (`ids`: the subtask's temporary and real id). */
 function undoSubtaskPatch({ taskId, prev, bumped, ids, patch }: { taskId: number; prev: Task; bumped: number; ids: readonly number[]; patch: SubtaskPatch }): void {
@@ -693,8 +712,7 @@ async function rewriteQueuedPaths(): Promise<void> {
 async function adoptCreatedTask(tempTaskId: number, saved: Task): Promise<void> {
   const temp = state.tasks.get(tempTaskId);
   // Subtasks added after the creation was queued are queued behind it, and settle on their own.
-  if (temp) settleCreated({ ...temp, subtasks: temp.subtasks.filter((st) => !queuedSubtasks.has(st.id)) }, saved);
-  else tempIds.settle(tempTaskId, toServerId(saved.id));
+  settleCreated(tempTaskId, saved);
   const latest = keepPendingSubtasks(latestOf(saved), temp, tempIds.unsynced());
   await rewriteQueuedPaths();
   set((s) => {
@@ -730,7 +748,11 @@ function dropQueuedSubtask(tempSubtaskId: number): void {
   });
 }
 
-/** A queued subtask went through: the server's task (with it) takes the row's place. */
+/**
+ * A queued subtask went through: the server's task (with it) takes the row's place, with the subtask as
+ * it is here by now (renamed or checked while it waited: those edits are queued behind it) or without it
+ * (deleted here meanwhile: its deletion is queued behind it).
+ */
 function adoptCreatedSubtask(tempSubtaskId: number, res: SubtaskAnswer): void {
   queuedSubtasks.delete(tempSubtaskId);
   const created = res.subtasks[0];
@@ -739,7 +761,10 @@ function adoptCreatedSubtask(tempSubtaskId: number, res: SubtaskAnswer): void {
   const saved = normalizeTask(res.task);
   set((s) => {
     const cur = s.tasks.get(saved.id);
-    return cur ? { tasks: withEntry(s.tasks, saved.id, keepPendingSubtasks(saved, cur, tempIds.unsynced())) } : {};
+    if (!cur) return {};
+    const mine = cur.subtasks.find((st) => st.id === tempSubtaskId);
+    const subtasks = created ? saved.subtasks.flatMap((st) => (st.id !== created.id ? [st] : mine ? [{ ...st, title: mine.title, done: mine.done }] : [])) : saved.subtasks;
+    return { tasks: withEntry(s.tasks, saved.id, keepPendingSubtasks({ ...saved, subtasks }, cur, tempIds.unsynced())) };
   });
 }
 
@@ -747,15 +772,18 @@ type SubtaskAnswer = { task: Task; subtasks: Subtask[] };
 /** What the server answers to a queued op. */
 type QueuedAnswer = Task | SubtaskAnswer | ProjectPrefs | { ok: boolean } | void;
 
-/** A queued subtask whose task's creation was turned down: nowhere to go (its path still names a temporary id). */
+/** A queued op on a subtask whose creation was turned down: nowhere to go (its path still names a temporary id). */
 function orphanedSubtask(op: OutboxOp, path: string): boolean {
-  return op.tempSubtaskId !== undefined && /\/-\d+(?:\/|$)/.test(path);
+  return (op.tempSubtaskId !== undefined && /\/-\d+(?:\/|$)/.test(path)) || /^\/api\/subtasks\/-\d+(?:\/|$)/.test(path);
 }
 
 /** A queued creation (of a task or of a subtask) went through: the server's rows take the place of the ones made here. */
 async function adoptAnswer(op: OutboxOp, res: QueuedAnswer): Promise<void> {
   if (op.tempTaskId !== undefined && res && typeof res === "object" && "id" in res) await adoptCreatedTask(op.tempTaskId, normalizeTask(res));
-  if (op.tempSubtaskId !== undefined && isSubtaskAnswer(res)) adoptCreatedSubtask(op.tempSubtaskId, res);
+  if (op.tempSubtaskId !== undefined && isSubtaskAnswer(res)) {
+    adoptCreatedSubtask(op.tempSubtaskId, res);
+    await rewriteQueuedPaths();
+  }
 }
 
 function isSubtaskAnswer(res: unknown): res is SubtaskAnswer {
@@ -1704,7 +1732,7 @@ export const actions = {
       updatedAt: now,
     };
     releaseCreated(optimistic, "track");
-    creating.set(tempId, { projectId, title: title.trim() });
+    creating.set(tempId, { projectId, title: title.trim(), subtasks: optimisticSubtasks.length });
     set((s) => ({ tasks: withEntry(s.tasks, tempId, optimistic) }));
     const body = {
       title,
@@ -1726,7 +1754,7 @@ export const actions = {
     }
     try {
       const answer = normalizeTask(await api<Task>("POST", `/api/projects/${projectId}/tasks`, body));
-      settleCreated(optimistic, answer);
+      settleCreated(tempId, answer);
       const task = keepPendingSubtasks(latestOf(answer), state.tasks.get(tempId), tempIds.unsynced());
       // Deleted here while it was being created: the deletion waited for this answer and is on its way.
       const deletedHere = !state.tasks.has(tempId);
@@ -1933,17 +1961,18 @@ export const actions = {
     set((s) => ({ tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: updatedSubs, updatedAt: bumped }) }));
     const targetId = await tempIds.whenConfirmed(subtaskId);
     if (targetId === null) return false;
+    if (isTempId(targetId)) {
+      // Its task's creation is queued (offline): so is this, behind it, sent with the real id.
+      await queueOfflineOp({ method: "PATCH", path: queuedSubtaskPath(targetId), body: patch });
+      const row = state.tasks.get(taskId);
+      if (row) completeWithSubtasks(row, patch);
+      return true;
+    }
     try {
       const res = await api<{ task: Task }>("PATCH", subtaskPath(sendable(targetId)), patch);
       const saved = normalizeTask(res.task);
       applySavedTask(saved);
-      // A task with subtasks is done exactly when all of them are: checking the last one completes it,
-      // unchecking one reopens it.
-      if (patch.done === true && !saved.done && saved.subtasks.length > 0 && saved.subtasks.every((st) => st.done)) {
-        actions.checkTask(saved.id, true);
-      } else if (patch.done === false && saved.done) {
-        actions.checkTask(saved.id, false);
-      }
+      completeWithSubtasks(saved, patch);
       return true;
     } catch (err) {
       undoSubtaskPatch({ taskId, prev, bumped, ids: [subtaskId, targetId], patch });
@@ -1961,6 +1990,10 @@ export const actions = {
     }));
     const targetId = await tempIds.whenConfirmed(subtaskId);
     if (targetId === null) return;
+    if (isTempId(targetId)) {
+      await queueOfflineOp({ method: "DELETE", path: queuedSubtaskPath(targetId) });
+      return;
+    }
     try {
       const res = await api<{ task: Task }>("DELETE", subtaskPath(sendable(targetId)));
       const saved = normalizeTask(res.task);
