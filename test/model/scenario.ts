@@ -44,7 +44,7 @@ export const opArb: fc.Arbitrary<Op> = fc.oneof(
 );
 
 /** What the user meant each task to be, by the name it was created with ("T3"). */
-export type Intent = { title: string; done: boolean | null; deleted: boolean };
+export type Intent = { title: string; done: boolean | null; deleted: boolean; subtasks: Readonly<Record<string, boolean>> };
 
 /** A person needs at least this long between two actions. */
 const HUMAN_MS = 50;
@@ -116,7 +116,7 @@ export class Session {
   private create(subtasks: number, actions: Actions): void {
     const name = `T${++this.created}`;
     const titles = Array.from({ length: subtasks }, (_, i) => `${name}.s${i + 1}`);
-    this.intent.set(name, { title: name, done: false, deleted: false });
+    this.intent.set(name, { title: name, done: false, deleted: false, subtasks: {} });
     void actions.addTask(PROJECT_ID, name, titles.length > 0 ? { subtasks: titles } : {});
   }
 
@@ -147,7 +147,9 @@ export class Session {
     const task = this.row(op.pick);
     const sub = task?.subtasks[op.sub % Math.max(1, task.subtasks.length)];
     if (!task || !sub) return;
-    this.remember(task, { done: null });
+    // Only for subtasks the server already has: one still being added or created with its task depends on that request's answer (see the notes in the PR).
+    const was = this.intent.get(task.title.split("·")[0] ?? task.title);
+    this.remember(task, { done: null, ...(sub.id > 0 ? { subtasks: { ...was?.subtasks, [sub.title]: op.done } } : {}) });
     void actions.updateSubtask(task.id, sub.id, { done: op.done });
   }
 
