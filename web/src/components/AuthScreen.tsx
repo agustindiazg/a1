@@ -63,7 +63,7 @@ export function AuthScreen() {
       <Card className="m-auto w-full max-w-sm rounded-2xl border-border/60 bg-[var(--app-surface)] shadow-sm">
         <CardHeader className="items-center text-center">
           <img src={APP_ICON_URL} alt="" className="mb-2 size-10" />
-          <CardTitle className="text-xl tracking-tight">{signup ? t("auth.createAccount", locale) : t("auth.welcome", locale)}</CardTitle>
+          <CardTitle className="text-xl tracking-heading">{signup ? t("auth.createAccount", locale) : t("auth.welcome", locale)}</CardTitle>
           <CardDescription>{t("auth.subtitle", locale)}</CardDescription>
         </CardHeader>
         <CardContent>
@@ -123,7 +123,7 @@ export function AuthScreen() {
             {signup ? (locale === "es" ? "¿Ya tenés una cuenta?" : "Already have an account?") : locale === "es" ? "¿Primera vez acá?" : "New here?"}{" "}
             <button
               type="button"
-              className="font-medium text-foreground underline underline-offset-4"
+              className="font-medium text-[var(--app-tint)] underline underline-offset-4"
               onClick={() => {
                 setMode(signup ? "login" : "signup");
                 setError("");

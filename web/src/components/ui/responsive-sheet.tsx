@@ -76,8 +76,8 @@ export function ResponsiveSheet({
           </div>
           <div className="flex shrink-0 items-start justify-between gap-3 px-5 pt-1 pb-3">
             <div className="min-w-0 flex-1">
-              <DrawerTitle className="text-[20px] leading-snug font-bold tracking-[-0.02em]">{title}</DrawerTitle>
-              {description && <DrawerDescription className="mt-1 text-[13px] leading-snug text-muted-foreground">{description}</DrawerDescription>}
+              <DrawerTitle className="text-lg leading-snug font-semibold tracking-heading">{title}</DrawerTitle>
+              {description && <DrawerDescription className="mt-1 text-sm leading-snug text-muted-foreground">{description}</DrawerDescription>}
             </div>
             {dismissible && (
               <DrawerClose className="ios-sheet-close" aria-label={doneLabel}>

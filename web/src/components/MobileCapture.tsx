@@ -177,7 +177,7 @@ export function MobileCapture({ userId }: { userId: number }) {
               <DrawerClose className="ios-sheet-close" disabled={pending} aria-label={t("common.cancel", locale)}>
                 <XIcon aria-hidden="true" />
               </DrawerClose>
-              <DrawerTitle className="text-[17px] font-semibold tracking-[-0.015em]">{t("task.new", locale)}</DrawerTitle>
+              <DrawerTitle className="text-base font-semibold tracking-heading">{t("task.new", locale)}</DrawerTitle>
               <button
                 type="submit"
                 form="mobile-capture-form"
@@ -205,7 +205,7 @@ export function MobileCapture({ userId }: { userId: number }) {
                   enterKeyHint="done"
                   aria-label={t("task.new", locale)}
                   placeholder={t("capture.placeholder", locale)}
-                  className="w-full border-0 bg-transparent px-4 py-3 text-[17px] leading-snug font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
+                  className="w-full border-0 bg-transparent px-4 py-3 text-base leading-snug font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
                   onChange={(e) => {
                     setTitle(e.target.value);
                     if (dismissedTokens.size > 0) setDismissedTokens(new Set());
@@ -217,7 +217,7 @@ export function MobileCapture({ userId }: { userId: number }) {
                     {parsedTitle.tokens.map((tok) => (
                       <span
                         key={tok.kind}
-                        className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-[12px] font-medium text-foreground"
+                        className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-xs font-medium text-foreground"
                       >
                         <span>{tok.label}</span>
                         <button
@@ -243,8 +243,8 @@ export function MobileCapture({ userId }: { userId: number }) {
                     onClick={() => setStep("project")}
                     className="flex min-h-[50px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left active:bg-muted/40 disabled:opacity-100"
                   >
-                    <span className="text-[15px] text-muted-foreground">{es ? "Proyecto" : "Project"}</span>
-                    <span className="flex min-w-0 items-center gap-2 text-[15px] font-medium text-foreground">
+                    <span className="text-sm text-muted-foreground">{es ? "Proyecto" : "Project"}</span>
+                    <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
                       <ProjectGlyph project={selected} size="sm" />
                       <span className="truncate">{selected.name}</span>
                       {available.length > 1 && <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/50" />}
@@ -256,7 +256,7 @@ export function MobileCapture({ userId }: { userId: number }) {
 
                 <div className="flex flex-col gap-3 px-4 py-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 text-[15px] text-muted-foreground">
+                    <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
                       <CalendarIcon aria-hidden="true" className="size-4" />
                       {t("task.dueDate", locale)}
                     </span>
@@ -268,7 +268,7 @@ export function MobileCapture({ userId }: { userId: number }) {
                           setDate("");
                           setShowCustomDate(false);
                         }}
-                        className="text-[13px] font-medium text-[var(--app-tint)] active:opacity-60"
+                        className="text-sm font-medium text-[var(--app-tint)] active:opacity-60"
                       >
                         {t("task.clear", locale)}
                       </button>
@@ -316,7 +316,7 @@ export function MobileCapture({ userId }: { userId: number }) {
                       disabled={pending}
                       aria-label={t("task.dueDate", locale)}
                       onChange={(e) => setDate(e.target.value)}
-                      className="h-11 w-full rounded-xl bg-[var(--app-sheet-pill)] px-3.5 text-[15px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="h-11 w-full rounded-xl bg-[var(--app-sheet-pill)] px-3.5 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     />
                   )}
                 </div>
@@ -330,11 +330,11 @@ export function MobileCapture({ userId }: { userId: number }) {
                       onClick={() => setStep("assignee")}
                       className="flex min-h-[50px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left active:bg-muted/40"
                     >
-                      <span className="inline-flex items-center gap-2 text-[15px] text-muted-foreground">
+                      <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
                         <UserCheckIcon aria-hidden="true" className="size-4" />
                         {t("task.assignTo", locale)}
                       </span>
-                      <span className="flex min-w-0 items-center gap-2 text-[15px] font-medium text-foreground">
+                      <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
                         {assigneeMember && <UserAvatar user={assigneeMember} size="xs" />}
                         <span className="truncate">
                           {assigneeMember ? displayName(assigneeMember) : es ? "Sin asignar" : "Unassigned"}
@@ -358,12 +358,12 @@ export function MobileCapture({ userId }: { userId: number }) {
                   onClick={() => setMoreOpen((v) => !v)}
                   className="flex min-h-[48px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left active:bg-muted/40"
                 >
-                  <span className="inline-flex items-center gap-2 text-[15px] font-medium text-[var(--app-tint)]">
+                  <span className="inline-flex items-center gap-2 text-sm font-medium text-[var(--app-tint)]">
                     {moreOpen ? <ChevronDownIcon aria-hidden="true" className="size-4" /> : <PlusIcon aria-hidden="true" className="size-4" />}
                     <span>{moreOpen ? t("capture.lessOptions", locale) : t("capture.moreOptions", locale)}</span>
                   </span>
                   {!moreOpen && (
-                    <span className="truncate text-[13px] text-muted-foreground">{t("capture.moreHint", locale)}</span>
+                    <span className="truncate text-sm text-muted-foreground">{t("capture.moreHint", locale)}</span>
                   )}
                 </button>
 
@@ -372,7 +372,7 @@ export function MobileCapture({ userId }: { userId: number }) {
                     <div className="ml-4 h-[0.5px] bg-[var(--app-separator)]" />
                     {/* Priority */}
                     <div className="flex flex-col gap-2.5 px-4 py-3">
-                      <span className="inline-flex items-center gap-2 text-[14px] text-muted-foreground">
+                      <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
                         <FlagIcon aria-hidden="true" className="size-4" />
                         {t("prio.label", locale)}
                       </span>
@@ -402,7 +402,7 @@ export function MobileCapture({ userId }: { userId: number }) {
                     {/* Time + Reminder */}
                     <div className="flex flex-col gap-2.5 px-4 py-3">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-2 text-[14px] text-muted-foreground">
+                        <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
                           <ClockIcon aria-hidden="true" className="size-4" />
                           {t("time.label", locale)}
                         </span>
@@ -416,7 +416,7 @@ export function MobileCapture({ userId }: { userId: number }) {
                             if (val && !date) setDate(today);
                             if (val && reminderOffset === null) setReminderOffset(0);
                           }}
-                          className="h-9 rounded-lg bg-[var(--app-sheet-pill)] px-2.5 text-[15px] text-foreground outline-none"
+                          className="h-9 rounded-lg bg-[var(--app-sheet-pill)] px-2.5 text-sm text-foreground outline-none"
                         />
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -448,7 +448,7 @@ export function MobileCapture({ userId }: { userId: number }) {
                     <div className="ml-4 h-[0.5px] bg-[var(--app-separator)]" />
                     {/* Repeat */}
                     <div className="flex flex-col gap-2.5 px-4 py-3">
-                      <span className="inline-flex items-center gap-2 text-[14px] text-muted-foreground">
+                      <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
                         <RepeatIcon aria-hidden="true" className="size-4" />
                         {t("repeat.label", locale)}
                       </span>
@@ -482,7 +482,7 @@ export function MobileCapture({ userId }: { userId: number }) {
               </div>
 
               {error && (
-                <p role="alert" className="px-1 text-[13px] text-destructive">
+                <p role="alert" className="px-1 text-sm text-destructive">
                   {error}
                 </p>
               )}
@@ -495,12 +495,12 @@ export function MobileCapture({ userId }: { userId: number }) {
               <button
                 type="button"
                 onClick={() => setStep("form")}
-                className="inline-flex items-center gap-0.5 justify-self-start py-1 text-[16px] font-medium text-[var(--app-tint)] active:opacity-60"
+                className="inline-flex items-center gap-0.5 justify-self-start py-1 text-base font-medium text-[var(--app-tint)] active:opacity-60"
               >
                 <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.2]" />
                 <span>{es ? "Atrás" : "Back"}</span>
               </button>
-              <DrawerTitle className="text-[17px] font-semibold tracking-[-0.015em]">{es ? "Elegir proyecto" : "Choose project"}</DrawerTitle>
+              <DrawerTitle className="text-base font-semibold tracking-heading">{es ? "Elegir proyecto" : "Choose project"}</DrawerTitle>
               <span />
             </div>
 
@@ -525,14 +525,14 @@ export function MobileCapture({ userId }: { userId: number }) {
                         style={l.icon ? { background: "var(--app-sheet-pill)" } : { background: color, color: "#ffffff" }}
                       >
                         {l.icon ? (
-                          <span aria-hidden="true" className="text-[16px] leading-none">
+                          <span aria-hidden="true" className="text-base leading-none">
                             {l.icon}
                           </span>
                         ) : (
                           <ProjectGlyph project={{ ...l, color: null }} size="md" className="text-white" />
                         )}
                       </span>
-                      <span className={cn("min-w-0 flex-1 truncate text-[16px]", isSelected && "font-semibold")}>
+                      <span className={cn("min-w-0 flex-1 truncate text-base", isSelected && "font-semibold")}>
                         {l.name}
                       </span>
                       {isSelected && <CheckIcon aria-hidden="true" className="size-5 shrink-0 text-[var(--app-tint)] stroke-[2.4]" />}
@@ -549,12 +549,12 @@ export function MobileCapture({ userId }: { userId: number }) {
               <button
                 type="button"
                 onClick={() => setStep("form")}
-                className="inline-flex items-center gap-0.5 justify-self-start py-1 text-[16px] font-medium text-[var(--app-tint)] active:opacity-60"
+                className="inline-flex items-center gap-0.5 justify-self-start py-1 text-base font-medium text-[var(--app-tint)] active:opacity-60"
               >
                 <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.2]" />
                 <span>{es ? "Atrás" : "Back"}</span>
               </button>
-              <DrawerTitle className="text-[17px] font-semibold tracking-[-0.015em]">{t("task.assignTo", locale)}</DrawerTitle>
+              <DrawerTitle className="text-base font-semibold tracking-heading">{t("task.assignTo", locale)}</DrawerTitle>
               <span />
             </div>
 
@@ -568,7 +568,7 @@ export function MobileCapture({ userId }: { userId: number }) {
                   }}
                   className="ios-grouped-row flex min-h-[52px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left active:bg-muted/40"
                 >
-                  <span className={cn("text-[16px] text-muted-foreground", effectiveAssignee === null && "font-semibold text-foreground")}>
+                  <span className={cn("text-base text-muted-foreground", effectiveAssignee === null && "font-semibold text-foreground")}>
                     {es ? "Sin asignar" : "Unassigned"}
                   </span>
                   {effectiveAssignee === null && <CheckIcon aria-hidden="true" className="size-5 shrink-0 text-[var(--app-tint)] stroke-[2.4]" />}
@@ -587,8 +587,8 @@ export function MobileCapture({ userId }: { userId: number }) {
                     >
                       <UserAvatar user={m} size="sm" />
                       <div className="flex min-w-0 flex-1 flex-col">
-                        <span className={cn("truncate text-[16px]", isSelected && "font-semibold")}>{displayName(m)}</span>
-                        <span className="truncate text-[12.5px] text-muted-foreground">@{m.username}</span>
+                        <span className={cn("truncate text-base", isSelected && "font-semibold")}>{displayName(m)}</span>
+                        <span className="truncate text-xs text-muted-foreground">@{m.username}</span>
                       </div>
                       {isSelected && <CheckIcon aria-hidden="true" className="size-5 shrink-0 text-[var(--app-tint)] stroke-[2.4]" />}
                     </button>

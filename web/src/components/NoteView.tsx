@@ -278,7 +278,7 @@ export function NoteView({ noteId }: { noteId: number }) {
           <button
             type="button"
             onClick={() => (project ? actions.selectProject(project.id) : actions.selectView("notes"))}
-            className="inline-flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground hover:text-foreground"
+            className="inline-flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
           >
             {project ? (
               <>
@@ -293,7 +293,7 @@ export function NoteView({ noteId }: { noteId: number }) {
             )}
             <ChevronRightIcon aria-hidden="true" className="size-3.5 opacity-60" />
           </button>
-          <span className="ml-auto hidden text-[12px] text-muted-foreground md:inline" aria-live="polite">
+          <span className="ml-auto hidden text-xs text-muted-foreground md:inline" aria-live="polite">
             {t(STATUS_KEYS[status], locale)}
           </span>
           <Menu presentation="auto" onAction={(value) => runAction(String(value))}>
@@ -307,7 +307,7 @@ export function NoteView({ noteId }: { noteId: number }) {
         </div>
 
         <div className="flex items-start gap-2.5">
-          {shown?.icon && <NoteIcon note={shown} className="pt-1 text-[30px] md:text-[26px]" />}
+          {shown?.icon && <NoteIcon note={shown} className="pt-1 text-2xl md:text-xl" />}
           <input
             id={`note-title-${noteId}`}
             value={title}
@@ -326,11 +326,11 @@ export function NoteView({ noteId }: { noteId: number }) {
             maxLength={200}
             placeholder={t("notes.untitled", locale)}
             aria-label={t("notes.untitled", locale)}
-            className="min-w-0 flex-1 bg-transparent text-[32px] leading-[1.15] font-bold tracking-[-0.03em] outline-none placeholder:text-muted-foreground/50 md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+            className="min-w-0 flex-1 bg-transparent text-2xl leading-[1.15] font-semibold tracking-heading outline-none placeholder:text-muted-foreground/50"
           />
         </div>
         {shown && (
-          <p className="text-[12.5px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {editedLine}
             <span className="md:hidden"> · {t(STATUS_KEYS[status], locale)}</span>
           </p>
@@ -338,7 +338,7 @@ export function NoteView({ noteId }: { noteId: number }) {
         {shown && <div className="flex flex-wrap items-center gap-2"><EntityTags variant="header" entity="notes" id={noteId} tags={shown.tags} projectId={shown.projectId} /></div>}
       </header>
 
-      <div ref={editorHost} className={cn("note-editor min-h-[40vh]", !loaded && "animate-pulse rounded-lg bg-muted/40")} />
+      <div ref={editorHost} className={cn("note-editor min-h-[40vh] max-w-[64ch]", !loaded && "animate-pulse rounded-lg bg-muted/40")} />
     </div>
   );
 }

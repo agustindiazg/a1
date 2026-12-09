@@ -58,7 +58,7 @@ export function ShortcutsDialog() {
                     {item.keys.map((k) => (
                       <kbd
                         key={k}
-                        className="rounded border bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground"
+                        className="rounded border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
                       >
                         {k}
                       </kbd>

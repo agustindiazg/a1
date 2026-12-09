@@ -207,7 +207,7 @@ function Group({ id, title, hint, children }: { id: string; title: string; hint:
   return (
     <section aria-labelledby={id} className="flex flex-col gap-4">
       <div className="flex flex-col gap-0.5 border-b pb-2">
-        <h3 id={id} className="text-[0.6875rem] font-semibold tracking-wide text-muted-foreground uppercase">
+        <h3 id={id} className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
           {title}
         </h3>
         <p className="text-xs text-muted-foreground">{hint}</p>

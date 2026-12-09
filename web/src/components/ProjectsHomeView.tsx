@@ -97,7 +97,7 @@ export function ProjectsHomeView() {
         <h1
           tabIndex={-1}
           data-list-heading
-          className="text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+          className="text-2xl leading-[1.12] font-semibold tracking-heading outline-none"
         >
           {t("nav.projects", locale)}
         </h1>
@@ -114,9 +114,9 @@ export function ProjectsHomeView() {
             <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--app-tint)] text-[var(--app-tint-foreground)]">
               <CalendarIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
             </span>
-            <span className="text-[24px] leading-none font-bold tracking-tight tabular-nums">{todayCount}</span>
+            <span className="text-xl leading-none font-semibold tracking-heading tabular-nums">{todayCount}</span>
           </div>
-          <span className="text-[14px] font-semibold text-muted-foreground">{t("nav.today", locale)}</span>
+          <span className="text-sm font-semibold text-muted-foreground">{t("nav.today", locale)}</span>
         </button>
 
         <button
@@ -128,9 +128,9 @@ export function ProjectsHomeView() {
             <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-red)] text-white">
               <CalendarDaysIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
             </span>
-            <span className="text-[24px] leading-none font-bold tracking-tight tabular-nums">{upcomingCount}</span>
+            <span className="text-xl leading-none font-semibold tracking-heading tabular-nums">{upcomingCount}</span>
           </div>
-          <span className="text-[14px] font-semibold text-muted-foreground">{t("nav.upcoming", locale)}</span>
+          <span className="text-sm font-semibold text-muted-foreground">{t("nav.upcoming", locale)}</span>
         </button>
 
         {hasSharedProject ? (
@@ -144,9 +144,9 @@ export function ProjectsHomeView() {
                 <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-gray)] text-white">
                   <InboxIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
                 </span>
-                <span className="text-[24px] leading-none font-bold tracking-tight tabular-nums">{allOpenCount}</span>
+                <span className="text-xl leading-none font-semibold tracking-heading tabular-nums">{allOpenCount}</span>
               </div>
-              <span className="text-[14px] font-semibold text-muted-foreground">{t("nav.all", locale)}</span>
+              <span className="text-sm font-semibold text-muted-foreground">{t("nav.all", locale)}</span>
             </button>
 
             <button
@@ -158,9 +158,9 @@ export function ProjectsHomeView() {
                 <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-purple)] text-white">
                   <UserCheckIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
                 </span>
-                <span className="text-[24px] leading-none font-bold tracking-tight tabular-nums">{assignedCount}</span>
+                <span className="text-xl leading-none font-semibold tracking-heading tabular-nums">{assignedCount}</span>
               </div>
-              <span className="text-[14px] font-semibold text-muted-foreground">{t("nav.assigned", locale)}</span>
+              <span className="text-sm font-semibold text-muted-foreground">{t("nav.assigned", locale)}</span>
             </button>
           </>
         ) : (
@@ -174,9 +174,9 @@ export function ProjectsHomeView() {
                 <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-gray)] text-white">
                   <InboxIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
                 </span>
-                <span className="text-[15px] font-semibold text-foreground">{t("nav.all", locale)}</span>
+                <span className="text-sm font-semibold text-foreground">{t("nav.all", locale)}</span>
               </div>
-              <span className="text-[20px] leading-none font-bold tracking-tight tabular-nums">{allOpenCount}</span>
+              <span className="text-lg leading-none font-semibold tracking-heading tabular-nums">{allOpenCount}</span>
             </div>
           </button>
         )}
@@ -184,7 +184,7 @@ export function ProjectsHomeView() {
 
       {/* My views: pages joining several projects */}
       <section className="flex flex-col gap-2.5">
-        <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
+        <h2 className="px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
           {t("views.section", locale)}
         </h2>
         <div className="ios-grouped-card">
@@ -202,13 +202,13 @@ export function ProjectsHomeView() {
                   className="inline-flex size-8 shrink-0 items-center justify-center rounded-full"
                   style={v.icon ? { background: "var(--color-muted)" } : { background: "var(--app-tint)", color: "#ffffff" }}
                 >
-                  {v.icon ? <span aria-hidden="true" className="text-[16px] leading-none">{v.icon}</span> : <LayersIcon aria-hidden="true" className="size-4 stroke-[2.2]" />}
+                  {v.icon ? <span aria-hidden="true" className="text-base leading-none">{v.icon}</span> : <LayersIcon aria-hidden="true" className="size-4 stroke-[2.2]" />}
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-[16px]">{v.name}</span>
+                  <span className="truncate text-base">{v.name}</span>
                   {names && <span className="truncate text-xs text-muted-foreground">{names}</span>}
                 </span>
-                {count > 0 && <span className="text-[15px] text-muted-foreground tabular-nums">{count}</span>}
+                {count > 0 && <span className="text-sm text-muted-foreground tabular-nums">{count}</span>}
                 <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/45" />
               </button>
             );
@@ -216,7 +216,7 @@ export function ProjectsHomeView() {
           <button
             type="button"
             onClick={() => setCreatingView(true)}
-            className="ios-grouped-row flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left text-[16px] font-semibold text-[var(--app-tint)] active:bg-muted/50"
+            className="ios-grouped-row flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left text-base font-semibold text-[var(--app-tint)] active:bg-muted/50"
           >
             <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--app-accent-soft)] text-[var(--app-tint)]">
               <PlusIcon aria-hidden="true" className="size-4.5 stroke-[2.35]" />
@@ -228,7 +228,7 @@ export function ProjectsHomeView() {
 
       {/* My projects inset grouped card + dedicated New Project CTA */}
       <section className="flex flex-col gap-2.5">
-        <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
+        <h2 className="px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
           {t("projects.myProjects", locale)}
         </h2>
         {activeProjects.length > 0 && (
@@ -251,7 +251,7 @@ export function ProjectsHomeView() {
           <button
             type="button"
             onClick={() => setCreatingProject(true)}
-            className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left text-[16px] font-semibold text-[var(--app-tint)] active:bg-muted/50"
+            className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left text-base font-semibold text-[var(--app-tint)] active:bg-muted/50"
           >
             <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--app-accent-soft)] text-[var(--app-tint)]">
               <PlusIcon aria-hidden="true" className="size-4.5 stroke-[2.35]" />
@@ -264,7 +264,7 @@ export function ProjectsHomeView() {
       {/* Archived projects */}
       {archivedProjects.length > 0 && (
         <Collapsible open={archivedOpen} onOpenChange={setArchivedOpen} className="flex flex-col gap-2">
-          <CollapsibleTrigger className="flex items-center gap-1.5 px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
+          <CollapsibleTrigger className="flex items-center gap-1.5 px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
             <ArchiveIcon aria-hidden="true" className="size-3.5" />
             <span>
               {t("nav.archived", locale)} ({archivedProjects.length})
@@ -444,7 +444,7 @@ function HomeProjectRow({
             style={project.icon ? { background: "var(--color-muted)" } : { background: color, color: "#ffffff" }}
           >
             {project.icon ? (
-              <span aria-hidden="true" className="text-[16px] leading-none">
+              <span aria-hidden="true" className="text-base leading-none">
                 {project.icon}
               </span>
             ) : (
@@ -452,14 +452,14 @@ function HomeProjectRow({
             )}
           </span>
 
-          <span className={cn("min-w-0 flex-1 truncate text-[16px]")}>
+          <span className={cn("min-w-0 flex-1 truncate text-base")}>
             {project.name}
             {project.members.length > 1 && <span className="sr-only">{t("sidebar.sharedSuffix", locale)}</span>}
           </span>
 
           {project.members.length > 1 && <UsersIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />}
           {unread && <span aria-label="New activity" className="size-2 shrink-0 rounded-full bg-[var(--app-tint)]" />}
-          {count > 0 && <span className="text-[15px] text-muted-foreground tabular-nums">{count}</span>}
+          {count > 0 && <span className="text-sm text-muted-foreground tabular-nums">{count}</span>}
           <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/45" />
         </button>
 

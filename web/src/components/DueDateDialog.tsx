@@ -256,7 +256,7 @@ export function DueDateDialog({ task, onClose }: Props) {
               <BellIcon aria-hidden="true" className="size-4 text-muted-foreground" />
               <span>{t("reminder.label", locale)}</span>
             </span>
-            <span className="text-[11.5px] text-muted-foreground">{t("reminder.personalHint", locale)}</span>
+            <span className="text-xs text-muted-foreground">{t("reminder.personalHint", locale)}</span>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {(
@@ -294,7 +294,7 @@ export function DueDateDialog({ task, onClose }: Props) {
               <span>{t("repeat.label", locale)}</span>
             </span>
             {repeatPreset !== "none" && (
-              <div className="inline-flex rounded-lg border bg-muted/50 p-0.5 text-[11px]" role="group">
+              <div className="inline-flex rounded-lg border bg-muted/50 p-0.5 text-xs" role="group">
                 <button
                   type="button"
                   aria-pressed={repeatMode === "schedule"}

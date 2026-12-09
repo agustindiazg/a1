@@ -514,7 +514,7 @@ export function TaskItem({
                   if (!matchMedia("(pointer: coarse)").matches) onStartEdit();
                 }}
                 className={cn(
-                  "block w-full text-left text-[16px] leading-[1.35] font-[450] break-words md:text-[14.5px] md:leading-[1.45] md:font-normal",
+                  "block w-full text-left text-base leading-[1.35] font-normal break-words md:text-sm md:leading-[1.45]",
                   onSelect ? "pointer-fine:cursor-pointer" : "pointer-fine:cursor-text",
                   task.done && "text-muted-foreground line-through",
                 )}
@@ -525,10 +525,10 @@ export function TaskItem({
                     aria-label={`${t("prio.label", locale)}: ${prioLabel}`}
                     title={`${t("prio.label", locale)}: ${prioLabel}`}
                     className={cn(
-                      "ml-1.5 inline-block text-[11px] font-bold tracking-tighter align-baseline",
-                      task.priority === 3 && "text-[var(--project-red)]",
-                      task.priority === 2 && "text-[var(--project-orange)]",
-                      task.priority === 1 && "text-[var(--project-blue)]",
+                      "ml-1.5 inline-block text-xs font-semibold tracking-headinger align-baseline",
+                      task.priority === 3 && "text-[var(--priority-3)]",
+                      task.priority === 2 && "text-[var(--priority-2)]",
+                      task.priority === 1 && "text-[var(--priority-1)]",
                     )}
                   >
                     {"!".repeat(task.priority)}
@@ -539,7 +539,7 @@ export function TaskItem({
             {!editing && (hasMetaLine || showQuickActions) && (
               <div
                 className={cn(
-                  "mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] leading-snug text-muted-foreground md:mt-0.5 md:text-[12px]",
+                  "mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm leading-snug text-muted-foreground md:mt-0.5 md:text-xs",
                   // A line that only holds the hover chips exists on desktop only (they never show on touch).
                   !hasMetaLine && "max-md:hidden pointer-coarse:hidden",
                 )}
@@ -555,7 +555,7 @@ export function TaskItem({
                       // On hover the action chips take over this line: they repeat the date, so this copy steps aside.
                       showQuickActions && "qa-hide-on-hover",
                       due?.tone === "overdue" && "font-medium text-destructive",
-                      due?.tone === "today" && "font-medium text-[var(--app-tint)]",
+                      due?.tone === "today" && "font-medium text-foreground",
                     )}
                   >
                     <CalendarIcon aria-hidden="true" className="size-3.5 md:size-3" />
@@ -570,7 +570,7 @@ export function TaskItem({
                     tabIndex={-1}
                     aria-expanded={subtasksExpanded}
                     onClick={() => setSubtasksExpanded((v) => !v)}
-                    className="inline-flex items-center gap-0.5 rounded-full border border-border/80 bg-muted/55 px-1.5 py-0.5 text-[11px] font-medium text-foreground/85 transition-colors hover:bg-muted"
+                    className="inline-flex items-center gap-0.5 rounded-full border border-border/80 bg-muted/55 px-1.5 py-0.5 text-xs font-medium text-foreground/85 transition-colors hover:bg-muted"
                   >
                     {subtasksExpanded ? (
                       <ChevronDownIcon aria-hidden="true" className="size-3" />
@@ -707,7 +707,7 @@ export function TaskItem({
             )}
           >
             {task.subtasks.map((sub) => (
-              <li key={sub.id} className="flex items-center gap-2 text-[13.5px] md:text-[13px]">
+              <li key={sub.id} className="flex items-center gap-2 text-sm">
                 <Checkbox
                   checked={sub.done}
                   onCheckedChange={(checked) => void actions.updateSubtask(task.id, sub.id, { done: checked === true })}

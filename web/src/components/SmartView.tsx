@@ -304,7 +304,7 @@ export function SmartView({
               <button
                 type="button"
                 onClick={() => actions.selectProject(l.id)}
-                className="inline-flex max-w-full items-center gap-1.5 text-[13px] font-semibold text-muted-foreground transition-colors hover:text-foreground"
+                className="inline-flex max-w-full items-center gap-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:text-foreground"
               >
                 <ProjectGlyph project={l} size="sm" />
                 <span className="truncate">{l.name}</span>
@@ -411,7 +411,7 @@ export function SmartView({
 
       <header className="flex flex-col gap-1">
         {mode === "today" && (
-          <span className="text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:hidden">
+          <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase md:hidden">
             {todaySubtitle}
           </span>
         )}
@@ -435,13 +435,13 @@ export function SmartView({
             <h1
               tabIndex={-1}
               data-list-heading
-              className="truncate text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+              className="truncate text-2xl leading-[1.12] font-semibold tracking-heading outline-none"
             >
               {isCustom && customView?.icon && <span className="mr-2" aria-hidden="true">{customView.icon}</span>}
               {heading}
             </h1>
             {mode === "today" && (
-              <span className="hidden text-[15px] font-medium text-muted-foreground md:inline">{todaySubtitle}</span>
+              <span className="hidden text-sm font-medium text-muted-foreground md:inline">{todaySubtitle}</span>
             )}
           </div>
           {sortable && (
@@ -480,14 +480,14 @@ export function SmartView({
                   style={l.icon ? { background: "var(--color-muted)" } : { background: l.color ? projectColorVar(l.color) : "var(--app-tint)", color: "#ffffff" }}
                 >
                   {l.icon ? (
-                    <span aria-hidden="true" className="text-[14px] leading-none">{l.icon}</span>
+                    <span aria-hidden="true" className="text-sm leading-none">{l.icon}</span>
                   ) : (
                     <ProjectGlyph project={{ ...l, color: null }} size="sm" className="text-white" />
                   )}
                 </button>
               ))}
             </div>
-            <span className="text-[13px] text-muted-foreground">
+            <span className="text-sm text-muted-foreground">
               {allProjects.length === 1 ? t("views.projectsOne", locale) : tf("views.projectsCount", { n: allProjects.length }, locale)}
             </span>
           </div>
@@ -561,8 +561,8 @@ export function SmartView({
       {isCustom && viewProjectIds?.length === 0 ? (
         <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
           <LayersIcon aria-hidden="true" className="mb-1 size-10 stroke-[1.5] text-muted-foreground/70" />
-          <p className="text-[17px] font-semibold text-foreground">{t("views.noProjects", locale)}</p>
-          <p className="max-w-xs text-[14px] text-muted-foreground">{t("views.noProjectsHint", locale)}</p>
+          <p className="text-base font-semibold text-foreground">{t("views.noProjects", locale)}</p>
+          <p className="max-w-xs text-sm text-muted-foreground">{t("views.noProjectsHint", locale)}</p>
           <Button variant="outline" size="sm" className="mt-2" onClick={() => setEditingView(true)}>
             <PencilIcon />
             {t("views.edit", locale)}
@@ -574,12 +574,12 @@ export function SmartView({
             {allOpenTasks.length > 0 ? (
               allTaskGroups(allOpenTasks, heading)
             ) : (
-              <p className="py-6 text-center text-[15px] text-muted-foreground">{t("task.allDone", locale)}</p>
+              <p className="py-6 text-center text-sm text-muted-foreground">{t("task.allDone", locale)}</p>
             )}
             {allDoneTasks.length > 0 && (
               <Collapsible open={completedOpen} onOpenChange={setCompletedOpen}>
                 <div className="flex items-center justify-between gap-2 px-1 md:px-0">
-                  <CollapsibleTrigger className="inline-flex items-center gap-1.5 py-1 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase hover:text-foreground">
+                  <CollapsibleTrigger className="inline-flex items-center gap-1.5 py-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase hover:text-foreground">
                     <ChevronRightIcon aria-hidden="true" className={cn("size-3.5 transition-transform", completedOpen && "rotate-90")} />
                     <span>
                       {t("task.completed", locale)} · {allDoneTasks.length}
@@ -595,8 +595,8 @@ export function SmartView({
         ) : (
           <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
             <InboxIcon aria-hidden="true" className="mb-1 size-10 stroke-[1.5] text-muted-foreground/70" />
-            <p className="text-[17px] font-semibold text-foreground">{t("smart.emptyAll", locale)}</p>
-            <p className="max-w-xs text-[14px] text-muted-foreground">{t(isCustom ? "views.emptyHint" : "smart.emptyAllHint", locale)}</p>
+            <p className="text-base font-semibold text-foreground">{t("smart.emptyAll", locale)}</p>
+            <p className="max-w-xs text-sm text-muted-foreground">{t(isCustom ? "views.emptyHint" : "smart.emptyAllHint", locale)}</p>
           </div>
         )
       ) : mode === "assigned" ? (
@@ -609,8 +609,8 @@ export function SmartView({
         ) : (
           <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
             <UserCheckIcon aria-hidden="true" className="mb-1 size-10 stroke-[1.5] text-muted-foreground/70" />
-            <p className="text-[17px] font-semibold text-foreground">{t("smart.emptyAssigned", locale)}</p>
-            <p className="max-w-xs text-[14px] text-muted-foreground">{t("smart.emptyAssignedHint", locale)}</p>
+            <p className="text-base font-semibold text-foreground">{t("smart.emptyAssigned", locale)}</p>
+            <p className="max-w-xs text-sm text-muted-foreground">{t("smart.emptyAssignedHint", locale)}</p>
           </div>
         )
       ) : mode === "today" ? (
@@ -619,12 +619,12 @@ export function SmartView({
             {overdue.length > 0 && (
               <section aria-label={t("smart.overdue", locale)} className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2 px-1 md:px-0">
-                  <h2 className="text-[12px] font-semibold tracking-wide text-destructive uppercase md:text-[12px]">
+                  <h2 className="text-xs font-semibold tracking-wide text-destructive uppercase">
                     {t("smart.overdue", locale)} · {overdue.length}
                   </h2>
                   <button
                     type="button"
-                    className="text-[13px] font-medium text-[var(--app-tint)] active:opacity-60 md:text-xs md:hover:underline"
+                    className="text-sm font-medium text-[var(--app-tint)] active:opacity-60 md:text-xs md:hover:underline"
                     onClick={rescheduleOverdueToToday}
                   >
                     {t("smart.moveAllToday", locale)}
@@ -638,7 +638,7 @@ export function SmartView({
             {todayTasks.length > 0 && (
               <section aria-label={t("nav.today", locale)} className="flex flex-col gap-2">
                 {overdue.length > 0 && (
-                  <h2 className="px-1 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
+                  <h2 className="px-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
                     {t("nav.today", locale)} · {todayTasks.length}
                   </h2>
                 )}
@@ -651,8 +651,8 @@ export function SmartView({
         ) : (
           <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
             <SunIcon aria-hidden="true" className="mb-1 size-10 stroke-[1.5] text-muted-foreground/70" />
-            <p className="text-[17px] font-semibold text-foreground">{t("smart.emptyToday", locale)}</p>
-            <p className="max-w-xs text-[14px] text-muted-foreground">{t("smart.emptyTodayHint", locale)}</p>
+            <p className="text-base font-semibold text-foreground">{t("smart.emptyToday", locale)}</p>
+            <p className="max-w-xs text-sm text-muted-foreground">{t("smart.emptyTodayHint", locale)}</p>
           </div>
         )
       ) : hasAnyUpcoming ? (
@@ -660,12 +660,12 @@ export function SmartView({
           {overdue.length > 0 && (
             <section aria-label={t("smart.overdue", locale)} className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2 px-1 md:px-0">
-                <h2 className="text-[12px] font-semibold tracking-wide text-destructive uppercase">
+                <h2 className="text-xs font-semibold tracking-wide text-destructive uppercase">
                   {t("smart.overdue", locale)} · {overdue.length}
                 </h2>
                 <button
                   type="button"
-                  className="text-[13px] font-medium text-[var(--app-tint)] active:opacity-60 md:text-xs md:hover:underline"
+                  className="text-sm font-medium text-[var(--app-tint)] active:opacity-60 md:text-xs md:hover:underline"
                   onClick={rescheduleOverdueToToday}
                 >
                   {t("smart.moveAllToday", locale)}
@@ -678,7 +678,7 @@ export function SmartView({
           )}
           {groupedDays.map(([day, dayTasks]) => (
             <section key={day} aria-label={formatDayHeading(day, locale)} className="flex flex-col gap-2">
-              <h2 className="px-1 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
+              <h2 className="px-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
                 {formatDayHeading(day, locale)}
               </h2>
               <div className="task-list-group">
@@ -688,7 +688,7 @@ export function SmartView({
           ))}
           {laterTasks.length > 0 && (
             <section aria-label={t("smart.later", locale)} className="flex flex-col gap-2">
-              <h2 className="px-1 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
+              <h2 className="px-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
                 {t("smart.later", locale)} · {laterTasks.length}
               </h2>
               <div className="task-list-group">
@@ -700,8 +700,8 @@ export function SmartView({
       ) : (
         <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
           <CalendarIcon aria-hidden="true" className="mb-1 size-10 stroke-[1.5] text-muted-foreground/70" />
-          <p className="text-[17px] font-semibold text-foreground">{t("smart.emptyUpcoming", locale)}</p>
-          <p className="max-w-xs text-[14px] text-muted-foreground">{t("smart.emptyUpcomingHint", locale)}</p>
+          <p className="text-base font-semibold text-foreground">{t("smart.emptyUpcoming", locale)}</p>
+          <p className="max-w-xs text-sm text-muted-foreground">{t("smart.emptyUpcomingHint", locale)}</p>
         </div>
       )}
 
@@ -776,15 +776,15 @@ export function SmartView({
                     </MenuItemIcon>
                   </MenuSubTrigger>
                   <MenuSubContent collisionPadding={8}>
-                    <MenuItem value="prio:3" className="text-[var(--project-red)]">
+                    <MenuItem value="prio:3" className="text-[var(--priority-3)]">
                       !!! {t("prio.high", locale)}
                       {live.priority === 3 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
                     </MenuItem>
-                    <MenuItem value="prio:2" className="text-[var(--project-orange)]">
+                    <MenuItem value="prio:2" className="text-[var(--priority-2)]">
                       !! {t("prio.medium", locale)}
                       {live.priority === 2 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
                     </MenuItem>
-                    <MenuItem value="prio:1" className="text-[var(--project-blue)]">
+                    <MenuItem value="prio:1" className="text-[var(--priority-1)]">
                       ! {t("prio.low", locale)}
                       {live.priority === 1 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
                     </MenuItem>

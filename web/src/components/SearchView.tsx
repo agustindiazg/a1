@@ -250,7 +250,7 @@ export function SearchView() {
         <h1
           tabIndex={-1}
           data-list-heading
-          className="text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+          className="text-2xl leading-[1.12] font-semibold tracking-heading outline-none"
         >
           {t("nav.searchShort", locale)}
         </h1>
@@ -283,12 +283,12 @@ export function SearchView() {
       </header>
 
       {sections.length === 0 ? (
-        <p className="py-12 text-center text-[15px] text-muted-foreground">{t("search.empty", locale)}</p>
+        <p className="py-12 text-center text-sm text-muted-foreground">{t("search.empty", locale)}</p>
       ) : (
         <div className="flex flex-col gap-5">
           {sections.map((section) => (
             <section key={section.key} aria-label={section.title} className="flex flex-col gap-2">
-              <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
+              <h2 className="px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
                 {section.title}
               </h2>
               <div className="ios-grouped-card md:rounded-none md:bg-transparent">
@@ -307,11 +307,11 @@ export function SearchView() {
                       <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-muted/70 text-muted-foreground">
                         {item.glyph ?? <Icon aria-hidden="true" className="size-4" />}
                       </span>
-                      <span className={cn("min-w-0 flex-1 truncate text-[16px] md:text-[14.5px]", item.group === "tasks" && item.dim && "line-through")}>
+                      <span className={cn("min-w-0 flex-1 truncate text-base md:text-sm", item.group === "tasks" && item.dim && "line-through")}>
                         {item.label}
                       </span>
                       {item.meta && (
-                        <span className="flex max-w-[38%] shrink-0 items-center gap-1 text-[13px] text-muted-foreground">
+                        <span className="flex max-w-[38%] shrink-0 items-center gap-1 text-sm text-muted-foreground">
                           {item.metaGlyph}
                           <span className="truncate">{item.meta}</span>
                         </span>

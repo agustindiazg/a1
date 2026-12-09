@@ -14,7 +14,7 @@ import type { Task } from "../../../shared/types.ts";
 // Same look as the row's metadata line (plain 12px text, 12px icons, no box), so the hover chips read as
 // that line made clickable, at exactly its height. The resets undo the kit's default button chrome on menu triggers.
 const chip =
-  "group/chip inline-flex h-auto min-h-0 cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent px-0.5 py-0 text-[12px] leading-snug font-normal whitespace-nowrap text-muted-foreground shadow-none transition-colors outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-open:text-foreground [&_svg]:size-3";
+  "group/chip inline-flex h-auto min-h-0 cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent px-0.5 py-0 text-xs leading-snug font-normal whitespace-nowrap text-muted-foreground shadow-none transition-colors outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-open:text-foreground [&_svg]:size-3";
 
 // Every chip's text sits in this span and is underlined from here: an underline set on the chip itself
 // doesn't reach text inside an inline-flex child (the menu chips' labels), so hover looked different per chip.
@@ -80,7 +80,7 @@ export function TaskQuickActions({ task, onAction }: { task: Task; onAction: (va
         }
         className={cn(
           due?.tone === "overdue" && "font-medium text-destructive hover:text-destructive",
-          due?.tone === "today" && "font-medium text-[var(--app-tint)] hover:text-[var(--app-tint)]",
+          due?.tone === "today" && "font-medium text-foreground hover:text-foreground",
         )}
         onAction={onAction}
       >
@@ -105,21 +105,21 @@ export function TaskQuickActions({ task, onAction }: { task: Task; onAction: (va
         icon={<FlagIcon className={cn(task.priority > 0 && "fill-current")} />}
         label={task.priority > 0 ? prioName : t("prio.label", locale)}
         className={cn(
-          task.priority === 3 && "text-[var(--project-red)] hover:text-[var(--project-red)]",
-          task.priority === 2 && "text-[var(--project-orange)] hover:text-[var(--project-orange)]",
-          task.priority === 1 && "text-[var(--project-blue)] hover:text-[var(--project-blue)]",
+          task.priority === 3 && "text-[var(--priority-3)] hover:text-[var(--priority-3)]",
+          task.priority === 2 && "text-[var(--priority-2)] hover:text-[var(--priority-2)]",
+          task.priority === 1 && "text-[var(--priority-1)] hover:text-[var(--priority-1)]",
         )}
         onAction={onAction}
       >
-        <MenuItem value="prio:3" className="text-[var(--project-red)]">
+        <MenuItem value="prio:3" className="text-[var(--priority-3)]">
           !!! {t("prio.high", locale)}
           {task.priority === 3 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
         </MenuItem>
-        <MenuItem value="prio:2" className="text-[var(--project-orange)]">
+        <MenuItem value="prio:2" className="text-[var(--priority-2)]">
           !! {t("prio.medium", locale)}
           {task.priority === 2 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
         </MenuItem>
-        <MenuItem value="prio:1" className="text-[var(--project-blue)]">
+        <MenuItem value="prio:1" className="text-[var(--priority-1)]">
           ! {t("prio.low", locale)}
           {task.priority === 1 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
         </MenuItem>

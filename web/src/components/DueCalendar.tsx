@@ -58,7 +58,7 @@ export function DueCalendar({ value, onChange }: { value: string | null; onChang
           {(index) => (
             <CalendarWeekday
               index={index}
-              className="h-7 text-center text-[11px] font-medium text-muted-foreground uppercase"
+              className="h-7 text-center text-xs font-medium text-muted-foreground uppercase"
             />
           )}
         </CalendarWeekdays>
@@ -72,7 +72,7 @@ export function DueCalendar({ value, onChange }: { value: string | null; onChang
               {(state) => (
                 <span
                   className={cn(
-                    "mx-auto flex size-9 cursor-pointer items-center justify-center rounded-full text-sm tabular-nums transition-colors group-focus-visible:ring-2 group-focus-visible:ring-ring md:size-8 md:text-[13px]",
+                    "mx-auto flex size-9 cursor-pointer items-center justify-center rounded-full text-sm tabular-nums transition-colors group-focus-visible:ring-2 group-focus-visible:ring-ring md:size-8 ",
                     state.selected
                       ? "bg-[var(--app-tint)] font-semibold text-[var(--app-tint-foreground)]"
                       : cn(

@@ -507,7 +507,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         <button
           type="button"
           onClick={() => actions.openDialog("share", project.id)}
-          className="inline-flex size-6 items-center justify-center rounded-full bg-muted text-[0.6875rem] font-medium text-muted-foreground ring-2 ring-[var(--app-canvas)] md:ring-background"
+          className="inline-flex size-6 items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground ring-2 ring-[var(--app-canvas)] md:ring-background"
           aria-label={`${project.members.length} members`}
         >
           +{project.members.length - 5}
@@ -577,7 +577,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
           <h1
             tabIndex={-1}
             data-list-heading
-            className="flex min-w-0 flex-1 items-center gap-2.5 text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+            className="flex min-w-0 flex-1 items-center gap-2.5 text-2xl leading-[1.12] font-semibold tracking-heading outline-none"
           >
             {(project.icon || project.color) && <ProjectGlyph project={project} size="lg" fallback={null} />}
             <span className="truncate">{project.name}</span>
@@ -602,7 +602,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         </div>
 
         {project.description && (
-          <p className="max-w-2xl whitespace-pre-wrap text-[14px] leading-snug text-muted-foreground">
+          <p className="max-w-2xl whitespace-pre-wrap text-sm leading-snug text-muted-foreground">
             {project.description}
           </p>
         )}
@@ -615,7 +615,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
               <button
                 type="button"
                 onClick={() => actions.openDialog("share", project.id)}
-                className="inline-flex items-center gap-0.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground active:opacity-60"
+                className="inline-flex items-center gap-0.5 text-sm text-muted-foreground transition-colors hover:text-foreground active:opacity-60"
               >
                 <span>{sharedSubtitle}</span>
                 <ChevronRightIcon aria-hidden="true" className="size-3.5 opacity-60 md:hidden" />
@@ -657,7 +657,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         <div className="flex flex-col gap-3" {...focusFix}>
           {all.some((task) => matchesTag(task, activeTag)) ? (
             <section className="flex flex-col gap-2">
-              <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">{t("tags.tasks", locale)}</h2>
+              <h2 className="px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">{t("tags.tasks", locale)}</h2>
               <TaskCard label={t("tags.tasks", locale)}>{all.filter((task) => matchesTag(task, activeTag)).map((task) => renderRow(task))}</TaskCard>
             </section>
           ) : !shownNotes.length && !shownLinks.length ? (
@@ -763,10 +763,10 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
               const toneCls =
                 tok.kind === "priority"
                   ? parsedDraft.priority === 3
-                    ? "border-[var(--project-red)]/35 bg-[var(--project-red)]/10 text-[var(--project-red)]"
+                    ? "border-[var(--priority-3)]/35 bg-[var(--priority-3)]/10 text-[var(--priority-3)]"
                     : parsedDraft.priority === 2
-                      ? "border-[var(--project-orange)]/35 bg-[var(--project-orange)]/10 text-[var(--project-orange)]"
-                      : "border-[var(--project-blue)]/35 bg-[var(--project-blue)]/10 text-[var(--project-blue)]"
+                      ? "border-[var(--priority-2)]/35 bg-[var(--priority-2)]/10 text-[var(--priority-2)]"
+                      : "border-[var(--priority-1)]/35 bg-[var(--priority-1)]/10 text-[var(--priority-1)]"
                   : "border-border bg-muted/45 text-foreground";
               return (
                 <span key={tok.kind} className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium", toneCls)}>
@@ -810,12 +810,12 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
       <div className="flex flex-col gap-6" {...focusFix}>
         {all.length === 0 ? (
           <div className="flex flex-col items-center gap-1 py-16 text-center">
-            <p className="text-[16px] font-medium text-foreground">
+            <p className="text-base font-medium text-foreground">
               {activeFilter !== null
                 ? tf("people.noneAssigned", { name: displayNameOf(activeFilter, t("common.deletedUser", locale)) }, locale)
                 : t("task.empty", locale)}
             </p>
-            {activeFilter === null && <p className="text-[14px] text-muted-foreground">{t("task.emptyHint", locale)}</p>}
+            {activeFilter === null && <p className="text-sm text-muted-foreground">{t("task.emptyHint", locale)}</p>}
           </div>
         ) : (
           <>
@@ -824,7 +824,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
                 {mainRows.map((task) => renderRow(task, mainRows))}
               </TaskCard>
             ) : (
-              <p className="py-6 text-center text-[15px] text-muted-foreground">{t("task.allDone", locale)}</p>
+              <p className="py-6 text-center text-sm text-muted-foreground">{t("task.allDone", locale)}</p>
             )}
             {done.length > 0 && (
               <CompletedSection open={expanded} onOpenChange={toggleCompleted} count={done.length} onClear={() => void clearCompleted()}>
@@ -905,15 +905,15 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
                     </MenuItemIcon>
                   </MenuSubTrigger>
                   <MenuSubContent collisionPadding={8}>
-                    <MenuItem value="prio:3" className="text-[var(--project-red)]">
+                    <MenuItem value="prio:3" className="text-[var(--priority-3)]">
                       !!! {t("prio.high", locale)}
                       {live.priority === 3 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
                     </MenuItem>
-                    <MenuItem value="prio:2" className="text-[var(--project-orange)]">
+                    <MenuItem value="prio:2" className="text-[var(--priority-2)]">
                       !! {t("prio.medium", locale)}
                       {live.priority === 2 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
                     </MenuItem>
-                    <MenuItem value="prio:1" className="text-[var(--project-blue)]">
+                    <MenuItem value="prio:1" className="text-[var(--priority-1)]">
                       ! {t("prio.low", locale)}
                       {live.priority === 1 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
                     </MenuItem>
@@ -1037,7 +1037,7 @@ function CompletedSection({
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
       <div className="flex items-center justify-between gap-2 px-1 md:px-0">
-        <CollapsibleTrigger className="inline-flex items-center gap-1.5 py-1 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase hover:text-foreground">
+        <CollapsibleTrigger className="inline-flex items-center gap-1.5 py-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase hover:text-foreground">
           <ChevronRightIcon aria-hidden="true" className={cn("size-3.5 transition-transform", open && "rotate-90")} />
           <span>
             {t("task.completed", locale)} · {count}
@@ -1045,7 +1045,7 @@ function CompletedSection({
         </CollapsibleTrigger>
         <button
           type="button"
-          className="text-[13px] font-medium text-muted-foreground hover:text-destructive md:text-xs"
+          className="text-sm font-medium text-muted-foreground hover:text-destructive md:text-xs"
           onClick={onClear}
         >
           {t("task.clear", locale)}

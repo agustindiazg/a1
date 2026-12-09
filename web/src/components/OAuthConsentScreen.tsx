@@ -109,7 +109,7 @@ export function OAuthConsentScreen() {
   }
 
   return (
-    <div className="flex min-h-full items-center justify-center bg-[var(--app-bg)] p-4">
+    <div className="flex min-h-full items-center justify-center bg-background p-4">
       <Card className="w-full max-w-md shadow-sm">
         {loading ? (
           <CardContent className="py-10 text-center text-sm text-muted-foreground">
@@ -142,7 +142,7 @@ export function OAuthConsentScreen() {
                 {tf("oauth.subtitle", { username: user?.username ?? "" }, locale)}
               </CardDescription>
               <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted-foreground">
-                <Badge variant="outline" className="font-mono text-[11px]">
+                <Badge variant="outline" className="font-mono text-xs">
                   {tf("oauth.redirectNote", { host: preview.redirectHost }, locale)}
                 </Badge>
                 {preview.clientUri && (
@@ -150,7 +150,7 @@ export function OAuthConsentScreen() {
                     href={preview.clientUri}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground"
+                    className="inline-flex items-center gap-1 text-[var(--app-tint)] underline underline-offset-2"
                   >
                     {new URL(preview.clientUri).hostname}
                     <ExternalLinkIcon className="size-3" />
@@ -185,7 +185,7 @@ export function OAuthConsentScreen() {
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <span className="font-medium">{t(meta.label, locale)}</span>
-                            <Badge variant="secondary" className="font-mono text-[10px]">
+                            <Badge variant="secondary" className="font-mono text-xs">
                               {scope}
                             </Badge>
                           </div>

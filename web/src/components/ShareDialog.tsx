@@ -358,7 +358,7 @@ export function ShareDialog({ project, open, onOpenChange, onClosed }: Props) {
                 choices.map(option)
               ) : (
                 <ComboboxGroup>
-                  <ComboboxGroupLabel className="px-2 pt-1.5 pb-1 text-[0.6875rem] font-medium tracking-wide text-muted-foreground uppercase">
+                  <ComboboxGroupLabel className="px-2 pt-1.5 pb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
                     {es ? "Tus contactos" : "Your people"}
                   </ComboboxGroupLabel>
                   {choices.map(option)}
@@ -421,7 +421,7 @@ export function ShareDialog({ project, open, onOpenChange, onClosed }: Props) {
             </div>
           ) : (
             <div className="ios-grouped-card flex items-center justify-between gap-3 px-4 py-3.5 md:rounded-lg md:border md:border-dashed md:bg-transparent md:px-3 md:py-2.5">
-              <p className="text-[13px] leading-snug text-muted-foreground md:text-xs">
+              <p className="text-sm leading-snug text-muted-foreground md:text-xs">
                 {es ? "Cualquiera con el enlace puede sumarse a este proyecto." : "Anyone with the link can join this project."}
               </p>
               <Button type="button" size="sm" variant="secondary" className="shrink-0 rounded-full px-3.5 md:rounded-md" disabled={inviteBusy} onClick={() => void createOrResetInvite()}>
@@ -504,11 +504,11 @@ export function ShareDialog({ project, open, onOpenChange, onClosed }: Props) {
           </div>
           <div className="flex items-start justify-between gap-3 px-5 pt-1 pb-3">
             <div className="min-w-0 flex-1">
-              <DrawerTitle className="flex min-w-0 items-center gap-2 text-[20px] leading-snug font-bold tracking-[-0.02em]">
+              <DrawerTitle className="flex min-w-0 items-center gap-2 text-lg leading-snug font-semibold tracking-heading">
                 {(project.icon || project.color) && <ProjectGlyph project={project} fallback={null} className="text-base" />}
                 <span className="truncate">{tf("share.title", { name: project.name }, locale)}</span>
               </DrawerTitle>
-              <DrawerDescription className="mt-1 text-[13px] leading-snug text-muted-foreground">
+              <DrawerDescription className="mt-1 text-sm leading-snug text-muted-foreground">
                 {es ? "Todos acá ven los cambios de este proyecto en vivo." : "Everyone here sees changes to this project live."}
               </DrawerDescription>
             </div>

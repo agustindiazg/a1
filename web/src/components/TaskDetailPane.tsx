@@ -472,7 +472,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
                   <UserAvatar key={m.id} user={m} size="xs" className="ring-2 ring-[var(--app-detail-header)]" />
                 ))}
                 {project.members.length > 3 && (
-                  <span className="inline-flex size-5 items-center justify-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground ring-2 ring-[var(--app-detail-header)]">
+                  <span className="inline-flex size-5 items-center justify-center rounded-full bg-muted text-xs font-semibold text-muted-foreground ring-2 ring-[var(--app-detail-header)]">
                     +{project.members.length - 3}
                   </span>
                 )}
@@ -549,7 +549,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
             onChange={(e) => onTitleChange(e.currentTarget.value)}
             onKeyDown={onTitleKeyDown}
             className={cn(
-              "min-h-[28px] w-full resize-none overflow-hidden bg-transparent text-[20px] leading-[1.28] font-bold tracking-[-0.02em] text-foreground outline-none placeholder:text-muted-foreground/60 md:text-[21px]",
+              "min-h-[28px] w-full resize-none overflow-hidden bg-transparent text-lg leading-[1.28] font-semibold tracking-heading text-foreground outline-none placeholder:text-muted-foreground/60 ",
               task.done && "text-muted-foreground line-through",
             )}
           />
@@ -588,7 +588,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
                 "task-detail-chip",
                 due || task.recurrence ? "task-detail-chip-filled" : "task-detail-chip-empty",
                 due?.tone === "overdue" && "text-destructive",
-                due?.tone === "today" && "text-[var(--app-tint)]",
+                due?.tone === "today" && "font-medium text-foreground",
               )}
             >
               <CalendarIcon aria-hidden="true" className="size-3.5 shrink-0" />
@@ -624,24 +624,24 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
               className={cn(
                 "task-detail-chip",
                 task.priority > 0 ? "task-detail-chip-filled" : "task-detail-chip-empty",
-                task.priority === 3 && "text-[var(--project-red)]",
-                task.priority === 2 && "text-[var(--project-orange)]",
-                task.priority === 1 && "text-[var(--project-blue)]",
+                task.priority === 3 && "text-[var(--priority-3)]",
+                task.priority === 2 && "text-[var(--priority-2)]",
+                task.priority === 1 && "text-[var(--priority-1)]",
               )}
             >
               {task.priority === 0 && <FlagIcon aria-hidden="true" className="size-3.5 shrink-0" />}
               <span>{prioText}</span>
             </MenuTrigger>
             <MenuContent align="start" collisionPadding={8}>
-              <MenuItem value="3" className="text-[var(--project-red)]">
+              <MenuItem value="3" className="text-[var(--priority-3)]">
                 !!! {t("prio.high", locale)}
                 {task.priority === 3 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
               </MenuItem>
-              <MenuItem value="2" className="text-[var(--project-orange)]">
+              <MenuItem value="2" className="text-[var(--priority-2)]">
                 !! {t("prio.medium", locale)}
                 {task.priority === 2 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
               </MenuItem>
-              <MenuItem value="1" className="text-[var(--project-blue)]">
+              <MenuItem value="1" className="text-[var(--priority-1)]">
                 ! {t("prio.low", locale)}
                 {task.priority === 1 && <CheckIcon aria-hidden="true" className="ml-auto size-3.5" />}
               </MenuItem>
@@ -724,7 +724,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
         >
           {subtaskTotal > 0 && (
             <>
-              <div className="flex items-center justify-between text-[11px] font-semibold tracking-wider text-muted-foreground/85 uppercase">
+              <div className="flex items-center justify-between text-xs font-semibold tracking-wider text-muted-foreground/85 uppercase">
                 <span>{t("subtask.heading", locale)}</span>
                 <span>{tf("subtask.progress", { done: subtaskDone, total: subtaskTotal }, locale)}</span>
               </div>
@@ -769,7 +769,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
                         }
                       }}
                       className={cn(
-                        "min-w-0 flex-1 bg-transparent text-[14px] leading-snug outline-none",
+                        "min-w-0 flex-1 bg-transparent text-sm leading-snug outline-none",
                         sub.done && "text-muted-foreground line-through",
                       )}
                     />
@@ -808,7 +808,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
               onPaste={(e) => void onSubtaskPaste(e)}
               placeholder={t("subtask.addPlaceholder", locale)}
               aria-label={t("subtask.addPlaceholder", locale)}
-              className="min-w-0 flex-1 bg-transparent py-1 text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground/70"
+              className="min-w-0 flex-1 bg-transparent py-1 text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
             />
           </form>
         </section>
@@ -826,8 +826,8 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
                 {note?.icon ? <span aria-hidden="true">{note.icon}</span> : <NotebookTextIcon aria-hidden="true" className="size-4" />}
               </span>
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-[14px] font-medium">{note ? note.title : t("notes.createForTask", locale)}</span>
-                <span className="line-clamp-2 text-[12.5px] text-muted-foreground">
+                <span className="truncate text-sm font-medium">{note ? note.title : t("notes.createForTask", locale)}</span>
+                <span className="line-clamp-2 text-xs text-muted-foreground">
                   {note ? note.excerpt || t("notes.open", locale) : t("notes.createForTaskHint", locale)}
                 </span>
               </span>
@@ -839,8 +839,8 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
       {/* Quiet footer: access info + created/activity metadata + quick delete */}
       <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-border/75 bg-[var(--app-detail-header)]/65 px-5 py-3 md:px-6">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="truncate text-[12px] text-muted-foreground">{accessSummary}</span>
-          <span className="truncate text-[11px] text-muted-foreground/75">{activityLine}</span>
+          <span className="truncate text-xs text-muted-foreground">{accessSummary}</span>
+          <span className="truncate text-xs text-muted-foreground/75">{activityLine}</span>
         </div>
         <Button
           type="button"

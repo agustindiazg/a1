@@ -76,7 +76,7 @@ function ActivityChart({ history, days, labels }: { history: AdminSummary["histo
           <Tooltip content={() => null} cursor={false} isAnimationActive={false} />
           <ActiveDay onChange={setActive} />
           {!activeRow && total > 0 && <ReferenceLine y={average} stroke="var(--adm-muted)" strokeDasharray="4 4"
-            label={{ value: es ? "Promedio" : "Average", position: "insideTopLeft", fill: "var(--adm-muted)", fontSize: 11 }} />}
+            label={{ value: es ? "Promedio" : "Average", position: "insideTopLeft", fill: "var(--adm-muted)", fontSize: 12 }} />}
           <Bar dataKey={series} name={labels[series]} fill={seriesColors[series]} radius={days === 7 ? [6, 6, 0, 0] : [3, 3, 0, 0]} isAnimationActive={false}>
             {history.map(d => <Cell key={d.day} fillOpacity={!activeRow || activeRow.day === d.day ? 1 : 0.3} />)}
           </Bar>

@@ -10,12 +10,12 @@ const variants = {
   outline: "shadow-xs",
   secondary: "border-transparent bg-muted hover:bg-muted/70",
   ghost: "border-transparent bg-transparent shadow-none hover:bg-muted",
-  destructive: "border-transparent bg-destructive text-white hover:bg-destructive/90",
+  destructive: "border-transparent bg-destructive text-destructive-foreground hover:bg-destructive/90",
 } as const;
 
 const sizes = {
   default: "h-9 px-4",
-  sm: "h-8 px-3 text-[0.8125rem]",
+  sm: "h-8 px-3 text-sm",
   lg: "h-10 px-6",
   icon: "size-9 p-0",
   "icon-sm": "size-8 p-0",

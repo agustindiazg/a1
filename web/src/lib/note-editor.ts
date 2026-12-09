@@ -295,17 +295,17 @@ function parseLink(url: string): NoteLinkTarget | null {
 }
 
 const theme = EditorView.theme({
-  "&": { fontSize: "16px", color: "var(--color-foreground)", backgroundColor: "transparent" },
+  "&": { fontSize: "var(--text-base)", color: "var(--color-foreground)", backgroundColor: "transparent" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.65", overflow: "visible" },
   ".cm-content": { padding: "4px 0 40vh", caretColor: "var(--color-foreground)" },
   ".cm-line": { padding: "0" },
   ".cm-placeholder": { color: "var(--color-muted-foreground)" },
-  ".cm-md-h": { fontWeight: "650", letterSpacing: "-0.015em" },
-  ".cm-md-h1": { fontSize: "1.6em", lineHeight: "1.3", paddingTop: "0.6em" },
-  ".cm-md-h2": { fontSize: "1.3em", lineHeight: "1.35", paddingTop: "0.5em" },
-  ".cm-md-h3": { fontSize: "1.1em", paddingTop: "0.35em" },
-  ".cm-md-strong": { fontWeight: "650" },
+  ".cm-md-h": { fontWeight: "600", letterSpacing: "var(--tracking-heading)" },
+  ".cm-md-h1": { fontSize: "var(--text-2xl)", lineHeight: "1.3", paddingTop: "0.6em" },
+  ".cm-md-h2": { fontSize: "var(--text-lg)", lineHeight: "1.35", paddingTop: "0.5em" },
+  ".cm-md-h3": { fontSize: "var(--text-base)", paddingTop: "0.35em" },
+  ".cm-md-strong": { fontWeight: "600" },
   ".cm-md-em": { fontStyle: "italic" },
   ".cm-md-strike": { textDecoration: "line-through", color: "var(--color-muted-foreground)" },
   ".cm-md-code": {
@@ -322,7 +322,7 @@ const theme = EditorView.theme({
     padding: "0 10px !important",
   },
   ".cm-md-mark, .cm-md-listmark": { color: "var(--color-muted-foreground)" },
-  ".cm-md-link": { color: "var(--app-tint, #2563eb)", textDecoration: "underline", textDecorationColor: "color-mix(in oklab, currentColor 35%, transparent)", textUnderlineOffset: "3px" },
+  ".cm-md-link": { color: "var(--app-tint)", textDecoration: "underline", textDecorationColor: "color-mix(in oklab, currentColor 35%, transparent)", textUnderlineOffset: "3px" },
   ".cm-md-quote": { borderLeft: "3px solid var(--color-border)", paddingLeft: "12px !important", color: "var(--color-muted-foreground)" },
   ".cm-md-hr": { borderBottom: "1px solid var(--color-border)", lineHeight: "0.9" },
   ".cm-md-task-done": { color: "var(--color-muted-foreground)", textDecoration: "line-through", textDecorationColor: "color-mix(in oklab, currentColor 45%, transparent)" },
@@ -338,8 +338,8 @@ const theme = EditorView.theme({
     boxSizing: "border-box",
   },
   ".cm-md-checkbox.is-checked": {
-    backgroundColor: "var(--app-tint, #2563eb)",
-    borderColor: "var(--app-tint, #2563eb)",
+    backgroundColor: "var(--app-tint)",
+    borderColor: "var(--app-tint)",
     backgroundImage:
       "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.6 2.5L12 5.5' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\")",
     backgroundSize: "100% 100%",

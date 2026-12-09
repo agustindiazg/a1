@@ -207,8 +207,8 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
             <DrawerHandle aria-label={t("common.cancel", locale)} />
           </div>
           <div className="flex flex-col gap-1 px-5 pt-1 pb-3">
-            <DrawerTitle className="text-[20px] leading-snug font-bold tracking-[-0.02em]">{t("danger.deleteTitle", locale)}</DrawerTitle>
-            <DrawerDescription className="mt-1 text-[13px] leading-snug text-muted-foreground">{t("danger.deleteIntro", locale)}</DrawerDescription>
+            <DrawerTitle className="text-lg leading-snug font-semibold tracking-heading">{t("danger.deleteTitle", locale)}</DrawerTitle>
+            <DrawerDescription className="mt-1 text-sm leading-snug text-muted-foreground">{t("danger.deleteIntro", locale)}</DrawerDescription>
           </div>
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-6">
             {formBody}

@@ -207,7 +207,7 @@ export function SettingsView() {
         <h1
           tabIndex={-1}
           data-settings-heading
-          className="text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+          className="text-2xl leading-[1.12] font-semibold tracking-heading outline-none"
         >
           {t("settings.title", locale)}
         </h1>
@@ -258,7 +258,7 @@ export function SettingsView() {
             <button
               type="button"
               onClick={() => (user.guest ? setGuestSignOutOpen(true) : void actions.signOut())}
-              className="flex min-h-[50px] w-full items-center justify-center gap-2 px-4 py-3 text-[16px] font-medium text-destructive active:bg-muted/50"
+              className="flex min-h-[50px] w-full items-center justify-center gap-2 px-4 py-3 text-base font-medium text-destructive active:bg-muted/50"
             >
               <LogOutIcon aria-hidden="true" className="size-4.5" />
               <span>{t("account.signOut", locale)}</span>
@@ -275,8 +275,8 @@ export function SettingsView() {
           </div>
           <div className="flex flex-col gap-4 px-5 pt-2 pb-6">
             <div className="flex flex-col gap-1.5 text-center">
-              <DrawerTitle className="text-[18px] font-semibold tracking-tight">{t("guest.signOutTitle", locale)}</DrawerTitle>
-              <DrawerDescription className="text-[14px] leading-relaxed text-muted-foreground">
+              <DrawerTitle className="text-base font-semibold tracking-heading">{t("guest.signOutTitle", locale)}</DrawerTitle>
+              <DrawerDescription className="text-sm leading-relaxed text-muted-foreground">
                 {tf("guest.signOutBody", { name: `@${user.username}` }, locale)}
               </DrawerDescription>
             </div>
@@ -287,7 +287,7 @@ export function SettingsView() {
                   setGuestSignOutOpen(false);
                   actions.openSettings("account");
                 }}
-                className={buttonVariants({ variant: "default", className: "h-12 w-full rounded-2xl text-[16px] font-semibold" })}
+                className={buttonVariants({ variant: "default", className: "h-12 w-full rounded-2xl text-base font-semibold" })}
               >
                 {t("guest.saveAccount", locale)}
               </button>
@@ -297,11 +297,11 @@ export function SettingsView() {
                   setGuestSignOutOpen(false);
                   void actions.signOut();
                 }}
-                className={buttonVariants({ variant: "destructive", className: "h-12 w-full rounded-2xl text-[16px] font-semibold" })}
+                className={buttonVariants({ variant: "destructive", className: "h-12 w-full rounded-2xl text-base font-semibold" })}
               >
                 {t("guest.signOutAnyway", locale)}
               </button>
-              <DrawerClose className={buttonVariants({ variant: "secondary", className: "h-12 w-full rounded-2xl text-[16px] font-medium" })}>
+              <DrawerClose className={buttonVariants({ variant: "secondary", className: "h-12 w-full rounded-2xl text-base font-medium" })}>
                 {t("common.cancel", locale)}
               </DrawerClose>
             </div>
@@ -334,13 +334,13 @@ function SettingsCard({
           id={headingId}
           tabIndex={-1}
           className={cn(
-            "text-[12px] font-semibold tracking-wide uppercase outline-none",
+            "text-xs font-semibold tracking-wide uppercase outline-none",
             danger ? "text-destructive" : "text-muted-foreground",
           )}
         >
           {title}
         </h2>
-        <p className="text-[13px] leading-snug text-muted-foreground/85">{description}</p>
+        <p className="text-sm leading-snug text-muted-foreground/85">{description}</p>
       </div>
 
       <div
@@ -1361,7 +1361,7 @@ function HelpSection() {
         >
           <KeyboardIcon aria-hidden="true" />
           {t("help.viewShortcuts", locale)}
-          <kbd className="ml-1 rounded border bg-muted px-1 py-0.5 font-mono text-[0.625rem] text-muted-foreground">?</kbd>
+          <kbd className="ml-1 rounded border bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">?</kbd>
         </Button>
       </li>
       <li className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">

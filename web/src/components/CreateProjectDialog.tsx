@@ -108,7 +108,7 @@ export function CreateProjectDialog({ open, onOpenChange, onCreated }: Props) {
             }
           >
             {icon ? (
-              <span className="text-[30px] leading-none">{icon}</span>
+              <span className="text-2xl leading-none">{icon}</span>
             ) : (
               <ListIcon className="size-7 stroke-[2.2]" />
             )}
@@ -123,7 +123,7 @@ export function CreateProjectDialog({ open, onOpenChange, onCreated }: Props) {
             required
             maxLength={100}
             autoComplete="off"
-            className="h-11 w-full rounded-xl bg-[var(--app-surface)] text-center text-base font-semibold md:h-10 md:rounded-lg md:bg-muted/45 md:text-[15px]"
+            className="h-11 w-full rounded-xl bg-[var(--app-surface)] text-center text-base font-semibold md:h-10 md:rounded-lg md:bg-muted/45 md:text-sm"
           />
         </div>
 

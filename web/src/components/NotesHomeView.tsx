@@ -57,7 +57,7 @@ export function NotesHomeView() {
         <h1
           tabIndex={-1}
           data-list-heading
-          className="text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+          className="text-2xl leading-[1.12] font-semibold tracking-heading outline-none"
         >
           {t("nav.notes", locale)}
         </h1>
@@ -76,7 +76,7 @@ export function NotesHomeView() {
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("notes.searchPlaceholder", locale)}
             aria-label={t("notes.searchPlaceholder", locale)}
-            className="h-full min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground md:text-[14px]"
+            className="h-full min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:text-sm"
           />
         </label>
       )}
@@ -85,18 +85,18 @@ export function NotesHomeView() {
         searchNotes.length > 0 ? (
           <NoteList notes={searchNotes} snippets={snippets} />
         ) : (
-          <p className="px-1 text-[14px] text-muted-foreground">{t("notes.noResults", locale)}</p>
+          <p className="px-1 text-sm text-muted-foreground">{t("notes.noResults", locale)}</p>
         )
       ) : groups.total === 0 ? (
         <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
           <NotebookTextIcon aria-hidden="true" className="mb-1 size-10 stroke-[1.5] text-muted-foreground/70" />
-          <p className="text-[17px] font-semibold text-foreground">{t("notes.empty", locale)}</p>
-          <p className="max-w-xs text-[14px] text-muted-foreground">{t("notes.emptyHint", locale)}</p>
+          <p className="text-base font-semibold text-foreground">{t("notes.empty", locale)}</p>
+          <p className="max-w-xs text-sm text-muted-foreground">{t("notes.emptyHint", locale)}</p>
         </div>
       ) : (
         <>
           <section className="flex flex-col gap-2">
-            <h2 className="flex items-center gap-1.5 px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
+            <h2 className="flex items-center gap-1.5 px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
               <LockIcon aria-hidden="true" className="size-3.5" />
               {t("notes.private", locale)}
             </h2>
@@ -106,7 +106,7 @@ export function NotesHomeView() {
             const project = projects.get(projectId)!;
             return (
               <section key={projectId} className="flex flex-col gap-2">
-                <h2 className="flex items-center gap-1.5 px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
+                <h2 className="flex items-center gap-1.5 px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
                   <button type="button" onClick={() => actions.selectProject(projectId)} className="inline-flex items-center gap-1.5 hover:text-foreground">
                     {(project.icon || project.color) && <ProjectGlyph project={project} size="sm" fallback={null} />}
                     {project.name}

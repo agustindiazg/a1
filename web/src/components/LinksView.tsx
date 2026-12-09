@@ -40,7 +40,7 @@ function ContainerPicker({ value, onChange, projects }: {
   );
 }
 
-const captureInput = "w-full border-0 bg-transparent px-4 py-3 text-[17px] leading-snug text-foreground outline-none placeholder:text-muted-foreground";
+const captureInput = "w-full border-0 bg-transparent px-4 py-3 text-base leading-snug text-foreground outline-none placeholder:text-muted-foreground";
 
 function LinkEditor({ projectId, link, onClose }: { projectId: number | null; link?: SavedLink; onClose: () => void }) {
   const { projects } = useStore();
@@ -111,7 +111,7 @@ function LinkEditor({ projectId, link, onClose }: { projectId: number | null; li
           <div className="flex shrink-0 flex-col items-center pt-2.5 pb-1.5"><DrawerHandle aria-label={sheetTitle} /></div>
           <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-1 pb-3">
             <DrawerClose className="ios-sheet-close" disabled={pending} aria-label={t("common.cancel", locale)}><XIcon aria-hidden="true" /></DrawerClose>
-            <DrawerTitle className="text-[17px] font-semibold tracking-[-0.015em]">{sheetTitle}</DrawerTitle>
+            <DrawerTitle className="text-base font-semibold tracking-heading">{sheetTitle}</DrawerTitle>
             <button type="submit" form={formId} disabled={pending || !canSave} aria-label={submitLabel} className="ios-sheet-confirm"><CheckIcon aria-hidden="true" /></button>
           </div>
           {form}
@@ -151,7 +151,7 @@ function LinkDetails({ link, onClose, onMove }: { link: SavedLink; onClose: () =
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex min-w-0 items-center gap-3">
           <span aria-hidden="true" className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground"><LinkIcon className="size-5" /></span>
-          <h3 className="min-w-0 break-words text-[22px] leading-tight font-semibold tracking-tight">{link.title}</h3>
+          <h3 className="min-w-0 break-words text-lg leading-tight font-semibold tracking-heading">{link.title}</h3>
         </div>
         <div className="ios-grouped-card md:rounded-lg md:border">
           <div className="ios-grouped-row px-3.5 py-3">
@@ -274,14 +274,14 @@ export function useVisibleLinks() {
   return { links: links?.filter((link) => link.projectId === null || projects.has(link.projectId)) ?? null, projects, failed };
 }
 
-const groupHeading = "flex items-center gap-1.5 px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0";
+const groupHeading = "flex items-center gap-1.5 px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0";
 
 function LoadError() {
   const locale = useLocale();
   return (
     <p role="status" className="text-sm text-muted-foreground">
       {t("links.loadError", locale)}{" "}
-      <button type="button" className="underline" onClick={() => actions.invalidateLinks()}>{t("links.retry", locale)}</button>
+      <button type="button" className="text-[var(--app-tint)] underline" onClick={() => actions.invalidateLinks()}>{t("links.retry", locale)}</button>
     </p>
   );
 }
@@ -303,7 +303,7 @@ export function LinksHomeView() {
     <div className="task-view mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-8">
       <div aria-hidden="true" className="ios-mobile-topbar flex items-center justify-end gap-2 md:hidden" />
       <header className="flex items-center justify-between gap-2">
-        <h1 tabIndex={-1} data-list-heading className="text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]">
+        <h1 tabIndex={-1} data-list-heading className="text-2xl leading-[1.12] font-semibold tracking-heading outline-none">
           {t("nav.links", locale)}
         </h1>
         <Button size="sm" className="hidden md:inline-flex" onClick={() => actions.openLinkComposer()}>
@@ -317,7 +317,7 @@ export function LinksHomeView() {
           <input
             type="search" value={query} onChange={(event) => setQuery(event.target.value)}
             placeholder={t("links.search", locale)} aria-label={t("links.search", locale)}
-            className="h-full min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground md:text-[14px]"
+            className="h-full min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:text-sm"
           />
         </label>
       )}
@@ -327,11 +327,11 @@ export function LinksHomeView() {
       {links?.length === 0 && (
         <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
           <LinkIcon aria-hidden="true" className="mb-1 size-10 stroke-[1.5] text-muted-foreground/70" />
-          <p className="text-[17px] font-semibold text-foreground">{t("links.none", locale)}</p>
-          <p className="max-w-xs text-[14px] text-muted-foreground">{t("links.emptyHint", locale)}</p>
+          <p className="text-base font-semibold text-foreground">{t("links.none", locale)}</p>
+          <p className="max-w-xs text-sm text-muted-foreground">{t("links.emptyHint", locale)}</p>
         </div>
       )}
-      {needle && groups.size === 0 && Boolean(links?.length) && <p className="px-1 text-[14px] text-muted-foreground">{t("links.noResults", locale)}</p>}
+      {needle && groups.size === 0 && Boolean(links?.length) && <p className="px-1 text-sm text-muted-foreground">{t("links.noResults", locale)}</p>}
       {groups.has(null) && (
         <section className="flex flex-col gap-2">
           <h2 className={groupHeading}><LockIcon aria-hidden="true" className="size-3.5" />{t("links.privateGroup", locale)}</h2>

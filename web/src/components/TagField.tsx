@@ -77,11 +77,11 @@ function TagTrigger({ variant, tags, colors }: { variant: TagVariant; tags: read
         aria-label={label}
         className="flex h-auto min-h-[50px] w-full items-center justify-between gap-3 rounded-none border-0 bg-transparent px-4 py-2.5 text-left font-normal whitespace-normal shadow-none hover:bg-transparent active:bg-muted/40 md:hover:bg-muted/40"
       >
-        <span className="inline-flex shrink-0 items-center gap-2 text-[15px] text-muted-foreground">
+        <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground">
           <TagIcon aria-hidden="true" className="size-4" />
           {t("tags.label", locale)}
         </span>
-        <span className="flex min-w-0 items-center gap-2 text-[15px] font-medium text-foreground">
+        <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
           {tags.length ? (
             <TagPills tags={tags} colors={colors} className="flex-nowrap justify-end overflow-hidden" />
           ) : (
@@ -447,7 +447,7 @@ export function TagFilterItems({ tags, active, colorsOf }: { tags: readonly stri
   if (!tags.length) return null;
   return (
     <MenuGroup>
-      <MenuGroupLabel className="text-[0.6875rem] font-medium tracking-wide uppercase">{t("tags.filter", locale)}</MenuGroupLabel>
+      <MenuGroupLabel className="text-xs font-medium tracking-wide uppercase">{t("tags.filter", locale)}</MenuGroupLabel>
       {tags.map((tag) => {
         const key = tagKey(tag);
         return (

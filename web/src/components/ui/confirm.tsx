@@ -74,8 +74,8 @@ export function ConfirmDialog() {
           </div>
           <div className="flex flex-col gap-4 px-5 pt-2 pb-6">
             <div className="flex flex-col gap-1.5 text-center">
-              <DrawerTitle className="text-[18px] font-semibold tracking-tight">{payload?.title}</DrawerTitle>
-              <DrawerDescription className="text-[14px] leading-relaxed text-muted-foreground">
+              <DrawerTitle className="text-base font-semibold tracking-heading">{payload?.title}</DrawerTitle>
+              <DrawerDescription className="text-sm leading-relaxed text-muted-foreground">
                 {payload?.description}
               </DrawerDescription>
             </div>
@@ -85,7 +85,7 @@ export function ConfirmDialog() {
                 onClick={() => settle(true)}
                 className={buttonVariants({
                   variant: payload?.destructive ? "destructive" : "default",
-                  className: "h-12 w-full rounded-2xl text-[16px] font-semibold",
+                  className: "h-12 w-full rounded-2xl text-base font-semibold",
                 })}
               >
                 {payload?.action}
@@ -93,7 +93,7 @@ export function ConfirmDialog() {
               <DrawerClose
                 className={buttonVariants({
                   variant: "secondary",
-                  className: "h-12 w-full rounded-2xl text-[16px] font-medium",
+                  className: "h-12 w-full rounded-2xl text-base font-medium",
                 })}
               >
                 {t("common.cancel", locale)}

@@ -306,28 +306,28 @@ export function ApiTokensSection() {
             <button
               type="button"
               onClick={() => void copy(claudeCodeSnippet, t("tokens.claudeCodeCopied"))}
-              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
+              className="rounded-sm text-[var(--app-tint)] underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
             >
               {t("tokens.copyClaudeCode", locale)}
             </button>
             <button
               type="button"
               onClick={() => void copy(mcpSnippet, t("tokens.mcpCopied"))}
-              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
+              className="rounded-sm text-[var(--app-tint)] underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
             >
               {t("tokens.copyMcp", locale)}
             </button>
             <button
               type="button"
               onClick={() => void copy(mcpReadonlySnippet, t("tokens.mcpReadonlyCopied"))}
-              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
+              className="rounded-sm text-[var(--app-tint)] underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
             >
               {t("tokens.copyMcpReadonly", locale)}
             </button>
             <button
               type="button"
               onClick={() => void copy(curlSnippet, t("tokens.curlCopied"))}
-              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
+              className="rounded-sm text-[var(--app-tint)] underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
             >
               {t("tokens.copyCurl", locale)}
             </button>
@@ -384,12 +384,12 @@ export function ApiTokensSection() {
                     </p>
                     <div className="flex flex-wrap gap-1 pt-0.5">
                       {tok.scopes.map((scope) => (
-                        <Badge key={scope} variant="secondary" className="font-mono text-[11px]">
+                        <Badge key={scope} variant="secondary" className="font-mono text-xs">
                           {scope}
                         </Badge>
                       ))}
                       {projectLabel && (
-                        <Badge variant="outline" className="text-[11px]">
+                        <Badge variant="outline" className="text-xs">
                           {projectLabel}
                         </Badge>
                       )}

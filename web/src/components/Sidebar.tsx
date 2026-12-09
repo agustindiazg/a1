@@ -198,7 +198,7 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
     <div className="flex h-full flex-col gap-3 p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
       <div className="flex items-center gap-2 px-2 pt-1">
         <img src={APP_ICON_URL} alt="" className="size-6" />
-        <span className="font-semibold">A1 Todo</span>
+        <span className="text-base font-semibold">A1 Todo</span>
         <ConnectionBadge status={status} pendingOps={pendingOps} />
         {collapsible && (
           <Button
@@ -225,7 +225,7 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
       >
         <SearchIcon aria-hidden="true" className="size-3.5 shrink-0" />
         <span className="flex-1 text-left">{t("nav.search", locale)}</span>
-        <kbd className="hidden rounded border bg-muted px-1 py-0.5 font-mono text-[0.625rem] sm:inline">⌘K</kbd>
+        <kbd className="hidden rounded border bg-muted px-1 py-0.5 font-mono text-xs sm:inline">⌘K</kbd>
       </button>
 
       <nav aria-label="Projects" className="flex flex-1 flex-col gap-0.5 overflow-y-auto">
@@ -294,7 +294,7 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
           )}
         </div>
 
-        <div className="flex items-center justify-between px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase">
+        <div className="flex items-center justify-between px-2 pt-2 pb-1 text-xs font-semibold tracking-wider text-muted-foreground/80 uppercase">
           {t("views.section", locale)}
           <Button variant="ghost" size="icon-sm" className="size-6" aria-label={t("views.new", locale)} onClick={() => setCreatingView(true)}>
             <PlusIcon />
@@ -317,7 +317,7 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
             <button
               type="button"
               onClick={() => setCreatingView(true)}
-              className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13.5px] text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
+              className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
             >
               <LayersIcon className="size-4 shrink-0" aria-hidden="true" />
               <span className="flex-1 truncate">{t("views.new", locale)}</span>
@@ -325,7 +325,7 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
           )}
         </div>
 
-        <div className="flex items-center justify-between px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase">
+        <div className="flex items-center justify-between px-2 pt-2 pb-1 text-xs font-semibold tracking-wider text-muted-foreground/80 uppercase">
           {t("nav.projects", locale)}
           <Button variant="ghost" size="icon-sm" className="size-6" aria-label={t("nav.newProject", locale)} onClick={() => setCreating(true)}>
             <PlusIcon />
@@ -429,12 +429,12 @@ function CustomViewRow({ view, active, count, onSelect }: { view: CustomView; ac
       aria-current={active ? "page" : undefined}
       onClick={onSelect}
       className={cn(
-        "flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13.5px] transition-colors outline-none hover:bg-muted/80 focus-visible:ring-[3px] focus-visible:ring-ring",
+        "flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm transition-colors outline-none hover:bg-muted/80 focus-visible:ring-[3px] focus-visible:ring-ring",
         active ? "sidebar-nav-active hover:bg-[var(--app-accent-soft)]" : "text-muted-foreground hover:text-foreground",
       )}
     >
       {view.icon ? (
-        <span className="inline-flex size-4 shrink-0 items-center justify-center text-[14px] leading-none" aria-hidden="true">
+        <span className="inline-flex size-4 shrink-0 items-center justify-center text-sm leading-none" aria-hidden="true">
           {view.icon}
         </span>
       ) : (
@@ -465,7 +465,7 @@ function SmartViewRow({
       aria-current={active ? "page" : undefined}
       onClick={onSelect}
       className={cn(
-        "flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13.5px] transition-colors outline-none hover:bg-muted/80 focus-visible:ring-[3px] focus-visible:ring-ring",
+        "flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm transition-colors outline-none hover:bg-muted/80 focus-visible:ring-[3px] focus-visible:ring-ring",
         active ? "sidebar-nav-active hover:bg-[var(--app-accent-soft)]" : "text-muted-foreground hover:text-foreground",
       )}
     >
@@ -546,7 +546,7 @@ function ProjectRow({
         onClick={onSelect}
         onKeyDown={onKeyDown}
         className={cn(
-          "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 pr-9 text-left text-[13.5px] outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
+          "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 pr-9 text-left text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
           reserveDragSpace && "pointer-fine:pl-6",
           active ? "sidebar-nav-active" : "text-foreground/90",
         )}
@@ -625,7 +625,7 @@ function AccountFooter({ onNavigate }: { onNavigate?: () => void }) {
                 type="button"
                 aria-label={t("guest.saveItLabel", locale)}
                 onClick={() => openSettings("account")}
-                className="rounded-sm font-medium text-foreground underline underline-offset-2 outline-none hover:no-underline focus-visible:ring-[3px] focus-visible:ring-ring"
+                className="rounded-sm font-medium text-[var(--app-tint)] underline underline-offset-2 outline-none hover:no-underline focus-visible:ring-[3px] focus-visible:ring-ring"
               >
                 {t("guest.saveIt", locale)}
               </button>

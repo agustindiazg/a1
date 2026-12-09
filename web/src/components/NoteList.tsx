@@ -78,7 +78,7 @@ export function ProjectNotes({ projectIds, tag = null }: { projectIds: readonly 
   if (inProject.length === 0 || projectIds.length === 0) return null;
   return (
     <section className="flex flex-col gap-2" aria-label={t("nav.notes", locale)}>
-      <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">{t("nav.notes", locale)}</h2>
+      <h2 className="px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">{t("nav.notes", locale)}</h2>
       <NoteList notes={inProject} onCreate={tag !== null ? undefined : () => void actions.createNote(projectIds[0]!)} />
     </section>
   );

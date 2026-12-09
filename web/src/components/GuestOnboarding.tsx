@@ -11,7 +11,7 @@ type Section = { title: I18nKey; body: I18nKey; example: ReactNode };
 
 function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="inline-flex min-w-6 justify-center rounded-md border bg-[var(--app-surface)] px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
+    <kbd className="inline-flex min-w-6 justify-center rounded-md border bg-[var(--app-surface)] px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
       {children}
     </kbd>
   );
@@ -69,8 +69,8 @@ function Heading({ title, children }: { title: string; children: ReactNode }) {
   return (
     <>
       <img src={APP_ICON_URL} alt="" className="size-8 md:size-9" />
-      <h1 className="mt-6 text-[1.75rem] leading-tight font-semibold tracking-[-0.025em] md:mt-8 md:text-4xl">{title}</h1>
-      <p className="mt-3 max-w-lg text-[0.9375rem] leading-relaxed text-muted-foreground">{children}</p>
+      <h1 className="mt-6 text-2xl leading-tight font-semibold tracking-heading md:mt-8">{title}</h1>
+      <p className="mt-3 max-w-lg text-sm leading-relaxed text-muted-foreground">{children}</p>
     </>
   );
 }
@@ -111,7 +111,7 @@ function FeaturesStep({ onContinue }: { onContinue: () => void }) {
       example: (
         <TaskRowMock>
           {t("onboard.shareExample", locale)}{" "}
-          <span className="font-medium text-[var(--app-accent-foreground)]">{t("onboard.shareExampleUser", locale)}</span>
+          <span className="font-medium text-foreground">{t("onboard.shareExampleUser", locale)}</span>
         </TaskRowMock>
       ),
     },
@@ -178,7 +178,7 @@ function FeaturesStep({ onContinue }: { onContinue: () => void }) {
       footer={
         <>
           <StepCount n={1} />
-          <Button autoFocus onClick={onContinue} className="h-11 gap-2 rounded-xl px-6 text-[0.9375rem]">
+          <Button autoFocus onClick={onContinue} className="h-11 gap-2 rounded-xl px-6 text-sm">
             {t("onboard.continue", locale)}
             <ArrowRightIcon aria-hidden="true" className="size-4" />
           </Button>
@@ -192,7 +192,7 @@ function FeaturesStep({ onContinue }: { onContinue: () => void }) {
               {String(i + 1).padStart(2, "0")}
             </span>
             <div>
-              <h2 className="text-[1.0625rem] font-semibold tracking-tight">{t(title, locale)}</h2>
+              <h2 className="text-base font-semibold tracking-heading">{t(title, locale)}</h2>
               <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-muted-foreground">{t(body, locale)}</p>
               <div className="mt-4">{example}</div>
             </div>
@@ -231,7 +231,7 @@ function ClaimStep() {
               form={formId}
               disabled={saving}
               focusableWhenDisabled
-              className="h-11 gap-2 rounded-xl px-6 text-[0.9375rem]"
+              className="h-11 gap-2 rounded-xl px-6 text-sm"
             >
               {t("onboard.claimSubmit", locale)}
               <ArrowRightIcon aria-hidden="true" className="size-4" />

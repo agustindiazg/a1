@@ -113,7 +113,7 @@ export function AiAssistantsSection() {
         </div>
 
         {isLocalhost && (
-          <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+          <p className="rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-xs leading-relaxed text-warning">
             {t("ai.localhostHint", locale)}
           </p>
         )}
@@ -124,7 +124,7 @@ export function AiAssistantsSection() {
             <SegmentedControl
               value={guideClient}
               onValueChange={(v) => v && setGuideClient(v)}
-              className="text-[11px]"
+              className="text-xs"
             >
               <SegmentedControlIndicator />
               <SegmentedControlItem value="claude">Claude</SegmentedControlItem>
@@ -145,7 +145,7 @@ export function AiAssistantsSection() {
             <TerminalIcon className="size-3.5 text-muted-foreground" />
             {t("ai.claudeCodeLabel", locale)}
           </span>
-          <div className="flex items-center gap-2 rounded-md border bg-background px-2.5 py-1.5 font-mono text-[11px]">
+          <div className="flex items-center gap-2 rounded-md border bg-background px-2.5 py-1.5 font-mono text-xs">
             <span className="min-w-0 flex-1 truncate select-all">{claudeCodeOAuthCmd}</span>
             <Button
               type="button"
@@ -163,7 +163,7 @@ export function AiAssistantsSection() {
           <button
             type="button"
             onClick={() => void copy(readonlyUrl, t("ai.readonlyUrlCopied"))}
-            className="inline-flex items-center gap-1.5 rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
+            className="inline-flex items-center gap-1.5 rounded-sm text-[var(--app-tint)] underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
           >
             <EyeIcon className="size-3.5" />
             {t("ai.readonlyUrlLabel", locale)}
@@ -173,7 +173,7 @@ export function AiAssistantsSection() {
             <button
               type="button"
               onClick={() => actions.openSettings("tokens")}
-              className="rounded-sm font-medium text-foreground underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
+              className="rounded-sm font-medium text-[var(--app-tint)] underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
             >
               {t("ai.goToTokens", locale)}
             </button>
@@ -213,12 +213,12 @@ export function AiAssistantsSection() {
                     </p>
                     <div className="flex flex-wrap gap-1 pt-0.5">
                       {app.scopes.map((scope) => (
-                        <Badge key={scope} variant="secondary" className="font-mono text-[11px]">
+                        <Badge key={scope} variant="secondary" className="font-mono text-xs">
                           {scope}
                         </Badge>
                       ))}
                       {projectLabel && (
-                        <Badge variant="outline" className="text-[11px]">
+                        <Badge variant="outline" className="text-xs">
                           {projectLabel}
                         </Badge>
                       )}
