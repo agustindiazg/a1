@@ -97,3 +97,28 @@ test("a subtask added to a task whose creation is still on its way stays on scre
   assert.deepEqual(titles, ["T1/T1.s1@1"]);
   assert.deepEqual(invariantProblems(live), []);
 });
+
+/** The subtasks of each row, as "task/subtask@its task id", and of each task on the server. */
+function subtaskViews(world: World): { client: string[]; server: string[] } {
+  const view = (tasks: Iterable<{ title: string; subtasks: readonly { title: string; taskId: number }[] }>) =>
+    [...tasks].flatMap((task) => task.subtasks.map((st) => `${task.title}/${st.title}@${st.taskId}`));
+  return { client: view(world.page?.api.getState().tasks.values() ?? []), server: view(world.server.liveTasks()) };
+}
+
+test("a subtask added to a task created offline shows at once, waits behind the task's creation, and is sent with its real id", async () => {
+  for (const reload of [false, true]) {
+    const world = new World(0);
+    await world.open();
+    await world.serveAll();
+    const session = new Session(world);
+    for (const op of [{ kind: "offline" }, { kind: "create", subtasks: 1 }, { kind: "addSubtask", pick: 0 }] satisfies Op[]) await session.apply(op);
+    assert.deepEqual(subtaskViews(world).client, ["T1/T1.s1@-1", "T1/T1.s2@-1"], "shown while offline");
+    assert.deepEqual(Array.from(world.page?.api.shownToasts() ?? [], (t) => t.message), [], "no error");
+    assert.equal(world.page?.api.getState().pendingOps, 2, "queued behind the creation");
+    if (reload) await session.apply({ kind: "reload" });
+    await session.apply({ kind: "online" });
+    await quiesce(world);
+    assert.deepEqual(subtaskViews(world), { client: ["T1/T1.s1@1", "T1/T1.s2@1"], server: ["T1/T1.s1@1", "T1/T1.s2@1"] }, reload ? "after a reload" : "");
+    assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
+  }
+});

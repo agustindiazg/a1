@@ -15,6 +15,8 @@ export type OutboxOp = {
   body?: unknown;
   /** Temporary negative task id assigned optimistically while offline. */
   tempTaskId?: number;
+  /** Temporary negative subtask id of a subtask added to a task whose creation is queued too. */
+  tempSubtaskId?: number;
   createdAt: number;
 };
 

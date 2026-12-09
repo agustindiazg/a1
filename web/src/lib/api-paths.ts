@@ -14,4 +14,4 @@ export const subtaskPath = (id: ServerId, action?: "promote"): string => `/api/s
  * A task path for the offline outbox, which may name a task created offline by its temporary id: the
  * outbox sends it only after that creation, with the real id swapped in (store.ts `remapPath`).
  */
-export const queuedTaskPath = (id: ServerId | TempId, action?: "restore"): string => `/api/tasks/${id}${action ? `/${action}` : ""}`;
+export const queuedTaskPath = (id: ServerId | TempId, action?: "restore" | "subtasks"): string => `/api/tasks/${id}${action ? `/${action}` : ""}`;
