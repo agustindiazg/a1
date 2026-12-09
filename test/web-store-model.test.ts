@@ -7,6 +7,7 @@
 //
 // KNOWN below: the real bugs these properties found, shrunk; they stay as examples so they can't come
 // back. A new known failure can run as `todo` (reports, doesn't fail `npm test`) until it is fixed.
+import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
 import { convergenceProblems, intentProblems, invariantProblems, quiesce, requestProblems } from "./model/checks.ts";
@@ -54,6 +55,10 @@ const KNOWN = {
     uuidSeed: 0,
   },
   cachedTempSubtask: { ops: [{ kind: "create", subtasks: 0 }, { kind: "serve" }, { kind: "addSubtask", pick: 0 }, { kind: "wait", ms: 1000 }, { kind: "reload" }], uuidSeed: 0 },
+  subtaskAddedWhileCreating: {
+    ops: [{ kind: "create", subtasks: 0 }, { kind: "addSubtask", pick: 3 }, { kind: "checkSubtask", pick: 1, sub: 1, done: true }, { kind: "create", subtasks: 1 }, { kind: "serve" }, { kind: "create", subtasks: 2 }, { kind: "check", pick: 2, done: false }],
+    uuidSeed: 0,
+  },
   waitedEditOvertaken: { ops: [{ kind: "create", subtasks: 0 }, { kind: "edit", pick: 0 }, { kind: "process" }, { kind: "edit", pick: 1 }], uuidSeed: 0 },
 } satisfies Record<string, Case>;
 
@@ -70,5 +75,17 @@ test("the store's invariants hold after every change, on every page", async () =
 });
 
 test("without reloads, every task the user created, renamed, checked or deleted ends up that way on the server", async () => {
-  await holds(without("reload"), (world, session) => intentProblems(world, session.intent), [KNOWN.waitedEditOvertaken, KNOWN.directWriteOvertakesOutbox]);
+  await holds(without("reload"), (world, session) => intentProblems(world, session.intent), [KNOWN.waitedEditOvertaken, KNOWN.directWriteOvertakesOutbox, KNOWN.subtaskAddedWhileCreating]);
+});
+
+test("a subtask added to a task whose creation is still on its way stays on screen when the creation is confirmed", async () => {
+  // Stopped just after the creation's answer, while the subtask's own request is still out (`play` runs on to quiet).
+  const live = new World(0);
+  await live.open();
+  await live.serveAll();
+  const session = new Session(live);
+  for (const op of [{ kind: "create", subtasks: 0 }, { kind: "addSubtask", pick: 0 }, { kind: "serve" }] satisfies Op[]) await session.apply(op);
+  const titles = [...(live.page?.api.getState().tasks.values() ?? [])].flatMap((task) => task.subtasks.map((st) => `${task.title}/${st.title}@${st.taskId}`));
+  assert.deepEqual(titles, ["T1/T1.s1@1"]);
+  assert.deepEqual(invariantProblems(live), []);
 });

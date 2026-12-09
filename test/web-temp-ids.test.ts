@@ -2,7 +2,7 @@
 // and how an action on an unconfirmed row waits for the server instead of sending a temporary id.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createTempIds, isServerId, isTempId, mergeSnapshotTasks, tempIdViolations, toServerId } from "../web/src/lib/temp-ids.ts";
+import { createTempIds, isServerId, isTempId, keepPendingSubtasks, mergeSnapshotTasks, tempIdViolations, toServerId } from "../web/src/lib/temp-ids.ts";
 import type { Task } from "../shared/types.ts";
 
 function task(id: number, title = `Task ${id}`): Task {
@@ -43,6 +43,29 @@ test("a cached task keeps only the temporary-id subtasks something will still co
   assert.deepEqual(merged.get(7)?.subtasks.map((st) => st.id), [3, -5]);
   const clean = task(8);
   assert.equal(mergeSnapshotTasks([clean], new Map(), new Set()).get(8), clean, "a task without leftovers is kept as is");
+});
+
+const sub = (id: number, title: string, taskId = 7) => ({ id, taskId, title, done: false, position: 1 });
+
+test("a copy of a task from the server keeps the subtasks added here that it hasn't answered yet", () => {
+  // The subtask was added to a task whose creation was still on its way: the copy of the task that
+  // comes back (the creation's answer, a live event, a snapshot) was made before it.
+  const mine = { ...task(7), subtasks: [sub(3, "old"), sub(-4, "new", -2)] };
+  const merged = keepPendingSubtasks(task(7), mine, new Set([-4]));
+  assert.deepEqual(merged.subtasks.map((st) => [st.id, st.title, st.taskId]), [[-4, "new", 7]]);
+  const snapshot = mergeSnapshotTasks([{ ...task(7), subtasks: [sub(3, "old")] }], new Map([[7, mine]]), new Set([-4])).get(7);
+  assert.deepEqual(snapshot?.subtasks.map((st) => st.id), [3, -4]);
+});
+
+test("a pending subtask goes once the server's copy has it, and nothing changes when none is pending", () => {
+  const mine = { ...task(7), subtasks: [sub(3, "old"), sub(-4, "new")] };
+  const answered = { ...task(7), subtasks: [sub(3, "old"), sub(9, "new")] };
+  assert.equal(keepPendingSubtasks(answered, mine, new Set([-4])), answered);
+  const bare = task(7);
+  assert.equal(keepPendingSubtasks(bare, mine, new Set()), bare, "a temporary subtask nothing will confirm is not kept");
+  const plain = task(8);
+  assert.equal(keepPendingSubtasks(plain, undefined, new Set([-4])), plain);
+  assert.equal(keepPendingSubtasks(plain, task(8), new Set([-4])), plain);
 });
 
 test("isTempId: ids below zero are temporary", () => {

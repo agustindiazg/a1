@@ -181,7 +181,7 @@ test("changing a task anywhere rewrites its line, credited to who did it", async
 
 test("completing a recurring task in a note puts the next one right under it", async () => {
   const alice = await signup("nt_recur");
-  const note = (await alice.c<Note>("POST", "/api/notes", { projectId: alice.projectId, title: "Home", body: "- [ ] Water plants 📅 2026-12-01\n- [ ] Other\n" })).body;
+  const note = (await alice.c<Note>("POST", "/api/notes", { projectId: alice.projectId, title: "Home", body: "- [ ] Water plants 📅 2099-01-01\n- [ ] Other\n" })).body;
   const [water] = await tasksOf(alice.c, note.id);
   await alice.c("PATCH", `/api/tasks/${water!.id}`, { recurrence: { freq: "weekly", interval: 1, mode: "schedule" } });
   // Checked in the note itself.
@@ -189,10 +189,10 @@ test("completing a recurring task in a note puts the next one right under it", a
   assert.equal(res.status, 200);
   const tasks = await tasksOf(alice.c, note.id);
   const next = tasks.find((t) => t.title === "Water plants" && !t.done)!;
-  assert.equal(next.dueDate, "2026-12-08");
+  assert.equal(next.dueDate, "2099-01-08");
   assert.equal(
     await body(alice.c, note.id),
-    `- [x] Water plants 📅 2026-12-01 ^t${water!.id}\n- [ ] Water plants 📅 2026-12-08 ^t${next.id}\n- [ ] Other ^t${tasks.find((t) => t.title === "Other")!.id}\n`,
+    `- [x] Water plants 📅 2099-01-01 ^t${water!.id}\n- [ ] Water plants 📅 2099-01-08 ^t${next.id}\n- [ ] Other ^t${tasks.find((t) => t.title === "Other")!.id}\n`,
   );
 });
 

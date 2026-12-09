@@ -31,7 +31,7 @@ import {
 import { ensurePushSubscription, showLocalNotification } from "./push";
 import { checkForPwaUpdate } from "./pwa-update";
 import { storageGet, storageSet } from "./storage";
-import { createTempIds, isServerId, isTempId, mergeSnapshotTasks, tempIdViolations, toServerId, type ServerId, type TempId } from "./temp-ids";
+import { createTempIds, isServerId, isTempId, keepPendingSubtasks, mergeSnapshotTasks, tempIdViolations, toServerId, type ServerId, type TempId } from "./temp-ids";
 import { queuedTaskPath, subtaskPath, taskPath } from "./api-paths";
 import { classifyNavTransition, prefersReducedMotion, runNavTransition } from "./view-transition";
 import {
@@ -886,7 +886,7 @@ function connect(): void {
     if (deleting.has(task.id) || holdEcho(task)) return;
     const prev = state.tasks.get(task.id);
     if (prev && prev.updatedAt > task.updatedAt) return; // stale echo
-    set((s) => ({ tasks: withEntry(s.tasks, task.id, task) }));
+    set((s) => ({ tasks: withEntry(s.tasks, task.id, keepPendingSubtasks(task, prev, tempIds.unsynced())) }));
     if (!task.done) stopSettling(task.id);
     if (prev && prev.done !== task.done) flash(task.id);
     if (prev && !prev.done && task.done && task.completedBy !== state.user?.id && !prefsOf(task.projectId).muted) {
@@ -915,7 +915,7 @@ function connect(): void {
         if (deleting.has(task.id) || holdEcho(task)) continue;
         const prev = next.get(task.id);
         if (prev && prev.updatedAt > task.updatedAt) continue;
-        next.set(task.id, task);
+        next.set(task.id, keepPendingSubtasks(task, prev, tempIds.unsynced()));
         if (!task.done) stopSettling(task.id);
       }
       return { tasks: next };
@@ -1576,9 +1576,9 @@ export const actions = {
       return true;
     }
     try {
-      const saved = normalizeTask(await api<Task>("POST", `/api/projects/${projectId}/tasks`, body));
-      settleCreated(optimistic, saved);
-      const task = latestOf(saved);
+      const answer = normalizeTask(await api<Task>("POST", `/api/projects/${projectId}/tasks`, body));
+      settleCreated(optimistic, answer);
+      const task = keepPendingSubtasks(latestOf(answer), state.tasks.get(tempId), tempIds.unsynced());
       // Deleted here while it was being created: the deletion waited for this answer and is on its way.
       const deletedHere = !state.tasks.has(tempId);
       if (deletedHere) deleting.add(task.id);
