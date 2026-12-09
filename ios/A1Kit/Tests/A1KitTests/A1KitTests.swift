@@ -17,6 +17,20 @@ import Testing
 }
 
 @Suite struct ModelTests {
+  @Test func taskReorderPositionLandsBetweenNeighbors() {
+    func task(_ id: TaskID, _ position: Double) -> TaskItem {
+      TaskItem(id: id, projectId: 1, title: "t\(id)", done: false, position: position, createdAt: 0, updatedAt: 0)
+    }
+    // As shown: highest position first.
+    let shown = [task(1, 3000), task(2, 2000), task(3, 1000)]
+    #expect(AppStore.position(inserting: 3, at: 0, into: shown) == 4024)
+    #expect(AppStore.position(inserting: 1, at: 2, into: shown) == -24)
+    #expect(AppStore.position(inserting: 1, at: 1, into: shown) == 1500)
+    #expect(AppStore.position(inserting: 3, at: 1, into: shown) == 2500)
+    #expect(AppStore.position(inserting: 9, at: 0, into: shown) == nil)
+    #expect(AppStore.position(inserting: 1, at: 0, into: [task(1, 5)]) == nil)
+  }
+
   @Test func taskPatchSendsExplicitNullToClear() throws {
     let json = String(decoding: try JSONEncoder().encode(TaskPatch(dueDate: .some(nil))), as: UTF8.self)
     #expect(json == #"{"dueDate":null}"#)
@@ -191,6 +205,37 @@ import Testing
     let expected = [names.last!] + names.dropLast()
     #expect(phone.orderedProjects.map(\.name) == expected)
     try await eventually("order reaches laptop") { laptop.orderedProjects.map(\.name) == expected }
+
+    await phone.logout()
+    await laptop.logout()
+  }
+
+  @Test func taskOrderSyncsToOtherDevices() async throws {
+    let username = "taskorder_\(UUID().uuidString.prefix(8).lowercased())"
+    let phone = device(), laptop = device()
+    try await phone.signup(username: username, password: "correct horse")
+    try await laptop.login(username: username, password: "correct horse")
+    try await eventually("both live") { phone.connection == .live && laptop.connection == .live }
+    let inbox = try #require(phone.inboxProjectId)
+    for title in ["Uno", "Dos", "Tres"] {
+      phone.addTask(title: title, to: inbox)
+      try await eventually("\(title) saved") { phone.openTasks(in: inbox).contains { $0.title == title && $0.id > 0 } }
+    }
+    try await eventually("tasks reach laptop") { laptop.openTasks(in: inbox).count == phone.openTasks(in: inbox).count }
+
+    let shown = phone.openTasks(in: inbox)
+    // Drag the last one to the top, like List.onMove.
+    phone.moveTasks(shown, from: [shown.count - 1], to: 0)
+    let expected = [shown.last!.title] + shown.dropLast().map(\.title)
+    #expect(phone.openTasks(in: inbox).map(\.title) == expected)
+    try await eventually("order reaches laptop") { laptop.openTasks(in: inbox).map(\.title) == expected }
+
+    // And the first one down one place.
+    let now = phone.openTasks(in: inbox)
+    phone.moveTasks(now, from: [0], to: 2)
+    let swapped = [now[1].title, now[0].title] + now.dropFirst(2).map(\.title)
+    #expect(phone.openTasks(in: inbox).map(\.title) == swapped)
+    try await eventually("second move reaches laptop") { laptop.openTasks(in: inbox).map(\.title) == swapped }
 
     await phone.logout()
     await laptop.logout()

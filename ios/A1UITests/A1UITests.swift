@@ -305,6 +305,35 @@ final class A1UITests: XCTestCase {
     waitFor(app.staticTexts["Prompt copiado"])
   }
 
+  /// Manual order: long-press a task and drag it to another place in the project.
+  func testReorderTasks() throws {
+    try skipOnPad()
+    signInAsGuest()
+    row("My tasks").tap()
+    let titles = ["Check me off ✓", "Right-click (or long-press)", "Share a project"]
+    for t in titles { waitFor(row(t)) }
+    func order() -> [String] { titles.sorted { row($0).frame.minY < row($1).frame.minY } }
+    let before = order()
+    shot("reorder-01-before")
+
+    // The last one to the top.
+    let last = row(before[2]), first = row(before[0])
+    last.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      .press(forDuration: 0.8, thenDragTo: first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
+    Thread.sleep(forTimeInterval: 1)
+    shot("reorder-02-after")
+    let after = order()
+    XCTAssertEqual(after, [before[2], before[0], before[1]])
+
+    // Still in that order after reopening the project (it was saved).
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    waitFor(row("My tasks"))
+    row("My tasks").tap()
+    for t in titles { waitFor(row(t)) }
+    Thread.sleep(forTimeInterval: 1)
+    XCTAssertEqual(order(), after)
+  }
+
   func testSwipeDeleteProjectFromHome() throws {
     try skipOnPad()
     signInAsGuest()

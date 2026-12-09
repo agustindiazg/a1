@@ -42,6 +42,8 @@ struct ProjectDetailView: View {
   @State private var draftDue: String?
   /// Height of the toolbar over the content: the cover runs up behind it, like on iOS.
   @State private var topInset: CGFloat = 0
+  /// The task being dragged to a new place in the list.
+  @State private var draggingTaskId: TaskID?
   private let macCoverHeight: CGFloat = 150
   #endif
 
@@ -112,15 +114,17 @@ struct ProjectDetailView: View {
     let recent = mode == .inline && !expanded ? done.filter { $0.updatedAt + duration > now } : []
     let rows = recent.isEmpty ? open : (open + recent).sorted { ($0.position, $0.createdAt) > ($1.position, $1.createdAt) }
     let expiry = recent.map { $0.updatedAt + duration }.min()
+    // Manual order, like the web: only the whole list (no member or tag filter) can be dragged.
+    let canReorder = filter == nil && tagKey == nil && rows.count > 1
 
     return Group {
       #if os(macOS)
-      macContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tags: available, tagKey: tagKey)
+      macContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tags: available, tagKey: tagKey, canReorder: canReorder)
       #else
       if asCalendar {
         PlanCalendarView(projectId: projectId, include: matches)
       } else {
-        iosContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tags: available, tagKey: tagKey)
+        iosContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tags: available, tagKey: tagKey, canReorder: canReorder)
       }
       #endif
     }
@@ -212,7 +216,7 @@ struct ProjectDetailView: View {
   private func macContent(
     project: TaskProject, shared: Bool, mode: CompletedMode,
     open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool,
-    tags: [String], tagKey: String?
+    tags: [String], tagKey: String?, canReorder: Bool
   ) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
@@ -337,7 +341,7 @@ struct ProjectDetailView: View {
                   .frame(maxWidth: .infinity)
                   .padding(.vertical, 24)
               } else {
-                macTaskStack(rows)
+                macTaskStack(rows, reorderable: canReorder)
               }
 
               if !done.isEmpty {
@@ -365,7 +369,7 @@ struct ProjectDetailView: View {
                   .padding(.horizontal, 4)
 
                   if expanded {
-                    macTaskStack(done)
+                    macTaskStack(done, reorderable: false)
                   }
                 }
                 .padding(.top, 8)
@@ -450,10 +454,15 @@ struct ProjectDetailView: View {
     draftDue = nil
   }
 
-  private func macTaskStack(_ items: [TaskItem]) -> some View {
+  private func macTaskStack(_ items: [TaskItem], reorderable: Bool) -> some View {
     LazyVStack(spacing: 0) {
       ForEach(Array(items.enumerated()), id: \.element.id) { index, task in
-        TaskRow(task: task, showProject: false)
+        if reorderable {
+          TaskRow(task: task, showProject: false)
+            .modifier(MacTaskReorder(task: task, items: items, dragging: $draggingTaskId))
+        } else {
+          TaskRow(task: task, showProject: false)
+        }
         if index < items.count - 1 {
           Divider().padding(.leading, 38)
         }
@@ -466,7 +475,7 @@ struct ProjectDetailView: View {
   private func iosContent(
     project: TaskProject, shared: Bool, mode: CompletedMode,
     open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool,
-    tags: [String], tagKey: String?
+    tags: [String], tagKey: String?, canReorder: Bool
   ) -> some View {
     List {
       ProjectCoverHeader(project: project, coverHeight: visibleCoverHeight)
@@ -569,7 +578,9 @@ struct ProjectDetailView: View {
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.a1SurfaceBackground)
             }
+            // Long-press and drag a task to reorder it (with the subtasks closed: open ones are rows of their own).
             ForEach(rows) { TaskRow(task: $0, showProject: false) }
+              .onMove(perform: canReorder ? { store.moveTasks(rows, from: $0, to: $1) } : nil)
           }
         }
       }
@@ -642,6 +653,68 @@ struct ProjectDetailView: View {
   }
   #endif
 }
+
+#if os(macOS)
+/// Drag a task onto another to put it there (a line shows where), like the web's drag handle.
+private struct MacTaskReorder: ViewModifier {
+  @Environment(AppStore.self) private var store
+  let task: TaskItem
+  let items: [TaskItem]
+  @Binding var dragging: TaskID?
+  @State private var edge: VerticalEdge?
+  @State private var height: CGFloat = 0
+
+  func body(content: Content) -> some View {
+    content
+      .opacity(dragging == task.id ? 0.4 : 1)
+      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+      .onDrag {
+        dragging = task.id
+        return NSItemProvider(object: "a1-task:\(task.id)" as NSString)
+      }
+      .onDrop(of: [.plainText], delegate: Delegate(modifier: self))
+      .overlay(alignment: edge == .bottom ? .bottom : .top) {
+        if let edge {
+          Capsule()
+            .fill(Color.accentColor)
+            .frame(height: 2)
+            .padding(.leading, 30)
+            .offset(y: edge == .top ? -1 : 1)
+            .allowsHitTesting(false)
+        }
+      }
+  }
+
+  private struct Delegate: DropDelegate {
+    let modifier: MacTaskReorder
+
+    private func edge(_ info: DropInfo) -> VerticalEdge? {
+      guard let id = modifier.dragging, id != modifier.task.id, modifier.items.contains(where: { $0.id == id }) else { return nil }
+      return info.location.y < modifier.height / 2 ? .top : .bottom
+    }
+
+    func validateDrop(info: DropInfo) -> Bool { edge(info) != nil }
+    func dropEntered(info: DropInfo) { modifier.edge = edge(info) }
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+      modifier.edge = edge(info)
+      return DropProposal(operation: .move)
+    }
+    func dropExited(info: DropInfo) { modifier.edge = nil }
+
+    func performDrop(info: DropInfo) -> Bool {
+      defer {
+        modifier.edge = nil
+        modifier.dragging = nil
+      }
+      guard let id = modifier.dragging, let edge = edge(info) else { return false }
+      let rest = modifier.items.filter { $0.id != id }
+      guard let target = rest.firstIndex(where: { $0.id == modifier.task.id }) else { return false }
+      modifier.store.reorderTask(id, to: edge == .top ? target : target + 1, in: modifier.items)
+      return true
+    }
+  }
+}
+#endif
 
 /// Member avatars of a shared project; tapping one shows only the tasks assigned to them.
 struct MemberFilter: View {
