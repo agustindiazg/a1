@@ -175,3 +175,20 @@ test("invariant: a temporary-id task or subtask must still be on its way to the 
   assert.match(found[0] ?? "", /task -4 \("Ghost me"\) has a temporary id/);
   assert.match(found[1] ?? "", /subtask -5 .* of task 6/);
 });
+
+test("rows settled together wake whoever waited on any of them in the order they started waiting", async () => {
+  const temp = createTempIds();
+  const task = temp.next();
+  const sub = temp.next();
+  temp.track(task);
+  temp.track(sub);
+  const woke: string[] = [];
+  const subEdit = temp.whenConfirmed(sub).then(() => woke.push("subtask edit"));
+  const taskDelete = temp.whenConfirmed(task).then(() => woke.push("task deletion"));
+  temp.together(() => {
+    temp.settle(task, toServerId(1));
+    temp.settle(sub, toServerId(2));
+  });
+  await Promise.all([subEdit, taskDelete]);
+  assert.deepEqual(woke, ["subtask edit", "task deletion"]);
+});

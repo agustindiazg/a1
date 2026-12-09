@@ -78,6 +78,9 @@ const KNOWN = {
     ops: [{ kind: "create", subtasks: 0 }, { kind: "process" }, { kind: "addSubtask", pick: 6 }, { kind: "checkSubtask", pick: 3, sub: 2, done: false }, { kind: "respond", pick: 0 }, { kind: "create", subtasks: 1 }, { kind: "create", subtasks: 1 }, { kind: "process" }, { kind: "serve" }, { kind: "checkSubtask", pick: 7, sub: 0, done: true }],
     uuidSeed: 0,
   },
+  subtaskEditLostToDeleteThenUndo: { ops: [{ kind: "create", subtasks: 0 }, { kind: "addSubtask", pick: 6 }, { kind: "serve" }, { kind: "checkSubtask", pick: 1, sub: 3, done: true }, { kind: "delete", pick: 4 }, { kind: "process" }, { kind: "serve" }, { kind: "serve" }, { kind: "respond", pick: 1 }, { kind: "undo" }], uuidSeed: 0 },
+  subtaskEditQueuedAfterDeleteThenUndo: { ops: [{ kind: "create", subtasks: 1 }, { kind: "checkSubtask", pick: 0, sub: 1, done: true }, { kind: "delete", pick: 1 }, { kind: "offline" }, { kind: "undo" }], uuidSeed: 0 },
+  addedSubtaskEditQueuedAfterDeleteThenUndo: { ops: [{ kind: "create", subtasks: 2 }, { kind: "addSubtask", pick: 6 }, { kind: "checkSubtask", pick: 1, sub: 2, done: true }, { kind: "delete", pick: 6 }, { kind: "offline" }, { kind: "undo" }], uuidSeed: 0 },
 } satisfies Record<string, Case>;
 
 test("online, with late and out-of-order answers and reloads: no temporary id is sent, and client and server agree once quiet", async () => {
@@ -93,7 +96,7 @@ test("the store's invariants hold after every change, on every page", async () =
 });
 
 test("without reloads, every task the user created, renamed, checked or deleted ends up that way on the server", async () => {
-  await holds(without("reload"), (world, session) => intentProblems(world, session.intent), [KNOWN.waitedEditOvertaken, KNOWN.directWriteOvertakesOutbox, KNOWN.subtaskAddedWhileCreating, KNOWN.lostAnswerRetriedOverLaterEdit, KNOWN.answerRevivesDeletedTask, KNOWN.subtaskEditOvertakenWhileWaiting, KNOWN.subtaskEditOvertakenAfterLostAnswer]);
+  await holds(without("reload"), (world, session) => intentProblems(world, session.intent), [KNOWN.waitedEditOvertaken, KNOWN.directWriteOvertakesOutbox, KNOWN.subtaskAddedWhileCreating, KNOWN.lostAnswerRetriedOverLaterEdit, KNOWN.answerRevivesDeletedTask, KNOWN.subtaskEditOvertakenWhileWaiting, KNOWN.subtaskEditOvertakenAfterLostAnswer, KNOWN.subtaskEditLostToDeleteThenUndo, KNOWN.subtaskEditQueuedAfterDeleteThenUndo, KNOWN.addedSubtaskEditQueuedAfterDeleteThenUndo]);
 });
 
 test("a subtask added to a task whose creation is still on its way stays on screen when the creation is confirmed", async () => {
@@ -415,5 +418,15 @@ test("a subtask add whose answer was lost with the connection stays, is sent aga
     await quiesce(world);
     assert.deepEqual(subtaskStates(world), { client: [["added:x"]], server: [["added:x"]] }, reload ? "after a reload" : "");
     assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], []);
+  }
+});
+
+test("a subtask checked while it waits for its creation survives its task being deleted and restored with Undo", async () => {
+  const sessions = { online: KNOWN.subtaskEditLostToDeleteThenUndo, offline: KNOWN.subtaskEditQueuedAfterDeleteThenUndo, "added, offline": KNOWN.addedSubtaskEditQueuedAfterDeleteThenUndo };
+  for (const [name, session] of Object.entries(sessions)) {
+    const { world, session: played } = await play(session);
+    assert.deepEqual(intentProblems(world, played.intent), [], name);
+    assert.ok(subtaskStates(world).server.flat().some((st) => st.endsWith(":x")), `${name}: the check reached the server`);
+    assert.deepEqual([...requestProblems(world), ...convergenceProblems(world), ...invariantProblems(world)], [], name);
   }
 });
