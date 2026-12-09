@@ -120,7 +120,7 @@ public struct TaskSession: Codable, Equatable, Sendable {
       }
     case .deciding:
       // "Hacerla ahora" starts the task asked about at once: no break comes before it.
-      end = now + Double(queue.first?.minutes ?? 0) * 60
+      end = now + (queue.first?.seconds ?? 0)
       rest = Array(queue.dropFirst())
     case let .finished(at):
       return at
