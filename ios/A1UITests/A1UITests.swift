@@ -934,6 +934,102 @@ final class A1UITests: XCTestCase {
     try await removeA1Widgets()
   }
 
+  /// Lista on the lock screen (circular, rectangular, inline) and the "+": what they show, and "+" opens
+  /// Nueva tarea. Adds them to the lock screen when they aren't there yet (a simulator keeps them).
+  func testLockScreenWidgets() async throws {
+    try skipOnPad()
+    let today = Self.day(0)
+    let laptop = try await signIn(with: [
+      ("Llamar al contador", Self.day(-1)), ("Revisar propuesta de Lucía", today), ("Pagar expensas", today),
+      ("Comprar regalo", today), ("Mandar presupuesto", today), ("Hecha 1", today), ("Hecha 2", today), ("Hecha 3", today),
+    ])
+    let (data, _) = try await laptop.data(from: server.appending(path: "/api/state"))
+    let tasks = (try JSONSerialization.jsonObject(with: data) as! [String: Any])["tasks"] as! [[String: Any]]
+    for task in tasks where (task["title"] as! String).hasPrefix("Hecha") {
+      var req = URLRequest(url: server.appending(path: "/api/tasks/\(task["id"] as! Int)"))
+      req.httpMethod = "PATCH"
+      req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      req.httpBody = try JSONSerialization.data(withJSONObject: ["done": true])
+      _ = try await laptop.data(for: req)
+    }
+
+    try await showLockScreen()
+    let plus = springboard.buttons["com.cientocincostudio.a1.widgets:a1.new"].firstMatch
+    let inline = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'para hoy'")).firstMatch
+    if !plus.waitForExistence(timeout: 3) || !inline.exists {
+      try await addLockScreenWidgets()
+      try await showLockScreen()
+    }
+    // 5 open for today (one from yesterday), 3 done: the ring, the next two, and the count above the time.
+    waitFor(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '5 para hoy, 3 hechas'")).firstMatch, 20)
+    waitFor(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Hoy · 5'")).firstMatch)
+    waitFor(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '5 para hoy · Llamar al contador'")).firstMatch)
+    shot("lock-01-widgets")
+
+    // "+" opens Nueva tarea.
+    plus.tap()
+    if springboard.buttons["Open"].waitForExistence(timeout: 2) { springboard.buttons["Open"].tap() }
+    waitFor(app.navigationBars["Nueva tarea"].firstMatch, 15)
+    shot("lock-02-new")
+  }
+
+  /// The lock screen, awake.
+  func showLockScreen() async throws {
+    XCUIDevice.shared.press(.home)
+    try await Task.sleep(for: .seconds(1))
+    XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
+    try await Task.sleep(for: .seconds(2))
+    XCUIDevice.shared.press(.home)
+    try await Task.sleep(for: .seconds(2))
+  }
+
+  /// Customize → Lista circular and rectangular and "+" under the time, Lista inline above it.
+  func addLockScreenWidgets() async throws {
+    springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.5)
+    waitFor(springboard.buttons["posterboard-customize-button"])
+    springboard.buttons["posterboard-customize-button"].tap()
+    let slot = springboard.buttons["grouped-widgets-reticle-view"].firstMatch
+    waitFor(slot)
+    if !springboard.buttons["com.cientocincostudio.a1.widgets:a1.new"].firstMatch.exists {
+      slot.tap()
+      waitFor(springboard.cells["A1"].firstMatch)
+      springboard.cells["A1"].firstMatch.tap()
+      try await Task.sleep(for: .seconds(2))
+      springboard.buttons.matching(NSPredicate(format: "label == 'A1, Lista' AND value CONTAINS 'Circular'")).firstMatch.tap()
+      try await Task.sleep(for: .seconds(1))
+      springboard.buttons.matching(NSPredicate(format: "label == 'A1, Lista' AND value CONTAINS 'Rectangular'")).firstMatch.tap()
+      try await Task.sleep(for: .seconds(1))
+      // The gallery's second page.
+      springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.706))
+        .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.706)))
+      try await Task.sleep(for: .seconds(1))
+      springboard.buttons.matching(NSPredicate(format: "label == 'A1, Nueva tarea'")).firstMatch.tap()
+      try await Task.sleep(for: .seconds(1))
+      closeGalleryAndSave()
+      // Done leaves the poster switcher up.
+      waitFor(springboard.buttons["posterboard-customize-button"])
+      springboard.buttons["posterboard-customize-button"].tap()
+    }
+    let inlineSlot = springboard.buttons["inline-widget-reticle-view"].firstMatch
+    waitFor(inlineSlot)
+    inlineSlot.tap()
+    let inline = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'para hoy'")).firstMatch
+    waitFor(inline)
+    inline.tap()
+    try await Task.sleep(for: .seconds(1))
+    closeGalleryAndSave()
+    try await Task.sleep(for: .seconds(2))
+  }
+
+  func closeGalleryAndSave() {
+    let done = springboard.buttons["editing-done"].firstMatch
+    for _ in 0..<3 where !done.waitForExistence(timeout: 2) {
+      // Outside the sheet and the reticles.
+      springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.40)).tap()
+    }
+    done.tap()
+  }
+
   static let a1Widget = NSPredicate(format: "identifier == 'A1' AND value == 'Widget'")
 
   /// Adds one of A1's widgets through Edit → Add Widget → A1. The gallery's pages: Lista small, medium and
