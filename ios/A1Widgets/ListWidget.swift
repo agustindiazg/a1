@@ -5,6 +5,7 @@ import WidgetKit
 
 /// Hoy, or any list you pick in Editar widget (Asignadas a mí, a project, one of your views): what's pending
 /// and what's overdue. Medium shows the tasks: the circle completes one, the title opens it, "+" adds one.
+/// On the lock screen too (LockScreenWidgets.swift).
 struct ListWidget: Widget {
   static let kind = "a1.list"
 
@@ -14,7 +15,7 @@ struct ListWidget: Widget {
     }
     .configurationDisplayName("Lista")
     .description("Lo pendiente y lo vencido de Hoy o de la lista que elijas.")
-    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
   }
 }
 
@@ -208,7 +209,27 @@ struct ListWidgetView: View {
   @Environment(\.widgetFamily) private var family
   let entry: ListEntry
 
+  private var isAccessory: Bool {
+    [.accessoryCircular, .accessoryRectangular, .accessoryInline].contains(family)
+  }
+
   var body: some View {
+    Group {
+      if isAccessory {
+        switch entry.content {
+        case let .list(list): ListAccessoryView(list: list)
+        case .signedOut: ListAccessoryMessage(text: "Iniciá sesión en A1")
+        case .gone: ListAccessoryMessage(text: "Elegí otra lista")
+        }
+      } else {
+        content
+      }
+    }
+    .containerBackground(isAccessory ? AnyShapeStyle(.clear) : AnyShapeStyle(.background), for: .widget)
+    .widgetURL(WidgetLinks.list(entry.source))
+  }
+
+  @ViewBuilder private var content: some View {
     Group {
       switch entry.content {
       case let .list(list):
@@ -223,8 +244,6 @@ struct ListWidgetView: View {
         Message(title: "Lista", text: "Esta lista ya no está. Mantené presionado el widget para elegir otra.")
       }
     }
-    .containerBackground(.background, for: .widget)
-    .widgetURL(WidgetLinks.list(entry.source))
   }
 }
 
