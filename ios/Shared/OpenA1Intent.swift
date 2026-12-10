@@ -3,6 +3,7 @@
 #if os(iOS)
 import AppIntents
 import Foundation
+import WidgetKit
 
 /// Where a control (Centro de control, lock screen, Action button) opens A1.
 enum A1Place: String, AppEnum {
@@ -44,6 +45,26 @@ struct OpenA1Intent: AppIntent {
     #if A1_APP
     QuickCaptureCoordinator.shared.open(place.url)
     #endif
+    return .result()
+  }
+}
+/// The Sesión control: lit while a session runs. Tapping it opens the session (or "Nueva sesión"); it never
+/// starts or ends one by itself, so the app puts the control back as it was.
+struct OpenSessionIntent: SetValueIntent {
+  static let title: LocalizedStringResource = "Sesión"
+  static let isDiscoverable = false
+  static let openAppWhenRun = true
+
+  @Parameter(title: "En curso") var value: Bool
+
+  init() {}
+
+  @MainActor
+  func perform() async throws -> some IntentResult {
+    #if A1_APP
+    QuickCaptureCoordinator.shared.open(A1Place.session.url)
+    #endif
+    ControlCenter.shared.reloadControls(ofKind: "a1.control.session")
     return .result()
   }
 }

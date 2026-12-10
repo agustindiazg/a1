@@ -810,25 +810,8 @@ final class A1UITests: XCTestCase {
     XCUIDevice.shared.press(.home)
     try await Task.sleep(for: .seconds(1))
     try await removeA1Widgets()
-    for page in 0..<2 {
-      editHomeScreen()
-      springboard.buttons["Edit"].tap()
-      waitFor(springboard.buttons["Add Widget"].firstMatch)
-      springboard.buttons["Add Widget"].firstMatch.tap()
-      waitFor(springboard.cells["A1"].firstMatch)
-      springboard.cells["A1"].firstMatch.tap()
-      try await Task.sleep(for: .seconds(1))
-      if page == 1 {
-        springboard.swipeLeft()
-        try await Task.sleep(for: .seconds(1))
-      }
-      shot("widget-0\(page + 1)-gallery")
-      // The sheet's button has a leading glyph in its label (" Add Widget").
-      springboard.buttons.matching(NSPredicate(format: "label ENDSWITH %@ AND label != %@", "Add Widget", "Add Widget")).firstMatch.tap()
-      try await Task.sleep(for: .seconds(1))
-      XCUIDevice.shared.press(.home)
-      try await Task.sleep(for: .seconds(1))
-    }
+    try await addA1Widget(page: 0, shot: "widget-01-gallery")
+    try await addA1Widget(page: 1, shot: "widget-02-gallery")
     let complete = springboard.buttons["Completar Pagar expensas"].firstMatch
     waitFor(complete, 15)
     shot("widget-03-home")
@@ -920,7 +903,60 @@ final class A1UITests: XCTestCase {
     shot("control-03-link")
   }
 
+  /// The Session widget: "Empezar sesión" with Hoy's count opens Nueva sesión; once one runs, it shows the
+  /// task on now with its clock. Also the large list widget.
+  func testSessionWidget() async throws {
+    try skipOnPad()
+    // More than the large list widget fits.
+    _ = try await signIn(with: (1...13).map { ("Tarea \($0)", Self.day(0)) })
+    XCUIDevice.shared.press(.home)
+    try await Task.sleep(for: .seconds(1))
+    try await removeA1Widgets()
+    try await addA1Widget(page: 3, shot: "sw-01-gallery")
+    try await addA1Widget(page: 2, shot: "sw-02-gallery-large")
+
+    let label = { (text: String) in
+      self.springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+    waitFor(label("13 tareas para hoy"), 15)
+    shot("sw-03-idle")
+
+    label("Empezar sesión").tap()
+    waitFor(app.navigationBars["Nueva sesión"])
+    app.buttons["session.start"].tap()
+    try await Task.sleep(for: .seconds(2))
+    dismissSystemAlerts()
+
+    XCUIDevice.shared.press(.home)
+    waitFor(label("1 de 13"), 15)
+    try await Task.sleep(for: .seconds(2))
+    shot("sw-04-running")
+    try await removeA1Widgets()
+  }
+
   static let a1Widget = NSPredicate(format: "identifier == 'A1' AND value == 'Widget'")
+
+  /// Adds one of A1's widgets through Edit → Add Widget → A1. The gallery's pages: Lista small, medium and
+  /// large, then Sesión.
+  func addA1Widget(page: Int, shot name: String) async throws {
+    editHomeScreen()
+    springboard.buttons["Edit"].tap()
+    waitFor(springboard.buttons["Add Widget"].firstMatch)
+    springboard.buttons["Add Widget"].firstMatch.tap()
+    waitFor(springboard.cells["A1"].firstMatch)
+    springboard.cells["A1"].firstMatch.tap()
+    try await Task.sleep(for: .seconds(1))
+    for _ in 0..<page {
+      springboard.swipeLeft()
+      try await Task.sleep(for: .seconds(1))
+    }
+    shot(name)
+    // The sheet's button has a leading glyph in its label (" Add Widget").
+    springboard.buttons.matching(NSPredicate(format: "label ENDSWITH %@ AND label != %@", "Add Widget", "Add Widget")).firstMatch.tap()
+    try await Task.sleep(for: .seconds(1))
+    XCUIDevice.shared.press(.home)
+    try await Task.sleep(for: .seconds(1))
+  }
 
   /// The jiggling home screen, from Safari's menu in the dock (wherever the icons are).
   func editHomeScreen() {

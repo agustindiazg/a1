@@ -14,7 +14,7 @@ struct ListWidget: Widget {
     }
     .configurationDisplayName("Lista")
     .description("Lo pendiente y lo vencido de Hoy o de la lista que elijas.")
-    .supportedFamilies([.systemSmall, .systemMedium])
+    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
   }
 }
 
@@ -212,7 +212,11 @@ struct ListWidgetView: View {
     Group {
       switch entry.content {
       case let .list(list):
-        if family == .systemSmall { SmallList(list: list) } else { MediumList(list: list) }
+        switch family {
+        case .systemSmall: SmallList(list: list)
+        case .systemLarge: MediumList(list: list, maxRows: 11, rowHeight: 28)
+        default: MediumList(list: list, maxRows: 4, rowHeight: 26)
+        }
       case .signedOut:
         Message(title: "A1", text: "Abrí A1 e iniciá sesión para ver tus tareas.")
       case .gone:
@@ -282,9 +286,11 @@ private struct SmallList: View {
   }
 }
 
+/// Medium and large: the header with "+", then as many rows as fit (large says how many more there are).
 private struct MediumList: View {
   let list: WidgetList
-  private let rowHeight: CGFloat = 26
+  let maxRows: Int
+  let rowHeight: CGFloat
 
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
@@ -314,8 +320,17 @@ private struct MediumList: View {
           .frame(maxWidth: .infinity)
         Spacer()
       } else {
-        ForEach(list.rows.prefix(4)) { row in
+        let overflow = list.rows.count > maxRows
+        let shown = list.rows.prefix(overflow && maxRows > 4 ? maxRows - 1 : maxRows)
+        ForEach(shown) { row in
           TaskLine(row: row).frame(height: rowHeight)
+        }
+        if overflow, maxRows > 4 {
+          Text("y \(list.rows.count - shown.count) más")
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+            .padding(.leading, 36)
+            .frame(height: rowHeight)
         }
         Spacer(minLength: 0)
       }

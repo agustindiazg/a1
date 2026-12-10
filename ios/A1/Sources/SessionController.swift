@@ -38,6 +38,10 @@ final class SessionController {
        let source = try? JSONDecoder().decode(SessionSource.self, from: data) {
       self.source = source
     }
+    #if os(iOS)
+    // A session saved before the widget existed (or a keychain that lost it).
+    SessionWidgets.update(session, projects: [:])
+    #endif
   }
 
   /// The session as it is at `now` (a break that's over has already started the next task).
@@ -198,6 +202,7 @@ final class SessionController {
     }
     #if os(iOS)
     liveActivity = SessionLiveActivity.sync(session, projects: projectNames(), start: startActivity)
+    SessionWidgets.update(session, projects: projectNames())
     #endif
   }
 

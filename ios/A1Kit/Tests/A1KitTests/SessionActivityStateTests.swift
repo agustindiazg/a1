@@ -59,4 +59,33 @@ import Testing
     #expect(done.doneCount == 1 && done.total == 2 && done.elapsedMinutes == 11)
     #expect(done.display(stale: true) == .finished)
   }
+
+  // MARK: widget
+
+  @Test func theWidgetCountsDownThenUp() {
+    let state = session([30, 15]).activityState(project: projects)
+    #expect(state.widgetPhase(at: at(10)) == .running(startedAt: t0, endsAt: at(30)))
+    #expect(state.widgetPhase(at: at(31)) == .overtime(since: at(30)))
+    #expect(state.widgetChanges(after: at(10)) == [at(30)])
+    #expect(state.widgetChanges(after: at(31)).isEmpty)
+  }
+
+  @Test func theWidgetGoesFromABreakToTheNextTaskAndItsOvertime() {
+    var s = session([30, 15], breakMinutes: 5)
+    s.complete(now: at(20))
+    let state = s.activityState(project: projects)
+    #expect(state.widgetPhase(at: at(22)) == .onBreak(startedAt: at(20), until: at(25)))
+    #expect(state.widgetPhase(at: at(30)) == .running(startedAt: at(25), endsAt: at(40)))
+    #expect(state.widgetPhase(at: at(41)) == .overtime(since: at(40)))
+    #expect(state.widgetChanges(after: at(22)) == [at(25), at(40)])
+  }
+
+  @Test func theWidgetAsksAfterABreakBeforeASkippedTask() {
+    var s = session([30, 15], breakMinutes: 5)
+    s.skip(now: at(5))
+    s.complete(now: at(10))
+    let state = s.activityState(project: projects)
+    #expect(state.widgetPhase(at: at(16)) == .deciding)
+    #expect(state.widgetChanges(after: at(11)) == [at(15)])
+  }
 }

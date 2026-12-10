@@ -1,3 +1,4 @@
+import A1Kit
 import AppIntents
 import SwiftUI
 import WidgetKit
@@ -26,10 +27,25 @@ struct NewLinkControl: ControlWidget {
   }
 }
 
+/// Lit while a session runs (the app saves it in the shared keychain and reloads the control).
 struct SessionControl: ControlWidget {
   var body: some ControlWidgetConfiguration {
-    A1Control.configuration(kind: "a1.control.session", title: "Sesión", symbol: "timer", place: .session,
-                            description: "Abre la sesión en curso, o empezá una.")
+    StaticControlConfiguration(kind: "a1.control.session", provider: SessionControlValue()) { running in
+      ControlWidgetToggle("Sesión", isOn: running, action: OpenSessionIntent()) { running in
+        Label(running ? "En curso" : "Empezar", systemImage: "timer")
+      }
+      .tint(WidgetColors.accent)
+    }
+    .displayName("Sesión")
+    .description("Abre la sesión en curso, o empezá una.")
+  }
+}
+
+struct SessionControlValue: ControlValueProvider {
+  var previewValue: Bool { false }
+
+  func currentValue() async throws -> Bool {
+    ShareBridge.main.loadSession().map { $0.kind != .finished } ?? false
   }
 }
 

@@ -67,6 +67,56 @@ public struct SessionActivityState: Codable, Hashable, Sendable {
   }
 }
 
+// MARK: - Home-screen widget
+
+extension SessionActivityState {
+  /// What the Session widget shows at `date`, with no one touching the session since this state was saved.
+  /// Like the Live Activity, it keeps going on its own only until something needs the person: a task's time
+  /// running out (then it counts up), a break ending (the next task starts, or asks if it was skipped).
+  public enum WidgetPhase: Equatable, Sendable {
+    case running(startedAt: Date, endsAt: Date)
+    case overtime(since: Date)
+    case onBreak(startedAt: Date, until: Date)
+    case deciding
+    case finished
+  }
+
+  public func widgetPhase(at date: Date) -> WidgetPhase {
+    switch kind {
+    case .running:
+      guard let startedAt, let endsAt else { return .deciding }
+      return date < endsAt ? .running(startedAt: startedAt, endsAt: endsAt) : .overtime(since: endsAt)
+    case .onBreak:
+      guard let startedAt, let until = endsAt else { return .deciding }
+      if date < until { return .onBreak(startedAt: startedAt, until: until) }
+      if nextAsks { return .deciding }
+      let nextEnd = until.addingTimeInterval(Double(minutes) * 60)
+      return date < nextEnd ? .running(startedAt: until, endsAt: nextEnd) : .overtime(since: nextEnd)
+    case .deciding:
+      return .deciding
+    case .finished:
+      return .finished
+    }
+  }
+
+  /// When `widgetPhase` changes after `date`: the widget's timeline entries.
+  public func widgetChanges(after date: Date) -> [Date] {
+    var dates: [Date] = []
+    switch kind {
+    case .running:
+      if let endsAt { dates = [endsAt] }
+    case .onBreak:
+      if let until = endsAt {
+        dates = [until]
+        if !nextAsks { dates.append(until.addingTimeInterval(Double(minutes) * 60)) }
+      }
+    case .deciding, .finished:
+      break
+    }
+    return dates.filter { $0 > date }
+  }
+}
+
 extension TaskSession {
   /// The Live Activity's content now. `project` names a task's project when the app knows it.
   public func activityState(project: (TaskID) -> String?) -> SessionActivityState {

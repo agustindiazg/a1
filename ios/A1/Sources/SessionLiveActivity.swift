@@ -2,6 +2,7 @@
 import A1Kit
 import ActivityKit
 import Foundation
+import WidgetKit
 
 /// Keeps the Session's Live Activity in step with the session: started with it, updated on every change
 /// (in the app or from a button), ended when it ends. The system counts the clocks; see
@@ -44,6 +45,19 @@ enum SessionLiveActivity {
     } else if start, ActivityAuthorizationInfo().areActivitiesEnabled {
       _ = try? Activity.request(attributes: SessionActivityAttributes(), content: content)
     }
+  }
+}
+/// The Session widget and the Sesión control read the session from the shared keychain: the same state as
+/// the Live Activity, from which they work out on their own when a task's time runs out or a break ends.
+@MainActor
+enum SessionWidgets {
+  static func update(_ session: TaskSession?, projects: [TaskID: String]) {
+    let state = session.flatMap { $0.isFinished ? nil : $0.activityState { projects[$0] } }
+    let bridge = ShareBridge.main
+    guard bridge.loadSession() != state else { return }
+    bridge.saveSession(state)
+    WidgetCenter.shared.reloadTimelines(ofKind: "a1.session")
+    ControlCenter.shared.reloadControls(ofKind: "a1.control.session")
   }
 }
 #endif
