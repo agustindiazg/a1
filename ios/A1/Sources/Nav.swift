@@ -233,7 +233,13 @@ final class Nav {
 
   func openCapture(_ prefill: QuickCaptureDraft? = nil) {
     capturePrefill = prefill
-    sheet = .capture
+    guard !split, selectedTaskId != nil else { sheet = .capture; return }
+    // A task's sheet is open (iPhone; say, from a widget): it has to close before another sheet can show.
+    selectTask(nil)
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(500))
+      sheet = .capture
+    }
   }
 
   func open(_ project: ProjectID) { go(.project(project)) }

@@ -12,6 +12,8 @@ struct A1App: App {
   #endif
   @State private var store = AppStore(api: APIClient(baseURL: A1App.serverURL))
   @State private var nav = Nav()
+  /// A place to open once the app has loaded (a widget tapped while it was closed).
+  @State private var pendingLink: AppDeepLink?
   @AppStorage("a1.theme") private var themeRaw = AppTheme.system.rawValue
   @Environment(\.scenePhase) private var scenePhase
 
@@ -37,7 +39,10 @@ struct A1App: App {
     // UI tests start signed out.
     if CommandLine.arguments.contains("-uiTestReset") {
       HTTPCookieStorage.shared.cookies?.forEach(HTTPCookieStorage.shared.deleteCookie)
-      UserDefaults.standard.removeObject(forKey: "a1.session")
+      // The session and its planning defaults (a break left on by hand changes the flow).
+      for key in ["a1.session", "a1.session.source", "a1.session.minutes", "a1.session.break"] {
+        UserDefaults.standard.removeObject(forKey: key)
+      }
     }
     #endif
   }
@@ -57,6 +62,16 @@ struct A1App: App {
           await store.start()
         }
         .onOpenURL(perform: handleDeepLink)
+        // A control (Centro de control, Action button) that opened the app.
+        .onChange(of: QuickCaptureCoordinator.shared.requestedURL, initial: true) { _, _ in
+          if let url = QuickCaptureCoordinator.shared.consumeURL() { handleDeepLink(url) }
+        }
+        .onChange(of: store.phase) { _, phase in
+          guard phase == .ready, let link = pendingLink else { return }
+          pendingLink = nil
+          // After RootView applies the start view in this same update.
+          Task { @MainActor in go(link) }
+        }
         #if os(macOS)
         .frame(minWidth: 720, minHeight: 480)
         #endif
@@ -139,16 +154,32 @@ struct A1App: App {
     switch link {
     case let .capture(draft):
       QuickCaptureCoordinator.shared.requestCapture(draft)
-    case .today:
-      if store.phase == .ready { nav.go(.today) }
-    case .upcoming:
-      if store.phase == .ready { nav.go(.upcoming) }
-    case .all:
-      if store.phase == .ready { nav.go(.all) }
-    case .assigned:
-      if store.phase == .ready, store.hasSharedProject { nav.go(.assigned) }
-    case .search:
-      if store.phase == .ready { nav.go(.search) }
+    case .session:
+      SessionController.shared.presentRequested = true
+    default:
+      // A widget tapped while the app was closed: go there once it has loaded (after the start view).
+      if store.phase == .ready { go(link) } else { pendingLink = link }
+    }
+  }
+
+  private func go(_ link: AppDeepLink) {
+    switch link {
+    case .today: nav.go(.today)
+    case .upcoming: nav.go(.upcoming)
+    case .all: nav.go(.all)
+    case .assigned: nav.go(store.hasSharedProject ? .assigned : .today)
+    case .search: nav.go(.search)
+    case let .project(id):
+      if store.projects[id] != nil { nav.go(.project(id)) }
+    case let .view(id):
+      if store.customView(id) != nil { nav.go(.customView(id)) }
+    case let .task(id):
+      if let task = store.tasks[id] {
+        nav.go(.project(task.projectId))
+        nav.selectTask(id)
+      }
+    case .capture, .session:
+      break
     }
   }
 }
@@ -252,6 +283,7 @@ struct RootView: View {
     #if os(iOS)
     // The Share extension saves as you and offers your projects: keep what it needs up to date.
     .task(id: shareSignature) { ShareExtensionSync.update(store) }
+    .background { WidgetSync() }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { Task { await ShareExtensionSync.sendPending(store) } }
     }

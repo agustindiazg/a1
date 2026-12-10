@@ -59,7 +59,7 @@ enum SessionTiming {
 
 // MARK: - Sheet
 
-/// "Empezar sesión…": picking and planning while there's no session, the session itself once it runs.
+/// "Empezar sesión…": setting one up while there's none, the session itself once it runs.
 struct SessionSheet: View {
   let source: SessionSource?
 
@@ -74,79 +74,204 @@ struct SessionSheet: View {
 
 // MARK: - Setup
 
-/// Two steps: pick the tasks (their order is the order they're tapped in), then plan their times.
+/// One screen: the tasks in the session (in order, each with its time), the times, and the ones taken out of
+/// it. Every open task of the list it was opened from starts in; the person takes out what they won't do.
 struct SessionSetupView: View {
   @Environment(AppStore.self) private var store
   @Environment(\.dismiss) private var dismiss
-  @State private var source: SessionSource
-  @State private var picked: [TaskID] = []
-  @State private var planning = false
-
-  init(source: SessionSource) {
-    _source = State(initialValue: source)
-  }
+  @AppStorage("a1.session.minutes") private var defaultMinutes = 30
+  @AppStorage("a1.session.break") private var breakMinutes = 0
+  let source: SessionSource
+  @State private var items: [TaskSession.Item] = []
+  @State private var seeded = false
 
   var body: some View {
+    let all = source.tasks(store)
+    let others = all.filter { task in !items.contains { $0.taskId == task.id } }
+
     NavigationStack {
-      SessionTaskPicker(source: $source, picked: $picked)
-        .navigationTitle("Nueva sesión")
-        .inlineNavigationTitle()
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button(role: .cancel) { dismiss() } label: { SheetButtonLabel("Cerrar", systemImage: "xmark") }
-              .accessibilityLabel("Cerrar")
+      Form {
+        Section {
+          if items.isEmpty {
+            Text(all.isEmpty ? "No hay tareas abiertas en \(source.label(store))." : "Sacaste todas. Sumalas de nuevo desde abajo.")
+              .foregroundStyle(.secondary)
           }
-          ToolbarItem(placement: .confirmationAction) {
-            Button(picked.isEmpty ? "Siguiente" : "Siguiente (\(picked.count))") { planning = true }
-              .disabled(picked.isEmpty)
-              .accessibilityIdentifier("session.next")
+          ForEach($items) { $item in
+            itemRow($item)
+              .contextMenu { rowMenu(item.taskId) }
+          }
+          .onMove { items.move(fromOffsets: $0, toOffset: $1) }
+          .onDelete { items.remove(atOffsets: $0) }
+        } header: {
+          header("En la sesión", action: items.isEmpty ? nil : ("Sacar todas", "session.removeAll", { items.removeAll() }))
+        } footer: {
+          #if os(iOS)
+          if items.count > 1 { Text("Arrastrá para cambiar el orden.") }
+          #endif
+        }
+
+        Section {
+          minutesPicker("Duración de cada una", minutes: $defaultMinutes)
+            .onChange(of: defaultMinutes) { _, minutes in
+              for index in items.indices { items[index].minutes = minutes }
+            }
+          Picker("Pausa entre tareas", selection: $breakMinutes) {
+            ForEach(SessionTiming.breakChoices, id: \.self) { m in
+              Text(m == 0 ? "Sin pausa" : TaskSession.duration(minutes: m)).tag(m)
+            }
+          }
+        } footer: {
+          if !items.isEmpty { Text(summary) }
+        }
+
+        if !others.isEmpty {
+          Section {
+            // Its own ids: shared with "En la sesión", the list moves the row across and it keeps this
+            // section's look (no minus, no handle).
+            ForEach(others, id: \.sessionOtherID) { addRow($0) }
+          } header: {
+            header(items.isEmpty ? "Tareas" : "Otras tareas",
+                   action: ("Agregar todas", "session.addAll", { items += others.map(item) }))
           }
         }
-        .navigationDestination(isPresented: $planning) {
-          SessionPlanView(items: picked.compactMap { id in store.tasks[id] })
+      }
+      .a1FormStyle()
+      #if os(iOS)
+      .environment(\.editMode, .constant(.active))
+      #endif
+      .navigationTitle("Nueva sesión")
+      .navigationSubtitle(source.label(store))
+      .inlineNavigationTitle()
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(role: .cancel) { dismiss() } label: { SheetButtonLabel("Cerrar", systemImage: "xmark") }
+            .accessibilityLabel("Cerrar")
         }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Empezar") { start() }
+            .disabled(items.isEmpty)
+            .accessibilityIdentifier("session.start")
+        }
+      }
     }
     .a1SheetFrame(minWidth: 480, minHeight: 620)
+    .onAppear {
+      guard !seeded else { return }
+      seeded = true
+      items = all.map(item)
+    }
+  }
+
+  private func item(_ task: TaskItem) -> TaskSession.Item {
+    TaskSession.Item(taskId: task.id, title: task.title, minutes: defaultMinutes)
+  }
+
+  private func header(_ title: String, action: (String, String, () -> Void)?) -> some View {
+    HStack {
+      Text(title)
+      Spacer()
+      if let (label, identifier, run) = action {
+        Button(label, action: run)
+          .font(.subheadline)
+          .textCase(nil)
+          .buttonStyle(.borderless)
+          .accessibilityIdentifier(identifier)
+      }
+    }
+  }
+
+  /// "Escribir propuesta   30 min ▾". iOS takes it out with the list's own minus (edit mode); the Mac has a button.
+  @ViewBuilder private func itemRow(_ item: Binding<TaskSession.Item>) -> some View {
+    #if os(macOS)
+    HStack(spacing: 10) {
+      Button { remove(item.wrappedValue.taskId) } label: {
+        Image(systemName: "minus.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .red)
+      }
+      .buttonStyle(.borderless)
+      .accessibilityLabel("Sacar \(item.wrappedValue.title)")
+      minutesPicker(item.wrappedValue.title, minutes: item.minutes)
+    }
+    #else
+    minutesPicker(item.wrappedValue.title, minutes: item.minutes)
+    #endif
+  }
+
+  /// A task of the list not in the session yet: tapping it adds it at the end.
+  private func addRow(_ task: TaskItem) -> some View {
+    Button { items.append(item(task)) } label: {
+      HStack(spacing: 12) {
+        Image(systemName: "plus.circle.fill")
+          .font(.title3)
+          .symbolRenderingMode(.palette)
+          .foregroundStyle(.white, .green)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(task.title).foregroundStyle(.primary).multilineTextAlignment(.leading)
+          if source.mixesProjects, let project = store.projects[task.projectId] {
+            Text(project.name).font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        Spacer(minLength: 0)
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("Agregar \(task.title)")
+    .accessibilityIdentifier("session.add.\(task.title)")
+  }
+
+  private var summary: String {
+    let minutes = items.reduce(0) { $0 + $1.minutes } + breakMinutes * (items.count - 1)
+    let end = Date.now.addingTimeInterval(Double(minutes) * 60)
+    let count = items.count == 1 ? "1 tarea" : "\(items.count) tareas"
+    return "\(count) · \(TaskSession.duration(minutes: minutes)) · terminás ~\(SessionTiming.hour(end))"
+  }
+
+  private func remove(_ id: TaskID) {
+    items.removeAll { $0.taskId == id }
+  }
+
+  @ViewBuilder private func rowMenu(_ id: TaskID) -> some View {
+    if let index = items.firstIndex(where: { $0.taskId == id }) {
+      if index > 0 {
+        Button("Subir", systemImage: "arrow.up") { items.swapAt(index, index - 1) }
+      }
+      if index < items.count - 1 {
+        Button("Bajar", systemImage: "arrow.down") { items.swapAt(index, index + 1) }
+      }
+      Button("Sacar", systemImage: "minus.circle", role: .destructive) { remove(id) }
+    }
+  }
+
+  private func start() {
+    // Done or deleted elsewhere while this was open: left out.
+    let open = items.filter { store.tasks[$0.taskId].map { !$0.done } ?? false }
+    guard let me = store.me, let session = TaskSession(userId: me.id, items: open, breakMinutes: breakMinutes, now: .now) else { return }
+    SessionController.shared.start(session, from: source)
   }
 }
 
-/// Open tasks from one list at a time, with a numbered circle for the ones picked. Picks from other lists
-/// are kept while switching.
+private extension TaskItem {
+  var sessionOtherID: String { "other-\(id)" }
+}
+
+/// Open tasks of one list not in the session yet, with a numbered circle for the ones picked (in that order).
+/// For "Agregar tareas" while a session runs.
 struct SessionTaskPicker: View {
   @Environment(AppStore.self) private var store
-  @Binding var source: SessionSource
+  let source: SessionSource
   @Binding var picked: [TaskID]
-  /// Already in the session (adding to one that runs): not offered.
+  /// Already in the session: not offered.
   var excluded: Set<TaskID> = []
 
   var body: some View {
     let tasks = source.tasks(store).filter { !excluded.contains($0.id) }
     let ids = tasks.map(\.id)
     let allPicked = !ids.isEmpty && ids.allSatisfy(picked.contains)
-    let elsewhere = picked.filter { !ids.contains($0) }.count
 
     Form {
       Section {
-        Picker("Desde", selection: $source) {
-          Text("Hoy").tag(SessionSource.today)
-          Text("Próximos").tag(SessionSource.upcoming)
-          Text("Todas").tag(SessionSource.all)
-          if store.hasSharedProject { Text("Asignadas a mí").tag(SessionSource.assigned) }
-          if !store.customViews.isEmpty {
-            Section("Vistas") {
-              ForEach(store.customViews) { view in Text(view.name).tag(SessionSource.view(view.id)) }
-            }
-          }
-          Section("Proyectos") {
-            ForEach(store.orderedProjects) { project in Text(project.name).tag(SessionSource.project(project.id)) }
-          }
-        }
-        .accessibilityIdentifier("session.source")
-      }
-
-      Section {
         if tasks.isEmpty {
-          Text("No hay tareas abiertas acá.").foregroundStyle(.secondary)
+          Text("No quedan otras tareas abiertas en \(source.label(store)).").foregroundStyle(.secondary)
         }
         ForEach(tasks) { task in
           row(task)
@@ -170,9 +295,7 @@ struct SessionTaskPicker: View {
           }
         }
       } footer: {
-        if elsewhere > 0 {
-          Text(elsewhere == 1 ? "Y 1 tarea de otra lista." : "Y \(elsewhere) tareas de otras listas.")
-        } else if picked.isEmpty, !tasks.isEmpty {
+        if picked.isEmpty, !tasks.isEmpty {
           Text("Tocalas en el orden en que las vas a hacer.")
         }
       }
@@ -213,85 +336,6 @@ struct SessionTaskPicker: View {
     .accessibilityLabel(number.map { "\(task.title), número \($0)" } ?? task.title)
     .accessibilityAddTraits(number == nil ? [] : .isSelected)
     .accessibilityIdentifier("session.pick.\(task.title)")
-  }
-}
-
-/// Step two: order, time for each, a break between them. "Empezar sesión" starts the first one.
-struct SessionPlanView: View {
-  @Environment(AppStore.self) private var store
-  @AppStorage("a1.session.minutes") private var defaultMinutes = 30
-  @AppStorage("a1.session.break") private var breakMinutes = 0
-  @State private var items: [TaskSession.Item]
-
-  init(items: [TaskItem]) {
-    let minutes = UserDefaults.standard.object(forKey: "a1.session.minutes") as? Int ?? 30
-    _items = State(initialValue: items.map { TaskSession.Item(taskId: $0.id, title: $0.title, minutes: minutes) })
-  }
-
-  var body: some View {
-    Form {
-      Section {
-        ForEach($items) { $item in
-          minutesPicker(item.title, minutes: $item.minutes)
-            .contextMenu { rowMenu(item.taskId) }
-        }
-        .onMove { items.move(fromOffsets: $0, toOffset: $1) }
-        .onDelete { items.remove(atOffsets: $0) }
-      } header: {
-        Text("Orden")
-      } footer: {
-        #if os(iOS)
-        Text("Arrastrá para cambiar el orden.")
-        #endif
-      }
-
-      Section {
-        minutesPicker("Duración de cada una", minutes: $defaultMinutes)
-          .onChange(of: defaultMinutes) { _, minutes in
-            for index in items.indices { items[index].minutes = minutes }
-          }
-        Picker("Pausa entre tareas", selection: $breakMinutes) {
-          ForEach(SessionTiming.breakChoices, id: \.self) { m in
-            Text(m == 0 ? "Sin pausa" : TaskSession.duration(minutes: m)).tag(m)
-          }
-        }
-      } footer: {
-        Text(summary)
-      }
-
-      FormSubmitSection("Empezar sesión", disabled: items.isEmpty) { start() }
-    }
-    .a1FormStyle()
-    #if os(iOS)
-    .environment(\.editMode, .constant(.active))
-    #endif
-    .navigationTitle("Planificar")
-    .inlineNavigationTitle()
-  }
-
-  private var summary: String {
-    guard !items.isEmpty else { return "No quedan tareas." }
-    let minutes = items.reduce(0) { $0 + $1.minutes } + breakMinutes * (items.count - 1)
-    let end = Date.now.addingTimeInterval(Double(minutes) * 60)
-    let count = items.count == 1 ? "1 tarea" : "\(items.count) tareas"
-    return "\(count) · \(TaskSession.duration(minutes: minutes)) · terminás ~\(SessionTiming.hour(end))"
-  }
-
-  @ViewBuilder private func rowMenu(_ id: TaskID) -> some View {
-    if let index = items.firstIndex(where: { $0.taskId == id }) {
-      if index > 0 {
-        Button("Subir", systemImage: "arrow.up") { items.swapAt(index, index - 1) }
-      }
-      if index < items.count - 1 {
-        Button("Bajar", systemImage: "arrow.down") { items.swapAt(index, index + 1) }
-      }
-      Button("Sacar", systemImage: "minus.circle", role: .destructive) { items.remove(at: index) }
-    }
-  }
-
-  private func start() {
-    guard let me = store.me, let session = TaskSession(userId: me.id, items: items, breakMinutes: breakMinutes, now: .now) else { return }
-    SessionController.shared.start(session)
   }
 }
 
@@ -539,19 +583,18 @@ private struct SessionNowCard: View {
   }
 }
 
-/// "Agregar tareas…" while a session runs: the same picker, without what's already in it.
+/// "Agregar tareas…" while a session runs: the rest of the list it was started from.
 private struct SessionAddSheet: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(AppStore.self) private var store
   @AppStorage("a1.session.minutes") private var defaultMinutes = 30
-  @State private var source: SessionSource = .today
   @State private var picked: [TaskID] = []
 
   var body: some View {
     let session = SessionController.shared.session
     let excluded = Set((session?.queue.map(\.taskId) ?? []) + (session?.results.map(\.id) ?? []))
     NavigationStack {
-      SessionTaskPicker(source: $source, picked: $picked, excluded: excluded)
+      SessionTaskPicker(source: SessionController.shared.source, picked: $picked, excluded: excluded)
         .navigationTitle("Agregar tareas")
         .inlineNavigationTitle()
         .toolbar {
