@@ -688,15 +688,18 @@ final class A1UITests: XCTestCase {
     app.buttons["Empezar sesión…"].tap()
     waitFor(app.navigationBars["Nueva sesión"])
 
-    // The order they're tapped in is the order of the session.
+    // From Hoy everything starts in, in Hoy's order. Take them out and add them back in the order wanted.
+    let all = ["Escribir propuesta", "Llamar al contador", "Pagar alquiler"]
+    XCTAssertFalse(all.contains { app.buttons["session.add.\($0)"].exists }, "all of Hoy starts in the session")
+    shot("\(prefix)-01-setup")
+    app.buttons["session.removeAll"].tap()
+    XCTAssertTrue(all.allSatisfy { app.buttons["session.add.\($0)"].waitForExistence(timeout: 2) })
     for title in picked {
-      app.buttons["session.pick.\(title)"].tap()
+      app.buttons["session.add.\(title)"].tap()
     }
-    shot("\(prefix)-01-picked")
-    app.buttons["session.next"].tap()
-    waitFor(app.navigationBars["Planificar"])
-    shot("\(prefix)-02-plan")
-    app.buttons["Empezar sesión"].tap()
+    try await Task.sleep(for: .seconds(1))
+    shot("\(prefix)-02-picked")
+    app.buttons["session.start"].tap()
     try await Task.sleep(for: .seconds(2))
     dismissSystemAlerts()
     return laptop

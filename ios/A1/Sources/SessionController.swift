@@ -3,8 +3,8 @@ import Foundation
 import Observation
 import UserNotifications
 
-/// Where a Session's tasks are picked from (the screen it was started on, by default).
-enum SessionSource: Hashable {
+/// Where a Session's tasks come from: the screen it was started on (Hoy when started from outside a list).
+enum SessionSource: Hashable, Codable {
   case today, upcoming, all, assigned
   case project(ProjectID)
   case view(ViewID)
@@ -18,18 +18,25 @@ final class SessionController {
   static let shared = SessionController()
 
   private(set) var session: TaskSession?
+  /// Where the running session was started: "Agregar tareas" offers that list's other tasks.
+  private(set) var source: SessionSource = .today
   /// A session notification was tapped: show the session.
   var presentRequested = false
   /// For in-app completes and to apply what notification actions did.
   weak var store: AppStore?
 
   private static let defaultsKey = "a1.session"
+  private static let sourceKey = "a1.session.source"
   /// Notification updates run one after another, so a quick second change never leaves the first's behind.
   private var notifying: Task<Void, Never>?
 
   private init() {
     if let data = UserDefaults.standard.data(forKey: Self.defaultsKey) {
       session = try? JSONDecoder().decode(TaskSession.self, from: data)
+    }
+    if let data = UserDefaults.standard.data(forKey: Self.sourceKey),
+       let source = try? JSONDecoder().decode(SessionSource.self, from: data) {
+      self.source = source
     }
   }
 
@@ -44,8 +51,10 @@ final class SessionController {
 
   // MARK: in the app
 
-  func start(_ session: TaskSession) {
+  func start(_ session: TaskSession, from source: SessionSource) {
     self.session = session
+    self.source = source
+    UserDefaults.standard.set(try? JSONEncoder().encode(source), forKey: Self.sourceKey)
     commit(announce: false, startActivity: true)
     Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
   }

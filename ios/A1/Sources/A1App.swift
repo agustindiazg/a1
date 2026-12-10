@@ -40,7 +40,7 @@ struct A1App: App {
     if CommandLine.arguments.contains("-uiTestReset") {
       HTTPCookieStorage.shared.cookies?.forEach(HTTPCookieStorage.shared.deleteCookie)
       // The session and its planning defaults (a break left on by hand changes the flow).
-      for key in ["a1.session", "a1.session.minutes", "a1.session.break"] {
+      for key in ["a1.session", "a1.session.source", "a1.session.minutes", "a1.session.break"] {
         UserDefaults.standard.removeObject(forKey: key)
       }
     }
