@@ -37,7 +37,10 @@ struct A1App: App {
     // UI tests start signed out.
     if CommandLine.arguments.contains("-uiTestReset") {
       HTTPCookieStorage.shared.cookies?.forEach(HTTPCookieStorage.shared.deleteCookie)
-      UserDefaults.standard.removeObject(forKey: "a1.session")
+      // The session and its planning defaults (a break left on by hand changes the flow).
+      for key in ["a1.session", "a1.session.minutes", "a1.session.break"] {
+        UserDefaults.standard.removeObject(forKey: key)
+      }
     }
     #endif
   }
@@ -149,6 +152,8 @@ struct A1App: App {
       if store.phase == .ready, store.hasSharedProject { nav.go(.assigned) }
     case .search:
       if store.phase == .ready { nav.go(.search) }
+    case .session:
+      SessionController.shared.presentRequested = true
     }
   }
 }

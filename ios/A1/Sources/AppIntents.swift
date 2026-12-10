@@ -20,6 +20,7 @@ enum A1QuickAction {
 ///   - `a1://new`
 ///   - `a1://new?title=Comprar%20leche&due=today`
 ///   - `a1://today`, `a1://upcoming`, `a1://all`, `a1://assigned`, `a1://search`
+///   - `a1://session` (the Session's Live Activity): the session running, or "Nueva sesión"
 enum AppDeepLink: Equatable {
   case capture(QuickCaptureDraft)
   case today
@@ -27,6 +28,7 @@ enum AppDeepLink: Equatable {
   case all
   case assigned
   case search
+  case session
 
   init?(url: URL) {
     guard url.scheme?.lowercased() == "a1" else { return nil }
@@ -62,6 +64,8 @@ enum AppDeepLink: Equatable {
       self = .assigned
     case "search", "buscar":
       self = .search
+    case "session", "sesion", "sesión":
+      self = .session
     default:
       return nil
     }

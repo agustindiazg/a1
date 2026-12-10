@@ -11,8 +11,8 @@ enum SessionSource: Hashable {
 }
 
 /// The one Session on this device (see `TaskSession`): kept in UserDefaults, told to the person through
-/// local notifications whose buttons work without opening the app. Nothing reaches the server except
-/// completing a task.
+/// local notifications and (on iPhone) a Live Activity, whose buttons work without opening the app.
+/// Nothing reaches the server except completing a task.
 @MainActor @Observable
 final class SessionController {
   static let shared = SessionController()
@@ -46,7 +46,7 @@ final class SessionController {
 
   func start(_ session: TaskSession) {
     self.session = session
-    commit(announce: false)
+    commit(announce: false, startActivity: true)
     Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
   }
 
@@ -121,33 +121,39 @@ final class SessionController {
 
   // MARK: from a notification
 
-  /// A button on a session notification (or the notification itself). Runs with the app in the
-  /// background, so the task is completed on the server directly and awaited.
-  func handle(action: String, taskId: TaskID?) async {
+  /// A button on a session notification (or the notification itself) or on the Live Activity. Runs with
+  /// the app in the background, so the task is completed on the server directly and awaited. From a
+  /// notification, what starts next is announced with another one; the Live Activity shows it instead.
+  func handle(action: String, taskId: TaskID?, fromActivity: Bool = false) async {
     if action == UNNotificationDefaultActionIdentifier {
       presentRequested = true
       return
     }
-    guard let s = display(now: .now), let current = s.current, current.taskId == taskId else { return }
+    guard let s = display(now: .now), let next = s.queue.first, next.taskId == taskId,
+          let action = SessionAction(rawValue: action) else { return }
+    let announce = !fromActivity
     switch (action, s.phase) {
-    case (SessionNotifications.complete, .running):
-      change(announce: true) { $0.complete(now: $1) }
-      await completeOnServer(current.taskId)
-    case (SessionNotifications.extend, .running):
+    case (.complete, .running):
+      change(announce: announce) { $0.complete(now: $1) }
+      await completeOnServer(next.taskId)
+    case (.extend, .running):
       change { $0.extend(minutes: 10, now: $1) }
-    case (SessionNotifications.skip, .running):
-      change(announce: true) { $0.skip(now: $1) }
-    case (SessionNotifications.doItNow, .deciding):
-      change(announce: true) { $0.doItNow(now: $1) }
-    case (SessionNotifications.remove, .deciding):
-      change(announce: true) { $0.remove(current.taskId, now: $1) }
-    case (SessionNotifications.end, .deciding):
-      change(announce: true) { $0.end(now: $1) }
+    case (.skip, .running):
+      change(announce: announce) { $0.skip(now: $1) }
+    case (.doItNow, .deciding):
+      change(announce: announce) { $0.doItNow(now: $1) }
+    case (.remove, .deciding):
+      change(announce: announce) { $0.remove(next.taskId, now: $1) }
+    case (.end, .deciding):
+      change(announce: announce) { $0.end(now: $1) }
+    case (.endBreak, .onBreak):
+      change(announce: announce) { $0.endBreak(now: $1) }
     default:
       break
     }
     // In the background the app may be suspended as soon as this returns.
     await notifying?.value
+    await liveActivity?.value
   }
 
   private func completeOnServer(_ id: TaskID) async {
@@ -165,9 +171,11 @@ final class SessionController {
     }
   }
 
-  // MARK: saving and notifications
+  // MARK: saving, notifications and the Live Activity
 
-  private func commit(announce: Bool) {
+  private var liveActivity: Task<Void, Never>?
+
+  private func commit(announce: Bool, startActivity: Bool = false) {
     if let session, let data = try? JSONEncoder().encode(session) {
       UserDefaults.standard.set(data, forKey: Self.defaultsKey)
     } else {
@@ -179,6 +187,21 @@ final class SessionController {
       await previous?.value
       await SessionNotifications.replace(with: alerts)
     }
+    #if os(iOS)
+    liveActivity = SessionLiveActivity.sync(session, projects: projectNames(), start: startActivity)
+    #endif
+  }
+
+  /// The projects of the tasks still to do, for the Live Activity (empty when the store isn't loaded).
+  private func projectNames() -> [TaskID: String] {
+    guard let store, let session else { return [:] }
+    var names: [TaskID: String] = [:]
+    for item in session.queue {
+      if let task = store.tasks[item.taskId], let name = store.projects[task.projectId]?.name {
+        names[item.taskId] = name
+      }
+    }
+    return names
   }
 }
 
@@ -187,12 +210,12 @@ final class SessionController {
 final class SessionNotifications: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
   static let shared = SessionNotifications()
 
-  static let complete = "a1.session.complete"
-  static let extend = "a1.session.extend"
-  static let skip = "a1.session.skip"
-  static let doItNow = "a1.session.doItNow"
-  static let remove = "a1.session.remove"
-  static let end = "a1.session.end"
+  static let complete = SessionAction.complete.rawValue
+  static let extend = SessionAction.extend.rawValue
+  static let skip = SessionAction.skip.rawValue
+  static let doItNow = SessionAction.doItNow.rawValue
+  static let remove = SessionAction.remove.rawValue
+  static let end = SessionAction.end.rawValue
 
   private static let timeUpCategory = "a1.session.timeUp"
   private static let decideCategory = "a1.session.decide"

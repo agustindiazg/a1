@@ -24,6 +24,8 @@ targets:
     sources:
       - A1/Sources
       - A1/Resources
+      # Shared with A1Widgets (the Session's Live Activity).
+      - Shared
     # Team, bundle id and production host come from Config/Local.xcconfig (git-ignored).
     configFiles:
       Debug: Config/App.xcconfig
@@ -32,6 +34,9 @@ targets:
       - package: A1Kit
       # "A1" in the share sheet (iPhone and iPad only).
       - target: A1Share
+        destinationFilters: [iOS]
+      # Widgets and the Session's Live Activity (iPhone and iPad only).
+      - target: A1Widgets
         destinationFilters: [iOS]
     info:
       path: A1/Info.plist
@@ -54,6 +59,8 @@ targets:
             UIApplicationShortcutItemTitle: Nueva tarea
             UIApplicationShortcutItemIconSymbolName: plus.circle.fill
         UILaunchScreen: {}
+        # The Session's Live Activity (lock screen and Dynamic Island).
+        NSSupportsLiveActivities: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         # iPad: every orientation, which also enables Split View, Slide Over and Stage Manager.
         UISupportedInterfaceOrientations~ipad:
@@ -71,6 +78,8 @@ targets:
         DEVELOPMENT_TEAM: $(A1_TEAM_ID)
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1,2" # iPhone and iPad
+        # Shared/ code that only the app runs (a Live Activity button's intent).
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) A1_APP
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: A1/A1.macOS.entitlements
         CODE_SIGN_ENTITLEMENTS[sdk=iphone*]: A1/A1.iOS.entitlements
@@ -120,6 +129,35 @@ targets:
         CODE_SIGN_ENTITLEMENTS: A1Share/A1Share.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SKIP_INSTALL: YES
+  # Widgets and the Session's Live Activity. Its buttons' intent (Shared/) runs in the app.
+  A1Widgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - A1Widgets
+      - Shared
+    configFiles:
+      Debug: Config/App.xcconfig
+      Release: Config/App.xcconfig
+    dependencies:
+      - package: A1Kit
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    info:
+      path: A1Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: A1
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(A1_BUNDLE_ID).widgets
+        DEVELOPMENT_TEAM: $(A1_TEAM_ID)
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
   A1UITests:
     type: bundle.ui-testing

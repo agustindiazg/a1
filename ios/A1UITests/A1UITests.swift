@@ -636,8 +636,9 @@ final class A1UITests: XCTestCase {
 
   /// Session: pick three of Hoy's tasks in order, plan them, then skip one, complete the rest and decide
   /// on the skipped one when it comes back. Completing in the session completes the real tasks.
-  func testSession() async throws {
-    try skipOnPad()
+  /// Signs up a new account with three tasks due today, signs in on the app and starts a session with
+  /// `picked` (in that order) from Hoy. Returns the "laptop" session, signed in to the same account.
+  func startSession(picking picked: [String], shots prefix: String) async throws -> URLSession {
     let username = "ses_\(UUID().uuidString.prefix(8).lowercased())"
     let password = "correct horse"
     let laptop = URLSession(configuration: .ephemeral)
@@ -655,13 +656,6 @@ final class A1UITests: XCTestCase {
       try await post(laptop, "/api/projects/\(projectId)/tasks", ["title": title, "dueDate": today])
     }
 
-    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-    func dismissSystemAlerts() {
-      for button in [springboard.buttons["Allow"], springboard.buttons["Not Now"], app.buttons["Not Now"]] where button.exists {
-        button.tap()
-      }
-    }
-
     waitFor(app.textFields["Usuario"])
     app.textFields["Usuario"].tap()
     app.textFields["Usuario"].typeText(username)
@@ -672,12 +666,10 @@ final class A1UITests: XCTestCase {
     try await Task.sleep(for: .seconds(3))
     dismissSystemAlerts()
 
-    // Hoy from Inicio (the dock may not have it).
-    for _ in 0..<3 where !row("Pagar alquiler").exists {
-      dismissSystemAlerts()
-      app.staticTexts["Hoy"].firstMatch.tap()
-      _ = row("Pagar alquiler").waitForExistence(timeout: 3)
-    }
+    // Hoy, wherever Inicio puts it. Through the system: `app.open` relaunches (and resets) the app.
+    XCUIDevice.shared.system.open(URL(string: "a1://today")!)
+    if springboard.buttons["Open"].waitForExistence(timeout: 2) { springboard.buttons["Open"].tap() }
+    waitFor(app.buttons["action.sort"])
     waitFor(row("Pagar alquiler"))
     app.buttons["action.sort"].tap()
     waitFor(app.buttons["Empezar sesión…"])
@@ -685,16 +677,37 @@ final class A1UITests: XCTestCase {
     waitFor(app.navigationBars["Nueva sesión"])
 
     // The order they're tapped in is the order of the session.
-    for title in ["Pagar alquiler", "Escribir propuesta", "Llamar al contador"] {
+    for title in picked {
       app.buttons["session.pick.\(title)"].tap()
     }
-    shot("session-01-picked")
+    shot("\(prefix)-01-picked")
     app.buttons["session.next"].tap()
     waitFor(app.navigationBars["Planificar"])
-    shot("session-02-plan")
+    shot("\(prefix)-02-plan")
     app.buttons["Empezar sesión"].tap()
     try await Task.sleep(for: .seconds(2))
     dismissSystemAlerts()
+    return laptop
+  }
+
+  var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
+
+  func dismissSystemAlerts() {
+    for button in [springboard.buttons["Allow"], springboard.buttons["Not Now"], app.buttons["Not Now"]] where button.exists {
+      button.tap()
+    }
+  }
+
+  /// Titles of the account's tasks that are done.
+  func doneTitles(_ laptop: URLSession) async throws -> Set<String> {
+    let (data, _) = try await laptop.data(from: server.appending(path: "/api/state"))
+    let tasks = (try JSONSerialization.jsonObject(with: data) as! [String: Any])["tasks"] as! [[String: Any]]
+    return Set(tasks.filter { $0["done"] as? Bool == true }.compactMap { $0["title"] as? String })
+  }
+
+  func testSession() async throws {
+    try skipOnPad()
+    let laptop = try await startSession(picking: ["Pagar alquiler", "Escribir propuesta", "Llamar al contador"], shots: "session")
 
     let current = app.staticTexts["session.current"]
     waitFor(current)
@@ -727,10 +740,47 @@ final class A1UITests: XCTestCase {
     XCTAssertFalse(app.buttons["session.pill"].waitForExistence(timeout: 2))
 
     // All three were completed for real.
-    let (after, _) = try await laptop.data(from: server.appending(path: "/api/state"))
-    let tasks = (try JSONSerialization.jsonObject(with: after) as! [String: Any])["tasks"] as! [[String: Any]]
-    let done = Set(tasks.filter { $0["done"] as? Bool == true }.compactMap { $0["title"] as? String })
+    let done = try await doneTitles(laptop)
     XCTAssertTrue(done.isSuperset(of: ["Escribir propuesta", "Llamar al contador", "Pagar alquiler"]))
+  }
+
+  /// The session's Live Activity: in the Dynamic Island with the app in the background, and on the lock
+  /// screen list, where "Completar" completes the task with the app still in the background.
+  func testSessionLiveActivity() async throws {
+    try skipOnPad()
+    let laptop = try await startSession(picking: ["Pagar alquiler", "Escribir propuesta"], shots: "live")
+    waitFor(app.staticTexts["session.current"])
+
+    XCUIDevice.shared.press(.home)
+    try await Task.sleep(for: .seconds(2))
+    shot("live-03-island")
+    // Holding the island expands it.
+    springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.025)).press(forDuration: 1.2)
+    try await Task.sleep(for: .seconds(1))
+    shot("live-04-island-expanded")
+    XCUIDevice.shared.press(.home)
+    try await Task.sleep(for: .seconds(1))
+
+    // The lock screen's list (pulled down from the top), where the activity shows with its buttons.
+    let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.0))
+    top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
+    try await Task.sleep(for: .seconds(1))
+    dismissSystemAlerts()
+    let complete = springboard.buttons["Completar"]
+    waitFor(complete)
+    shot("live-05-lockscreen")
+    complete.tap()
+
+    // The app, woken in the background, completed it and moved the session on.
+    var done: Set<String> = []
+    for _ in 0..<15 where !done.contains("Pagar alquiler") {
+      try await Task.sleep(for: .seconds(1))
+      done = try await doneTitles(laptop)
+    }
+    shot("live-06-next")
+    XCTAssertTrue(done.contains("Pagar alquiler"))
+    let next = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Escribir propuesta")).firstMatch
+    XCTAssertTrue(next.waitForExistence(timeout: 5))
   }
 
   @discardableResult
