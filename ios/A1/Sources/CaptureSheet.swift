@@ -217,7 +217,8 @@ struct CaptureSheet: View {
         noteBody = UserDefaults.standard.string(forKey: noteDraftKey) ?? ""
         if let prefill = nav.capturePrefill {
           nav.capturePrefill = nil
-          projectId = store.inboxProjectId ?? nav.currentProjectId
+          projectId = prefill.projectId ?? store.inboxProjectId ?? nav.currentProjectId
+          applyKind(prefill)
           if prefill.hasContent {
             title = prefill.title ?? ""
             date = prefill.dueDate
@@ -235,8 +236,8 @@ struct CaptureSheet: View {
       .onChange(of: nav.capturePrefill) { _, prefill in
         guard let prefill else { return }
         nav.capturePrefill = nil
-        kind = .task
-        projectId = store.inboxProjectId ?? projectId
+        projectId = prefill.projectId ?? store.inboxProjectId ?? projectId
+        applyKind(prefill)
         if let t = prefill.title { title = t }
         if let d = prefill.dueDate { date = d }
         titleFocused = true
@@ -249,6 +250,40 @@ struct CaptureSheet: View {
     }
     .presentationDetents([.medium, .large])
   }
+
+  /// The Nota and Link controls open the sheet on theirs; Link starts with the URL you copied.
+  private func applyKind(_ prefill: QuickCaptureDraft) {
+    kind = prefill.kind
+    if let id = prefill.projectId {
+      noteProjectId = id
+      linkProjectId = id
+    }
+    #if os(iOS)
+    if prefill.kind == .link, linkURL.isEmpty {
+      Task {
+        if let url = await Self.copiedURL(), linkURL.isEmpty { linkURL = url }
+      }
+    }
+    #endif
+  }
+
+  #if os(iOS)
+  /// The web link you copied: a URL, or one inside copied text ("Mirá esto https://…", which is how most apps
+  /// copy). Text is only read (and iOS only asks to paste) when it looks like it has a link.
+  private static func copiedURL() async -> String? {
+    // Opened from a control, the app may still be coming up: read once it is on screen.
+    for _ in 0..<30 where await UIApplication.shared.applicationState != .active {
+      try? await Task.sleep(for: .milliseconds(100))
+    }
+    let board = UIPasteboard.general
+    if board.hasURLs, let url = board.url, SharedURL.isWeb(url) { return url.absoluteString }
+    guard board.hasStrings,
+          let found = try? await board.detectedPatterns(for: [\.probableWebURL]), !found.isEmpty,
+          let text = board.string
+    else { return nil }
+    return SharedURL.find(in: text)?.absoluteString
+  }
+  #endif
 
   private var moreOptionsLabel: some View {
     HStack {

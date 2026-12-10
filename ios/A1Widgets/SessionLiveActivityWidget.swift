@@ -304,7 +304,7 @@ enum SessionPalette {
   static let overtime = Color(hex: 0xFFB340)
 }
 
-private extension Color {
+extension Color {
   init(hex: UInt32) {
     self.init(
       red: Double((hex >> 16) & 0xFF) / 255,

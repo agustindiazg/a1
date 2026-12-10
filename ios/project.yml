@@ -128,9 +128,9 @@ targets:
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_ENTITLEMENTS: A1Share/A1Share.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
-        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SKIP_INSTALL: YES
-  # Widgets and the Session's Live Activity. Its buttons' intent (Shared/) runs in the app.
+  # Home-screen widgets and the Session's Live Activity. The Live Activity's buttons (Shared/) run in the app;
+  # the widgets load your tasks from the server with the session the app leaves in the shared keychain group.
   A1Widgets:
     type: app-extension
     platform: iOS
@@ -150,6 +150,10 @@ targets:
         CFBundleDisplayName: A1
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Keychain group shared with the app: the widgets load your tasks with the session it leaves there.
+        A1KeychainGroup: $(AppIdentifierPrefix)$(A1_BUNDLE_ID).shared
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
@@ -157,6 +161,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(A1_BUNDLE_ID).widgets
         DEVELOPMENT_TEAM: $(A1_TEAM_ID)
         CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: A1Widgets/A1Widgets.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
   A1UITests:

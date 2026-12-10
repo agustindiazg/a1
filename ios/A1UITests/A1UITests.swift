@@ -634,11 +634,17 @@ final class A1UITests: XCTestCase {
     shot("newtag-created")
   }
 
-  /// Session: pick three of Hoy's tasks in order, plan them, then skip one, complete the rest and decide
-  /// on the skipped one when it comes back. Completing in the session completes the real tasks.
-  /// Signs up a new account with three tasks due today, signs in on the app and starts a session with
-  /// `picked` (in that order) from Hoy. Returns the "laptop" session, signed in to the same account.
-  func startSession(picking picked: [String], shots prefix: String) async throws -> URLSession {
+  /// "YYYY-MM-DD", `offset` days from today.
+  static func day(_ offset: Int) -> String {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = "yyyy-MM-dd"
+    return f.string(from: Calendar.current.date(byAdding: .day, value: offset, to: .now)!)
+  }
+
+  /// Signs up a new account with these tasks (title, due date) in its first project and signs in to it on the
+  /// app. Returns the "laptop" session, signed in to the same account.
+  func signIn(with tasks: [(String, String?)]) async throws -> URLSession {
     let username = "ses_\(UUID().uuidString.prefix(8).lowercased())"
     let password = "correct horse"
     let laptop = URLSession(configuration: .ephemeral)
@@ -646,25 +652,31 @@ final class A1UITests: XCTestCase {
     let (stateData, _) = try await laptop.data(from: server.appending(path: "/api/state"))
     let state = try JSONSerialization.jsonObject(with: stateData) as! [String: Any]
     let projectId = ((state["projects"] as! [[String: Any]]).first!["id"] as! Int)
-    let today: String = {
-      let f = DateFormatter()
-      f.locale = Locale(identifier: "en_US_POSIX")
-      f.dateFormat = "yyyy-MM-dd"
-      return f.string(from: .now)
-    }()
-    for title in ["Escribir propuesta", "Llamar al contador", "Pagar alquiler"] {
-      try await post(laptop, "/api/projects/\(projectId)/tasks", ["title": title, "dueDate": today])
+    for (title, due) in tasks {
+      var body = ["title": title]
+      body["dueDate"] = due
+      try await post(laptop, "/api/projects/\(projectId)/tasks", body)
     }
 
     waitFor(app.textFields["Usuario"])
     app.textFields["Usuario"].tap()
     app.textFields["Usuario"].typeText(username)
     app.secureTextFields["Contraseña"].tap()
-    app.secureTextFields["Contraseña"].typeText(password)
-    app.buttons["Iniciar sesión"].tap()
+    // Return submits; a tap on "Iniciar sesión" right after typing is sometimes dropped while the keyboard settles.
+    app.secureTextFields["Contraseña"].typeText(password + "\n")
     waitFor(row("Hoy"))
     try await Task.sleep(for: .seconds(3))
     dismissSystemAlerts()
+    return laptop
+  }
+
+  /// Session: pick three of Hoy's tasks in order, plan them, then skip one, complete the rest and decide
+  /// on the skipped one when it comes back. Completing in the session completes the real tasks.
+  /// Signs up a new account with three tasks due today, signs in on the app and starts a session with
+  /// `picked` (in that order) from Hoy. Returns the "laptop" session, signed in to the same account.
+  func startSession(picking picked: [String], shots prefix: String) async throws -> URLSession {
+    let today = Self.day(0)
+    let laptop = try await signIn(with: [("Escribir propuesta", today), ("Llamar al contador", today), ("Pagar alquiler", today)])
 
     // Hoy, wherever Inicio puts it. Through the system: `app.open` relaunches (and resets) the app.
     XCUIDevice.shared.system.open(URL(string: "a1://today")!)
@@ -781,6 +793,161 @@ final class A1UITests: XCTestCase {
     XCTAssertTrue(done.contains("Pagar alquiler"))
     let next = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Escribir propuesta")).firstMatch
     XCTAssertTrue(next.waitForExistence(timeout: 5))
+  }
+
+  /// The list widget on the home screen: Hoy with what's overdue and due today; its circle completes a task
+  /// on the server with the app closed.
+  func testListWidget() async throws {
+    try skipOnPad()
+    let laptop = try await signIn(with: [
+      ("Llamar al contador", Self.day(-1)), ("Pagar expensas", Self.day(0)), ("Revisar propuesta", Self.day(0)),
+      ("Para mañana", Self.day(1)),
+    ])
+    // Both sizes, through the home screen's Edit → Add Widget → A1.
+    XCUIDevice.shared.press(.home)
+    try await Task.sleep(for: .seconds(1))
+    try await removeA1Widgets()
+    for page in 0..<2 {
+      editHomeScreen()
+      springboard.buttons["Edit"].tap()
+      waitFor(springboard.buttons["Add Widget"].firstMatch)
+      springboard.buttons["Add Widget"].firstMatch.tap()
+      waitFor(springboard.cells["A1"].firstMatch)
+      springboard.cells["A1"].firstMatch.tap()
+      try await Task.sleep(for: .seconds(1))
+      if page == 1 {
+        springboard.swipeLeft()
+        try await Task.sleep(for: .seconds(1))
+      }
+      shot("widget-0\(page + 1)-gallery")
+      // The sheet's button has a leading glyph in its label (" Add Widget").
+      springboard.buttons.matching(NSPredicate(format: "label ENDSWITH %@ AND label != %@", "Add Widget", "Add Widget")).firstMatch.tap()
+      try await Task.sleep(for: .seconds(1))
+      XCUIDevice.shared.press(.home)
+      try await Task.sleep(for: .seconds(1))
+    }
+    let complete = springboard.buttons["Completar Pagar expensas"].firstMatch
+    waitFor(complete, 15)
+    shot("widget-03-home")
+
+    // The circle completes it on the server, with the app in the background.
+    complete.tap()
+    var done: Set<String> = []
+    for _ in 0..<15 where !done.contains("Pagar expensas") {
+      try await Task.sleep(for: .seconds(1))
+      done = try await doneTitles(laptop)
+    }
+    XCTAssertTrue(done.contains("Pagar expensas"))
+    waitFor(springboard.buttons["Desmarcar Pagar expensas"].firstMatch)
+    shot("widget-04-completed")
+
+    // The title opens the task in the app.
+    springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Revisar propuesta,")).firstMatch.tap()
+    // The task's sheet, its title in a text field.
+    waitFor(app.textFields.matching(NSPredicate(format: "value == %@", "Revisar propuesta")).firstMatch)
+    try await Task.sleep(for: .seconds(1))
+    shot("widget-05-task")
+
+    // "+" opens Nueva tarea for today.
+    XCUIDevice.shared.press(.home)
+    try await Task.sleep(for: .seconds(1))
+    springboard.buttons["Nueva tarea"].firstMatch.tap()
+    waitFor(app.navigationBars["Nueva tarea"].firstMatch)
+    shot("widget-06-new")
+    XCUIDevice.shared.press(.home)
+    try await Task.sleep(for: .seconds(1))
+
+    // Editar widget → Lista: a project. (Through the jiggling home screen: a widget's own menu never goes
+    // idle, and every query on it waits a minute.)
+    editHomeScreen()
+    let medium = springboard.icons.matching(Self.a1Widget).allElementsBoundByIndex.first { $0.frame.width > 300 }
+    try XCTUnwrap(medium).tap()
+    let lista = springboard.cells.containing(.staticText, identifier: "Lista").buttons["Hoy"].firstMatch
+    waitFor(lista)
+    lista.tap()
+    try await Task.sleep(for: .seconds(2))
+    shot("widget-07-pick")
+    springboard.descendants(matching: .any)["My tasks"].firstMatch.tap()
+    try await Task.sleep(for: .seconds(1))
+    shot("widget-08-picked")
+    XCUIDevice.shared.press(.home)
+    if springboard.buttons["Done"].waitForExistence(timeout: 2) { springboard.buttons["Done"].tap() }
+    // Its "+" now adds to the project.
+    waitFor(springboard.buttons["Nueva tarea en My tasks"].firstMatch, 15)
+    shot("widget-09-project")
+    try await removeA1Widgets()
+  }
+
+  /// Controls: A1's "Link" in Centro de control opens Nuevo link. (Added once; it stays in this simulator's
+  /// Centro de control.) Filling in the copied URL isn't checked: the simulator's pasteboard answers nil.
+  func testControls() async throws {
+    try skipOnPad()
+    _ = try await signIn(with: [])
+    XCUIDevice.shared.press(.home)
+    // Centro de control: pulled down from the top right.
+    let topRight = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.0))
+    func openControlCenter() {
+      topRight.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.6)))
+    }
+    openControlCenter()
+    let link = springboard.buttons["a1.control.link"].firstMatch
+    if !link.waitForExistence(timeout: 2) {
+      springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).press(forDuration: 1.5)
+      waitFor(springboard.buttons["Add a Control"])
+      springboard.buttons["Add a Control"].tap()
+      waitFor(link)
+      shot("control-01-gallery")
+      link.tap()
+      try await Task.sleep(for: .seconds(1))
+      XCUIDevice.shared.press(.home)
+      try await Task.sleep(for: .seconds(1))
+      openControlCenter()
+    }
+    waitFor(link)
+    shot("control-02-center")
+    link.tap()
+    // A1 opens on Nuevo link (with the copied URL, if there is one: allowing the paste prompt).
+    let allow = [springboard.buttons["Allow Paste"], app.buttons["Allow Paste"]]
+    for _ in 0..<6 {
+      if let button = allow.first(where: \.exists) { button.tap(); break }
+      try await Task.sleep(for: .milliseconds(500))
+    }
+    waitFor(app.navigationBars["Nuevo link"].firstMatch)
+    try await Task.sleep(for: .seconds(1))
+    shot("control-03-link")
+  }
+
+  static let a1Widget = NSPredicate(format: "identifier == 'A1' AND value == 'Widget'")
+
+  /// The jiggling home screen, from Safari's menu in the dock (wherever the icons are).
+  func editHomeScreen() {
+    springboard.icons["Safari"].firstMatch.press(forDuration: 1.2)
+    waitFor(springboard.buttons["Edit Home Screen"])
+    springboard.buttons["Edit Home Screen"].tap()
+    waitFor(springboard.buttons["Edit"])
+  }
+
+  /// Leaves the home screen as it was: removes the A1 widgets (from this test or an earlier, failed run).
+  func removeA1Widgets() async throws {
+    XCUIDevice.shared.press(.home)
+    let widgets = springboard.icons.matching(Self.a1Widget)
+    guard widgets.firstMatch.waitForExistence(timeout: 3) else { return }
+    editHomeScreen()
+    for _ in 0..<6 {
+      let widget = widgets.firstMatch
+      guard widget.exists, widget.isHittable else { break }
+      widget.buttons["DeleteButton"].tap()
+      let confirm = springboard.buttons["Remove"].firstMatch
+      if confirm.waitForExistence(timeout: 2) { confirm.tap() }
+      try await Task.sleep(for: .seconds(1))
+    }
+    XCUIDevice.shared.press(.home)
+  }
+
+  func dump(_ name: String) {
+    if let dir = ProcessInfo.processInfo.environment["SHOTS"] {
+      try? springboard.debugDescription.write(toFile: dir + "/springboard-\(name).txt", atomically: true, encoding: .utf8)
+    }
   }
 
   @discardableResult

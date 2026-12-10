@@ -7,8 +7,12 @@ import Observation
 struct QuickCaptureDraft: Equatable, Sendable {
   var title: String?
   var dueDate: String?
+  /// The project a widget's "+" adds to.
+  var projectId: ProjectID?
+  /// What the sheet opens on: the Nota and Link controls open it on theirs.
+  var kind: CaptureSheet.Kind = .task
 
-  var hasContent: Bool { title != nil || dueDate != nil }
+  var hasContent: Bool { title != nil || dueDate != nil || projectId != nil }
 }
 
 enum A1QuickAction {
@@ -21,6 +25,8 @@ enum A1QuickAction {
 ///   - `a1://new?title=Comprar%20leche&due=today`
 ///   - `a1://today`, `a1://upcoming`, `a1://all`, `a1://assigned`, `a1://search`
 ///   - `a1://session` (the Session's Live Activity): the session running, or "Nueva sesión"
+///   - Widgets and controls: `a1://new?project=12&due=today`, `a1://note`, `a1://link`, `a1://project/12`,
+///     `a1://view/3`, `a1://task/45`
 enum AppDeepLink: Equatable {
   case capture(QuickCaptureDraft)
   case today
@@ -29,12 +35,17 @@ enum AppDeepLink: Equatable {
   case assigned
   case search
   case session
+  case project(ProjectID)
+  case view(ViewID)
+  case task(TaskID)
 
   init?(url: URL) {
     guard url.scheme?.lowercased() == "a1" else { return nil }
     let host = url.host?.lowercased() ?? ""
     let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
     let route = host.isEmpty ? path : host
+    // The id in a1://project/12 (or a1:project/12).
+    let id = Int(url.lastPathComponent)
 
     switch route {
     case "", "new", "add", "capture":
@@ -51,9 +62,14 @@ enum AppDeepLink: Equatable {
 
       let draft = QuickCaptureDraft(
         title: (rawTitle?.isEmpty ?? true) ? nil : rawTitle,
-        dueDate: dueDate
+        dueDate: dueDate,
+        projectId: items.first { $0.name == "project" }?.value.flatMap { Int($0) }
       )
       self = .capture(draft)
+    case "note", "nota":
+      self = .capture(QuickCaptureDraft(kind: .note))
+    case "link":
+      self = .capture(QuickCaptureDraft(kind: .link))
     case "today", "hoy":
       self = .today
     case "upcoming", "proximos":
@@ -66,6 +82,15 @@ enum AppDeepLink: Equatable {
       self = .search
     case "session", "sesion", "sesión":
       self = .session
+    case "project", "proyecto":
+      guard let id else { return nil }
+      self = .project(id)
+    case "view", "vista":
+      guard let id else { return nil }
+      self = .view(id)
+    case "task", "tarea":
+      guard let id else { return nil }
+      self = .task(id)
     default:
       return nil
     }
@@ -86,6 +111,16 @@ final class QuickCaptureCoordinator {
   func requestCapture(_ draft: QuickCaptureDraft = QuickCaptureDraft()) {
     pendingDraft = draft
     captureRequestID = UUID()
+  }
+
+  /// A deep link to follow, from a control (OpenA1Intent runs in the app). A1App follows it.
+  private(set) var requestedURL: URL?
+
+  func open(_ url: URL) { requestedURL = url }
+
+  func consumeURL() -> URL? {
+    defer { requestedURL = nil }
+    return requestedURL
   }
 
   func consumeCapture() -> QuickCaptureDraft? {
