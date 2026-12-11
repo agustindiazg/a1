@@ -154,6 +154,8 @@ targets:
         A1KeychainGroup: $(AppIdentifierPrefix)$(A1_BUNDLE_ID).shared
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        # Fredoka (SIL OFL, A1Widgets/Fonts): the date widget's lettering.
+        UIAppFonts: [Fredoka.ttf]
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

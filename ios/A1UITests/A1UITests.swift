@@ -903,6 +903,23 @@ final class A1UITests: XCTestCase {
     shot("control-03-link")
   }
 
+  /// The date widget (small): today in Fredoka. Needs no account. For dark mode, run it after
+  /// `xcrun simctl ui <device> appearance dark` (switching from the test doesn't reach the home screen).
+  func testDateWidget() async throws {
+    try skipOnPad()
+    XCUIDevice.shared.press(.home)
+    try await Task.sleep(for: .seconds(1))
+    try await removeA1Widgets()
+    try await addA1Widget(page: 4, shot: "date-01-gallery")
+
+    let spoken = Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "es_AR")))
+    waitFor(springboard.icons.matching(Self.a1Widget).firstMatch, 15)
+    try await Task.sleep(for: .seconds(2))
+    shot("date-02-home")
+    XCTAssertTrue(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", spoken)).firstMatch.exists, spoken)
+    try await removeA1Widgets()
+  }
+
   /// The Session widget: "Empezar sesión" with Hoy's count opens Nueva sesión; once one runs, it shows the
   /// task on now with its clock. Also the large list widget.
   func testSessionWidget() async throws {
