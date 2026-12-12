@@ -14,6 +14,10 @@ const rules: [RegExp, string[]][] = [
   [/^test\/model\//, ["web-store-model"]],
   [/^test\/fixtures\/view-route\./, ["web-view-route"]],
   [/^ios\//, ["api-contract"]],
+  [
+    /^server\/validation\.ts$/,
+    ["validation", "decoders", "account", "task-update", "project-settings", "power-features", "mcp*", "api-contract"],
+  ],
   [/^server\/mcp\.ts$/, ["mcp*", "agent-parity", "tokens", "scopes", "oauth"]],
   [/^server\/oauth\.ts$/, ["oauth", "tokens", "scopes", "mcp*"]],
   [/^server\/(app-env|uat)\.ts$/, ["app-env", "uat"]],

@@ -11,20 +11,18 @@
     "typescript(no-unsafe-type-assertion)": 5
   },
   "server/index.ts": {
-    "eslint(complexity)": 31,
+    "eslint(complexity)": 29,
     "eslint(max-depth)": 1,
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 2,
     "eslint(max-params)": 4,
     "eslint(no-console)": 5,
-    "eslint(no-control-regex)": 1,
     "typescript(no-base-to-string)": 2,
     "typescript(no-misused-promises)": 1,
-    "typescript(no-misused-spread)": 1,
-    "typescript(no-non-null-assertion)": 75,
+    "typescript(no-non-null-assertion)": 73,
     "typescript(no-unnecessary-condition)": 7,
     "typescript(no-unnecessary-type-assertion)": 1,
-    "typescript(no-unsafe-type-assertion)": 29,
+    "typescript(no-unsafe-type-assertion)": 27,
     "typescript(prefer-nullish-coalescing)": 4,
     "unicorn(no-useless-spread)": 8
   },

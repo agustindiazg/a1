@@ -15,7 +15,8 @@ Run commands from the repository root unless a guide says otherwise.
 
 | Area | Start with | Focused tests under `test/` |
 | --- | --- | --- |
-| HTTP routes, permissions, live events | `server/index.ts` (search for the route string), `shared/types.ts` | `tokens.test.ts`, `project-settings.test.ts`, `realtime.test.ts` |
+| HTTP routes, permissions, live events | `server/index.ts` (handlers), `server/router.ts` (access rules), `shared/types.ts` | `tokens.test.ts`, `project-settings.test.ts`, `realtime.test.ts` |
+| HTTP bodies and input validation | `server/http.ts`, `server/validation.ts` | `validation.test.ts`, `decoders.test.ts`, `account.test.ts` |
 | SQLite schema and migrations | `server/db.ts` | `migration.test.ts` |
 | MCP and OAuth | `server/mcp.ts`, `server/oauth.ts` | `mcp*.test.ts`, `agent-parity.test.ts`, `oauth.test.ts` |
 | Notes, linked tasks and links | `server/notes.ts`, link routes in `server/index.ts`, `shared/note-lines.ts`, `web/src/lib/note-*.ts` | `note*.test.ts`, `links.test.ts`, `web-note-*.test.ts` |

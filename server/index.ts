@@ -6,6 +6,13 @@ import { join, normalize, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes, scrypt as scryptCb, timingSafeEqual, type BinaryLike } from "node:crypto";
 import { promisify } from "node:util";
+import { HttpError, json, prereadJson, readJson, readRaw } from "./http.ts";
+import { callRoute, publicRoute, route, routes, sessionRoute, type SessionUser } from "./router.ts";
+import {
+  text, parseUsername, parsePassword, parseDisplayName, parseEmail, matchesMagic,
+  parseIcon, parseDescription, parseCover, parseColor, parseInvitePolicy,
+  parseDueDate, rejectTaskNotes, parsePriority, parseDueTime, parseDueTz, parseRecurrence, parseSubtaskInputs, parseReminderInputs,
+} from "./validation.ts";
 import {
   db, tx, one, all,
   type ApiTokenRow, type NoteRevisionRow, type NoteRow, type ProjectPrefsRow, type ProjectRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow,
@@ -51,13 +58,12 @@ import { getVapidPublicKey, notifyProjectPush, notifyReminderPush } from "./push
 import {
   computeNextOccurrence,
   computeReminderEpochMs,
-  isValidDueTime,
   isValidIanaTimezone,
   validateRecurrenceRule,
 } from "../shared/recurrence.ts";
 import {
-  AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_PROJECT_PREFS, DISPLAY_NAME_MAX, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX, INVITE_POLICIES,
-  DEFAULT_COMPLETED_MODE, NOTE_BODY_MAX_BYTES, NOTE_TITLE_MAX, PROJECT_COLORS, PROJECT_COVERS, PROJECT_DESCRIPTION_MAX_LENGTH, PROJECT_ICON_MAX_UNITS, PASSWORD_MIN, START_VIEWS, VIEW_NAME_MAX, VIEW_PROJECTS_MAX, VIEWS_MAX, TASK_PRIORITIES, TOKEN_SCOPES, normalizeScopes, TOKEN_SCOPE_PRESETS, USERNAME_MAX, USERNAME_PATTERN,
+  AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_PROJECT_PREFS, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX,
+  DEFAULT_COMPLETED_MODE, NOTE_BODY_MAX_BYTES, NOTE_TITLE_MAX, START_VIEWS, VIEW_NAME_MAX, VIEW_PROJECTS_MAX, VIEWS_MAX, TASK_PRIORITIES, TOKEN_SCOPES, normalizeScopes, TOKEN_SCOPE_PRESETS,
 } from "../shared/types.ts";
 import type {
   AccountExport, AdminAction, AdminAuditEntry, AdminBulkResult, AdminUser, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Note, NoteEdit, NoteMeta, NoteRevision, NoteRevisionInfo,
@@ -66,41 +72,15 @@ import type {
   TaskPriority, TaskReminder, TokenScope, UserSearchResponse, UserSearchResult,
 } from "../shared/types.ts";
 
+// Importing this entry point registers every route before callers inspect the table.
+export { routes, type Access, type Route } from "./router.ts";
+
 const scrypt = promisify(scryptCb) as (password: BinaryLike, salt: BinaryLike, keylen: number) => Promise<Buffer>;
 const PORT = Number(process.env["PORT"] ?? 3000);
 const STATIC_DIR = join(import.meta.dirname, "..", "dist");
 const uatAllows = createUatGate(process.env["A1_UAT"] === "1", process.env["A1_UAT_KEY"]);
 const SESSION_DAYS = 30;
 const SESSION_TOUCH_MS = 60_000;
-
-/**
- * Authenticated principal.
- * - `via: "session"`: browser cookie session; allowed on all authenticated routes (including session-only account routes).
- * - `via: "token"`: personal API token; only allowed on routes declaring a `scope` included in `scopes`.
- */
-type SessionUser =
-  | { id: number; username: string; guest: boolean; via: "session"; token: string; scopes: null; allowedProjectIds: null; resource: null; tokenId: null; tokenName: null; tokenExpiresAt: null; renewed?: boolean }
-  | { id: number; username: string; guest: boolean; via: "token"; scopes: ReadonlySet<TokenScope>; allowedProjectIds: ReadonlySet<number> | null; resource: string | null; tokenId: number; tokenName: string; tokenExpiresAt: number | null };
-/** A browser session. Its token-grant fields are null: a session acts with the user's full access. */
-type SessionPrincipal = Extract<SessionUser, { via: "session" }>;
-type PublicCtx = { params: Record<string, string>; query: URLSearchParams };
-type Ctx = PublicCtx & { user: SessionUser };
-type Handler = (req: IncomingMessage, res: ServerResponse, ctx: Ctx) => unknown;
-type SessionHandler = (req: IncomingMessage, res: ServerResponse, ctx: PublicCtx & { user: SessionPrincipal }) => unknown;
-type PublicHandler = (req: IncomingMessage, res: ServerResponse, ctx: PublicCtx) => unknown;
-
-class HttpError extends Error {
-  status: number;
-  headers: Record<string, string> | undefined;
-  /** Extra fields sent next to `error` (e.g. the current note on a 409). */
-  extra: Record<string, unknown> | undefined;
-  constructor(status: number, message: string, headers?: Record<string, string>, extra?: Record<string, unknown>) {
-    super(message);
-    this.status = status;
-    this.headers = headers;
-    this.extra = extra;
-  }
-}
 
 // ---------- rate limiting (in-memory sliding window) ----------
 
@@ -1006,98 +986,6 @@ function openStream(req: IncomingMessage, res: ServerResponse, user: SessionUser
   }
 }
 
-// ---------- http plumbing ----------
-
-function json(res: ServerResponse, status: number, body?: unknown, headers: Record<string, string> = {}): void {
-  res.writeHead(status, { "Content-Type": "application/json", ...headers });
-  res.end(body === undefined ? "" : JSON.stringify(body));
-}
-
-/**
- * JSON bodies are read by the router BEFORE it authorizes the request (see createServer), so a
- * route's permission checks run against the database as it is once the whole request has arrived.
- * Otherwise a slow body could land after the account was deleted (or lost access) and still write.
- */
-const prereadBodies = new WeakMap<IncomingMessage, Record<string, unknown>>();
-
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const preread = prereadBodies.get(req);
-  if (preread) return preread;
-  return parseJsonBody(req);
-}
-
-async function parseJsonBody(req: IncomingMessage, maxChars = 64_000): Promise<Record<string, unknown>> {
-  if (!(req.headers["content-type"] ?? "").startsWith("application/json")) throw new HttpError(415, "Expected JSON");
-  let raw = "";
-  for await (const chunk of req) {
-    raw += chunk;
-    if (raw.length > maxChars) throw new HttpError(413, "Body too large");
-  }
-  try {
-    const parsed: unknown = raw ? JSON.parse(raw) : {};
-    if (!isRecord(parsed)) throw new Error();
-    return parsed;
-  } catch {
-    throw new HttpError(400, "Invalid JSON");
-  }
-}
-
-function text(value: unknown, field: string, max = 500): string {
-  if (typeof value !== "string" || !value.trim()) throw new HttpError(400, `${field} is required`);
-  if (value.length > max) throw new HttpError(400, `${field} is too long`);
-  return value.trim();
-}
-
-// ---------- account validation (rules live in shared/types.ts so the client can mirror them) ----------
-
-function parseUsername(value: unknown): string {
-  if (typeof value !== "string" || !value.trim()) throw new HttpError(400, "Username is required");
-  const username = value.trim();
-  if (username.length > USERNAME_MAX) throw new HttpError(400, `Username must be at most ${USERNAME_MAX} characters`);
-  if (!USERNAME_PATTERN.test(username)) throw new HttpError(400, "Username may only contain letters, numbers, _ . -");
-  // guest_, guest. and guest- all read as guest accounts.
-  if (/^guest[_.-]/i.test(username)) {
-    throw new HttpError(400, `Usernames starting with "${GUEST_PREFIX}" are reserved for guests`);
-  }
-  if (!/[a-z0-9]/i.test(username)) throw new HttpError(400, "Username needs at least one letter or number");
-  return username;
-}
-
-function parsePassword(value: unknown, field: string): string {
-  if (typeof value !== "string" || value.length < PASSWORD_MIN) {
-    throw new HttpError(400, `${field} must be at least ${PASSWORD_MIN} characters`);
-  }
-  if (value.length > 1024) throw new HttpError(400, `${field} is too long`);
-  return value;
-}
-
-function parseDisplayName(value: unknown): string | null {
-  if (value === null) return null;
-  if (typeof value !== "string") throw new HttpError(400, "displayName must be a string or null");
-  const name = value.trim();
-  if (!name) return null;
-  if ([...name].length > DISPLAY_NAME_MAX) throw new HttpError(400, `Display name must be at most ${DISPLAY_NAME_MAX} characters`);
-  if (/[\u0000-\u001f\u007f]/.test(name)) throw new HttpError(400, "Display name can't contain control characters");
-  // Format characters (right-to-left overrides, zero-width spaces, bidi isolates) can make one name
-  // look like another or hide text; a leading @ would read as someone's username.
-  if (/\p{Cf}/u.test(name)) throw new HttpError(400, "Display name can't contain invisible or direction characters");
-  if (name.startsWith("@")) throw new HttpError(400, "Display name can't start with @");
-  return name;
-}
-
-function parseEmail(value: unknown): string | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value !== "string") throw new HttpError(400, "email must be a string or null");
-  const email = value.trim().toLowerCase();
-  if (!email) return null;
-  const at = email.indexOf("@");
-  const domain = email.slice(at + 1);
-  const ok = email.length <= 254 && at > 0 && at === email.lastIndexOf("@") && !/\s/.test(email)
-    && domain.includes(".") && !domain.startsWith(".") && !domain.endsWith(".");
-  if (!ok) throw new HttpError(400, "That doesn't look like an email address");
-  return email;
-}
-
 /** Runs a write, turning a lost race on a unique username/email into 409 instead of 500. */
 function uniqueWrite<T>(fn: () => T): T {
   try {
@@ -1110,53 +998,6 @@ function uniqueWrite<T>(fn: () => T): T {
   }
 }
 
-/** Reads a raw (non-JSON) body, refusing anything past `max` bytes with 413. */
-async function readRaw(req: IncomingMessage, max: number): Promise<Buffer> {
-  const tooBig = () => new HttpError(413, `Body too large (max ${max} bytes)`, { Connection: "close" });
-  if (Number(req.headers["content-length"] ?? 0) > max) throw tooBig();
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > max) throw tooBig();
-    chunks.push(chunk as Buffer);
-  }
-  return Buffer.concat(chunks);
-}
-
-type AvatarType = (typeof AVATAR_TYPES)[number];
-
-function matchesMagic(type: AvatarType, b: Buffer): boolean {
-  switch (type) {
-    case "image/png":
-      return b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-    case "image/jpeg":
-      return b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
-    case "image/webp":
-      return b.length >= 12 && b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP";
-  }
-}
-
-function parseDueDate(value: unknown): string | null {
-  if (value === null || value === "") return null;
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    throw new HttpError(400, "dueDate must be YYYY-MM-DD or null");
-  }
-  const [y, m, d] = value.split("-").map(Number);
-  const dt = new Date(Date.UTC(y!, m! - 1, d));
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) {
-    throw new HttpError(400, "Invalid calendar date");
-  }
-  return value;
-}
-
-/** Tasks lost their descriptions: context lives in a note, with the task as one of its checkbox lines. */
-function rejectTaskNotes(value: unknown): void {
-  if (value !== undefined) {
-    throw new HttpError(400, "Tasks don't have notes anymore: write the context in a note, with the task as a checkbox line in it");
-  }
-}
-
 function parseAssignee(value: unknown, projectId: number): number | null {
   if (value === null || value === "") return null;
   const uid = Number(value);
@@ -1164,75 +1005,6 @@ function parseAssignee(value: unknown, projectId: number): number | null {
     throw new HttpError(400, "Assignee must be a member of this project");
   }
   return uid;
-}
-
-function parsePriority(value: unknown): TaskPriority {
-  if (value === null || value === undefined) return 0;
-  const n = Number(value);
-  if (!isOneOf(TASK_PRIORITIES, n)) throw new HttpError(400, "priority must be 0, 1, 2, or 3");
-  return n;
-}
-
-function parseDueTime(value: unknown): string | null {
-  if (value === null || value === "") return null;
-  if (typeof value !== "string" || !isValidDueTime(value)) {
-    throw new HttpError(400, "dueTime must be HH:MM (24h) or null");
-  }
-  return value;
-}
-
-function parseDueTz(value: unknown): string | null {
-  if (value === null || value === "") return null;
-  if (typeof value !== "string" || !isValidIanaTimezone(value.trim())) {
-    throw new HttpError(400, "dueTz must be a valid IANA timezone or null");
-  }
-  return value.trim();
-}
-
-function parseRecurrence(value: unknown): RecurrenceRule | null {
-  try {
-    return validateRecurrenceRule(value);
-  } catch (err) {
-    throw new HttpError(400, err instanceof Error ? err.message : "Invalid recurrence rule");
-  }
-}
-
-function parseSubtaskInputs(value: unknown): { title: string; done: boolean }[] {
-  if (!Array.isArray(value)) throw new HttpError(400, "subtasks must be an array");
-  if (value.length > 50) throw new HttpError(400, "At most 50 subtasks per task");
-  return value.map((item) => {
-    if (typeof item === "string") return { title: text(item, "Subtask title"), done: false };
-    if (isRecord(item)) return { title: text(item["title"], "Subtask title"), done: item["done"] === true };
-    throw new HttpError(400, "Each subtask must be a string or { title, done? }");
-  });
-}
-
-function parseReminderInputs(value: unknown): ReminderInput[] {
-  if (!Array.isArray(value)) throw new HttpError(400, "reminders must be an array");
-  if (value.length > 5) throw new HttpError(400, "At most 5 reminders per task");
-  return value.map((item) => {
-    if (!isRecord(item)) throw new HttpError(400, "Each reminder must be an object");
-    const obj = item;
-    const out: ReminderInput = {};
-    if (obj["offsetMinutes"] !== undefined && obj["offsetMinutes"] !== null) {
-      const n = Number(obj["offsetMinutes"]);
-      if (!Number.isInteger(n) || n < 0 || n > 43200) {
-        throw new HttpError(400, "reminder.offsetMinutes must be an integer between 0 and 43200");
-      }
-      out.offsetMinutes = n;
-    } else if (obj["offsetMinutes"] === null) {
-      out.offsetMinutes = null;
-    }
-    if (obj["remindAt"] !== undefined) {
-      const ts = Number(obj["remindAt"]);
-      if (!Number.isFinite(ts) || ts <= 0) throw new HttpError(400, "reminder.remindAt must be a positive timestamp");
-      out.remindAt = Math.round(ts);
-    }
-    if (out.offsetMinutes === undefined && out.remindAt === undefined) {
-      out.offsetMinutes = 0;
-    }
-    return out;
-  });
 }
 
 function userTimezone(userId: number): string | null {
@@ -1414,98 +1186,7 @@ function processDueReminders(): void {
 }
 setInterval(processDueReminders, 15_000).unref();
 
-// ---------- project settings validation (rules in shared/types.ts) ----------
-
-
-/** One emoji (a single grapheme with an emoji in it), or null to clear. */
-// Exactly one emoji from Unicode's RGI project (flags, keycaps, skin tones, standard ZWJ sequences).
-// Built with `new RegExp` because the `v` flag is newer than the TypeScript target.
-const SINGLE_EMOJI = new RegExp("^\\p{RGI_Emoji}$", "v");
-
-/** The icon to store, or a 400. Text-style symbols (☺, ©) get the emoji variation selector added. */
-function parseIcon(value: unknown): string | null {
-  if (value === null) return null;
-  if (typeof value !== "string") throw new HttpError(400, "icon must be a string or null");
-  const icon = value.trim();
-  if (icon.length === 0) throw new HttpError(400, "Icon can't be empty (send null to remove it)");
-  if (icon.length > PROJECT_ICON_MAX_UNITS) throw new HttpError(400, "Icon is too long");
-  if (SINGLE_EMOJI.test(icon)) return icon;
-  if (SINGLE_EMOJI.test(icon + "\uFE0F")) return icon + "\uFE0F";
-  throw new HttpError(400, "Icon must be a single emoji");
-}
-
-function parseDescription(value: unknown): string | null {
-  if (value === null) return null;
-  if (typeof value !== "string") throw new HttpError(400, "description must be a string or null");
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return null;
-  if (trimmed.length > PROJECT_DESCRIPTION_MAX_LENGTH) {
-    throw new HttpError(400, `Description must be at most ${PROJECT_DESCRIPTION_MAX_LENGTH} characters`);
-  }
-  return trimmed;
-}
-
-function parseCover(value: unknown): ProjectCover | null {
-  if (value === null) return null;
-  if (!isOneOf(PROJECT_COVERS, value)) throw new HttpError(400, `cover must be one of: ${PROJECT_COVERS.join(", ")}, or null`);
-  return value;
-}
-
-function parseColor(value: unknown): ProjectColor | null {
-  if (value === null) return null;
-  if (!isOneOf(PROJECT_COLORS, value)) throw new HttpError(400, `color must be one of: ${PROJECT_COLORS.join(", ")}, or null`);
-  return value;
-}
-
-function parseInvitePolicy(value: unknown): InvitePolicy {
-  if (!isOneOf(INVITE_POLICIES, value)) throw new HttpError(400, `invitePolicy must be one of: ${INVITE_POLICIES.join(", ")}`);
-  return value;
-}
-
 // ---------- routes ----------
-
-/** Who may call a route: anyone, browser sessions only, or sessions plus API tokens carrying that scope. */
-export type Access = "public" | "session-only" | TokenScope;
-export type Route = { method: string; pattern: string; regex: RegExp; maxBody?: number } & (
-  | { access: "public"; handler: PublicHandler }
-  | { access: "session-only"; handler: SessionHandler }
-  | { access: TokenScope; handler: Handler }
-);
-export const routes: Route[] = [];
-
-function routeRegex(pattern: string): RegExp {
-  return new RegExp(`^${pattern.replace(/:(\w+)/g, (_, name: string) => `(?<${name}>${name === "token" || name === "familyId" ? "[a-zA-Z0-9_-]+" : "\\d+"})`)}$`);
-}
-
-/** Runs an authenticated route after checking the principal may call it (session-only, or token scope). */
-function callRoute(r: Exclude<Route, { access: "public" }>, req: IncomingMessage, res: ServerResponse, ctx: Ctx): unknown {
-  const { user } = ctx;
-  if (r.access === "session-only") {
-    if (user.via === "token") throw new HttpError(403, "This endpoint requires a browser session");
-    return r.handler(req, res, { ...ctx, user });
-  }
-  if (user.via === "token" && !user.scopes.has(r.access)) {
-    throw new HttpError(403, `Missing required scope: ${r.access}`, {
-      "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${r.access}"`,
-    });
-  }
-  return r.handler(req, res, ctx);
-}
-
-/** Registers a route for browser sessions only (API tokens get 403); its handler gets a SessionPrincipal. */
-function sessionRoute(method: string, pattern: string, handler: SessionHandler): void {
-  routes.push({ method, pattern, regex: routeRegex(pattern), handler, access: "session-only" });
-}
-
-/** Registers a route for sessions and for API tokens carrying `scope` (which is required, so no route is open by accident). */
-function route(method: string, pattern: string, handler: Handler, { scope, maxBody }: { scope: TokenScope; maxBody?: number }): void {
-  routes.push({ method, pattern, regex: routeRegex(pattern), handler, access: scope, ...(maxBody ? { maxBody } : {}) });
-}
-
-/** Registers a route anyone may call; its handler gets no user. */
-function publicRoute(method: string, pattern: string, handler: PublicHandler): void {
-  routes.push({ method, pattern, regex: routeRegex(pattern), handler, access: "public" });
-}
 
 function startSession(req: IncomingMessage, res: ServerResponse, userId: number): void {
   const token = randomBytes(32).toString("base64url");
@@ -5439,7 +5120,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const match = r.method === req.method ? r.regex.exec(pathname) : null;
       if (!match) continue;
       if (req.method !== "GET" && req.method !== "HEAD" && (req.headers["content-type"] ?? "").startsWith("application/json")) {
-        prereadBodies.set(req, await parseJsonBody(req, r.maxBody));
+        await prereadJson(req, r.maxBody);
       }
       const user = currentUser(req);
       setRequestActor(user);
