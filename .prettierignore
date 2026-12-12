@@ -1,0 +1,16 @@
+node_modules/
+dist/
+data/
+reports/
+test-results/
+playwright-report/
+.stryker-tmp/
+design/
+ios/A1Kit/.build/
+ios/A1.xcodeproj/
+ios/**/Info.plist
+ios/**/*.xcassets/
+package-lock.json
+*-baseline.json
+test/contract/api-contract.json
+test/fixtures/

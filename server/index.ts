@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { join, normalize, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -5468,16 +5468,16 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
   }
 }
 
-const isMain = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
-if (isMain) {
-  server.listen({ port: PORT, host: process.env["BIND_HOST"] }, () => {
-    // The actual port (PORT=0 picks a free one; the tests read it from this line).
-    const { port } = server.address() as AddressInfo;
-    console.log(`Todo server on http://localhost:${port}`);
-    // After the ready line (tests wait for the first stdout output), before any request is handled.
-    cleanupInactiveGuests();
-    setInterval(cleanupInactiveGuests, 6 * 60 * 60 * 1000).unref();
-  });
+/** Dev also starts Vite in this process, after the API owns its port. */
+export async function listenForRequests(port: number, host: string | undefined): Promise<number> {
+  server.listen({ port, host });
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Expected a TCP server");
+  // Keep this the first stdout line. Test clients discover their ephemeral port here.
+  console.log(`Todo server on http://localhost:${address.port}`);
+  cleanupInactiveGuests();
+  setInterval(cleanupInactiveGuests, 6 * 60 * 60 * 1000).unref();
 
   // `docker stop` / a redeploy sends SIGTERM: stop accepting requests, end the live streams (clients
   // reconnect to the new container on their own), then close the database cleanly.
@@ -5496,4 +5496,9 @@ if (isMain) {
   };
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGINT", () => shutdown("SIGINT"));
+  return address.port;
+}
+
+if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  await listenForRequests(PORT, process.env["BIND_HOST"]);
 }

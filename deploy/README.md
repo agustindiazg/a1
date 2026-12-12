@@ -21,8 +21,12 @@ One droplet (Ubuntu 24.04, NYC3) runs the app container behind Caddy. Everything
 
 ## Deploying
 
-The [production workflow](../.github/workflows/deploy.yml) runs on pushes to `main` unless all changes
-are under `ios/` or in `.github/workflows/testflight.yml`. It runs the tests, builds the image on GitHub,
+Both deployment workflows skip automatic runs for pushes containing only Markdown files
+or files under `docs/`. Manual runs remain available. A push containing documentation
+and deployable code still runs the workflow.
+
+The [production workflow](../.github/workflows/deploy.yml) watches `main` and also ignores
+`ios/**` and `.github/workflows/testflight.yml`. It runs the tests, builds the image on GitHub,
 streams it to the droplet over SSH (`docker save | docker load`), copies the deployment files, snapshots
 the database (`backups/pre-deploy-<sha>.db.gz`), runs `docker compose up -d`, reloads Caddy and checks
 `/api/health`. It uses three repository secrets.
@@ -40,9 +44,9 @@ for rehearsing migrations on real data before they reach prod. It is its own com
 files from `deploy/dev/`, data in `/srv/a1/dev/data/`), served by prod's Caddy over the shared `a1-edge`
 network, with `A1_ENV=development`: yellow dev theme, `[DEV]` title, and its own PWA name and icon.
 
-- **Deploy:** push any commit to `env/development` (`git push -f origin HEAD:env/development`), or run
+- **Deploy:** push a code change to `env/development` (`git push -f origin HEAD:env/development`), or run
   *Deploy dev* from the Actions tab on any branch. Tests run first, as for prod.
-- **Data:** dev keeps its own data between deploys. A commit with `[refresh-db]` in its message, or the
+- **Data:** dev keeps its own data between deploys. A push that triggers deployment with `[refresh-db]` in a commit message, or the
   *refresh_data* checkbox, replaces it with a fresh copy of prod (the previous dev database goes to
   `/srv/a1/dev/backups/`, last 3). The copy has no push subscriptions (dev would notify your phones too),
   no VAPID keys and no API/OAuth tokens; accounts, passwords and sessions are kept.

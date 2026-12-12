@@ -1,0 +1,39 @@
+name: Browser tests
+on:
+  pull_request:
+    paths:
+      - "web/**"
+      - "server/**"
+      - "shared/**"
+      - "e2e/**"
+      - "playwright.config.ts"
+      - "vite.config.ts"
+      - "package*.json"
+      - ".nvmrc"
+      - ".github/workflows/browser.yml"
+      - "!**/*.md"
+
+permissions:
+  contents: read
+
+jobs:
+  playwright:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run test:ui
+      - name: Save failure traces and screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failures
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 5

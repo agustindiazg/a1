@@ -7,8 +7,8 @@ Run commands from the repository root unless a guide says otherwise.
 
 - Check `git status --short --branch` and preserve unrelated work. Find the existing behavior and its test before editing.
 - Use Node 22.23 like CI (`nvm use` if available). Run `npm ci` on a fresh checkout or after the lockfile changes.
-- For manual testing, `DATABASE_PATH=:memory: npm run dev` starts the API on port 3000 and Vite on 5173. A server restart resets the database. The default `data/todo.db` can contain real local data and migrates on startup.
-- If another checkout is using port 3000, leave it running. Vite's proxy targets that port even if you set `PORT`. To test your own build in isolation, run `npm run build` then `BIND_HOST=127.0.0.1 PORT=3101 DATABASE_PATH=:memory: npm start` on a free port.
+- Run `npm run doctor` to diagnose setup problems, even before installing dependencies.
+- For manual testing, run `DATABASE_PATH=:memory: npm run dev` and open the printed **A1 web** URL. Each linked worktree gets its own hostname and automatic ports. Leave other checkouts running. A restart clears in-memory data. The default `data/todo.db` persists in this checkout and migrates on startup.
 - For changes under `ios/`, read [Apple build and UI rules](ios/CLAUDE.md) and [Apple setup and tests](ios/README.md) first.
 
 ## Find the change
@@ -33,9 +33,14 @@ Run commands from the repository root unless a guide says otherwise.
 - Keep temporary IDs out of network requests. Preserve `clientOpId` across retries and check what happens when a live event arrives before the response.
 - Reuse `web/src/components/ui/` and add English and Spanish strings together in `web/src/lib/i18n.ts`.
 
+## Formatting and guides
+
+- Follow [EditorConfig](.editorconfig). Scope Prettier to the files you intend to format, e.g. `npm run format:check -- test/docs.test.ts`. Avoid unrelated formatting changes.
+- Run `npm run docs:check` after changing guides, file paths or npm scripts.
+
 ## Verify and hand off
 
-1. Add or update a regression test for changed behavior. Run it directly, e.g. `node --test test/links.test.ts`.
+1. Add or update a regression test for changed behavior. Run `npm run test:changed` for the branch and local edits, or `npm run test:changed -- --base HEAD` for uncommitted edits only.
 2. Run `npm run check` for TypeScript changes. It covers type checking, Node tests (including lint and Knip) and the web build. Both baselines may only shrink. Tests reject inline lint and type suppressions.
 3. Run relevant [browser or native checks](docs/development.md) separately. Apple screen changes need both Mac and iOS builds.
 4. Review `git diff --check` and `git status --short`. Report what changed, which checks ran and any unverified behavior. Keep local data, credentials and generated output out of commits.

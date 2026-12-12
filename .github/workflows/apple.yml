@@ -1,0 +1,38 @@
+name: Apple tests
+on:
+  pull_request:
+    paths:
+      - "ios/**"
+      - "server/**"
+      - "shared/**"
+      - "test/contract/**"
+      - "test/api-contract.test.ts"
+      - ".nvmrc"
+      - ".github/workflows/apple.yml"
+      - "!**/*.md"
+
+permissions:
+  contents: read
+
+jobs:
+  a1kit:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - name: Test A1Kit with an isolated API
+        env:
+          BIND_HOST: 127.0.0.1
+          PORT: "3917"
+          DATABASE_PATH: ":memory:"
+          A1_TEST_SERVER: http://127.0.0.1:3917
+        run: |
+          node server/index.ts &
+          api=$!
+          trap 'kill "$api" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused "$A1_TEST_SERVER/api/health"
+          kill -0 "$api"
+          swift test --package-path ios/A1Kit

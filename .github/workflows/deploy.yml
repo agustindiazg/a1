@@ -1,11 +1,15 @@
-# Every push to main: test, build the image here, ship it to the droplet over SSH, back up the database and restart.
+# Non-documentation pushes to main (except Apple-only changes): test, build the image here, ship it to the droplet over SSH, back up the database and restart.
 # Repository secrets: DEPLOY_HOST (droplet IP), DEPLOY_SSH_KEY (private key of the `deploy` user),
 # DEPLOY_KNOWN_HOSTS (output of `ssh-keyscan -t ed25519 <ip>`).
 name: Deploy
 on:
   push:
     branches: [main]
-    paths-ignore: ["ios/**", ".github/workflows/testflight.yml"]
+    paths-ignore:
+      - "ios/**"
+      - ".github/workflows/testflight.yml"
+      - "**/*.md"
+      - "docs/**"
   workflow_dispatch:
 
 concurrency:

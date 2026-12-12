@@ -12,11 +12,13 @@ Use Node.js 22.18 or later. [CI](.github/workflows/ci.yml) uses 22.23, also sele
 
 ```sh
 npm ci
+npm run doctor
 npm run dev
 ```
 
-Open [localhost:5173](http://localhost:5173) and choose **Try it as a guest**.
-Vite proxies API calls to the Node server on port 3000. To try live sync, open a private
+Open the **A1 web** URL printed at startup and choose **Try it as a guest**.
+The main checkout prefers ports 5173 and 3000. [Linked worktrees](docs/development.md#parallel-development)
+use their own ports and browser sessions. To try live sync, open a private
 window, sign in as another user and share a project between the two accounts.
 
 By default SQLite persists data in `data/todo.db`. For a disposable session, run
@@ -26,9 +28,10 @@ By default SQLite persists data in `data/todo.db`. For a disposable session, run
 
 Start with [AGENTS.md](AGENTS.md) for the code map, conventions and focused tests.
 [Development and testing](docs/development.md) covers browser tests, API contracts,
-lint baselines and local administration.
+lint baselines, formatting, local administration and [pull request checks](docs/development.md#pull-request-checks).
 
 ```sh
+npm run test:changed        # focused Node tests for this branch and local edits
 npm run check               # type checking, Node tests and production web build
 npm run build && npm start  # serve the built app and API together on port 3000
 ```
