@@ -35,7 +35,7 @@ type CaptureStep = "form" | "project" | "assignee";
  * Mounted per account (`key={user.id}`) so drafts never cross account boundaries.
  */
 export function MobileCapture({ userId }: { userId: number }) {
-  const { projects, currentProjectId, view, captureOpen, smartCapture, customViews, currentCustomViewId } = useStore();
+  const { projects, currentProjectId, view, captureOpen, captureDueDate, smartCapture, customViews, currentCustomViewId } = useStore();
   const locale = useLocale();
   const es = locale === "es";
   const key = `capture:${userId}`;
@@ -90,7 +90,7 @@ export function MobileCapture({ userId }: { userId: number }) {
     if (!captureOpen) return;
     // Always start on the currently viewed project instead of a stale previous selection.
     setProjectId(defaultProject?.id ?? null);
-    setDate(view === "today" ? todayIso() : "");
+    setDate(captureDueDate ?? (view === "today" ? todayIso() : ""));
     setShowCustomDate(false);
     setMoreOpen(false);
     setTime("");

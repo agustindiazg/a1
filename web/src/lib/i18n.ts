@@ -1,7 +1,7 @@
 // Lightweight reactive i18n (English & Español), persisted in localStorage.
 
 import { useSyncExternalStore } from "react";
-import { storageGet, storageSet } from "./storage";
+import { storageGet, storageSet } from "./storage.ts";
 
 export type Locale = "en" | "es";
 
@@ -125,6 +125,21 @@ const dict = {
     "nav.assigned": "Assigned to me",
     "nav.projects": "Projects",
     "nav.home": "Home",
+    "plan.viewAs": "View as",
+    "plan.list": "List",
+    "plan.calendar": "Calendar",
+    "plan.prevWeek": "Previous week",
+    "plan.nextWeek": "Next week",
+    "plan.prevMonth": "Previous month",
+    "plan.nextMonth": "Next month",
+    "plan.showMonth": "Show month",
+    "plan.closeMonth": "Hide month",
+    "plan.pickDay": "Choose a day",
+    "plan.dayCount": "{date}. Tasks: {count}",
+    "plan.emptyDay": "No tasks for this day.",
+    "plan.undated": "No date",
+    "plan.scheduleFor": "Schedule for {date}",
+    "plan.scheduled": "Scheduled for {date}",
     "home.customize": "Customize Home",
     "home.local": "These settings are saved on this device.",
     "home.recentNotes": "Recent notes",
@@ -770,6 +785,21 @@ const dict = {
     "nav.assigned": "Asignadas a mí",
     "nav.projects": "Proyectos",
     "nav.home": "Inicio",
+    "plan.viewAs": "Ver como",
+    "plan.list": "Lista",
+    "plan.calendar": "Calendario",
+    "plan.prevWeek": "Semana anterior",
+    "plan.nextWeek": "Semana siguiente",
+    "plan.prevMonth": "Mes anterior",
+    "plan.nextMonth": "Mes siguiente",
+    "plan.showMonth": "Ver mes",
+    "plan.closeMonth": "Cerrar mes",
+    "plan.pickDay": "Elegir un día",
+    "plan.dayCount": "{date}. Tareas: {count}",
+    "plan.emptyDay": "No hay tareas para este día.",
+    "plan.undated": "Sin fecha",
+    "plan.scheduleFor": "Programar para {date}",
+    "plan.scheduled": "Programada para {date}",
     "home.customize": "Personalizar Inicio",
     "home.local": "Los cambios se guardan en este dispositivo.",
     "home.recentNotes": "Notas recientes",

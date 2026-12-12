@@ -146,6 +146,7 @@ export type State = {
   /** The full-page welcome, shown in place of the app once right after a brand-new guest account is created. */
   onboardingOpen: boolean;
   captureOpen: boolean;
+  captureDueDate: string | null;
   theme: Theme;
   density: Density;
   smartCapture: boolean;
@@ -208,6 +209,7 @@ let state: State = {
   shortcutsOpen: false,
   onboardingOpen: false,
   captureOpen: false,
+  captureDueDate: null,
   theme: savedTheme(),
   density: savedDensity(),
   smartCapture: storageGet("smartCapture") !== "0",
@@ -809,6 +811,7 @@ function signedOut(): void {
     shortcutsOpen: false,
     onboardingOpen: false,
     captureOpen: false,
+    captureDueDate: null,
     view: "project",
     settingsSection: null,
     currentProjectId: null,
@@ -1086,8 +1089,8 @@ export const actions = {
     set({ onboardingOpen });
   },
 
-  setCaptureOpen(captureOpen: boolean): void {
-    set({ captureOpen });
+  setCaptureOpen(captureOpen: boolean, dueDate: string | null = null): void {
+    set({ captureOpen, captureDueDate: captureOpen ? dueDate : null });
   },
 
   /** Opens Settings, scrolled to `section` if given. */
