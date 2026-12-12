@@ -238,7 +238,7 @@ export function App() {
                         ? void actions.createNote(null)
                         : mobileActionKind === "link" ? actions.openLinkComposer() : actions.setCaptureOpen(true)
                   }
-                  className="mobile-glass-fab liquid-glass"
+                  className={cn("mobile-glass-fab liquid-glass", view === "settings" && "app-action-current")}
                 >
                   {mobileActionKind === "settings" ? (
                     <SettingsIcon aria-hidden="true" />

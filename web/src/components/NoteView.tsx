@@ -326,7 +326,7 @@ export function NoteView({ noteId }: { noteId: number }) {
             maxLength={200}
             placeholder={t("notes.untitled", locale)}
             aria-label={t("notes.untitled", locale)}
-            className="min-w-0 flex-1 bg-transparent text-[32px] leading-[1.15] font-bold tracking-[-0.03em] outline-none placeholder:text-muted-foreground/50 md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+            className="app-note-title min-w-0 flex-1 bg-transparent text-[32px] leading-[1.15] font-bold tracking-[-0.03em] outline-none placeholder:text-muted-foreground/50 md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
           />
         </div>
         {shown && (

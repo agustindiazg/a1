@@ -195,7 +195,7 @@ export function MobileCapture({ userId }: { userId: number }) {
               className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-5"
             >
               {/* Title card */}
-              <div className="ios-grouped-card flex flex-col">
+              <div className="app-form-field ios-grouped-card flex flex-col">
                 <input
                   autoFocus
                   required

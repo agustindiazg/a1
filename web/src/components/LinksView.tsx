@@ -26,9 +26,9 @@ function ContainerPicker({ value, onChange, projects }: {
   const locale = useLocale();
   return (
     <label className="flex flex-col gap-1.5">
-      <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("links.destination", locale)}</span>
+      <span className="app-field-label text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("links.destination", locale)}</span>
       <select
-        className="h-11 w-full min-w-0 rounded-xl border border-input bg-[var(--app-surface)] px-3 text-base md:h-9 md:rounded-lg md:text-sm"
+        className="app-field-control h-11 w-full min-w-0 rounded-xl border border-input bg-[var(--app-surface)] px-3 text-base md:h-9 md:rounded-lg md:text-sm"
         value={value ?? ""}
         onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}
       >
@@ -82,13 +82,13 @@ function LinkEditor({ projectId, link, onClose }: { projectId: number | null; li
       className={cn("flex min-h-0 flex-col gap-3.5", compactCapture && "flex-1 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-5")}
     >
       {!link && (
-        <div className="ios-grouped-card flex flex-col md:rounded-lg md:border">
-          <label className="ios-grouped-row">
-            <span className="sr-only">{t("links.url", locale)}</span>
+        <div className="app-form-field-stack ios-grouped-card flex flex-col md:rounded-lg md:border">
+          <label className="app-form-field ios-grouped-row">
+            <span className="app-field-caption sr-only">{t("links.url", locale)}</span>
             <input className={cn(captureInput, "font-medium")} value={url} onChange={(e) => setUrl(e.target.value)} type="url" required maxLength={4096} placeholder="https://…" autoCapitalize="none" autoCorrect="off" />
           </label>
-          <label className="ios-grouped-row">
-            <span className="sr-only">{t("links.title", locale)}</span>
+          <label className="app-form-field ios-grouped-row">
+            <span className="app-field-caption sr-only">{t("links.title", locale)}</span>
             <input className={captureInput} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder={t("links.title", locale)} />
           </label>
         </div>
@@ -315,7 +315,7 @@ export function LinksHomeView() {
       </header>
 
       {Boolean(links?.length) && (
-        <label className="flex h-10 items-center gap-2 rounded-xl bg-[var(--app-surface)] px-3 text-muted-foreground md:h-9 md:rounded-lg md:border md:bg-background">
+        <label className="app-search flex h-10 items-center gap-2 rounded-xl bg-[var(--app-surface)] px-3 text-muted-foreground md:h-9 md:rounded-lg md:border md:bg-background">
           <SearchIcon aria-hidden="true" className="size-4 shrink-0" />
           <input
             type="search" value={query} onChange={(event) => setQuery(event.target.value)}

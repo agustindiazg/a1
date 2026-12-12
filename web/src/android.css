@@ -5,21 +5,57 @@
 
 @media (max-width: 767px) {
   :root[data-mobile-platform="android"] {
+    /* Android Material roles reusing A1's semantic tokens, including project/tag colors. */
     --ui-font-sans: Roboto, system-ui, sans-serif;
+    --ui-radius: 12px;
+    --ui-background: light-dark(#f9f9ff, #111318);
+    --ui-foreground: light-dark(#191c23, #e3e6ee);
+    --ui-muted-foreground: light-dark(#464954, #c3c6d2);
+    --ui-input: light-dark(#777986, #9295a2);
+    --ui-border: light-dark(#dce0ec, #414552);
+    --ui-muted: var(--android-surface-high);
+    --ui-primary: var(--app-tint);
+    --ui-primary-foreground: var(--app-tint-foreground);
+    --ui-ring-border: var(--app-tint);
+    --ui-ring: var(--app-tint);
+    --ui-destructive: light-dark(#ba1a1a, #ffb4ab);
+
     --android-bar-height: calc(72px + env(safe-area-inset-bottom));
     --android-fab-space: 84px;
-    --android-bar-surface: light-dark(#f0eff5, #24242d);
-    --android-tonal: color-mix(in srgb, var(--app-tint) 19%, var(--app-surface));
-    --android-tonal-ink: light-dark(#20212b, #f3f1fa);
-    --app-surface: light-dark(#ffffff, #202127);
-    --app-sheet-bg: light-dark(#f5f4fa, #26262f);
-    --app-sheet-card: light-dark(#ffffff, #30303a);
-    --app-sheet-pill: light-dark(#e8e7f0, #3c3c47);
-    --app-separator: light-dark(#dedee6, #3b3b45);
+    --android-surface-low: light-dark(#f2f3fa, #1a1d24);
+    --android-bar-surface: light-dark(#ebedf6, #232731);
+    --android-surface-high: light-dark(#e4e7f2, #2c303a);
+    --android-tonal: light-dark(#d9e5ff, #3c4a66);
+    --android-tonal-ink: light-dark(#172b4d, #dce5ff);
+    --android-list-surface: var(--android-surface-low);
+    --android-state-layer: color-mix(in srgb, var(--ui-foreground) 10%, transparent);
+
+    --app-surface: var(--ui-background);
+    --app-surface-elevated: var(--android-surface-high);
+    --app-sheet-bg: var(--android-surface-low);
+    --app-sheet-card: var(--ui-background);
+    --app-sheet-pill: var(--android-surface-high);
+    --app-detail-header: var(--android-surface-low);
+    --app-row-selected: var(--android-tonal);
+    --app-separator: var(--ui-border);
+    --app-tint-foreground: light-dark(#ffffff, #0c305f);
+    --app-accent-soft: var(--android-tonal);
+    --app-accent-foreground: var(--android-tonal-ink);
   }
 
   :root[data-mobile-platform="android"]:not([data-env="dev"]) {
-    --app-canvas: light-dark(#faf9ff, #15151c);
+    --app-canvas: var(--ui-background);
+    --app-tint: light-dark(#365d94, #adc7ff);
+  }
+
+  :root[data-mobile-platform="android"][data-env="dev"] {
+    --app-tint: light-dark(#765900, #efc85a);
+    --app-tint-foreground: light-dark(#ffffff, #372900);
+    --android-surface-low: light-dark(#f7f2e4, #201d15);
+    --android-bar-surface: light-dark(#f0eade, #2d281d);
+    --android-surface-high: light-dark(#ebe4d5, #383224);
+    --android-tonal: light-dark(#ffdf96, #574519);
+    --android-tonal-ink: light-dark(#302300, #ffdf96);
   }
 
   [data-mobile-platform="android"] .liquid-glass {
@@ -40,13 +76,273 @@
     background: transparent;
   }
 
-  [data-mobile-platform="android"] .ios-mobile-topbar .ios-glass-circle-btn {
+  [data-mobile-platform="android"] .ios-mobile-topbar :is(.ios-glass-circle-btn, .ios-glass-icon-btn) {
     width: 48px;
+    height: 48px;
   }
 
   [data-mobile-platform="android"] .ios-mobile-topbar :is(.ios-glass-circle-btn, .ios-glass-pill):is(:active, [data-open]) {
     background: var(--android-tonal);
     transform: none;
+  }
+
+  /* Text styles and filled/outlined surfaces shared by Home, tasks, Notes, Links and Settings. */
+  [data-mobile-platform="android"] :is(h1[data-list-heading], h1[data-settings-heading], .app-note-title) {
+    font-size: 2rem;
+    line-height: 1.25;
+    font-weight: 450;
+    letter-spacing: 0;
+  }
+
+  [data-mobile-platform="android"] .task-view h2:not(.sr-only) {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 550;
+    text-transform: none;
+    letter-spacing: 0.01em;
+  }
+
+  [data-mobile-platform="android"] :is(.ios-grouped-card, .task-list-group) {
+    background: var(--android-list-surface);
+    border-radius: 12px;
+  }
+
+  [data-mobile-platform="android"] .ios-sheet {
+    --android-list-surface: var(--app-sheet-card);
+  }
+
+  [data-mobile-platform="android"] :is(.task-row-foreground, .project-row-foreground) {
+    background: var(--android-list-surface);
+  }
+
+  [data-mobile-platform="android"] .task-row-foreground.task-row-selected {
+    background: var(--app-row-selected);
+  }
+
+  [data-mobile-platform="android"] :is(.ios-grouped-row + .ios-grouped-row, .task-list-ul > li + li)::before {
+    left: 16px;
+    right: 16px;
+    height: 1px;
+  }
+
+  [data-mobile-platform="android"] .ios-smart-tile {
+    background: var(--android-surface-high);
+    border-radius: 12px;
+    padding: 14px 16px;
+    gap: 8px;
+    transform: none;
+  }
+
+  [data-mobile-platform="android"] :is(.ios-smart-tile, button.ios-grouped-row, .app-grouped-entry):active {
+    background-image: linear-gradient(var(--android-state-layer), var(--android-state-layer));
+  }
+
+  [data-mobile-platform="android"] .app-entry-icon {
+    border-radius: 50%;
+    background: var(--android-tonal);
+    color: var(--android-tonal-ink);
+  }
+
+  [data-mobile-platform="android"] .app-entry-icon > svg {
+    color: inherit;
+  }
+
+  [data-mobile-platform="android"] [data-slot="card"] {
+    background: var(--android-surface-low);
+    border: 1px solid var(--ui-border);
+    border-radius: 20px;
+    box-shadow: none;
+  }
+
+  [data-mobile-platform="android"] [data-slot="card-title"] {
+    font-size: 1.5rem;
+    line-height: 1.85rem;
+    font-weight: 450;
+    letter-spacing: 0;
+  }
+
+  /* Shared controls: keep component behavior and render Material shapes, emphasis and state. */
+  [data-mobile-platform="android"] .app-button:not(.ios-grouped-row) {
+    border-radius: 9999px;
+    box-shadow: none;
+  }
+
+  [data-mobile-platform="android"] .app-button:active:not(:disabled, [data-disabled]) {
+    background-image: linear-gradient(var(--android-state-layer), var(--android-state-layer));
+  }
+
+  [data-mobile-platform="android"] :is(.app-search, .ios-search-field) {
+    min-height: 48px;
+    padding-inline: 16px;
+    border-radius: 9999px;
+    background: var(--android-surface-high);
+  }
+
+  [data-mobile-platform="android"] :is(.app-search, .ios-search-field):focus-within {
+    outline: 2px solid var(--app-tint);
+    outline-offset: -2px;
+  }
+
+  [data-mobile-platform="android"] :is(
+    [data-slot="field"] > [data-slot="input"],
+    [data-slot="field"] > [data-slot="textarea"],
+    [data-slot="field"] > [data-slot="select-trigger"],
+    [data-slot="password-input"],
+    .app-field-control
+  ) {
+    min-height: 48px;
+    border: 1px solid var(--ui-input);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ui-foreground);
+  }
+
+  [data-mobile-platform="android"] :is([data-slot="field-label"], .app-field-label) {
+    font-size: 0.875rem;
+    font-weight: 550;
+    text-transform: none;
+    letter-spacing: normal;
+  }
+
+  [data-mobile-platform="android"] :is(
+    [data-slot="field"] > [data-slot="input"],
+    [data-slot="field"] > [data-slot="textarea"],
+    [data-slot="field"] > [data-slot="select-trigger"],
+    [data-slot="password-input"],
+    .app-field-control
+  ):is(:focus-visible, :focus-within) {
+    outline: 2px solid var(--app-tint);
+    outline-offset: -2px;
+  }
+
+  [data-mobile-platform="android"] :is(
+    [data-slot="input"],
+    [data-slot="textarea"],
+    [data-slot="select-trigger"],
+    [data-slot="password-input"],
+    .app-field-control
+  ):is([data-invalid], [aria-invalid="true"], :has([aria-invalid="true"])) {
+    border-color: var(--ui-destructive);
+  }
+
+  [data-mobile-platform="android"] .app-form-field {
+    border: 1px solid var(--ui-input);
+    border-radius: 6px;
+    background: transparent;
+  }
+
+  [data-mobile-platform="android"] .app-form-field-stack {
+    gap: 14px;
+    padding-top: 6px;
+    overflow: visible;
+    background: transparent;
+  }
+
+  [data-mobile-platform="android"] .app-form-field-stack > .app-form-field {
+    display: block;
+  }
+
+  [data-mobile-platform="android"] .app-form-field-stack > .app-form-field::before {
+    display: none;
+  }
+
+  [data-mobile-platform="android"] .app-field-caption {
+    top: -0.55rem;
+    inset-inline-start: 12px;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding-inline: 4px;
+    overflow: visible;
+    clip: auto;
+    clip-path: none;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: var(--ui-muted-foreground);
+    background: var(--app-sheet-bg);
+  }
+
+  [data-mobile-platform="android"] .app-form-field:focus-within .app-field-caption {
+    color: var(--app-tint);
+  }
+
+  [data-mobile-platform="android"] .app-form-field:focus-within {
+    outline: 2px solid var(--app-tint);
+    outline-offset: -2px;
+  }
+
+  [data-mobile-platform="android"] .app-form-field input {
+    min-height: 48px;
+    font-size: 1rem;
+    font-weight: 400;
+  }
+
+  [data-mobile-platform="android"] :is(.tag-pill, .ios-chip, .task-detail-chip) {
+    border-radius: 8px;
+  }
+
+  [data-mobile-platform="android"] .ios-chip {
+    min-height: 36px;
+    color: var(--ui-foreground);
+    background: transparent;
+    border: 1px solid var(--ui-input);
+  }
+
+  [data-mobile-platform="android"] .ios-chip[data-active="true"] {
+    background: var(--android-tonal);
+    border-color: transparent;
+    color: var(--android-tonal-ink);
+  }
+
+  [data-mobile-platform="android"] [data-task-id] [data-slot="checkbox"] {
+    width: 20px;
+    height: 20px;
+    border-radius: 3px;
+    border-width: 2px;
+  }
+
+  [data-mobile-platform="android"] [data-task-id] [data-slot="checkbox"]:not([data-checked], [aria-checked="true"]) {
+    border-color: var(--ui-input);
+  }
+
+  [data-mobile-platform="android"] [data-slot="switch"] {
+    width: 46px;
+    height: 28px;
+    padding: 3px;
+    border-width: 2px;
+    background: var(--android-surface-high);
+  }
+
+  [data-mobile-platform="android"] [data-slot="switch"][data-checked] {
+    background: var(--ui-primary);
+  }
+
+  [data-mobile-platform="android"] [data-slot="switch-thumb"] {
+    width: 14px;
+    height: 14px;
+  }
+
+  [data-mobile-platform="android"] [data-slot="switch-thumb"][data-checked] {
+    width: 18px;
+    height: 18px;
+  }
+
+  [data-mobile-platform="android"] [data-slot="segmented-control"] {
+    border: 1px solid var(--ui-input);
+    border-radius: 9999px;
+    background: transparent;
+  }
+
+  [data-mobile-platform="android"] [data-slot="segmented-control-indicator"] {
+    border: 0;
+    border-radius: 9999px;
+    background: var(--android-tonal);
+    box-shadow: none;
+  }
+
+  [data-mobile-platform="android"] .note-editor {
+    font-size: 1rem;
+    line-height: 1.55;
   }
 
   [data-mobile-platform="android"] .mobile-glass-dock-backdrop {
@@ -132,6 +428,15 @@
     box-shadow: 0 4px 12px rgb(0 0 0 / 18%);
   }
 
+  /* No floating action inside Settings: it would only reopen the same screen. */
+  [data-mobile-platform="android"] .mobile-glass-fab.app-action-current {
+    display: none;
+  }
+
+  [data-mobile-platform="android"] body:has(.mobile-glass-fab.app-action-current) {
+    --android-fab-space: 16px;
+  }
+
   [data-mobile-platform="android"] body:has(.mobile-glass-dock) .app-main {
     padding-bottom: calc(var(--android-bar-height) + var(--android-fab-space));
   }
@@ -141,6 +446,13 @@
     border-radius: 28px 28px 0 0;
     border-top: 0;
     box-shadow: 0 -4px 24px rgb(0 0 0 / 16%);
+  }
+
+  [data-mobile-platform="android"] .ios-sheet [data-slot="drawer-title"]:not(.sr-only) {
+    font-size: 1.25rem;
+    line-height: 1.65rem;
+    font-weight: 500;
+    letter-spacing: 0;
   }
 
   [data-mobile-platform="android"] .ios-sheet :is(.ios-sheet-close, .ios-sheet-confirm) {
