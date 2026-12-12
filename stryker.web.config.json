@@ -3,11 +3,12 @@
   "_comment": "npm run mutation (not part of npm test): the web store and its temporary-id bookkeeping, against the tests that drive them.",
   "testRunner": "command",
   "commandRunner": {
-    "command": "node --disable-warning=ExperimentalWarning --test test/web-temp-ids.test.ts test/web-store-model.test.ts test/web-view-route.test.ts"
+    "command": "node --disable-warning=ExperimentalWarning --test test/web-temp-ids.test.ts test/web-store-model.test.ts test/web-store-entities.test.ts test/web-view-route.test.ts"
   },
   "mutate": [
     "web/src/lib/temp-ids.ts",
     "web/src/lib/api-paths.ts",
+    "web/src/lib/store-entities.ts",
     "web/src/lib/store.ts"
   ],
   "ignorePatterns": [

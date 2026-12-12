@@ -8,6 +8,10 @@ import { formatDueDate, localTimezone } from "./dates";
 import { toast } from "@/components/ui/toaster";
 import { api, ApiRequestError, setUnauthorizedHandler, UnauthorizedError } from "./api";
 import { normalizeProject } from "./project-style";
+import { isOneOf } from "../../../shared/decode.ts";
+import {
+  applyProfile, firstProjectId, normalizeMe, normalizeTask, reorderProjectMap, snapshotEntities, withEntry, without, withProject,
+} from "./store-entities";
 import { routeTargetOf, snapshotView, type ActiveView } from "./view-route";
 import { applyTheme, DENSITY_KEY, savedDensity, savedTheme, THEME_KEY, type Density, type Theme } from "./appearance";
 import {
@@ -162,24 +166,7 @@ let state: State = {
   users: new Map(),
   lastSeen: new Map(),
   onlineUsers: new Set(),
-  view:
-    initialRoute.kind === "projects" ||
-    initialRoute.kind === "today" ||
-    initialRoute.kind === "upcoming" ||
-    initialRoute.kind === "all" ||
-    initialRoute.kind === "assigned" ||
-    initialRoute.kind === "search" ||
-    initialRoute.kind === "notes" ||
-    initialRoute.kind === "links" ||
-    initialRoute.kind === "note" ||
-    initialRoute.kind === "custom-view" ||
-    initialRoute.kind === "admin" ||
-    initialRoute.kind === "profile" ||
-    initialRoute.kind === "settings" ||
-    initialRoute.kind === "join" ||
-    initialRoute.kind === "oauth-authorize"
-      ? initialRoute.kind
-      : "project",
+  view: initialRoute.kind === "default" ? "project" : initialRoute.kind,
   currentProjectId: initialRoute.kind === "project" ? initialRoute.projectId : Number(storageGet("projectId")) || null,
   selectedTaskId: null,
   detailFocus: null,
@@ -254,44 +241,6 @@ export function getState(): State {
   return state;
 }
 
-// ---------- map helpers (state stays immutable for React) ----------
-
-function withEntry<V>(map: ReadonlyMap<number, V>, id: number, value: V): Map<number, V> {
-  return new Map(map).set(id, value);
-}
-
-function without<V>(map: ReadonlyMap<number, V>, id: number): Map<number, V> {
-  const next = new Map(map);
-  next.delete(id);
-  return next;
-}
-
-function firstProjectId(projects: ReadonlyMap<number, Project>): number | null {
-  return projects.keys().next().value ?? null;
-}
-
-function sortedProjectMap(projects: Project[]): Map<number, Project> {
-  const ordered = [...projects].sort((a, b) => a.position - b.position || a.id - b.id);
-  return new Map(ordered.map((l) => [l.id, l]));
-}
-
-function reorderProjectMap(projects: ReadonlyMap<number, Project>, orderedIds: number[]): Map<number, Project> {
-  const next = new Map<number, Project>();
-  let pos = 1024;
-  for (const id of orderedIds) {
-    const l = projects.get(id);
-    if (l) {
-      next.set(id, { ...l, position: pos });
-      pos += 1024;
-    }
-  }
-  for (const [id, l] of projects) {
-    if (!next.has(id)) next.set(id, { ...l, position: pos }), (pos += 1024);
-  }
-  return next;
-}
-
-
 /** The name to show for a person: their display name, else their username. */
 export function displayName(p: Pick<Profile, "username" | "displayName">): string {
   return p.displayName?.trim() || p.username;
@@ -326,68 +275,9 @@ export function displayNameOf(id: number | null, fallback = t("common.deletedUse
   return p ? displayName(p) : fallback;
 }
 
-/** Old cached snapshots stored usernames as plain strings; newer servers send profiles. */
-/** A profile from the server or from an older offline cache (a bare username, or missing fields). */
-function toProfile(id: number, value: Profile | string): Profile {
-  if (typeof value === "string") return { id, username: value, displayName: null, avatarVersion: null };
-  return { id, username: value.username, displayName: value.displayName ?? null, avatarVersion: value.avatarVersion ?? null };
-}
-
-/** Puts a changed profile everywhere it shows: the users map, every project's members, and `user` if it's us. */
-function applyProfile(s: State, profile: Profile): Partial<State> {
-  const clean: Profile = {
-    id: profile.id,
-    username: profile.username,
-    displayName: profile.displayName,
-    avatarVersion: profile.avatarVersion,
-  };
-  let projects: Map<number, Project> | null = null;
-  for (const [id, l] of s.projects) {
-    if (!l.members.some((m) => m.id === clean.id)) continue;
-    projects ??= new Map(s.projects);
-    projects.set(id, { ...l, members: l.members.map((m) => (m.id === clean.id ? clean : m)) });
-  }
-  return {
-    users: withEntry(s.users, clean.id, clean),
-    ...(projects ? { projects } : {}),
-    ...(s.user && s.user.id === clean.id ? { user: { ...s.user, ...clean } } : {}),
-  };
-}
-
-/** Guarantees newly-added fields exist on tasks from older offline caches. */
-function normalizeTask(t: Task): Task {
-  return {
-    ...t,
-    dueTime: t.dueTime ?? null,
-    dueTz: t.dueTz ?? null,
-    priority: t.priority ?? 0,
-    recurrence: t.recurrence ?? null,
-    subtasks: Array.isArray(t.subtasks) ? t.subtasks : [],
-    reminders: Array.isArray(t.reminders) ? t.reminders : [],
-  };
-}
-
-/** The signed-in user from the server or an older offline cache (which lacks newer fields). */
-function normalizeMe(me: Me): Me {
-  return {
-    ...me,
-    displayName: me.displayName ?? null,
-    avatarVersion: me.avatarVersion ?? null,
-    email: me.email ?? null,
-    startView: (START_VIEWS as readonly string[]).includes(me.startView) ? me.startView : "last",
-    timezone: me.timezone ?? null,
-  };
-}
-
 function applyMe(raw: Me): void {
   const me = normalizeMe(raw);
   set((s) => ({ ...applyProfile(s, me), user: me }));
-}
-
-/** Puts a project from the server into the map, keeping this user's own sidebar position. */
-function withProject(projects: ReadonlyMap<number, Project>, project: Project): Map<number, Project> {
-  const clean = normalizeProject(project);
-  return withEntry(projects, clean.id, { ...clean, position: projects.get(clean.id)?.position ?? clean.position });
 }
 
 export function prefsOf(projectId: number): ProjectPrefs {
@@ -1153,12 +1043,12 @@ let events: EventSource | null = null;
 let startViewFromCache: StartView | null = null;
 
 function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {}): void {
-  const projects = sortedProjectMap(snap.projects.map((l) => normalizeProject({ ...l, members: l.members.map((m) => toProfile(m.id, m)) })));
+  const entities = snapshotEntities(snap);
+  const { projects } = entities;
   const route = parseRoute();
   // An older cache has no startView: wait for the server's snapshot to decide.
-  const rawStart = (snap.user as Partial<Me>).startView;
-  const startView: StartView | null =
-    startViewPending && route.kind === "default" && rawStart && (START_VIEWS as readonly string[]).includes(rawStart) ? rawStart : null;
+  const rawStart = snap.user.startView;
+  const startView = startViewPending && route.kind === "default" && isOneOf(START_VIEWS, rawStart) ? rawStart : null;
   // A cached snapshot can be stale (the preference may have changed on another device): show its
   // choice right away, but let the server's snapshot decide, unless the user navigated meanwhile.
   if (startView && fromCache) startViewFromCache = startView;
@@ -1183,31 +1073,12 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
       superAdmin: Boolean(snap.user.superAdmin),
       fallback: defaultView,
     });
-    // JSON object keys arrive as strings.
-    const users = new Map<number, Profile>(
-      Object.entries((snap.users ?? {}) as Record<string, Profile | string>).map(([id, p]) => [Number(id), toProfile(Number(id), p)]),
-    );
-    for (const l of projects.values()) for (const m of l.members) users.set(m.id, m);
-    // A cached snapshot from before profiles existed lacks these fields.
-    const user = normalizeMe(snap.user);
-    users.set(user.id, { id: user.id, username: user.username, displayName: user.displayName, avatarVersion: user.avatarVersion });
-    const lastSeen = new Map<number, number>(Object.entries(snap.lastSeen ?? {}).map(([id, ts]) => [Number(id), ts]));
     return {
       phase: "ready",
-      user,
-      projects,
+      ...entities,
       tasks,
-      // Older caches have no notes.
-      notes: new Map((snap.notes ?? []).map((n) => [n.id, n])),
       currentNoteId: route.kind === "note" ? route.noteId : s.currentNoteId,
-      // Older caches have no views.
-      customViews: snap.views ?? [],
       currentCustomViewId: route.kind === "custom-view" ? route.viewId : s.currentCustomViewId,
-      // JSON object keys arrive as strings.
-      prefs: new Map(Object.entries(snap.prefs).map(([id, p]) => [Number(id), p])),
-      users,
-      lastSeen,
-      onlineUsers: new Set(snap.onlineUserIds ?? []),
       view: nextView,
       joinToken: route.kind === "join" ? route.token : s.joinToken,
       settingsSection: route.kind === "settings" ? route.section : s.settingsSection,

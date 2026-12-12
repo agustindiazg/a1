@@ -27,7 +27,7 @@ const rules: [RegExp, string[]][] = [
     ["note*", "links", "mcp-*", "web-note-*", "text-merge", "api-contract"],
   ],
   [/^shared\/tags\.ts$/, ["tags", "mcp-tags", "links", "notes", "api-contract"]],
-  [/^web\/src\/lib\/(store|api-paths|offline|temp-ids)\.ts$/, ["web-*", "client-op-keys", "realtime"]],
+  [/^web\/src\/lib\/(store|store-entities|api-paths|offline|temp-ids)\.ts$/, ["web-*", "client-op-keys", "realtime"]],
   [/^web\/src\/lib\/note-/, ["web-note-*", "note*", "text-merge"]],
   [/^(web|e2e)\/|^playwright\.config\.ts$/, ["web-*", "app-env", "project-surfaces"]],
   [/^(deploy\/|Dockerfile$|\.dockerignore$|\.github\/workflows\/deploy)/, ["deploy", "tooling"]],

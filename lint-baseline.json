@@ -502,13 +502,10 @@
     "typescript(prefer-nullish-coalescing)": 1
   },
   "web/src/lib/store.ts": {
-    "eslint(complexity)": 7,
-    "eslint(max-depth)": 3,
+    "eslint(complexity)": 5,
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 2,
-    "eslint(no-unused-expressions)": 1,
     "typescript(no-non-null-assertion)": 1,
-    "typescript(no-unnecessary-condition)": 6,
     "typescript(no-unsafe-type-assertion)": 3,
     "typescript(prefer-nullish-coalescing)": 1
   },

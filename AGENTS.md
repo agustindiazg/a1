@@ -20,7 +20,7 @@ Run commands from the repository root unless a guide says otherwise.
 | SQLite schema and migrations | `server/db.ts` | `migration.test.ts` |
 | MCP and OAuth | `server/mcp.ts`, `server/oauth.ts` | `mcp*.test.ts`, `agent-parity.test.ts`, `oauth.test.ts` |
 | Notes, linked tasks and links | `server/notes.ts`, link routes in `server/index.ts`, `shared/note-lines.ts`, `web/src/lib/note-*.ts` | `note*.test.ts`, `links.test.ts`, `web-note-*.test.ts` |
-| Web state and offline writes | `web/src/lib/store.ts`, `offline.ts`, `temp-ids.ts`, `api-paths.ts` | `web-store-*.test.ts`, `web-temp-ids.test.ts` |
+| Web state and offline writes | `web/src/lib/store.ts`, `store-entities.ts` (snapshot and profile updates), `offline.ts`, `temp-ids.ts`, `api-paths.ts` | `web-store-*.test.ts`, `web-temp-ids.test.ts` |
 | Web screens and navigation | `web/src/App.tsx`, `web/src/components/`, `web/src/lib/router.ts` | `web-view-route.test.ts` and browser specs in `e2e/` |
 | Native clients | `ios/A1Kit/` for models and sync, `ios/A1/Sources/` for SwiftUI | `api-contract.test.ts` plus Swift and UI tests under `ios/` |
 
