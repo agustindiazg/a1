@@ -37,6 +37,14 @@ import { TransferOwnerDialog } from "@/components/TransferOwnerDialog";
 import { actions, getState, prefsOf, useStore, type ProjectDialog } from "@/lib/store";
 import type { Project } from "../../shared/types.ts";
 
+const mobileTabs = [
+  { view: "projects", label: "nav.home", Icon: HomeIcon },
+  { view: "today", label: "nav.today", Icon: CalendarIcon },
+  { view: "notes", label: "nav.notes", Icon: NotebookTextIcon },
+  { view: "links", label: "nav.links", Icon: LinkIcon },
+  { view: "profile", label: "nav.profile", Icon: UserRoundIcon },
+] as const;
+
 function isEditableElement(el: Element | null): boolean {
   if (!el || !(el instanceof HTMLElement)) return false;
   const tag = el.tagName;
@@ -185,65 +193,33 @@ export function App() {
             <TaskDetailPane />
           </div>
 
-          {/* Mobile: subtle edge veil + Floating Liquid Glass Dock paired with circular main action button */}
+          {/* Shared actions and routes, styled as an iOS dock or an Android navigation bar. */}
           {showMobileDock && (
             <>
               <div aria-hidden="true" className="mobile-glass-dock-backdrop md:hidden" />
               <div className="mobile-glass-dock md:hidden">
                 <nav className="mobile-glass-tabs liquid-glass" aria-label={t("nav.mobile", locale)}>
-                  <button
-                    type="button"
-                    className="mobile-glass-tab"
-                    aria-label={t("nav.home", locale)}
-                    aria-current={inProjectsStack ? "page" : undefined}
-                    onClick={() => actions.selectView("projects")}
-                  >
-                    <HomeIcon aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="mobile-glass-tab"
-                    aria-label={t("nav.today", locale)}
-                    aria-current={view === "today" ? "page" : undefined}
-                    onClick={() => actions.selectView("today")}
-                  >
-                    <CalendarIcon aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="mobile-glass-tab"
-                    aria-label={t("nav.notes", locale)}
-                    aria-current={view === "notes" ? "page" : undefined}
-                    onClick={() => actions.selectView("notes")}
-                  >
-                    <NotebookTextIcon aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="mobile-glass-tab"
-                    aria-label={t("nav.links", locale)}
-                    aria-current={view === "links" ? "page" : undefined}
-                    onClick={() => actions.selectView("links")}
-                  >
-                    <LinkIcon aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="mobile-glass-tab"
-                    aria-label={t("nav.profile", locale)}
-                    aria-current={inProfileStack ? "page" : undefined}
-                    onClick={() => actions.selectView("profile")}
-                  >
-                    <span className="relative inline-flex">
-                      <UserRoundIcon aria-hidden="true" />
-                      {user?.guest && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute -top-0.5 -right-1 size-2 rounded-full bg-warning"
-                        />
-                      )}
-                    </span>
-                  </button>
+                  {mobileTabs.map(({ view: tab, label, Icon }) => {
+                    const selected = tab === "projects" ? inProjectsStack : tab === "profile" ? inProfileStack : view === tab;
+                    return (
+                      <button
+                        key={tab}
+                        type="button"
+                        className="mobile-glass-tab"
+                        aria-label={t(label, locale)}
+                        aria-current={selected ? "page" : undefined}
+                        onClick={() => actions.selectView(tab)}
+                      >
+                        <span className="mobile-tab-icon relative inline-flex" aria-hidden="true">
+                          <Icon />
+                          {tab === "profile" && user?.guest && (
+                            <span className="absolute -top-0.5 -right-1 size-2 rounded-full bg-warning" />
+                          )}
+                        </span>
+                        <span className="mobile-tab-label" aria-hidden="true">{t(label, locale)}</span>
+                      </button>
+                    );
+                  })}
                 </nav>
                 <button
                   type="button"
