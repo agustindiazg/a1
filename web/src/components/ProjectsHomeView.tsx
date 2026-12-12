@@ -255,12 +255,12 @@ export function ProjectsHomeView() {
       </section>
 
       {/* My projects inset grouped card + dedicated New Project CTA */}
-      <section className="app-home-projects flex flex-col gap-2.5">
+      <section className="flex flex-col gap-2.5">
         <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
           {t("projects.myProjects", locale)}
         </h2>
         {activeProjects.length > 0 && (
-          <div className="app-home-project-rows ios-grouped-card app-connected-list">
+          <div className="ios-grouped-card app-connected-list">
             {activeProjects.map((l) => (
               <HomeProjectRow
                 key={l.id}

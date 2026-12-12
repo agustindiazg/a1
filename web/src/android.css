@@ -278,43 +278,33 @@
     border-radius: 14px;
   }
 
-  /* Create a project from its section header; keep the primary task action separate. */
-  [data-mobile-platform="android"] .app-home-projects {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "title create" "rows rows";
-    align-items: center;
-    row-gap: 4px;
-  }
-
-  [data-mobile-platform="android"] .app-home-projects h2 {
-    grid-area: title;
-  }
-
-  [data-mobile-platform="android"] .app-home-project-rows {
-    grid-area: rows;
-  }
-
+  /* Secondary action under the project list; not another filled create button. */
   [data-mobile-platform="android"] .app-home-create-project {
-    grid-area: create;
-    border-radius: 9999px;
-    background: transparent;
+    background: var(--android-list-surface);
+    border-radius: 16px;
   }
 
   [data-mobile-platform="android"] .app-home-create-project button {
-    min-height: 44px;
-    gap: 5px;
-    padding: 0 12px;
-    border-radius: 9999px;
-    background: var(--android-tonal);
-    color: var(--android-tonal-ink);
-    font-size: 0.8rem;
+    min-height: 48px;
+    color: var(--app-tint);
+    font-size: 0.875rem;
+    font-weight: 550;
   }
 
   [data-mobile-platform="android"] .app-home-create-project button > span:first-child {
-    width: 18px;
-    height: 18px;
-    background: transparent;
+    width: 28px;
+    height: 28px;
+    background: var(--android-tonal);
+  }
+
+  [data-mobile-platform="android"] .app-capture-type {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+  }
+
+  [data-mobile-platform="android"] .app-capture-type [data-slot="segmented-control-item"] {
+    min-height: 40px;
   }
 
   /* Segmented lists share a surface role, with larger outer corners and small joins. */
@@ -456,7 +446,7 @@
     background: var(--app-sheet-bg);
   }
 
-  [data-mobile-platform="android"] .app-field-caption + input:not([type="url"])::placeholder {
+  [data-mobile-platform="android"] .app-field-caption + input:not([inputmode="url"])::placeholder {
     color: transparent;
   }
 

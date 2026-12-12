@@ -1683,12 +1683,16 @@ export const actions = {
     syncRouteUrl({ kind: "note", noteId: id });
   },
 
-  /** Creates a note (private when `projectId` is null) and opens it. */
-  async createNote(projectId: number | null, title = t("notes.untitled")): Promise<Note | null> {
+  /** Creates a note (private when `projectId` is null). Full editors open by default; quick capture can stay put. */
+  async createNote(projectId: number | null, title = t("notes.untitled"), { body, tags, open = true }: {
+    body?: string;
+    tags?: string[];
+    open?: boolean;
+  } = {}): Promise<Note | null> {
     try {
-      const note = await api<Note>("POST", "/api/notes", { projectId, title });
+      const note = await api<Note>("POST", "/api/notes", { projectId, title, body, tags });
       set((s) => ({ notes: withEntry(s.notes, note.id, note) }));
-      actions.openNote(note.id);
+      if (open) actions.openNote(note.id);
       return note;
     } catch (err) {
       fail(err);

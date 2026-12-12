@@ -1,3 +1,4 @@
+import { CaptureLinkFields, CaptureProjectPicker } from "@/components/CaptureFields";
 import { DraftTags, EntityTags, TagPills, useTagColors } from "@/components/TagField";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
@@ -16,31 +17,7 @@ import { useIsAndroidMobile, useIsMobile } from "@/lib/media";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { matchesTag } from "../../../shared/tags.ts";
-import type { Project, SavedLink } from "../../../shared/types.ts";
-
-function ContainerPicker({ value, onChange, projects }: {
-  value: number | null;
-  onChange: (value: number | null) => void;
-  projects: ReadonlyMap<number, Project>;
-}) {
-  const locale = useLocale();
-  return (
-    <label className="flex flex-col gap-1.5">
-      <span className="app-field-label text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("links.destination", locale)}</span>
-      <select
-        className="app-field-control h-11 w-full min-w-0 rounded-xl border border-input bg-[var(--app-surface)] px-3 text-base md:h-9 md:rounded-lg md:text-sm"
-        value={value ?? ""}
-        onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}
-      >
-        <option value="">{t("links.private", locale)}</option>
-        {[...projects.values()].map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-      </select>
-      {value !== null && <span className="text-xs text-muted-foreground">{t("links.shared", locale)}</span>}
-    </label>
-  );
-}
-
-const captureInput = "w-full border-0 bg-transparent px-4 py-3 text-[17px] leading-snug text-foreground outline-none placeholder:text-muted-foreground";
+import type { SavedLink } from "../../../shared/types.ts";
 
 function LinkEditor({ projectId, link, onClose }: { projectId: number | null; link?: SavedLink; onClose: () => void }) {
   const { projects } = useStore();
@@ -81,19 +58,8 @@ function LinkEditor({ projectId, link, onClose }: { projectId: number | null; li
       onSubmit={(event) => void save(event)}
       className={cn("flex min-h-0 flex-col gap-3.5", compactCapture && "flex-1 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-5")}
     >
-      {!link && (
-        <div className="app-form-field-stack ios-grouped-card flex flex-col md:rounded-lg md:border">
-          <label className="app-form-field ios-grouped-row">
-            <span className="app-field-caption sr-only">{t("links.url", locale)}</span>
-            <input className={cn(captureInput, "font-medium")} value={url} onChange={(e) => setUrl(e.target.value)} type="url" required maxLength={4096} placeholder="https://…" autoCapitalize="none" autoCorrect="off" />
-          </label>
-          <label className="app-form-field ios-grouped-row">
-            <span className="app-field-caption sr-only">{t("links.title", locale)}</span>
-            <input className={captureInput} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder={t("links.title", locale)} />
-          </label>
-        </div>
-      )}
-      <ContainerPicker value={destination} onChange={setDestination} projects={projects} />
+      {!link && <CaptureLinkFields url={url} title={title} onUrl={setUrl} onTitle={setTitle} disabled={pending} />}
+      <CaptureProjectPicker value={destination} onChange={setDestination} projects={projects.values()} disabled={pending} />
       {!link && <div className="flex"><DraftTags tags={tags} onChange={setTags} projectId={destination} /></div>}
       {link && destination === null && <p className="text-xs text-muted-foreground">{t("links.movePrivate", locale)}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

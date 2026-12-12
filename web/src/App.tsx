@@ -124,7 +124,7 @@ export function App() {
   const inProfileStack = view === "admin" || view === "profile" || view === "settings";
   const hasActiveProject = [...projects.values()].some((l) => !prefsOf(l.id).archived);
   const showMobileDock = view !== "note";
-  const mobileActionKind = inProfileStack ? "settings" : view === "notes" ? "note" : view === "links" ? "link" : "task";
+  const mobileActionKind = inProfileStack ? "settings" : isAndroidMobile ? "create" : view === "notes" ? "note" : view === "links" ? "link" : "task";
 
   return (
     <>
@@ -229,8 +229,8 @@ export function App() {
                   aria-label={
                     mobileActionKind === "settings"
                       ? t("settings.title", locale)
-                      : mobileActionKind === "note"
-                        ? t("notes.new", locale)
+                      : mobileActionKind === "create" ? t("capture.create", locale)
+                        : mobileActionKind === "note" ? t("notes.new", locale)
                         : mobileActionKind === "link" ? t("links.new", locale) : t("task.new", locale)
                   }
                   onClick={() =>
@@ -252,7 +252,7 @@ export function App() {
                   )}
                   {mobileActionKind !== "settings" && (
                     <span className="android-only" aria-hidden="true">
-                      {t(mobileActionKind === "note" ? "notes.new" : mobileActionKind === "link" ? "links.new" : "task.new", locale)}
+                      {t(mobileActionKind === "create" ? "capture.create" : mobileActionKind === "note" ? "notes.new" : mobileActionKind === "link" ? "links.new" : "task.new", locale)}
                     </span>
                   )}
                 </button>
