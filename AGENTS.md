@@ -15,11 +15,11 @@ Run commands from the repository root unless a guide says otherwise.
 
 | Area | Start with | Focused tests under `test/` |
 | --- | --- | --- |
-| HTTP routes, permissions, live events | `server/index.ts` (handlers), `server/router.ts` (access rules), `shared/types.ts` | `tokens.test.ts`, `project-settings.test.ts`, `realtime.test.ts` |
+| HTTP routes, permissions, live events | `server/routes/` (links, notes, tags, views, tokens, OAuth and push), `server/index.ts` (registration and remaining handlers), `server/router.ts` (access rules), `shared/types.ts` | `tokens.test.ts`, `project-settings.test.ts`, `realtime.test.ts` |
 | HTTP bodies and input validation | `server/http.ts`, `server/validation.ts` | `validation.test.ts`, `decoders.test.ts`, `account.test.ts` |
 | SQLite schema and migrations | `server/db.ts` | `migration.test.ts` |
 | MCP and OAuth | `server/mcp.ts`, `server/oauth.ts` | `mcp*.test.ts`, `agent-parity.test.ts`, `oauth.test.ts` |
-| Notes, linked tasks and links | `server/notes.ts`, link routes in `server/index.ts`, `shared/note-lines.ts`, `web/src/lib/note-*.ts` | `note*.test.ts`, `links.test.ts`, `web-note-*.test.ts` |
+| Notes, linked tasks and links | `server/notes.ts`, `server/routes/notes.ts`, `server/routes/links.ts`, `shared/note-lines.ts`, `web/src/lib/note-*.ts` | `note*.test.ts`, `links.test.ts`, `web-note-*.test.ts` |
 | Web state and offline writes | `web/src/lib/store.ts`, `store-entities.ts` (snapshot and profile updates), `offline.ts`, `temp-ids.ts`, `api-paths.ts` | `web-store-*.test.ts`, `web-temp-ids.test.ts` |
 | Web screens and navigation | `web/src/App.tsx`, `web/src/components/`, `web/src/lib/router.ts` | `web-view-route.test.ts` and browser specs in `e2e/` |
 | Native clients | `ios/A1Kit/` for models and sync, `ios/A1/Sources/` for SwiftUI | `api-contract.test.ts` plus Swift and UI tests under `ios/` |
@@ -28,7 +28,7 @@ Run commands from the repository root unless a guide says otherwise.
 
 - The server runs TypeScript directly with Node built-ins. Use erasable syntax and explicit `.ts` extensions in Node imports. The runtime image has no `node_modules`.
 - Web and server can both import `shared/`. Neither imports the other, and shared imports neither. Reuse helpers and validate unknown input with guards such as those in `shared/decode.ts`.
-- Match the route's access model (`route` with a token scope, `sessionRoute` or `publicRoute`). Use `can` / `requireCan` for project actions. Test both allowed and denied access.
+- Register domain routes explicitly from `server/index.ts`. Match the route's access model (`route` with a token scope, `sessionRoute` or `publicRoute`). Use `can` / `requireCan` for project actions. Test both allowed and denied access.
 - Classify new API resources and exported data in `test/agent-parity.test.ts`. List the tools from `server/mcp.ts` or explain why the data is app-only.
 - For wire changes, check the HTTP response, `/api/state` snapshot and `/api/events` stream together. Update affected Swift models and contract scenarios. Existing installed apps may still use the old contract.
 - Keep temporary IDs out of network requests. Preserve `clientOpId` across retries and check what happens when a live event arrives before the response.

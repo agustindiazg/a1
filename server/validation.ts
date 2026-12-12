@@ -3,6 +3,9 @@ import { isOneOf, isRecord } from "../shared/decode.ts";
 import { isValidDueTime, isValidIanaTimezone, isValidIsoDate, validateRecurrenceRule } from "../shared/recurrence.ts";
 import {
   type AVATAR_TYPES,
+  NOTE_BODY_MAX_BYTES,
+  NOTE_TITLE_MAX,
+  type NoteEdit,
   DISPLAY_NAME_MAX,
   GUEST_PREFIX,
   INVITE_POLICIES,
@@ -21,6 +24,7 @@ import {
   type RecurrenceRule,
   type ReminderInput,
 } from "../shared/types.ts";
+import { cleanTag, TAG_LIMIT, TAG_MAX_LENGTH, uniqueTags } from "../shared/tags.ts";
 import { HttpError } from "./http.ts";
 
 export function text(value: unknown, field: string, max = 500): string {
@@ -243,4 +247,62 @@ function reminderOffset(value: unknown): number | null {
     throw new HttpError(400, "reminder.offsetMinutes must be an integer between 0 and 43200");
   }
   return n;
+}
+
+const NOTE_EDITS_MAX = 50;
+
+export function parseNoteTitle(value: unknown): string {
+  if (typeof value !== "string") throw new HttpError(400, "title must be a string");
+  const title = value.trim();
+  if (!title) throw new HttpError(400, "Title can't be empty");
+  if (title.length > NOTE_TITLE_MAX) throw new HttpError(400, `Title is too long (max ${NOTE_TITLE_MAX} characters)`);
+  return title;
+}
+
+export function checkNoteSize(body: string): string {
+  if (Buffer.byteLength(body, "utf8") > NOTE_BODY_MAX_BYTES) {
+    throw new HttpError(413, `The note is too long (max ${NOTE_BODY_MAX_BYTES / 1024} KB)`);
+  }
+  return body;
+}
+
+export function parseNoteMarkdown(value: unknown, field: string): string {
+  if (typeof value !== "string") throw new HttpError(400, `${field} must be a string`);
+  return checkNoteSize(value.replace(/\r\n?/g, "\n"));
+}
+
+export function parseNoteEdits(value: unknown): NoteEdit[] {
+  if (!Array.isArray(value) || value.length === 0) throw new HttpError(400, "edits must be a non-empty array");
+  if (value.length > NOTE_EDITS_MAX) throw new HttpError(400, `At most ${NOTE_EDITS_MAX} edits per request`);
+  return value.map((e, i) => {
+    if (typeof e !== "object" || e === null) throw new HttpError(400, `edits[${i}] must be an object`);
+    const oldText: unknown = Reflect.get(e, "oldText");
+    const newText: unknown = Reflect.get(e, "newText");
+    if (typeof oldText !== "string" || typeof newText !== "string") {
+      throw new HttpError(400, `edits[${i}] needs oldText and newText strings`);
+    }
+    return { oldText: oldText.replace(/\r\n?/g, "\n"), newText: newText.replace(/\r\n?/g, "\n") };
+  });
+}
+
+export function parseOptionalId(value: unknown, field: string): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0)
+    throw new HttpError(400, `${field} must be an id or null`);
+  return value;
+}
+
+export function parseTag(value: unknown): string {
+  if (typeof value !== "string") throw new HttpError(400, "Tag must be text");
+  const label = cleanTag(value);
+  if (!label || label.length > TAG_MAX_LENGTH || /\p{Cc}/u.test(label)) {
+    throw new HttpError(400, `Tag must be 1–${TAG_MAX_LENGTH} characters`);
+  }
+  return label;
+}
+
+export function parseTags(input: unknown): string[] {
+  if (input === undefined) return [];
+  if (!Array.isArray(input) || input.length > TAG_LIMIT) throw new HttpError(400, "Invalid tags");
+  return uniqueTags(input.map(parseTag));
 }

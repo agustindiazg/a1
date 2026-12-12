@@ -883,3 +883,9 @@ if (!hasColumn("admin_audit", "target_name")) {
     db.exec("UPDATE admin_audit SET target_name = (SELECT username FROM users WHERE id = target_id)");
   });
 }
+
+const projectMembership = db.prepare("SELECT 1 FROM project_members WHERE project_id = ? AND user_id = ?");
+
+export function isProjectMember(projectId: number, userId: number): boolean {
+  return Boolean(projectMembership.get(projectId, userId));
+}

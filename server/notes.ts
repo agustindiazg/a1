@@ -156,3 +156,17 @@ export function rewriteLines(
   }
   return out.join("\n");
 }
+
+export type NoteCreateInput = { projectId: number | null; title: string; icon: string | null; body: string; parentId: number | null };
+
+export type NoteChange = {
+  title?: string;
+  icon?: string | null;
+  body?: string;
+  edits?: NoteEdit[];
+  append?: { markdown: string; afterHeading?: string };
+  baseRevision?: number;
+  /** undefined: stays; null: private to the actor; a number: that project. */
+  projectId?: number | null;
+  parentId?: number | null;
+};

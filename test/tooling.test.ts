@@ -30,6 +30,11 @@ test("changed tests cover related areas, deduplicate and default to the full sui
   assert.ok(selected.includes("test/api-contract.test.ts"));
   assert.equal(selected.filter((file) => file === "test/notes.test.ts").length, 1);
   assert.ok(selected.length < suite.length);
+  for (const domain of ["links", "notes", "tags", "views", "tokens", "oauth", "push"]) {
+    const focused = selectTests([`server/routes/${domain}.ts`], suite);
+    assert.ok(focused.length < suite.length);
+    for (const name of [domain, "tokens", "agent-parity"]) assert.ok(focused.includes(`test/${name}.test.ts`));
+  }
   for (const path of [
     "server/db.ts",
     "server/index.ts",

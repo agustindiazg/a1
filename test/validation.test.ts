@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { HttpError } from "../server/http.ts";
-import { parseDisplayName, parseDueDate, parseEmail, parseReminderInputs } from "../server/validation.ts";
-import { DISPLAY_NAME_MAX } from "../shared/types.ts";
+import {
+  parseDisplayName,
+  parseDueDate,
+  parseEmail,
+  parseNoteEdits,
+  parseNoteMarkdown,
+  parseReminderInputs,
+  parseTags,
+} from "../server/validation.ts";
+import { DISPLAY_NAME_MAX, NOTE_BODY_MAX_BYTES } from "../shared/types.ts";
 
 function badRequest(message: string) {
   return (err: unknown) => err instanceof HttpError && err.status === 400 && err.message === message;
@@ -43,4 +51,19 @@ test("display names count code points, reject embedded controls and keep email n
   }
   assert.equal(parseEmail(" Ana@Example.COM "), "ana@example.com");
   assert.throws(() => parseEmail("ana@.example"), badRequest("That doesn't look like an email address"));
+});
+
+test("note bodies and edits normalize newlines alike and enforce the UTF-8 byte limit", () => {
+  const body = "a\r\nb\rc";
+  assert.equal(parseNoteMarkdown(body, "body"), "a\nb\nc");
+  assert.deepEqual(parseNoteEdits([{ oldText: body, newText: "x\r" }]), [{ oldText: "a\nb\nc", newText: "x\n" }]);
+  assert.throws(
+    () => parseNoteMarkdown("é".repeat(NOTE_BODY_MAX_BYTES / 2 + 1), "body"),
+    (err: unknown) => err instanceof HttpError && err.status === 413,
+  );
+  assert.throws(() => parseNoteEdits([{ oldText: "x" }]), badRequest("edits[0] needs oldText and newText strings"));
+});
+
+test("tag labels retain the first spelling after trimming and deduplication", () => {
+  assert.deepEqual(parseTags([" Work ", "work", "Home"]), ["Work", "Home"]);
 });

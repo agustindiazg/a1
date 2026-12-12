@@ -7,22 +7,31 @@ import { fileURLToPath } from "node:url";
 import { randomBytes, scrypt as scryptCb, timingSafeEqual, type BinaryLike } from "node:crypto";
 import { promisify } from "node:util";
 import { HttpError, json, prereadJson, readJson, readRaw } from "./http.ts";
+import { registerLinkRoutes, type LinkChange } from "./routes/links.ts";
+import { registerNoteRoutes } from "./routes/notes.ts";
+import { registerOAuthRoutes } from "./routes/oauth.ts";
+import { registerPushRoutes } from "./routes/push.ts";
+import { registerTagRoutes, type TagEntity } from "./routes/tags.ts";
+import { registerTokenRoutes } from "./routes/tokens.ts";
+import { registerViewRoutes, viewsOf } from "./routes/views.ts";
+import { parseAllowedProjectIds, parseStoredAllowedProjectIds, parseStoredScopes, tokensForUser } from "./tokens.ts";
 import { callRoute, publicRoute, route, routes, sessionRoute, type SessionUser } from "./router.ts";
 import {
+  checkNoteSize, parseNoteEdits, parseNoteMarkdown, parseNoteTitle, parseTag, parseTags,
   text, parseUsername, parsePassword, parseDisplayName, parseEmail, matchesMagic,
   parseIcon, parseDescription, parseCover, parseColor, parseInvitePolicy,
   parseDueDate, rejectTaskNotes, parsePriority, parseDueTime, parseDueTz, parseRecurrence, parseSubtaskInputs, parseReminderInputs,
 } from "./validation.ts";
 import {
-  db, tx, one, all,
-  type ApiTokenRow, type NoteRevisionRow, type NoteRow, type ProjectPrefsRow, type ProjectRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow,
+  db, tx, one, all, isProjectMember,
+  type NoteRevisionRow, type NoteRow, type ProjectPrefsRow, type ProjectRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow,
 } from "./db.ts";
 import {
-  cleanTag, matchesTag, tagColor, tagKey, TAG_COLOR_LIMIT, TAG_COLORS, TAG_LIMIT, TAG_MAX_LENGTH, uniqueTags, type TagColor, type TagColors,
+  matchesTag, tagColor, tagKey, TAG_COLOR_LIMIT, TAG_COLORS, TAG_LIMIT, uniqueTags, type TagColor, type TagColors,
 } from "../shared/tags.ts";
 import {
   NoteOpError, appendMarkdown, applyEdits, cleanSnippet, excerptOf, ftsQuery, parseLinkLines, parseTaskLines, renderLinkLine, renderTaskLine,
-  rewriteLines, type LinkLine, type TaskLine,
+  rewriteLines, type LinkLine, type TaskLine, type NoteChange, type NoteCreateInput,
 } from "./notes.ts";
 import {
   dispatchMcpRequest,
@@ -40,21 +49,17 @@ import {
 } from "./mcp.ts";
 import {
   OAuthError,
-  approveOAuthAuthorization,
   dispatchPublicOAuth,
   isResourceAllowedForMcpPath,
-  listOAuthApps,
-  previewOAuthAuthorization,
   publicOrigin,
   purgeExpiredOAuthArtifacts,
-  revokeOAuthApp,
   sha256Hex,
   type OAuthDeps,
 } from "./oauth.ts";
-import { isOneOf, isRecord } from "../shared/decode.ts";
+import { isOneOf } from "../shared/decode.ts";
 import { createUatGate } from "./uat.ts";
 import { IS_DEV_DEPLOY, devIndexHtml, devManifest } from "./app-env.ts";
-import { getVapidPublicKey, notifyProjectPush, notifyReminderPush } from "./push.ts";
+import { notifyProjectPush, notifyReminderPush } from "./push.ts";
 import {
   computeNextOccurrence,
   computeReminderEpochMs,
@@ -63,11 +68,11 @@ import {
 } from "../shared/recurrence.ts";
 import {
   AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_PROJECT_PREFS, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX,
-  DEFAULT_COMPLETED_MODE, NOTE_BODY_MAX_BYTES, NOTE_TITLE_MAX, START_VIEWS, VIEW_NAME_MAX, VIEW_PROJECTS_MAX, VIEWS_MAX, TASK_PRIORITIES, TOKEN_SCOPES, normalizeScopes, TOKEN_SCOPE_PRESETS,
+  DEFAULT_COMPLETED_MODE, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES,
 } from "../shared/types.ts";
 import type {
-  AccountExport, AdminAction, AdminAuditEntry, AdminBulkResult, AdminUser, ApiToken, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Note, NoteEdit, NoteMeta, NoteRevision, NoteRevisionInfo,
-  NoteSearchResult, Project, ProjectColor, ProjectCover, ProjectPrefs, Me, Profile, SavedLink, CustomView,
+  AccountExport, AdminAction, AdminAuditEntry, AdminBulkResult, AdminUser, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Note, NoteMeta, NoteRevision, NoteRevisionInfo,
+  NoteSearchResult, Project, ProjectColor, ProjectPrefs, Me, Profile, SavedLink,
   RecurrenceRule, ReminderInput, ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Subtask, Task, TaskPatchResponse,
   TaskPriority, TaskReminder, TokenScope, UserSearchResponse, UserSearchResult,
 } from "../shared/types.ts";
@@ -180,64 +185,6 @@ function rememberDeletedUserId(userId: number): void {
   db.prepare(`
     INSERT INTO server_config (key, value) VALUES ('max_deleted_user_id', ?1)
     ON CONFLICT (key) DO UPDATE SET value = MAX(CAST(value AS INTEGER), ?1)`).run(userId);
-}
-
-function parseStoredScopes(raw: string): TokenScope[] {
-  return normalizeScopes(raw.split(/\s+/));
-}
-
-function parseTokenScopes(value: unknown): TokenScope[] {
-  if (value === undefined) return [...TOKEN_SCOPE_PRESETS.tasks];
-  if (!Array.isArray(value)) throw new HttpError(400, "scopes must be an array");
-  const valid = new Set<string>(TOKEN_SCOPES);
-  for (const item of value) {
-    if (typeof item !== "string" || !valid.has(item)) {
-      throw new HttpError(400, `Unknown scope: ${String(item)}`);
-    }
-  }
-  return normalizeScopes(value);
-}
-
-function parseTokenExpiry(value: unknown, now: number): number | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 3650) {
-    throw new HttpError(400, "expiresInDays must be an integer between 1 and 3650, or null");
-  }
-  return now + value * 86_400_000;
-}
-
-function parseStoredAllowedProjectIds(raw: string | null): number[] | null {
-  if (!raw) return null;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return null;
-    const ids = [...new Set(parsed.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1))];
-    return ids.length > 0 ? ids : null;
-  } catch {
-    return null;
-  }
-}
-
-function parseAllowedProjectIds(value: unknown, userId: number): number[] | null {
-  if (value === undefined || value === null) return null;
-  if (!Array.isArray(value)) throw new HttpError(400, "allowedProjectIds must be an array of project ids or null");
-  if (value.length === 0) throw new HttpError(400, "allowedProjectIds must contain at least one project id (or null for all projects)");
-  if (value.length > 100) throw new HttpError(400, "Too many project ids in allowedProjectIds");
-  const ids: number[] = [];
-  const seen = new Set<number>();
-  for (const item of value) {
-    if (typeof item !== "number" || !Number.isInteger(item) || item < 1) {
-      throw new HttpError(400, "allowedProjectIds must contain positive integer project ids");
-    }
-    if (!q.isMember.get(item, userId)) {
-      throw new HttpError(400, `Project ${item} not found`);
-    }
-    if (!seen.has(item)) {
-      seen.add(item);
-      ids.push(item);
-    }
-  }
-  return ids;
 }
 
 function isProjectAllowed(user: { allowedProjectIds?: ReadonlySet<number> | null }, projectId: number): boolean {
@@ -384,7 +331,6 @@ const q = {
     SELECT ${PROFILE_COLS} FROM project_members m JOIN users u ON u.id = m.user_id LEFT JOIN avatars a ON a.user_id = u.id
     WHERE m.project_id = ? ORDER BY u.username`),
   memberIds: db.prepare("SELECT user_id FROM project_members WHERE project_id = ?"),
-  isMember: db.prepare("SELECT 1 FROM project_members WHERE project_id = ? AND user_id = ?"),
   projectAccess: db.prepare(`
     SELECT m.role, l.owner_id, l.invite_policy FROM project_members m JOIN projects l ON l.id = m.project_id
     WHERE m.project_id = ? AND m.user_id = ?`),
@@ -497,7 +443,6 @@ const q = {
     FROM project_members me
     JOIN project_members them ON them.project_id = me.project_id
     WHERE me.user_id = ? AND them.user_id != ?`),
-  tokensForUser: db.prepare("SELECT * FROM api_tokens WHERE user_id = ? AND oauth_client_id IS NULL ORDER BY created_at DESC"),
   upsertPrefs: db.prepare(`
     INSERT INTO project_prefs (user_id, project_id, completed, muted, archived, push) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT (user_id, project_id) DO UPDATE SET
@@ -516,19 +461,6 @@ function formatPrefs(row: ProjectPrefsRow): ProjectPrefs {
     ...(row.muted ? { muted: true } : {}),
     ...(row.archived ? { archived: true } : {}),
     ...(row.push ? { push: true } : {}),
-  };
-}
-
-function toApiToken(row: ApiTokenRow): ApiToken {
-  return {
-    id: row.id,
-    name: row.name,
-    prefix: row.prefix,
-    scopes: parseStoredScopes(row.scopes),
-    allowedProjectIds: parseStoredAllowedProjectIds(row.allowed_project_ids),
-    createdAt: row.created_at,
-    lastUsedAt: row.last_used_at,
-    expiresAt: row.expires_at,
   };
 }
 
@@ -1001,7 +933,7 @@ function uniqueWrite<T>(fn: () => T): T {
 function parseAssignee(value: unknown, projectId: number): number | null {
   if (value === null || value === "") return null;
   const uid = Number(value);
-  if (!Number.isInteger(uid) || !q.isMember.get(projectId, uid)) {
+  if (!Number.isInteger(uid) || !isProjectMember(projectId, uid)) {
     throw new HttpError(400, "Assignee must be a member of this project");
   }
   return uid;
@@ -1900,7 +1832,7 @@ sessionRoute("GET", "/api/me/export", (_req, res, { user }) => {
     notes: all<NoteRow>(qNotes.fullForUser, user.id).map(toNote),
     links: all<LinkRow>(qLinks.visibleTo, user.id).map(toSavedLink),
     views: viewsOf(user.id),
-    apiTokens: all<ApiTokenRow>(q.tokensForUser, user.id).map((t) => ({ name: t.name, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
+    apiTokens: tokensForUser(user.id).map((t) => ({ name: t.name, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
   };
   // Usernames match USERNAME_PATTERN (letters, digits, _ . -), so they're safe inside the quoted filename.
   const filename = `a1-todo-export-${row.username}-${body.exportedAt.slice(0, 10)}.json`;
@@ -1925,84 +1857,9 @@ const oauthDeps: OAuthDeps = {
   endTokenStreamsByIds,
 };
 
-sessionRoute("GET", "/api/tokens", (_req, res, { user }) => {
-  const tokens = all<ApiTokenRow>(q.tokensForUser, user.id).map(toApiToken);
-  json(res, 200, { tokens });
-});
-
-sessionRoute("POST", "/api/tokens", async (req, res, { user }) => {
-  const existingCount = all<ApiTokenRow>(q.tokensForUser, user.id).length;
-  if (existingCount >= 20) throw new HttpError(400, "Maximum of 20 API tokens per account");
-  const body = await readJson(req);
-  const name = text(body["name"], "Name", 64);
-  const scopes = parseTokenScopes(body["scopes"]);
-  const allowedProjectIds = parseAllowedProjectIds(body["allowedProjectIds"], user.id);
-  const now = Date.now();
-  const expiresAt = parseTokenExpiry(body["expiresInDays"], now);
-  const secret = `a1_${randomBytes(24).toString("base64url")}`;
-  const prefix = secret.slice(0, 11);
-  const { lastInsertRowid } = db
-    .prepare("INSERT INTO api_tokens (user_id, name, prefix, token_hash, scopes, allowed_project_ids, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(user.id, name, prefix, sha256Hex(secret), scopes.join(" "), allowedProjectIds ? JSON.stringify(allowedProjectIds) : null, now, expiresAt);
-  const row = one<ApiTokenRow>(db.prepare("SELECT * FROM api_tokens WHERE id = ?"), Number(lastInsertRowid))!;
-  json(res, 201, { token: toApiToken(row), secret });
-});
-
-sessionRoute("DELETE", "/api/tokens/:id", (_req, res, { user, params }) => {
-  const id = Number(params["id"]);
-  const resDel = db.prepare("DELETE FROM api_tokens WHERE id = ? AND user_id = ? AND oauth_client_id IS NULL").run(id, user.id);
-  if (resDel.changes === 0) throw new HttpError(404, "Token not found");
-  endTokenStreams(user.id, id);
-  json(res, 204);
-});
-
-sessionRoute("GET", "/api/oauth/authorize/preview", async (req, res, { query }) => {
-  const preview = await previewOAuthAuthorization(req, query, oauthDeps);
-  json(res, 200, preview);
-});
-
-sessionRoute("POST", "/api/oauth/authorize", async (req, res, { user }) => {
-  const body = await readJson(req);
-  const result = await approveOAuthAuthorization(req, user.id, body, oauthDeps);
-  json(res, 200, result);
-});
-
-sessionRoute("GET", "/api/oauth/apps", (_req, res, { user }) => {
-  json(res, 200, { apps: listOAuthApps(user.id, oauthDeps) });
-});
-
-sessionRoute("DELETE", "/api/oauth/apps/:familyId", (_req, res, { user, params }) => {
-  if (!revokeOAuthApp(user.id, params["familyId"]!, oauthDeps)) {
-    throw new HttpError(404, "Connected app not found");
-  }
-  json(res, 204);
-});
-
-sessionRoute("GET", "/api/push/public-key", (_req, res) => {
-  json(res, 200, { publicKey: getVapidPublicKey() });
-});
-
-sessionRoute("POST", "/api/push/subscribe", async (req, res, { user }) => {
-  const body = await readJson(req);
-  const endpoint = text(body["endpoint"], "Endpoint", 2048);
-  if (!/^https?:\/\//.test(endpoint)) throw new HttpError(400, "Invalid endpoint URL");
-  // Arrays read as having no keys, so they fail just like a missing object.
-  const keys: Record<string, unknown> = isRecord(body["keys"]) ? body["keys"] : {};
-  const p256dh = text(keys["p256dh"], "p256dh", 256);
-  const auth = text(keys["auth"], "auth", 128);
-  db.prepare(`
-    INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth
-  `).run(endpoint, user.id, p256dh, auth, Date.now());
-  json(res, 201, { ok: true });
-});
-
-sessionRoute("DELETE", "/api/push/subscribe", async (req, res, { user }) => {
-  const body = await readJson(req);
-  const endpoint = text(body["endpoint"], "Endpoint", 2048);
-  db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?").run(endpoint, user.id);
-  json(res, 204);
-});
+registerTokenRoutes(endTokenStreams);
+registerOAuthRoutes(oauthDeps);
+registerPushRoutes();
 
 route("GET", "/api/users", (_req, res, { user, query }) => {
   const fragment = (query.get("q") ?? "").trim().replace(/^@/, "").slice(0, 32);
@@ -2208,7 +2065,7 @@ publicRoute("GET", "/api/invites/:token", (req, res, { params }) => {
   );
   if (!row) throw new HttpError(404, "This invite link is invalid or has been disabled");
   const user = currentUser(req);
-  const alreadyMember = user ? Boolean(q.isMember.get(row.project_id, user.id)) : false;
+  const alreadyMember = user ? isProjectMember(row.project_id, user.id) : false;
   const preview: InvitePreview = {
     token: row.token,
     projectName: row.project_name,
@@ -2226,7 +2083,7 @@ route("POST", "/api/invites/:token/join", (_req, res, { user, params }) => {
   }
   const row = one<{ project_id: number }>(q.inviteByToken, params["token"]!);
   if (!row) throw new HttpError(404, "This invite link is invalid or has been disabled");
-  const already = Boolean(q.isMember.get(row.project_id, user.id));
+  const already = isProjectMember(row.project_id, user.id);
   if (!already) addProjectMember(row.project_id, user.id);
   const project = getProject(row.project_id, user.id);
   if (!already) {
@@ -2240,7 +2097,7 @@ route("PATCH", "/api/projects/:id/owner", async (req, res, { user, params }) => 
   const id = Number(params["id"]);
   requireCan(user, id, "transfer-ownership");
   const nextOwnerId = Number((await readJson(req))["userId"]);
-  if (!Number.isInteger(nextOwnerId) || nextOwnerId === user.id || !q.isMember.get(id, nextOwnerId)) {
+  if (!Number.isInteger(nextOwnerId) || nextOwnerId === user.id || !isProjectMember(id, nextOwnerId)) {
     throw new HttpError(400, "New owner must be another member of this project");
   }
   transferOwnership(id, nextOwnerId);
@@ -2260,7 +2117,7 @@ route("DELETE", "/api/projects/:id/members/:userId", (_req, res, { user, params,
       throw new HttpError(400, "The owner can't leave their own project without transferring ownership");
     }
     const nextOwnerId = Number(transferParam);
-    if (!Number.isInteger(nextOwnerId) || nextOwnerId === ownerId || !q.isMember.get(id, nextOwnerId)) {
+    if (!Number.isInteger(nextOwnerId) || nextOwnerId === ownerId || !isProjectMember(id, nextOwnerId)) {
       throw new HttpError(400, "New owner must be another member of this project");
     }
     const cleared = tx(() => {
@@ -2744,12 +2601,9 @@ route("POST", "/api/tasks/:id/restore", (_req, res, { user, params }) => {
 
 // ---------- notes: Markdown pages in a project, or private (see shared/types.ts) ----------
 
-/** JSON requests that carry a whole note body (256 KB of UTF-8 can take a lot more once escaped). */
-const NOTE_REQUEST_MAX_CHARS = 1_200_000;
 /** Writes by the same author (and token) closer together than this share one history entry. */
 const NOTE_REVISION_MERGE_MS = 10 * 60_000;
 const NOTE_REVISIONS_KEPT = 100;
-const NOTE_EDITS_MAX = 50;
 
 /** The snapshot only needs the start of each body (for the excerpt), never the whole thing. */
 const NOTE_META_COLS = `id, project_id, owner_id, parent_id, title, icon, tags, substr(body, 1, 800) AS body, revision, position,
@@ -2875,46 +2729,6 @@ function announceNote(row: NoteRow, before?: Pick<NoteRow, "project_id" | "owner
     if (gone.length > 0) sendTo(gone, "note-removed", { noteId: row.id, projectId: before.project_id });
   }
   sendTo(audience, "note", { note: toNoteMeta(row) });
-}
-
-function parseNoteTitle(value: unknown): string {
-  if (typeof value !== "string") throw new HttpError(400, "title must be a string");
-  const title = value.trim();
-  if (!title) throw new HttpError(400, "Title can't be empty");
-  if (title.length > NOTE_TITLE_MAX) throw new HttpError(400, `Title is too long (max ${NOTE_TITLE_MAX} characters)`);
-  return title;
-}
-
-function checkNoteSize(body: string): string {
-  if (Buffer.byteLength(body, "utf8") > NOTE_BODY_MAX_BYTES) {
-    throw new HttpError(413, `The note is too long (max ${NOTE_BODY_MAX_BYTES / 1024} KB)`);
-  }
-  return body;
-}
-
-function parseNoteMarkdown(value: unknown, field: string): string {
-  if (typeof value !== "string") throw new HttpError(400, `${field} must be a string`);
-  return checkNoteSize(value.replace(/\r\n?/g, "\n"));
-}
-
-function parseNoteEdits(value: unknown): NoteEdit[] {
-  if (!Array.isArray(value) || value.length === 0) throw new HttpError(400, "edits must be a non-empty array");
-  if (value.length > NOTE_EDITS_MAX) throw new HttpError(400, `At most ${NOTE_EDITS_MAX} edits per request`);
-  return value.map((e, i) => {
-    if (typeof e !== "object" || e === null) throw new HttpError(400, `edits[${i}] must be an object`);
-    const oldText: unknown = Reflect.get(e, "oldText");
-    const newText: unknown = Reflect.get(e, "newText");
-    if (typeof oldText !== "string" || typeof newText !== "string") {
-      throw new HttpError(400, `edits[${i}] needs oldText and newText strings`);
-    }
-    return { oldText: oldText.replace(/\r\n?/g, "\n"), newText: newText.replace(/\r\n?/g, "\n") };
-  });
-}
-
-function parseOptionalId(value: unknown, field: string): number | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) throw new HttpError(400, `${field} must be an id or null`);
-  return value;
 }
 
 /** Where a note may be put: a project the actor can edit notes in, or (null) their private notes. */
@@ -3085,7 +2899,7 @@ function reconcileNoteTasks(actor: NoteActor, noteId: number, taskProjectId: num
     let assignee: number | null = null;
     if (line.assignee) {
       const found = one<UserRow>(q.userByName, line.assignee);
-      if (found && q.isMember.get(taskProjectId, found.id)) assignee = found.id;
+      if (found && isProjectMember(taskProjectId, found.id)) assignee = found.id;
     }
     const title = line.assignee && assignee === null ? lineTitle(line) : line.title;
     if (title.length > 500) throw new HttpError(400, `Task title is too long: "${title.slice(0, 40)}…"`);
@@ -3240,7 +3054,12 @@ function saveSyncedNoteBody(note: NoteRow, body: string): void {
   announceNote(row);
 }
 
-type NoteCreateInput = { projectId: number | null; title: string; icon: string | null; body: string; parentId: number | null };
+function createTaggedNote(actor: NoteActor, input: NoteCreateInput, tags: string[]): NoteRow {
+  const created = createNote(actor, input);
+  if (!tags.length) return created;
+  changeTags(actor, "notes", created.id, { add: tags });
+  return one<NoteRow>(qNotes.live, created.id) ?? created;
+}
 
 function createNote(actor: NoteActor, input: NoteCreateInput): NoteRow {
   requireNoteContainer(actor, input.projectId);
@@ -3272,18 +3091,6 @@ function createNote(actor: NoteActor, input: NoteCreateInput): NoteRow {
   if (linksChanged) sendTo(noteAudience(row), "links-changed", {});
   return row;
 }
-
-type NoteChange = {
-  title?: string;
-  icon?: string | null;
-  body?: string;
-  edits?: NoteEdit[];
-  append?: { markdown: string; afterHeading?: string };
-  baseRevision?: number;
-  /** undefined: stays; null: private to the actor; a number: that project. */
-  projectId?: number | null;
-  parentId?: number | null;
-};
 
 /**
  * Applies a change to a note the actor can edit: one body operation at most (replace, edits or
@@ -3581,8 +3388,6 @@ function saveLink(actor: NoteActor, input: { url: unknown; title?: unknown; proj
   return { link, existed: false };
 }
 
-type LinkChange = { projectId?: number | null; title?: unknown; url?: unknown };
-
 /**
  * Renames, re-points or moves a link (projectId null: private to the actor). A link that's a line of a
  * note keeps its line in step; moved out of the note's place, it leaves the note.
@@ -3740,145 +3545,15 @@ function syncNoteLinks(noteId: number): void {
   saveSyncedNoteBody(note, rewriteLines(note.body, changes, new Map(), append));
 }
 
-route("GET", "/api/links", (_req, res, { user }) => {
-  json(res, 200, linksVisibleTo(user).map(toSavedLink), { "Cache-Control": "no-store" });
-}, { scope: "read" });
-
-route("POST", "/api/links", async (req, res, { user }) => {
-  const body = await readJson(req);
-  const { link } = saveLink(user, { url: body["url"], title: body["title"], projectId: parseOptionalId(body["projectId"], "projectId"), tags: parseTags(body["tags"]) });
-  json(res, 201, toSavedLink(link));
-}, { scope: "notes:write" });
-
-route("PATCH", "/api/links/:id", async (req, res, { user, params }) => {
-  const body = await readJson(req);
-  const change: LinkChange = {};
-  if (body["projectId"] !== undefined) change.projectId = parseOptionalId(body["projectId"], "projectId");
-  if (body["title"] !== undefined) change.title = body["title"];
-  if (body["url"] !== undefined) change.url = body["url"];
-  if (Object.keys(change).length === 0) throw new HttpError(400, "Send projectId, title or url");
-  json(res, 200, toSavedLink(changeLink(user, Number(params["id"]), change)));
-}, { scope: "notes:write" });
-
-route("DELETE", "/api/links/:id", (_req, res, { user, params }) => {
-  trashLink(user, Number(params["id"]));
-  json(res, 200, { ok: true });
-}, { scope: "notes:write" });
-
-route("POST", "/api/links/:id/restore", (_req, res, { user, params }) => {
-  json(res, 200, toSavedLink(restoreLink(user, Number(params["id"]))));
-}, { scope: "notes:write" });
-
-// ---------- Custom views: one person's page joining several projects (web/app sessions only) ----------
-
-type ViewRow = { id: number; user_id: number; name: string; icon: string | null; cover: ProjectCover | null; project_ids: string; position: number; created_at: number };
-
-const qViews = {
-  byUser: db.prepare("SELECT * FROM views WHERE user_id = ? ORDER BY position, id"),
-  byId: db.prepare("SELECT * FROM views WHERE id = ? AND user_id = ?"),
-  count: db.prepare("SELECT COUNT(*) AS n FROM views WHERE user_id = ?"),
-  lastPosition: db.prepare("SELECT MAX(position) AS p FROM views WHERE user_id = ?"),
-  insert: db.prepare(
-    "INSERT INTO views (user_id, name, icon, cover, project_ids, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *",
-  ),
-  update: db.prepare("UPDATE views SET name = ?, icon = ?, cover = ?, project_ids = ? WHERE id = ? RETURNING *"),
-  setPosition: db.prepare("UPDATE views SET position = ? WHERE id = ? AND user_id = ?"),
-  remove: db.prepare("DELETE FROM views WHERE id = ?"),
-};
-
-/** A view as its owner sees it: only the projects they still belong to. */
-function toCustomView(row: ViewRow): CustomView {
-  const ids = (JSON.parse(row.project_ids) as number[]).filter((id) => q.isMember.get(id, row.user_id));
-  return { id: row.id, name: row.name, icon: row.icon, cover: row.cover ?? null, projectIds: ids, position: row.position, createdAt: row.created_at };
-}
-
-function viewsOf(userId: number): CustomView[] {
-  return all<ViewRow>(qViews.byUser, userId).map(toCustomView);
-}
-
-function requireView(user: SessionUser, id: number): ViewRow {
-  const row = one<ViewRow>(qViews.byId, id, user.id);
-  if (!row) throw new HttpError(404, "View not found");
-  return row;
-}
-
-/** 1–VIEW_PROJECTS_MAX distinct projects the user belongs to, in the order given. */
-function parseViewProjects(user: SessionUser, value: unknown): number[] {
-  if (!Array.isArray(value) || value.length === 0) throw new HttpError(400, "Choose at least one project");
-  const ids = [...new Set(value)];
-  if (ids.length > VIEW_PROJECTS_MAX) throw new HttpError(400, `A view can join at most ${VIEW_PROJECTS_MAX} projects`);
-  for (const id of ids) {
-    if (typeof id !== "number" || !Number.isInteger(id) || id <= 0) throw new HttpError(400, "projectIds must be project ids");
-    if (!q.isMember.get(id, user.id)) throw new HttpError(404, "Project not found");
-  }
-  return ids as number[];
-}
-
-function sendViews(userId: number): void {
-  sendTo([userId], "views", { views: viewsOf(userId) });
-}
-
-sessionRoute("GET", "/api/views", (_req, res, { user }) => {
-  json(res, 200, viewsOf(user.id), { "Cache-Control": "no-store" });
+registerLinkRoutes({
+  list: (user) => linksVisibleTo(user).map(toSavedLink),
+  save: (user, input) => toSavedLink(saveLink(user, input).link),
+  change: (user, id, change) => toSavedLink(changeLink(user, id, change)),
+  trash: trashLink,
+  restore: (user, id) => toSavedLink(restoreLink(user, id)),
 });
 
-sessionRoute("POST", "/api/views", async (req, res, { user }) => {
-  const body = await readJson(req);
-  const name = text(body["name"], "name", VIEW_NAME_MAX);
-  const icon = body["icon"] === undefined ? null : parseIcon(body["icon"]);
-  const cover = body["cover"] === undefined ? null : parseCover(body["cover"]);
-  const projectIds = parseViewProjects(user, body["projectIds"]);
-  if ((one<{ n: number }>(qViews.count, user.id)?.n ?? 0) >= VIEWS_MAX) throw new HttpError(400, `You can have at most ${VIEWS_MAX} views`);
-  const position = (one<{ p: number | null }>(qViews.lastPosition, user.id)?.p ?? 0) + 1;
-  const row = one<ViewRow>(qViews.insert, user.id, name, icon, cover, JSON.stringify(projectIds), position, Date.now())!;
-  sendViews(user.id);
-  json(res, 201, toCustomView(row));
-});
-
-sessionRoute("PATCH", "/api/views/:id", async (req, res, { user, params }) => {
-  const body = await readJson(req);
-  const before = requireView(user, Number(params["id"]));
-  const name = body["name"] === undefined ? before.name : text(body["name"], "name", VIEW_NAME_MAX);
-  const icon = body["icon"] === undefined ? before.icon : parseIcon(body["icon"]);
-  const cover = body["cover"] === undefined ? before.cover : parseCover(body["cover"]);
-  const projectIds = body["projectIds"] === undefined ? null : parseViewProjects(user, body["projectIds"]);
-  const row = one<ViewRow>(qViews.update, name, icon, cover, projectIds ? JSON.stringify(projectIds) : before.project_ids, before.id)!;
-  sendViews(user.id);
-  json(res, 200, toCustomView(row));
-});
-
-/** body: { viewIds: number[] } — the user's views in their new order. */
-sessionRoute("PATCH", "/api/views/order", async (req, res, { user }) => {
-  const body = await readJson(req);
-  if (!Array.isArray(body["viewIds"])) throw new HttpError(400, "viewIds is required");
-  const ids = body["viewIds"].map(Number);
-  if (ids.some((id) => !Number.isInteger(id))) throw new HttpError(400, "Invalid viewId");
-  tx(() => ids.forEach((id, i) => qViews.setPosition.run(i + 1, id, user.id)));
-  sendViews(user.id);
-  json(res, 200, viewsOf(user.id));
-});
-
-sessionRoute("DELETE", "/api/views/:id", (_req, res, { user, params }) => {
-  const row = requireView(user, Number(params["id"]));
-  qViews.remove.run(row.id);
-  sendViews(user.id);
-  json(res, 200, { ok: true });
-});
-
-function parseTag(value: unknown): string {
-  if (typeof value !== "string") throw new HttpError(400, "Tag must be text");
-  const label = cleanTag(value);
-  if (!label || label.length > TAG_MAX_LENGTH || /\p{Cc}/u.test(label)) {
-    throw new HttpError(400, `Tag must be 1–${TAG_MAX_LENGTH} characters`);
-  }
-  return label;
-}
-
-function parseTags(input: unknown): string[] {
-  if (input === undefined) return [];
-  if (!Array.isArray(input) || input.length > TAG_LIMIT) throw new HttpError(400, "Invalid tags");
-  return uniqueTags(input.map(parseTag));
-}
+registerViewRoutes((userId, views) => sendTo([userId], "views", { views }));
 
 function storedTags(raw: string): string[] {
   return raw === "[]" ? [] : JSON.parse(raw) as string[];
@@ -3956,8 +3631,6 @@ function tagsInUse(actor: NoteActor, projectId: number | null): string[] {
   return uniqueTags(rows.flatMap((row) => storedTags(row.tags)));
 }
 
-type TagEntity = "tasks" | "notes" | "links";
-
 /**
  * Adds and removes labels on one item, checking the same permission as editing it. Only the labels
  * named change, so two people (or a person and an agent) can tag the same item at once.
@@ -4024,105 +3697,11 @@ function allTagsInUse(actor: NoteActor): { name: string; color: TagColor; projec
   return [...projectIds.flatMap((id) => placeTags(actor, id)), ...(actor.allowedProjectIds ? [] : placeTags(actor, null))];
 }
 
-route("GET", "/api/tag-suggestions", (_req, res, { user, query }) => {
-  const projectId = parseOptionalId(query.has("projectId") ? Number(query.get("projectId")) : null, "projectId");
-  json(res, 200, tagsInUse(user, projectId), { "Cache-Control": "no-store" });
-}, { scope: "read" });
-
-// One label at a time from the apps ({ tag, action }); several at once with { add, remove }.
-const TAG_ROUTE_SCOPES = { tasks: "tasks:write", notes: "notes:write", links: "notes:write" } as const;
-for (const entity of ["tasks", "notes", "links"] as const) {
-  route("PATCH", `/api/${entity}/:id/tags`, async (req, res, { user, params }) => {
-    const body = await readJson(req);
-    let change: { add?: unknown; remove?: unknown };
-    if (body["action"] !== undefined) {
-      if (body["action"] !== "add" && body["action"] !== "remove") throw new HttpError(400, "Invalid tag action");
-      change = { [body["action"]]: [body["tag"]] };
-    } else {
-      change = { add: body["add"], remove: body["remove"] };
-    }
-    json(res, 200, { tags: changeTags(user, entity, Number(params["id"]), change) });
-  }, { scope: TAG_ROUTE_SCOPES[entity] });
-}
-
-// A tag's color, like a project's, is a setting of the place it's used in.
-route("PATCH", "/api/projects/:id/tag-colors", async (req, res, { user, params }) => {
-  const body = await readJson(req);
-  json(res, 200, { tagColors: setTagColor(user, Number(params["id"]), body["tag"], body["color"]) });
-}, { scope: "projects:write" });
-
-route("PATCH", "/api/me/tag-colors", async (req, res, { user }) => {
-  const body = await readJson(req);
-  json(res, 200, { tagColors: setTagColor(user, null, body["tag"], body["color"]) });
-}, { scope: "projects:write" });
-
-route("POST", "/api/notes", async (req, res, { user }) => {
-  const body = await readJson(req);
-  const tags = parseTags(body["tags"]);
-  const created = createNote(user, {
-    projectId: parseOptionalId(body["projectId"], "projectId"),
-    title: parseNoteTitle(body["title"]),
-    icon: body["icon"] === undefined ? null : parseIcon(body["icon"]),
-    body: body["body"] === undefined ? "" : parseNoteMarkdown(body["body"], "body"),
-    parentId: parseOptionalId(body["parentId"], "parentId"),
-  });
-  if (tags.length > 0) changeTags(user, "notes", created.id, { add: tags });
-  const row = tags.length > 0 ? (one<NoteRow>(qNotes.live, created.id) ?? created) : created;
-  json(res, 201, toNote(row));
-}, { scope: "notes:write", maxBody: NOTE_REQUEST_MAX_CHARS });
-
-route("GET", "/api/notes/search", (_req, res, { user, query }) => {
-  const limit = Math.min(50, Math.max(1, Number(query.get("limit")) || 20));
-  json(res, 200, searchNotes(user, query.get("q") ?? "", limit));
-}, { scope: "read" });
-
-route("GET", "/api/notes/:id", (_req, res, { user, params }) => {
-  json(res, 200, toNote(requireNote(user, Number(params["id"]), "view")));
-}, { scope: "read" });
-
-route("PATCH", "/api/notes/:id", async (req, res, { user, params }) => {
-  const body = await readJson(req);
-  const existing = requireNote(user, Number(params["id"]), "edit");
-  const change: NoteChange = {};
-  if (body["title"] !== undefined) change.title = parseNoteTitle(body["title"]);
-  if (body["icon"] !== undefined) change.icon = parseIcon(body["icon"]);
-  if (body["body"] !== undefined) change.body = parseNoteMarkdown(body["body"], "body");
-  if (body["edits"] !== undefined) change.edits = parseNoteEdits(body["edits"]);
-  if (body["append"] !== undefined) {
-    const afterHeading = body["afterHeading"] === undefined ? undefined : text(body["afterHeading"], "afterHeading", 300);
-    change.append = { markdown: parseNoteMarkdown(body["append"], "append"), ...(afterHeading !== undefined ? { afterHeading } : {}) };
-  }
-  if (body["baseRevision"] !== undefined) {
-    if (typeof body["baseRevision"] !== "number" || !Number.isInteger(body["baseRevision"])) throw new HttpError(400, "baseRevision must be an integer");
-    change.baseRevision = body["baseRevision"];
-  }
-  if (body["projectId"] !== undefined) change.projectId = parseOptionalId(body["projectId"], "projectId");
-  if (body["parentId"] !== undefined) change.parentId = parseOptionalId(body["parentId"], "parentId");
-  json(res, 200, toNote(updateNote(user, existing, change)));
-}, { scope: "notes:write", maxBody: NOTE_REQUEST_MAX_CHARS });
-
-route("DELETE", "/api/notes/:id", (_req, res, { user, params }) => {
-  deleteNote(user, Number(params["id"]));
-  json(res, 204);
-}, { scope: "notes:write" });
-
-route("POST", "/api/notes/:id/restore", (_req, res, { user, params }) => {
-  json(res, 200, toNote(restoreNote(user, Number(params["id"]))));
-}, { scope: "notes:write" });
-
-route("GET", "/api/notes/:id/revisions", (_req, res, { user, params }) => {
-  json(res, 200, noteRevisions(user, Number(params["id"])));
-}, { scope: "read" });
-
-route("GET", "/api/notes/:id/revisions/:revision", (_req, res, { user, params }) => {
-  json(res, 200, noteRevision(user, Number(params["id"]), Number(params["revision"])));
-}, { scope: "read" });
-
-route("POST", "/api/notes/:id/revert", async (req, res, { user, params }) => {
-  const body = await readJson(req);
-  if (typeof body["revision"] !== "number" || !Number.isInteger(body["revision"])) throw new HttpError(400, "revision must be an integer");
-  json(res, 200, toNote(revertNote(user, Number(params["id"]), body["revision"])));
-}, { scope: "notes:write" });
+registerTagRoutes({ tagsInUse, changeTags, setTagColor });
+registerNoteRoutes({
+  createTaggedNote, searchNotes, requireNote, updateNote, deleteNote, restoreNote, toNote,
+  noteRevisions, noteRevision, revertNote,
+});
 
 // ---------- MCP endpoint (/mcp) ----------
 
@@ -4315,10 +3894,10 @@ function parseMcpAssignee(value: unknown, projectId: number): number | null {
     if (!cleaned) return null;
     if (/^\d+$/.test(cleaned)) {
       const asNum = Number(cleaned);
-      if (q.isMember.get(projectId, asNum)) return asNum;
+      if (isProjectMember(projectId, asNum)) return asNum;
     }
     const found = one<UserRow>(q.userByName, cleaned);
-    if (found && q.isMember.get(projectId, found.id)) return found.id;
+    if (found && isProjectMember(projectId, found.id)) return found.id;
     throw new HttpError(400, "Assignee must be a member of this project");
   }
   throw new HttpError(400, "assignedTo must be a member user id, username, or null");
@@ -4403,7 +3982,7 @@ function applyTaskUpdate(
   let assignedTo: number | null;
   if (input.assignedTo !== undefined) {
     assignedTo = parseAssigneeFrom(surface, input.assignedTo, nextProjectId);
-  } else if (nextProjectId !== existing.project_id && existing.assigned_to !== null && !q.isMember.get(nextProjectId, existing.assigned_to)) {
+  } else if (nextProjectId !== existing.project_id && existing.assigned_to !== null && !isProjectMember(nextProjectId, existing.assigned_to)) {
     assignedTo = null;
   } else {
     assignedTo = existing.assigned_to;
@@ -4920,15 +4499,13 @@ const mcpService: McpService = {
     const existing = opKey ? recalledNote(user, opKey) : null;
     if (existing) return { note: toMcpNote(existing), deduplicated: true };
     const tags = parseTags(rawTags);
-    const created = createNote(user, {
+    const row = createTaggedNote(user, {
       projectId,
       title: parseNoteTitle(title),
       icon: icon === undefined ? null : parseIcon(icon),
       body: markdown === undefined ? "" : parseNoteMarkdown(markdown, "markdown"),
       parentId: parentId ?? null,
-    });
-    if (tags.length > 0) changeTags(user, "notes", created.id, { add: tags });
-    const row = tags.length > 0 ? (one<NoteRow>(qNotes.live, created.id) ?? created) : created;
+    }, tags);
     if (opKey) rememberMcpOp(user.id, opKey, { noteId: row.id }, Date.now());
     return { note: toMcpNote(row), deduplicated: false };
   },
