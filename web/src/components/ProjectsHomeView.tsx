@@ -8,6 +8,7 @@ import {
   ChevronRightIcon,
   InboxIcon,
   LayersIcon,
+  LinkIcon,
   MoreHorizontalIcon,
   LogOutIcon,
   PlusIcon,
@@ -24,6 +25,7 @@ import { CustomViewDialog } from "@/components/CustomViewDialog";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { formatTodaySubtitle, isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
+import { useIsAndroidMobile } from "@/lib/media";
 import { projectColorVar } from "@/lib/project-style";
 import { actions, prefsOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -33,6 +35,7 @@ import type { Project } from "../../../shared/types.ts";
 export function ProjectsHomeView() {
   const { projects, tasks, prefs, lastSeen, view, currentProjectId, user, status, pendingOps, customViews } = useStore();
   const locale = useLocale();
+  const isAndroidMobile = useIsAndroidMobile();
   const [creatingView, setCreatingView] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [creatingProject, setCreatingProject] = useState(false);
@@ -86,14 +89,27 @@ export function ProjectsHomeView() {
             <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-0" />
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => actions.selectView("search")}
-          aria-label={t("nav.searchShort", locale)}
-          className="ios-glass-circle-btn liquid-glass"
-        >
-          <SearchIcon aria-hidden="true" />
-        </button>
+        <div className="flex items-center gap-1">
+          {isAndroidMobile && (
+            <button
+              type="button"
+              onClick={() => actions.selectView("links")}
+              aria-label={t("nav.links", locale)}
+              title={t("nav.links", locale)}
+              className="ios-glass-circle-btn liquid-glass"
+            >
+              <LinkIcon aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => actions.selectView("search")}
+            aria-label={t("nav.searchShort", locale)}
+            className="ios-glass-circle-btn liquid-glass"
+          >
+            <SearchIcon aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <header className="flex items-center justify-between gap-2">
@@ -169,7 +185,7 @@ export function ProjectsHomeView() {
                 </span>
                 <span className="app-home-count text-[24px] leading-none font-bold tracking-tight tabular-nums">{assignedCount}</span>
               </div>
-              <span className="app-home-label text-[14px] font-semibold text-muted-foreground">{t("nav.assigned", locale)}</span>
+              <span className="app-home-label text-[14px] font-semibold text-muted-foreground">{t(isAndroidMobile ? "nav.assignedShort" : "nav.assigned", locale)}</span>
             </button>
           </>
         ) : (

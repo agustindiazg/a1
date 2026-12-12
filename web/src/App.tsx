@@ -30,7 +30,7 @@ import { SmartView } from "@/components/SmartView";
 import { TaskDetailPane } from "@/components/TaskDetailPane";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { useShortcut } from "@ui-sdk/react/shortcuts";
-import { useIsMobile } from "@/lib/media";
+import { useIsAndroidMobile, useIsMobile } from "@/lib/media";
 import { SIDEBAR_SHORTCUT, toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { cn } from "@/lib/utils";
 import { TransferOwnerDialog } from "@/components/TransferOwnerDialog";
@@ -55,6 +55,7 @@ export function App() {
   const { phase, projects, view, currentProjectId, currentNoteId, currentCustomViewId, customViews, joinToken, user, onboardingOpen } = useStore();
   const locale = useLocale();
   const isMobile = useIsMobile();
+  const isAndroidMobile = useIsAndroidMobile();
   const sidebarCollapsed = useSidebarCollapsed();
   const mainRef = useRef<HTMLElement>(null);
 
@@ -119,7 +120,7 @@ export function App() {
   const project = currentProjectId === null ? undefined : projects.get(currentProjectId);
   const customView = view === "custom-view" ? customViews.find((v) => v.id === currentCustomViewId) : undefined;
   const inProjectsStack =
-    view === "projects" || view === "project" || view === "custom-view" || view === "upcoming" || view === "all" || view === "assigned" || view === "search";
+    view === "projects" || view === "project" || view === "custom-view" || view === "upcoming" || view === "all" || view === "assigned" || view === "search" || (isAndroidMobile && view === "links");
   const inProfileStack = view === "admin" || view === "profile" || view === "settings";
   const hasActiveProject = [...projects.values()].some((l) => !prefsOf(l.id).archived);
   const showMobileDock = view !== "note";
@@ -200,6 +201,7 @@ export function App() {
               <div className="mobile-glass-dock md:hidden">
                 <nav className="mobile-glass-tabs liquid-glass" aria-label={t("nav.mobile", locale)}>
                   {mobileTabs.map(({ view: tab, label, Icon }) => {
+                    if (isAndroidMobile && tab === "links") return null;
                     const selected = tab === "projects" ? inProjectsStack : tab === "profile" ? inProfileStack : view === tab;
                     return (
                       <button

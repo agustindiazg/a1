@@ -2,7 +2,7 @@ import { DraftTags, EntityTags, TagPills, useTagColors } from "@/components/TagF
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { CheckIcon, ChevronRightIcon, EllipsisIcon, ExternalLinkIcon, FolderInputIcon, LinkIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, EllipsisIcon, ExternalLinkIcon, FolderInputIcon, LinkIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { GroupedCreateRow, GroupedEntryContent, groupedEntryTargetClass } from "@/components/GroupedEntry";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -12,7 +12,7 @@ import { toast } from "@/components/ui/toaster";
 import { api } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
-import { useIsMobile } from "@/lib/media";
+import { useIsAndroidMobile, useIsMobile } from "@/lib/media";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { matchesTag } from "../../../shared/tags.ts";
@@ -292,6 +292,7 @@ function LoadError() {
 export function LinksHomeView() {
   const { links, projects, failed } = useVisibleLinks();
   const locale = useLocale();
+  const isAndroidMobile = useIsAndroidMobile();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLocaleLowerCase();
   const groups = new Map<number | null, SavedLink[]>();
@@ -304,7 +305,14 @@ export function LinksHomeView() {
 
   return (
     <div className="task-view mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-8">
-      <div aria-hidden="true" className="ios-mobile-topbar flex items-center justify-end gap-2 md:hidden" />
+      <div className="ios-mobile-topbar flex items-center gap-2 md:hidden">
+        {isAndroidMobile && (
+          <button type="button" onClick={() => actions.selectView("projects")} className="ios-glass-pill liquid-glass">
+            <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
+            <span>{t("nav.home", locale)}</span>
+          </button>
+        )}
+      </div>
       <header className="flex items-center justify-between gap-2">
         <h1 tabIndex={-1} data-list-heading className="text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]">
           {t("nav.links", locale)}

@@ -219,7 +219,9 @@
     line-height: 1.2;
     font-weight: 600;
     color: inherit;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   [data-mobile-platform="android"] .app-home-shortcuts [data-home-shortcut="upcoming"] {
@@ -557,6 +559,7 @@
     width: 100%;
     max-width: none;
     height: var(--android-nav-height);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     padding: 0 max(4px, env(safe-area-inset-right)) 0 max(4px, env(safe-area-inset-left));
     border-radius: 0;
     gap: 0;
