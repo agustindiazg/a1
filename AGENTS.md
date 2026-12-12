@@ -15,7 +15,9 @@ Run commands from the repository root unless a guide says otherwise.
 
 | Area | Start with | Focused tests under `test/` |
 | --- | --- | --- |
-| HTTP routes, permissions, live events | `server/routes/` (links, notes, tags, views, tokens, OAuth and push), `server/index.ts` (registration and remaining handlers), `server/router.ts` (access rules), `shared/types.ts` | `tokens.test.ts`, `project-settings.test.ts`, `realtime.test.ts` |
+| HTTP routes, permissions, live events | `server/routes/` (domain handlers), `server/index.ts` (registration and remaining handlers), `server/router.ts` (route access), `server/permissions.ts` (project actions), `shared/types.ts` | `tokens.test.ts`, `project-settings.test.ts`, `realtime.test.ts` |
+| Projects, members and invites | `server/routes/projects.ts`, `server/routes/sharing.ts`, `server/projects.ts` | `project-settings.test.ts`, `realtime.test.ts`, `scopes.test.ts` |
+| Tasks and subtasks | `server/routes/tasks.ts`, `server/routes/subtasks.ts`, `server/tasks.ts`, `server/task-ops.ts` (client retries) | `task-update.test.ts`, `client-op-keys.test.ts`, `power-features.test.ts` |
 | HTTP bodies and input validation | `server/http.ts`, `server/validation.ts` | `validation.test.ts`, `decoders.test.ts`, `account.test.ts` |
 | SQLite schema and migrations | `server/db.ts` | `migration.test.ts` |
 | MCP and OAuth | `server/mcp.ts`, `server/oauth.ts` | `mcp*.test.ts`, `agent-parity.test.ts`, `oauth.test.ts` |

@@ -73,11 +73,7 @@ export function callRoute(
     if (user.via === "token") throw new HttpError(403, "This endpoint requires a browser session");
     return r.handler(req, res, { ...ctx, user });
   }
-  if (user.via === "token" && !user.scopes.has(r.access)) {
-    throw new HttpError(403, `Missing required scope: ${r.access}`, {
-      "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${r.access}"`,
-    });
-  }
+  requireScope(user, r.access);
   return r.handler(req, res, ctx);
 }
 
@@ -99,4 +95,13 @@ export function route(
 /** Registers a route anyone may call; its handler gets no user. */
 export function publicRoute(method: string, pattern: string, handler: PublicHandler): void {
   routes.push({ method, pattern, regex: routeRegex(pattern), handler, access: "public" });
+}
+
+/** For a field that needs more than the route's own scope (the router checks that one). */
+export function requireScope(user: SessionUser, scope: TokenScope): void {
+  if (user.via === "token" && !user.scopes.has(scope)) {
+    throw new HttpError(403, `Missing required scope: ${scope}`, {
+      "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${scope}"`,
+    });
+  }
 }

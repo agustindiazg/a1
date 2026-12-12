@@ -7,11 +7,19 @@ import { fileURLToPath } from "node:url";
 import { randomBytes, scrypt as scryptCb, timingSafeEqual, type BinaryLike } from "node:crypto";
 import { promisify } from "node:util";
 import { HttpError, json, prereadJson, readJson, readRaw } from "./http.ts";
+import { DENIED, can, isProjectAllowed, projectAccess, requireCan } from "./permissions.ts";
+import { COMPLETED_MODES, inviteTokenFor, prefsFrom, projectFieldSets, touchesProjectFields, type ProjectPreferences } from "./projects.ts";
+import { registerProjectRoutes } from "./routes/projects.ts";
+import { registerSharingRoutes } from "./routes/sharing.ts";
 import { registerLinkRoutes, type LinkChange } from "./routes/links.ts";
 import { registerNoteRoutes } from "./routes/notes.ts";
 import { registerOAuthRoutes } from "./routes/oauth.ts";
 import { registerPushRoutes } from "./routes/push.ts";
 import { registerTagRoutes, type TagEntity } from "./routes/tags.ts";
+import { registerSubtaskRoutes } from "./routes/subtasks.ts";
+import { registerTaskRoutes } from "./routes/tasks.ts";
+import { clientOpIdOf, recallTaskOp, rememberTaskOp, type TaskOp } from "./task-ops.ts";
+import { getTask, markTaskDeleted, nextTaskPosition, parseAssignee, toSubtask, userTimezone, type NewTask } from "./tasks.ts";
 import { registerTokenRoutes } from "./routes/tokens.ts";
 import { registerViewRoutes, viewsOf } from "./routes/views.ts";
 import { parseAllowedProjectIds, parseStoredAllowedProjectIds, parseStoredScopes, tokensForUser } from "./tokens.ts";
@@ -19,7 +27,7 @@ import { callRoute, publicRoute, route, routes, sessionRoute, type SessionUser }
 import {
   checkNoteSize, parseNoteEdits, parseNoteMarkdown, parseNoteTitle, parseTag, parseTags,
   text, parseUsername, parsePassword, parseDisplayName, parseEmail, matchesMagic,
-  parseIcon, parseDescription, parseCover, parseColor, parseInvitePolicy,
+  parseIcon, parseDescription, parseColor,
   parseDueDate, rejectTaskNotes, parsePriority, parseDueTime, parseDueTz, parseRecurrence, parseSubtaskInputs, parseReminderInputs,
 } from "./validation.ts";
 import {
@@ -45,7 +53,6 @@ import {
   type McpService,
   type McpTask,
   type McpTaskUpdateInput,
-  pickTaskUpdate,
 } from "./mcp.ts";
 import {
   OAuthError,
@@ -71,9 +78,9 @@ import {
   DEFAULT_COMPLETED_MODE, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES,
 } from "../shared/types.ts";
 import type {
-  AccountExport, AdminAction, AdminAuditEntry, AdminBulkResult, AdminUser, CompletedMode, DeletionPreview, InvitePolicy, InvitePreview, Note, NoteMeta, NoteRevision, NoteRevisionInfo,
+  AccountExport, AdminAction, AdminAuditEntry, AdminBulkResult, AdminUser, CompletedMode, DeletionPreview, Note, NoteMeta, NoteRevision, NoteRevisionInfo,
   NoteSearchResult, Project, ProjectColor, ProjectPrefs, Me, Profile, SavedLink,
-  RecurrenceRule, ReminderInput, ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Subtask, Task, TaskPatchResponse,
+  RecurrenceRule, ReminderInput, ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Subtask, Task,
   TaskPriority, TaskReminder, TokenScope, UserSearchResponse, UserSearchResult,
 } from "../shared/types.ts";
 
@@ -185,10 +192,6 @@ function rememberDeletedUserId(userId: number): void {
   db.prepare(`
     INSERT INTO server_config (key, value) VALUES ('max_deleted_user_id', ?1)
     ON CONFLICT (key) DO UPDATE SET value = MAX(CAST(value AS INTEGER), ?1)`).run(userId);
-}
-
-function isProjectAllowed(user: { allowedProjectIds?: ReadonlySet<number> | null }, projectId: number): boolean {
-  return !user.allowedProjectIds || user.allowedProjectIds.has(projectId);
 }
 
 function currentTokenUser(req: IncomingMessage): Extract<SessionUser, { via: "token" }> | null {
@@ -326,16 +329,11 @@ const q = {
   project: db.prepare("SELECT * FROM projects WHERE id = ?"),
   projectPosition: db.prepare("SELECT position FROM project_members WHERE project_id = ? AND user_id = ?"),
   maxProjectPosition: db.prepare("SELECT COALESCE(MAX(position), 0) AS maxPos FROM project_members WHERE user_id = ?"),
-  maxTaskPosition: db.prepare("SELECT COALESCE(MAX(position), 0) AS maxPos FROM tasks WHERE project_id = ? AND deleted_at IS NULL"),
   members: db.prepare(`
     SELECT ${PROFILE_COLS} FROM project_members m JOIN users u ON u.id = m.user_id LEFT JOIN avatars a ON a.user_id = u.id
     WHERE m.project_id = ? ORDER BY u.username`),
   memberIds: db.prepare("SELECT user_id FROM project_members WHERE project_id = ?"),
-  projectAccess: db.prepare(`
-    SELECT m.role, l.owner_id, l.invite_policy FROM project_members m JOIN projects l ON l.id = m.project_id
-    WHERE m.project_id = ? AND m.user_id = ?`),
   tasksForProject: db.prepare("SELECT * FROM tasks WHERE project_id = ? AND deleted_at IS NULL ORDER BY position DESC, created_at DESC"),
-  task: db.prepare("SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL"),
   taskAny: db.prepare("SELECT * FROM tasks WHERE id = ?"),
   subtasksForTask: db.prepare("SELECT * FROM subtasks WHERE task_id = ? ORDER BY position ASC, id ASC"),
   subtasksForProject: db.prepare(`
@@ -348,8 +346,6 @@ const q = {
     JOIN project_members m ON m.project_id = t.project_id
     WHERE m.user_id = ? AND t.deleted_at IS NULL
     ORDER BY s.position ASC, s.id ASC`),
-  subtaskById: db.prepare("SELECT * FROM subtasks WHERE id = ?"),
-  maxSubtaskPosition: db.prepare("SELECT COALESCE(MAX(position), 0) AS maxPos FROM subtasks WHERE task_id = ?"),
   remindersForTaskUser: db.prepare("SELECT * FROM task_reminders WHERE task_id = ? AND user_id = ? ORDER BY remind_at ASC, id ASC"),
   remindersForTaskAll: db.prepare("SELECT * FROM task_reminders WHERE task_id = ? ORDER BY remind_at ASC, id ASC"),
   remindersForUser: db.prepare(`
@@ -374,26 +370,8 @@ const q = {
     LIMIT 100`),
   userByName: db.prepare("SELECT * FROM users WHERE username = ?"),
   addMember: db.prepare("INSERT OR IGNORE INTO project_members (project_id, user_id, joined_at, position, last_seen_at) VALUES (?, ?, ?, ?, ?)"),
-  markSeen: db.prepare("UPDATE project_members SET last_seen_at = ? WHERE project_id = ? AND user_id = ?"),
-  inviteForProject: db.prepare("SELECT token FROM project_invites WHERE project_id = ?"),
-  inviteByToken: db.prepare(`
-    SELECT i.project_id, i.token, l.name AS project_name, u.username AS owner_username,
-      (SELECT COUNT(*) FROM project_members WHERE project_id = l.id) AS member_count
-    FROM project_invites i
-    JOIN projects l ON l.id = i.project_id
-    JOIN users u ON u.id = l.owner_id
-    WHERE i.token = ?`),
-  upsertInvite: db.prepare(`
-    INSERT INTO project_invites (project_id, token, created_by, created_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT (project_id) DO UPDATE SET token = excluded.token, created_by = excluded.created_by, created_at = excluded.created_at`),
-  deleteInvite: db.prepare("DELETE FROM project_invites WHERE project_id = ?"),
-  idempotency: db.prepare("SELECT task_id FROM idempotency_keys WHERE user_id = ? AND op_key = ?"),
-  insertIdempotency: db.prepare("INSERT OR IGNORE INTO idempotency_keys (op_key, user_id, task_id, created_at) VALUES (?, ?, ?, ?)"),
-  taskOpRecall: db.prepare("SELECT result_json FROM task_op_keys WHERE user_id = ? AND task_id = ? AND kind = ? AND op_key = ?"),
-  taskOpRemember: db.prepare("INSERT OR IGNORE INTO task_op_keys (op_key, user_id, task_id, kind, result_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"),
   mcpOpRecall: db.prepare("SELECT response_json FROM mcp_idempotency_keys WHERE user_id = ? AND op_key = ?"),
   mcpOpRemember: db.prepare("INSERT OR IGNORE INTO mcp_idempotency_keys (op_key, user_id, response_json, created_at) VALUES (?, ?, ?, ?)"),
-  trashTask: db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?"),
   untrashTask: db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?"),
   insertTask: db.prepare(
     `INSERT INTO tasks
@@ -453,8 +431,6 @@ const q = {
   deletePrefs: db.prepare("DELETE FROM project_prefs WHERE user_id = ? AND project_id = ?"),
 };
 
-const COMPLETED_MODES: readonly CompletedMode[] = ["inline", "section", "hide"];
-
 function formatPrefs(row: ProjectPrefsRow): ProjectPrefs {
   return {
     ...(row.completed ? { completed: row.completed } : {}),
@@ -504,10 +480,6 @@ function parseStoredRecurrence(raw: string | null): RecurrenceRule | null {
   } catch {
     return null;
   }
-}
-
-function toSubtask(r: SubtaskRow): Subtask {
-  return { id: r.id, taskId: r.task_id, title: r.title, done: r.done === 1, position: r.position };
 }
 
 function toReminder(r: TaskReminderRow): TaskReminder {
@@ -593,11 +565,6 @@ function nextProjectPosition(userId: number): number {
   return Math.max(maxPos + 1024, Date.now());
 }
 
-function nextTaskPosition(projectId: number): number {
-  const maxPos = one<{ maxPos: number }>(q.maxTaskPosition, projectId)?.maxPos ?? 0;
-  return Math.max(maxPos + 1024, Date.now());
-}
-
 function tasksOf(projectId: number, forUserId?: number): Task[] {
   const rows = all<TaskRow>(q.tasksForProject, projectId);
   if (rows.length === 0) return [];
@@ -606,105 +573,8 @@ function tasksOf(projectId: number, forUserId?: number): Task[] {
   return rows.map((r) => toTask(r, forUserId, { subtasks, reminders }));
 }
 
-function getTask(id: number): TaskRow {
-  const t = one<TaskRow>(q.task, id);
-  if (!t) throw new HttpError(404, "Task not found");
-  return t;
-}
-
 function memberIds(projectId: number): number[] {
   return all<{ user_id: number }>(q.memberIds, projectId).map((r) => r.user_id);
-}
-
-// ---------- project permissions: every project-related authorization decision goes through can() ----------
-
-/** Everything a user may do to a project. Routes ask for one of these instead of checking roles themselves. */
-type ProjectAction =
-  | "view" // see the project, its tasks and its invite link; per-user state (prefs, seen); leave it
-  | "edit-tasks" // add, edit, move, delete, restore tasks
-  | "edit-notes" // create, edit, move, delete, restore the project's notes
-  | "edit-links" // create, move, delete the project's links
-  | "edit-settings" // rename, icon, color, cover
-  | "invite" // add people by username (POST /members); depends on the project's invitePolicy
-  | "manage-invite-links" // create, rotate or disable the invite link
-  | "remove-member" // remove someone other than yourself
-  | "transfer-ownership"
-  | "delete-project"
-  | "set-invite-policy";
-
-/**
- * A member's effective role. "owner" comes from projects.owner_id (never stored in project_members.role);
- * everyone else has their stored project_members.role, which is "member" for everyone today.
- *
- * Adding a role (say "viewer"): write it to project_members.role, add it to StoredRole, and give it a
- * line in each action of ROLE_ALLOWS below (e.g. viewer: view only). Routes don't change. A role this
- * server doesn't know (a newer version wrote it) gets UNKNOWN_ROLE: view only, never more.
- */
-type StoredRole = "member";
-type ProjectRole = "owner" | StoredRole;
-const STORED_ROLES = ["member"] as const satisfies readonly StoredRole[];
-
-type ProjectAccess = { role: ProjectRole | "unknown"; ownerId: number; invitePolicy: InvitePolicy };
-
-const ROLE_ALLOWS: Record<ProjectAction, (a: ProjectAccess) => boolean> = {
-  "view": () => true,
-  "edit-tasks": (a) => a.role === "owner" || a.role === "member",
-  "edit-notes": (a) => a.role === "owner" || a.role === "member",
-  "edit-links": (a) => a.role === "owner" || a.role === "member",
-  "edit-settings": (a) => a.role === "owner" || a.role === "member",
-  "invite": (a) => a.role === "owner" || (a.role === "member" && a.invitePolicy === "members"),
-  "manage-invite-links": (a) => a.role === "owner",
-  "remove-member": (a) => a.role === "owner",
-  "transfer-ownership": (a) => a.role === "owner",
-  "delete-project": (a) => a.role === "owner",
-  "set-invite-policy": (a) => a.role === "owner",
-};
-
-/** What a member who lacks the right is told (403). The owner-only ones keep their pre-Phase-3 wording. */
-const DENIED: Record<ProjectAction, string> = {
-  "view": "You can't view this project",
-  "edit-tasks": "You can't edit tasks in this project",
-  "edit-notes": "You can't edit notes in this project",
-  "edit-links": "You can't edit links in this project",
-  "edit-settings": "You can't change this project's settings",
-  "invite": "Only the owner can invite people to this project",
-  "manage-invite-links": "Only the owner can manage invite links",
-  "remove-member": "Only the owner can remove other members",
-  "transfer-ownership": "Only the owner can transfer ownership",
-  "delete-project": "Only the owner can delete this project",
-  "set-invite-policy": "Only the owner can change who can invite",
-};
-
-/** The user's access to a project, or null if they aren't a member (or the project doesn't exist). */
-function projectAccess(userId: number, projectId: number): ProjectAccess | null {
-  const row = one<{ role: string; owner_id: number; invite_policy: InvitePolicy }>(q.projectAccess, projectId, userId);
-  if (!row) return null;
-  const role: ProjectAccess["role"] = row.owner_id === userId ? "owner" : isOneOf(STORED_ROLES, row.role) ? row.role : "unknown";
-  return { role, ownerId: row.owner_id, invitePolicy: row.invite_policy };
-}
-
-function can(user: { id: number; allowedProjectIds?: ReadonlySet<number> | null }, projectId: number, action: ProjectAction): boolean {
-  if (!isProjectAllowed(user, projectId)) return false;
-  const access = projectAccess(user.id, projectId);
-  return access !== null && ROLE_ALLOWS[action](access);
-}
-
-/** Non-members (or tokens restricted away from this project) get 404; members lacking the right get 403. */
-function requireCan(user: { id: number; allowedProjectIds?: ReadonlySet<number> | null }, projectId: number, action: ProjectAction): ProjectAccess {
-  if (!isProjectAllowed(user, projectId)) throw new HttpError(404, "Project not found");
-  const access = projectAccess(user.id, projectId);
-  if (!access) throw new HttpError(404, "Project not found");
-  if (!ROLE_ALLOWS[action](access)) throw new HttpError(403, DENIED[action]);
-  return access;
-}
-
-/** For a field that needs more than the route's own scope (the router checks that one). */
-function requireScope(user: SessionUser, scope: TokenScope): void {
-  if (user.via === "token" && !user.scopes.has(scope)) {
-    throw new HttpError(403, `Missing required scope: ${scope}`, {
-      "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${scope}"`,
-    });
-  }
 }
 
 function addProjectMember(projectId: number, userId: number): void {
@@ -928,20 +798,6 @@ function uniqueWrite<T>(fn: () => T): T {
     if (msg.includes("UNIQUE constraint failed: users.email")) throw new HttpError(409, "Email is already in use");
     throw err;
   }
-}
-
-function parseAssignee(value: unknown, projectId: number): number | null {
-  if (value === null || value === "") return null;
-  const uid = Number(value);
-  if (!Number.isInteger(uid) || !isProjectMember(projectId, uid)) {
-    throw new HttpError(400, "Assignee must be a member of this project");
-  }
-  return uid;
-}
-
-function userTimezone(userId: number): string | null {
-  const row = one<{ timezone: string | null }>(db.prepare("SELECT timezone FROM users WHERE id = ?"), userId);
-  return row?.timezone ?? null;
 }
 
 function localTodayInTz(tz: string | null): string {
@@ -1901,41 +1757,13 @@ function createProjectFor(user: ProjectActor, raw: { name: unknown; description?
   return project;
 }
 
-/** The shared project columns an edit may set, each with its validator, in validation order. */
-const PROJECT_FIELDS = [
-  ["name", (v: unknown) => text(v, "Name", 100)],
-  ["description", parseDescription],
-  ["icon", parseIcon],
-  ["color", parseColor],
-  ["cover", parseCover],
-] as const satisfies readonly (readonly [string, (v: unknown) => string | null])[];
-type ProjectFieldEdit = { [K in (typeof PROJECT_FIELDS)[number][0]]?: unknown };
-
-/** Validates the given fields (all of them, before any write) into SET clauses; absent fields stay. */
-function projectFieldSets(raw: ProjectFieldEdit): { sets: string[]; values: (string | null)[] } {
-  const given = PROJECT_FIELDS.filter(([column]) => raw[column] !== undefined);
-  return { sets: given.map(([column]) => `${column} = ?`), values: given.map(([column, parse]) => parse(raw[column])) };
-}
-
-const touchesProjectFields = (raw: ProjectFieldEdit): boolean => PROJECT_FIELDS.some(([column]) => raw[column] !== undefined);
-
 /** Stores one user's prefs for a project (no row when everything is default) and tells their devices. */
-function writeProjectPrefs(userId: number, projectId: number, p: { completed: CompletedMode | null; muted: boolean; archived: boolean; push: boolean }): ProjectPrefs {
+function writeProjectPrefs(userId: number, projectId: number, p: ProjectPreferences): ProjectPrefs {
   if (p.completed === null && !p.muted && !p.archived && !p.push) q.deletePrefs.run(userId, projectId);
   else q.upsertPrefs.run(userId, projectId, p.completed, p.muted ? 1 : 0, p.archived ? 1 : 0, p.push ? 1 : 0);
   const prefs = prefsFrom(p);
   sendTo([userId], "prefs", { projectId, prefs });
   return prefs;
-}
-
-/** The wire form: only non-default prefs are present. */
-function prefsFrom({ completed, muted, archived, push }: { completed: CompletedMode | null; muted: boolean; archived: boolean; push: boolean }): ProjectPrefs {
-  return {
-    ...(completed ? { completed } : {}),
-    ...(muted ? { muted: true } : {}),
-    ...(archived ? { archived: true } : {}),
-    ...(push ? { push: true } : {}),
-  };
 }
 
 /** Adds `invitee` to the project, refreshes everyone's copy and hands the invitee its tasks. */
@@ -1948,255 +1776,16 @@ function shareProjectWith(user: ProjectActor, projectId: number, invitee: UserRo
   return project;
 }
 
-/** Seeing the link is inviting: with invitePolicy "owner", members can't read it to pass it on. */
-function inviteTokenFor(user: ProjectActor, projectId: number): string | null {
-  requireCan(user, projectId, "invite");
-  return one<{ token: string }>(q.inviteForProject, projectId)?.token ?? null;
-}
-
-route("POST", "/api/projects", async (req, res, { user }) => {
-  const body = await readJson(req);
-  json(res, 201, createProjectFor(user, { name: body["name"], description: body["description"] }));
-}, { scope: "projects:write" });
-
-route("PATCH", "/api/projects/order", async (req, res, { user }) => {
-  const body = await readJson(req);
-  if (!Array.isArray(body["projectIds"]) || body["projectIds"].length === 0) throw new HttpError(400, "projectIds array is required");
-  const ids = body["projectIds"].map(Number);
-  if (ids.some((id) => !Number.isInteger(id))) throw new HttpError(400, "Invalid projectId");
-  if (user.allowedProjectIds !== null && ids.some((id) => !user.allowedProjectIds!.has(id))) {
-    throw new HttpError(403, "This token is restricted to specific projects");
-  }
-  const update = db.prepare("UPDATE project_members SET position = ? WHERE project_id = ? AND user_id = ?");
-  tx(() => {
-    ids.forEach((id, i) => {
-      update.run((i + 1) * 1024, id, user.id);
-    });
-  });
-  sendTo([user.id], "projects-order", { projectIds: ids });
-  json(res, 200, { ok: true });
-}, { scope: "projects:write" });
-
-// ProjectUpdate: every field optional. Permissions first, then every value is validated, then one write.
-route("PATCH", "/api/projects/:id", async (req, res, { user, params }) => {
-  const id = Number(params["id"]);
-  const body = await readJson(req);
-  requireCan(user, id, touchesProjectFields(body) ? "edit-settings" : "view");
-  if (body["invitePolicy"] !== undefined) {
-    requireScope(user, "sharing");
-    requireCan(user, id, "set-invite-policy");
-  }
-  const { sets, values } = projectFieldSets(body);
-  let rotateInvite = false;
-  if (body["invitePolicy"] !== undefined) {
-    const policy = parseInvitePolicy(body["invitePolicy"]);
-    sets.push("invite_policy = ?");
-    values.push(policy);
-    // Members could read the link until now; a new one makes the old copies stop working.
-    rotateInvite = policy === "owner" && getProject(id).invitePolicy !== "owner";
-  }
-  if (sets.length > 0) {
-    tx(() => {
-      db.prepare(`UPDATE projects SET ${sets.join(", ")} WHERE id = ?`).run(...values, id);
-      if (rotateInvite && one(q.inviteForProject, id)) q.upsertInvite.run(id, randomBytes(18).toString("base64url"), user.id, Date.now());
-    });
-  }
-  const project = getProject(id, user.id);
-  if (sets.length > 0) broadcast(id, "project", { project: getProject(id) });
-  json(res, 200, project);
-}, { scope: "projects:write" });
-
-route("DELETE", "/api/projects/:id", (_req, res, { user, params }) => {
-  const id = Number(params["id"]);
-  requireCan(user, id, "delete-project");
-  const members = memberIds(id);
-  db.prepare("DELETE FROM projects WHERE id = ?").run(id);
-  sendTo(members, "project-removed", { projectId: id });
-  json(res, 204);
-}, { scope: "projects:write" });
-
-route("POST", "/api/projects/:id/members", async (req, res, { user, params }) => {
-  const id = Number(params["id"]);
-  requireCan(user, id, "invite");
-  // Prefer `userId`: usernames can change, so a name picked from search a moment ago could
-  // belong to someone else by now. `username` stays for typed names and API clients.
-  const body = await readJson(req);
-  let invitee: UserRow | undefined;
-  if (body["userId"] !== undefined) {
-    if (!Number.isInteger(body["userId"])) throw new HttpError(400, "userId must be an integer");
-    invitee = one<UserRow>(q.userById, body["userId"] as number);
-    if (!invitee) throw new HttpError(404, "That person no longer exists");
-  } else {
-    const username = text(body["username"], "Username", 32);
-    invitee = one<UserRow>(q.userByName, username);
-    if (!invitee) throw new HttpError(404, `No user named "${username}"`);
-  }
-  json(res, 200, shareProjectWith(user, id, invitee));
-}, { scope: "sharing" });
-
-route("GET", "/api/projects/:id/invite", (_req, res, { user, params }) => {
-  json(res, 200, { token: inviteTokenFor(user, Number(params["id"])) });
-}, { scope: "sharing" });
-
-route("POST", "/api/projects/:id/invite", (_req, res, { user, params }) => {
-  const id = Number(params["id"]);
-  requireCan(user, id, "manage-invite-links");
-  const token = randomBytes(18).toString("base64url");
-  q.upsertInvite.run(id, token, user.id, Date.now());
-  json(res, 200, { token });
-}, { scope: "sharing" });
-
-route("DELETE", "/api/projects/:id/invite", (_req, res, { user, params }) => {
-  const id = Number(params["id"]);
-  requireCan(user, id, "manage-invite-links");
-  q.deleteInvite.run(id);
-  json(res, 204);
-}, { scope: "sharing" });
+registerProjectRoutes({ createProjectFor, getProject, memberIds, broadcast, sendTo, prefsOf, writeProjectPrefs });
+registerSharingRoutes({
+  currentUser, shareProjectWith, addProjectMember, transferOwnership, removeMember,
+  getProject, tasksOf, sendTo, broadcast, broadcastTaskRows,
+  findUser: (key) => one<UserRow>(typeof key === "number" ? q.userById : q.userByName, key),
+});
 
 publicRoute("GET", "/api/health", (_req, res) => {
   one(db.prepare("SELECT 1"));
   json(res, 200, { ok: true });
-});
-
-publicRoute("GET", "/api/invites/:token", (req, res, { params }) => {
-  const row = one<{ project_id: number; token: string; project_name: string; owner_username: string; member_count: number }>(
-    q.inviteByToken,
-    params["token"]!,
-  );
-  if (!row) throw new HttpError(404, "This invite link is invalid or has been disabled");
-  const user = currentUser(req);
-  const alreadyMember = user ? isProjectMember(row.project_id, user.id) : false;
-  const preview: InvitePreview = {
-    token: row.token,
-    projectName: row.project_name,
-    ownerUsername: row.owner_username,
-    memberCount: row.member_count,
-    alreadyMember,
-    ...(alreadyMember ? { projectId: row.project_id } : {}),
-  };
-  json(res, 200, preview);
-});
-
-route("POST", "/api/invites/:token/join", (_req, res, { user, params }) => {
-  if (user.allowedProjectIds !== null) {
-    throw new HttpError(403, "This token is restricted to specific projects");
-  }
-  const row = one<{ project_id: number }>(q.inviteByToken, params["token"]!);
-  if (!row) throw new HttpError(404, "This invite link is invalid or has been disabled");
-  const already = isProjectMember(row.project_id, user.id);
-  if (!already) addProjectMember(row.project_id, user.id);
-  const project = getProject(row.project_id, user.id);
-  if (!already) {
-    broadcast(row.project_id, "project", { project });
-    sendTo([user.id], "project", { project, tasks: tasksOf(row.project_id) });
-  }
-  json(res, 200, { project });
-}, { scope: "sharing" });
-
-route("PATCH", "/api/projects/:id/owner", async (req, res, { user, params }) => {
-  const id = Number(params["id"]);
-  requireCan(user, id, "transfer-ownership");
-  const nextOwnerId = Number((await readJson(req))["userId"]);
-  if (!Number.isInteger(nextOwnerId) || nextOwnerId === user.id || !isProjectMember(id, nextOwnerId)) {
-    throw new HttpError(400, "New owner must be another member of this project");
-  }
-  transferOwnership(id, nextOwnerId);
-  const project = getProject(id);
-  broadcast(id, "project", { project });
-  json(res, 200, project);
-}, { scope: "sharing" });
-
-route("DELETE", "/api/projects/:id/members/:userId", (_req, res, { user, params, query }) => {
-  const id = Number(params["id"]);
-  const target = Number(params["userId"]);
-  const { ownerId } = requireCan(user, id, "view");
-  const transferParam = query.get("transferTo");
-  if (target === ownerId) {
-    // Only the owner can leave, and only by handing the project on (400 otherwise, as before).
-    if (!transferParam || !can(user, id, "transfer-ownership")) {
-      throw new HttpError(400, "The owner can't leave their own project without transferring ownership");
-    }
-    const nextOwnerId = Number(transferParam);
-    if (!Number.isInteger(nextOwnerId) || nextOwnerId === ownerId || !isProjectMember(id, nextOwnerId)) {
-      throw new HttpError(400, "New owner must be another member of this project");
-    }
-    const cleared = tx(() => {
-      transferOwnership(id, nextOwnerId);
-      return removeMember(id, target);
-    });
-    sendTo([target], "project-removed", { projectId: id });
-    broadcast(id, "project", { project: getProject(id) });
-    broadcastTaskRows(id, cleared);
-    return json(res, 204);
-  }
-  if (target !== user.id) requireCan(user, id, "remove-member");
-  const clearedTasks = tx(() => removeMember(id, target));
-  sendTo([target], "project-removed", { projectId: id });
-  broadcast(id, "project", { project: getProject(id) });
-  broadcastTaskRows(id, clearedTasks);
-  json(res, 204);
-}, { scope: "sharing" });
-
-route("POST", "/api/projects/:id/seen", (_req, res, { user, params }) => {
-  const projectId = Number(params["id"]);
-  requireCan(user, projectId, "view");
-  const lastSeenAt = Date.now();
-  q.markSeen.run(lastSeenAt, projectId, user.id);
-  sendTo([user.id], "project-seen", { projectId, lastSeenAt });
-  json(res, 200, { lastSeenAt });
-}, { scope: "projects:write" });
-
-route("PATCH", "/api/projects/:id/prefs", async (req, res, { user, params }) => {
-  const projectId = Number(params["id"]);
-  requireCan(user, projectId, "view");
-  const body = await readJson(req);
-  const current = prefsOf(user.id, projectId);
-  let changed = false;
-  let completed: CompletedMode | null = current.completed ?? null;
-  let muted = Boolean(current.muted);
-  let archived = Boolean(current.archived);
-  let push = Boolean(current.push);
-  if (body["completed"] !== undefined) {
-    const value = body["completed"];
-    if (value !== null && !isOneOf(COMPLETED_MODES, value)) {
-      throw new HttpError(400, `completed must be one of: ${COMPLETED_MODES.join(", ")}, or null`);
-    }
-    completed = value;
-    changed = true;
-  }
-  if (body["muted"] !== undefined) {
-    if (typeof body["muted"] !== "boolean") throw new HttpError(400, "muted must be a boolean");
-    muted = body["muted"];
-    changed = true;
-  }
-  if (body["archived"] !== undefined) {
-    if (typeof body["archived"] !== "boolean") throw new HttpError(400, "archived must be a boolean");
-    archived = body["archived"];
-    changed = true;
-  }
-  if (body["push"] !== undefined) {
-    if (typeof body["push"] !== "boolean") throw new HttpError(400, "push must be a boolean");
-    push = body["push"];
-    changed = true;
-  }
-  const next = { completed, muted, archived, push };
-  json(res, 200, changed ? writeProjectPrefs(user.id, projectId, next) : prefsFrom(next));
-}, { scope: "projects:write" });
-
-type NewTask = {
-  title: string;
-  dueDate: string | null;
-  dueTime: string | null;
-  dueTz: string | null;
-  priority: TaskPriority;
-  recurrence: RecurrenceRule | null;
-  subtasks: { title: string; done: boolean }[];
-  reminders: ReminderInput[];
-  assignedTo: number | null;
-};
-
-const blankTask = (title: string): NewTask => ({
-  title, dueDate: null, dueTime: null, dueTz: null, priority: 0, recurrence: null, subtasks: [], reminders: [], assignedTo: null,
 });
 
 type TaskCreator = { id: number; tokenId: number | null; tokenName: string | null };
@@ -2240,224 +1829,20 @@ function announceNewTasks(actorId: number, projectId: number, rows: TaskRow[]): 
   if (projectRow) notifyProjectPush(projectId, actorId, { action: "added to", projectName: projectRow.name, body: only.title });
 }
 
-/** The optional key a client sends with a creation so that sending it again doesn't create twice (`clientOpId`). */
-function clientOpIdOf(body: Record<string, unknown>): string | null {
-  const raw = body["clientOpId"];
-  return typeof raw === "string" && raw.trim() ? raw.trim().slice(0, 64) : null;
-}
-
-/** An add on a task by a user, with the client key it came with (null: none); `kind` is "subtasks", "reminder" or "snooze". */
-type TaskOp = { userId: number; taskId: number; kind: "subtasks" | "reminder" | "snooze"; opKey: string | null };
-
-/** What an earlier add of this kind on this task with the same client key answered, if any. */
-function recallTaskOp({ userId, taskId, kind, opKey }: TaskOp): { value: unknown } | null {
-  if (!opKey) return null;
-  const row = one<{ result_json: string }>(q.taskOpRecall, userId, taskId, kind, opKey);
-  return row ? { value: JSON.parse(row.result_json) } : null;
-}
-
-function rememberTaskOp({ userId, taskId, kind, opKey }: TaskOp, value: unknown, now: number): void {
-  if (opKey) q.taskOpRemember.run(opKey, userId, taskId, kind, JSON.stringify(value), now);
-}
-
-route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
-  const projectId = Number(params["id"]);
-  requireCan(user, projectId, "edit-tasks");
-  const body = await readJson(req);
-  const tags = parseTags(body["tags"]);
-  const clientOpId = clientOpIdOf(body);
-  if (clientOpId) {
-    const seen = one<{ task_id: number }>(q.idempotency, user.id, clientOpId);
-    if (seen) {
-      const existing = one<TaskRow>(q.taskAny, seen.task_id);
-      if (existing) return json(res, 200, toTask(existing, user.id));
-    }
-  }
-  const title = text(body["title"], "Title");
-  const dueDate = body["dueDate"] === undefined ? null : parseDueDate(body["dueDate"]);
-  const dueTime = body["dueTime"] === undefined ? null : parseDueTime(body["dueTime"]);
-  const dueTz = body["dueTz"] === undefined ? (dueTime ? userTimezone(user.id) : null) : parseDueTz(body["dueTz"]);
-  if (dueTime && !dueDate) throw new HttpError(400, "dueDate is required when dueTime is set");
-  const priority = body["priority"] === undefined ? 0 : parsePriority(body["priority"]);
-  const recurrence = body["recurrence"] === undefined ? null : parseRecurrence(body["recurrence"]);
-  const subtasks = body["subtasks"] === undefined ? [] : parseSubtaskInputs(body["subtasks"]);
-  const reminders = body["reminders"] === undefined ? [] : parseReminderInputs(body["reminders"]);
-  const assignedTo = body["assignedTo"] === undefined ? null : parseAssignee(body["assignedTo"], projectId);
-  rejectTaskNotes(body["notes"]);
-  const now = Date.now();
-  const item: NewTask = { title, dueDate, dueTime, dueTz, priority, recurrence, subtasks, reminders, assignedTo };
-  const row = tx(() => {
-    const created = insertTask(user, projectId, item, { position: nextTaskPosition(projectId), ts: now });
-    if (tags.length) setEntityTags.tasks.run(JSON.stringify(tags), created.id);
-    if (clientOpId) q.insertIdempotency.run(clientOpId, user.id, created.id, now);
-    return tags.length ? getTask(created.id) : created;
-  });
-  const task = toTask(row, user.id);
-  announceNewTasks(user.id, projectId, [row]);
-  json(res, 201, task);
-}, { scope: "tasks:write" });
-
-route("POST", "/api/projects/:id/tasks/bulk", async (req, res, { user, params }) => {
-  const projectId = Number(params["id"]);
-  requireCan(user, projectId, "edit-tasks");
-  const body = await readJson(req);
-  if (!Array.isArray(body["titles"]) || body["titles"].length === 0) throw new HttpError(400, "At least one title is required");
-  if (body["titles"].length > 50) throw new HttpError(400, "At most 50 tasks can be added at once");
-  const titles = body["titles"].map((raw) => text(raw, "Title"));
-  const rows = tx(() => insertTasks(user, projectId, titles.map(blankTask), Date.now()));
-  broadcastTaskRows(projectId, rows);
-  json(res, 201, { tasks: rows.map((row) => toTask(row)) });
-}, { scope: "tasks:write" });
-
-route("DELETE", "/api/projects/:id/tasks", (_req, res, { user, params, query }) => {
-  const projectId = Number(params["id"]);
-  requireCan(user, projectId, "edit-tasks");
-  if (query.get("done") !== "1") throw new HttpError(400, "Only done=1 bulk deletion is supported");
-  json(res, 200, { taskIds: clearCompletedTasks(user, projectId) });
-}, { scope: "tasks:write" });
-
-route("POST", "/api/projects/:id/uncheck-all", (_req, res, { user, params }) => {
-  const projectId = Number(params["id"]);
-  const rows = uncheckDoneTasks(user, projectId);
-  broadcastTaskRows(projectId, rows); // each member gets their own reminders with the tasks, as from MCP uncheck_all_tasks
-  json(res, 200, { tasks: rows.map((row) => toTask(row, user.id)) });
-}, { scope: "tasks:write" });
-
-route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
-  const body = await readJson(req);
-  const input = { ...pickTaskUpdate(body), taskId: Number(params["id"]), position: body["position"] };
-  const result = tx(() => applyTaskUpdate(user, input, "rest", Date.now()));
-  announceTaskUpdate(user.id, result);
-  const response: TaskPatchResponse = result.nextRow ? { ...result.task, nextTask: toTask(result.nextRow, user.id) } : result.task;
-  json(res, 200, response);
-}, { scope: "tasks:write" });
-
-route("POST", "/api/tasks/:id/undo-recurrence", async (req, res, { user, params }) => {
-  const existing = getTask(Number(params["id"]));
-  requireCan(user, existing.project_id, "edit-tasks");
-  const body = await readJson(req);
-  const recurrence = parseRecurrence(body["recurrence"]);
-  if (!recurrence) throw new HttpError(400, "recurrence is required to undo recurring completion");
-  const nextTaskId = body["nextTaskId"] === undefined || body["nextTaskId"] === null ? null : Number(body["nextTaskId"]);
-  if (nextTaskId !== null && (!Number.isInteger(nextTaskId) || nextTaskId < 1)) {
-    throw new HttpError(400, "Invalid nextTaskId");
-  }
-  const now = Date.now();
-  const { restoredRow, removedNextId } = tx(() => {
-    let removedId: number | null = null;
-    if (nextTaskId !== null) {
-      const spawned = one<TaskRow>(q.task, nextTaskId);
-      if (spawned && spawned.project_id === existing.project_id) {
-        // Trashed, not deleted: a note showing it drops its line, and its id isn't handed to a new task.
-        q.trashTask.run(now, now, spawned.id);
-        removedId = spawned.id;
-      }
-    }
-    db.prepare("UPDATE tasks SET done = 0, completed_by = NULL, recurrence = ?, updated_at = ? WHERE id = ?")
-      .run(JSON.stringify(recurrence), now, existing.id);
-    return { restoredRow: getTask(existing.id), removedNextId: removedId };
-  });
-  if (removedNextId !== null) broadcast(existing.project_id, "task-removed", { taskId: removedNextId, projectId: existing.project_id });
-  broadcastTaskRow(existing.project_id, restoredRow);
-  json(res, 200, { task: toTask(restoredRow, user.id), removedTaskId: removedNextId });
-}, { scope: "tasks:write" });
-
-// ---------- subtasks (lightweight 1-level checklist) ----------
-
-route("POST", "/api/tasks/:id/subtasks", async (req, res, { user, params }) => {
-  const parent = getTask(Number(params["id"]));
-  requireCan(user, parent.project_id, "edit-tasks");
-  const body = await readJson(req);
-  const op: TaskOp = { userId: user.id, taskId: parent.id, kind: "subtasks", opKey: clientOpIdOf(body) };
-  const replay = recallTaskOp(op);
-  if (replay) return json(res, 200, { task: toTask(parent, user.id), subtasks: replay.value });
-  const titles: string[] = Array.isArray(body["titles"])
-    ? body["titles"].map((t) => text(t, "Subtask title"))
-    : [text(body["title"], "Subtask title")];
-  if (titles.length === 0) throw new HttpError(400, "At least one subtask title is required");
-  const existingCount = all<SubtaskRow>(q.subtasksForTask, parent.id).length;
-  if (existingCount + titles.length > 50) throw new HttpError(400, "At most 50 subtasks per task");
-  const now = Date.now();
-  const { updatedParent, created } = tx(() => {
-    const basePos = one<{ maxPos: number }>(q.maxSubtaskPosition, parent.id)?.maxPos ?? 0;
-    const ins = db.prepare(
-      "INSERT INTO subtasks (task_id, title, done, position, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)",
-    );
-    const added: Subtask[] = titles.map((t, i) => {
-      const pos = basePos + (i + 1) * 1024;
-      const { lastInsertRowid } = ins.run(parent.id, t, pos, now, now);
-      return toSubtask(one<SubtaskRow>(q.subtaskById, Number(lastInsertRowid))!);
-    });
-    db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now, parent.id);
-    rememberTaskOp(op, added, now);
-    return { updatedParent: getTask(parent.id), created: added };
-  });
-  broadcastTaskRow(parent.project_id, updatedParent);
-  json(res, 201, { task: toTask(updatedParent, user.id), subtasks: created });
-}, { scope: "tasks:write" });
-
-route("PATCH", "/api/subtasks/:id", async (req, res, { user, params }) => {
-  const existing = one<SubtaskRow>(q.subtaskById, Number(params["id"]));
-  if (!existing) throw new HttpError(404, "Subtask not found");
-  const parent = getTask(existing.task_id);
-  requireCan(user, parent.project_id, "edit-tasks");
-  const body = await readJson(req);
-  const title = body["title"] === undefined ? existing.title : text(body["title"], "Subtask title");
-  const done = body["done"] === undefined ? existing.done === 1 : body["done"] === true;
-  let position = existing.position;
-  if (body["position"] !== undefined) {
-    if (typeof body["position"] !== "number" || !Number.isFinite(body["position"])) {
-      throw new HttpError(400, "position must be a finite number");
-    }
-    position = body["position"];
-  }
-  const now = Date.now();
-  const { updatedParent, updatedSub } = tx(() => {
-    db.prepare("UPDATE subtasks SET title = ?, done = ?, position = ?, updated_at = ? WHERE id = ?")
-      .run(title, done ? 1 : 0, position, now, existing.id);
-    db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now, parent.id);
-    return { updatedParent: getTask(parent.id), updatedSub: toSubtask(one<SubtaskRow>(q.subtaskById, existing.id)!) };
-  });
-  broadcastTaskRow(parent.project_id, updatedParent);
-  json(res, 200, { task: toTask(updatedParent, user.id), subtask: updatedSub });
-}, { scope: "tasks:write" });
-
-route("DELETE", "/api/subtasks/:id", (_req, res, { user, params }) => {
-  const existing = one<SubtaskRow>(q.subtaskById, Number(params["id"]));
-  if (!existing) throw new HttpError(404, "Subtask not found");
-  const parent = getTask(existing.task_id);
-  requireCan(user, parent.project_id, "edit-tasks");
-  const now = Date.now();
-  const updatedParent = tx(() => {
-    db.prepare("DELETE FROM subtasks WHERE id = ?").run(existing.id);
-    db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now, parent.id);
-    return getTask(parent.id);
-  });
-  broadcastTaskRow(parent.project_id, updatedParent);
-  json(res, 200, { task: toTask(updatedParent, user.id) });
-}, { scope: "tasks:write" });
-
-route("POST", "/api/subtasks/:id/promote", (_req, res, { user, params }) => {
-  const existing = one<SubtaskRow>(q.subtaskById, Number(params["id"]));
-  if (!existing) throw new HttpError(404, "Subtask not found");
-  const parent = getTask(existing.task_id);
-  requireCan(user, parent.project_id, "edit-tasks");
-  const now = Date.now();
-  const { updatedParent, promotedRow } = tx(() => {
-    const pos = nextTaskPosition(parent.project_id);
-    const { lastInsertRowid } = db
-      .prepare(
-        `INSERT INTO tasks (project_id, title, done, position, created_by, completed_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(parent.project_id, existing.title, existing.done, pos, user.id, existing.done ? user.id : null, now, now);
-    db.prepare("DELETE FROM subtasks WHERE id = ?").run(existing.id);
-    db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now, parent.id);
-    return { updatedParent: getTask(parent.id), promotedRow: getTask(Number(lastInsertRowid)) };
-  });
-  broadcastTaskRows(parent.project_id, [updatedParent, promotedRow]);
-  json(res, 201, { parentTask: toTask(updatedParent, user.id), task: toTask(promotedRow, user.id) });
-}, { scope: "tasks:write" });
+const taskEvents = { toTask, broadcastTaskRow, broadcastTaskRows };
+registerTaskRoutes({
+  ...taskEvents, insertTask, insertTasks, announceNewTasks, clearCompletedTasks, uncheckDoneTasks,
+  trashTask, restoreTrashedTask, broadcast,
+  setTags(id, tags) {
+    setEntityTags.tasks.run(JSON.stringify(tags), id);
+  },
+  update(user, input) {
+    const result = tx(() => applyTaskUpdate(user, input, "rest", Date.now()));
+    announceTaskUpdate(user.id, result);
+    return result.nextRow ? { ...result.task, nextTask: toTask(result.nextRow, user.id) } : result.task;
+  },
+});
+registerSubtaskRoutes(taskEvents);
 
 // ---------- personal task reminders ----------
 
@@ -2539,7 +1924,7 @@ function trashTask(user: TaskActor, taskId: number): TaskRow {
   const existing = getTask(taskId);
   requireCan(user, existing.project_id, "edit-tasks");
   const now = Date.now();
-  q.trashTask.run(now, now, existing.id);
+  markTaskDeleted(existing.id, now);
   broadcast(existing.project_id, "task-removed", { taskId: existing.id, projectId: existing.project_id });
   return existing;
 }
@@ -2589,15 +1974,6 @@ function uncheckDoneTasks(user: TaskActor, projectId: number): TaskRow[] {
     return ids.map((id) => getTask(id));
   });
 }
-
-route("DELETE", "/api/tasks/:id", (_req, res, { user, params }) => {
-  trashTask(user, Number(params["id"]));
-  json(res, 204);
-}, { scope: "tasks:write" });
-
-route("POST", "/api/tasks/:id/restore", (_req, res, { user, params }) => {
-  json(res, 200, toTask(restoreTrashedTask(user, Number(params["id"])), user.id));
-}, { scope: "tasks:write" });
 
 // ---------- notes: Markdown pages in a project, or private (see shared/types.ts) ----------
 
@@ -2914,7 +2290,7 @@ function reconcileNoteTasks(actor: NoteActor, noteId: number, taskProjectId: num
 
   for (const t of removed) {
     allow();
-    q.trashTask.run(now, now, t.id);
+    markTaskDeleted(t.id, now);
     changes.deletedIds.push(t.id);
   }
 
@@ -3178,7 +2554,7 @@ function deleteNote(actor: NoteActor, id: number): NoteRow {
     if (tasks.length > 0) requireNoteTaskWrite(actor, tasks[0]!.project_id);
     if (links.length > 0) requireLinkContainer(actor, row.project_id);
     qNotes.softDelete.run(now, now, row.id);
-    for (const t of tasks) q.trashTask.run(now, now, t.id);
+    for (const t of tasks) markTaskDeleted(t.id, now);
     for (const l of links) qLinks.trash.run(now, l.id);
   });
   sendTo(noteAudience(row), "note-removed", { noteId: row.id, projectId: row.project_id });
@@ -4356,7 +3732,7 @@ const mcpService: McpService = {
       for (const id of taskIds) {
         const existing = getTask(id);
         requireCan(user, existing.project_id, "edit-tasks");
-        q.trashTask.run(now, now, existing.id);
+        markTaskDeleted(existing.id, now);
         const arr = grouped.get(existing.project_id) ?? [];
         arr.push(existing.id);
         grouped.set(existing.project_id, arr);
