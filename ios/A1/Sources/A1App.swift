@@ -39,8 +39,9 @@ struct A1App: App {
     // UI tests start signed out.
     if CommandLine.arguments.contains("-uiTestReset") {
       HTTPCookieStorage.shared.cookies?.forEach(HTTPCookieStorage.shared.deleteCookie)
-      // The session and its planning defaults (a break left on by hand changes the flow).
-      for key in ["a1.session", "a1.session.source", "a1.session.minutes", "a1.session.break"] {
+      // The session and its planning defaults (a break left on by hand changes the flow), the agenda, Hoy's sort.
+      for key in ["a1.session", "a1.session.source", "a1.session.minutes", "a1.session.break",
+                  "a1.agenda.enabled", "a1.agenda.layout", "a1.agenda.hidden", "a1.sort.today"] {
         UserDefaults.standard.removeObject(forKey: key)
       }
     }

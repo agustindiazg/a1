@@ -482,35 +482,25 @@ final class A1UITests: XCTestCase {
     shot("14-live-from-laptop")
   }
 
-  /// Próximos as a calendar: the week strip, the month, scheduling an undated task with a swipe, and
-  /// adding a task to another day.
-  func testPlanCalendar() async throws {
-    try skipOnPad()
-    let username = "cal_\(UUID().uuidString.prefix(8).lowercased())"
+  /// Signs up a new user over HTTP with `seed` tasks in their first project (`dueDate` as a day offset from
+  /// today, e.g. "+0"), then signs in to the app as them.
+  func signInWithTasks(_ seed: [[String: String]], prefix: String) async throws {
+    let username = "\(prefix)_\(UUID().uuidString.prefix(8).lowercased())"
     let password = "correct horse"
     let laptop = URLSession(configuration: .ephemeral)
     try await post(laptop, "/api/signup", ["username": username, "password": password])
     let (stateData, _) = try await laptop.data(from: server.appending(path: "/api/state"))
     let state = try JSONSerialization.jsonObject(with: stateData) as! [String: Any]
     let projectId = ((state["projects"] as! [[String: Any]]).first!["id"] as! Int)
-    func day(_ offset: Int) -> String {
-      let f = DateFormatter()
-      f.locale = Locale(identifier: "en_US_POSIX")
-      f.dateFormat = "yyyy-MM-dd"
-      return f.string(from: Calendar.current.date(byAdding: .day, value: offset, to: .now)!)
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = "yyyy-MM-dd"
+    for var body in seed {
+      if let offset = body["dueDate"].flatMap({ Int($0) }) {
+        body["dueDate"] = f.string(from: Calendar.current.date(byAdding: .day, value: offset, to: .now)!)
+      }
+      try await post(laptop, "/api/projects/\(projectId)/tasks", body)
     }
-    let seed: [[String: String]] = [
-      ["title": "Revisar propuesta", "dueDate": day(0), "dueTime": "10:00"],
-      ["title": "Llamar al contador", "dueDate": day(0)],
-      ["title": "Pagar alquiler", "dueDate": day(-2)],
-      ["title": "Reunión de equipo", "dueDate": day(1), "dueTime": "09:30"],
-      ["title": "Preparar demo", "dueDate": day(2)],
-      ["title": "Enviar factura", "dueDate": day(4)],
-      ["title": "Comprar regalo"],
-      ["title": "Leer informe Q4"],
-      ["title": "Ordenar escritorio"],
-    ]
-    for body in seed { try await post(laptop, "/api/projects/\(projectId)/tasks", body) }
 
     waitFor(app.textFields["Usuario"])
     app.textFields["Usuario"].tap()
@@ -520,31 +510,60 @@ final class A1UITests: XCTestCase {
     app.buttons["Iniciar sesión"].tap()
     waitFor(row("Próximos"))
     try await Task.sleep(for: .seconds(4))
+  }
+
+  /// Opens Próximos from Inicio (dismissing iOS's "Not Now" prompts on the way).
+  func openUpcoming() {
     let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     if let notNow = [app.buttons["Not Now"], springboard.buttons["Not Now"]].first(where: \.exists) { notNow.tap() }
-
     for _ in 0..<3 where !app.buttons["action.viewMode"].exists {
       if let notNow = [app.buttons["Not Now"], springboard.buttons["Not Now"]].first(where: \.exists) { notNow.tap() }
       app.staticTexts["Próximos"].firstMatch.tap()
       _ = app.buttons["action.viewMode"].waitForExistence(timeout: 3)
     }
     waitFor(app.buttons["action.viewMode"])
-    shot("cal-01-list")
-    // The choice is saved on the device: only switch when it's still the list.
+  }
+
+  /// Switches the open view to its calendar (the choice is saved on the device: only when it's still the list).
+  func showAsCalendar() {
     if app.buttons["action.viewMode"].value as? String == "Lista" {
       app.buttons["action.viewMode"].tap()
       waitFor(app.buttons["Calendario"])
       app.buttons["Calendario"].tap()
     }
     waitFor(app.buttons["calendar.month"])
+  }
+
+  /// The first element on screen whose label starts with `title` (the calendar keeps neighbouring days loaded).
+  func visibleRow(_ title: String) -> XCUIElement {
+    app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", title))
+      .allElementsBoundByIndex.first(where: { $0.isHittable })
+      ?? app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+  }
+
+  /// Próximos as a calendar: the week strip, the month, scheduling an undated task with a swipe, and
+  /// adding a task to another day.
+  func testPlanCalendar() async throws {
+    try skipOnPad()
+    try await signInWithTasks([
+      ["title": "Revisar propuesta", "dueDate": "0", "dueTime": "10:00"],
+      ["title": "Llamar al contador", "dueDate": "0"],
+      ["title": "Pagar alquiler", "dueDate": "-2"],
+      ["title": "Reunión de equipo", "dueDate": "1", "dueTime": "09:30"],
+      ["title": "Preparar demo", "dueDate": "2"],
+      ["title": "Enviar factura", "dueDate": "4"],
+      ["title": "Comprar regalo"],
+      ["title": "Leer informe Q4"],
+      ["title": "Ordenar escritorio"],
+    ], prefix: "cal")
+    openUpcoming()
+    shot("cal-01-list")
+    showAsCalendar()
     shot("cal-02-week-today")
 
     // Each day is a page and its neighbours are loaded too, so look only at what's on screen.
     func visible(_ query: XCUIElementQuery) -> XCUIElement {
       query.allElementsBoundByIndex.first(where: { $0.isHittable }) ?? query.firstMatch
-    }
-    func visibleRow(_ title: String) -> XCUIElement {
-      visible(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", title)))
     }
     // Swipes the day sideways just under the week strip, on the day's title rather than a task.
     func swipeDay(toNext: Bool) {
@@ -603,6 +622,85 @@ final class A1UITests: XCTestCase {
     XCTAssertTrue(visibleRow("Reunión de equipo").isHittable)
     XCTAssertFalse(visibleRow("Preparar demo").isHittable)
     shot("cal-08-swiped-back")
+  }
+
+  /// The device's calendar events in Próximos (made-up ones with `-uiTestAgenda`, so no permission prompt):
+  /// merged with the timed tasks by hour, then as their own section, a calendar hidden and the agenda turned off,
+  /// all from Ajustes › Calendario.
+  func testAgenda() async throws {
+    try skipOnPad()
+    app.terminate()
+    app.launchArguments = ["-uiTestReset", "-uiTestAgenda"]
+    app.launch()
+    try await signInWithTasks([
+      ["title": "Pagar luz", "dueDate": "0", "dueTime": "09:00"],
+      ["title": "Revisar propuesta", "dueDate": "0", "dueTime": "11:00"],
+      ["title": "Llamar al contador", "dueDate": "0"],
+      ["title": "Ordenar escritorio"],
+    ], prefix: "agenda")
+
+    // Hoy (sorted Manual): the events in a section of their own, above the tasks.
+    XCUIDevice.shared.system.open(URL(string: "a1://today")!)
+    if springboard.buttons["Open"].waitForExistence(timeout: 2) { springboard.buttons["Open"].tap() }
+    waitFor(app.staticTexts["Agenda"])
+    if springboard.buttons["Not Now"].waitForExistence(timeout: 2) { dismissSystemAlerts() }
+    XCTAssertLessThan(visibleRow("Revisión con cliente").frame.minY, visibleRow("Pagar luz").frame.minY)
+    shot("agenda-01-today")
+
+    // Hoy sorted by Hora: mixed by hour like a day in Próximos.
+    // The menu can miss a tap while the password alert is still fading out.
+    for _ in 0..<3 where !app.buttons["Hora"].exists {
+      app.buttons["action.sort"].tap()
+      _ = app.buttons["Hora"].waitForExistence(timeout: 2)
+    }
+    app.buttons["Hora"].tap()
+    waitFor(app.staticTexts["Sin hora"])
+    XCTAssertFalse(app.staticTexts["Agenda"].exists)
+    let todayByHour = ["Cumpleaños de Sofi", "Pagar luz", "Daily del estudio", "Revisar propuesta", "Revisión con cliente", "Llamar al contador"]
+    let todayYs = todayByHour.map { visibleRow($0).frame.minY }
+    XCTAssertEqual(todayYs, todayYs.sorted(), "order: \(zip(todayByHour, todayYs).map { "\($0) \($1)" })")
+    shot("agenda-02-today-by-hour")
+
+    tabBarButton("Inicio").tap()
+    openUpcoming()
+    showAsCalendar()
+
+    // Por hora (the default): the all-day event, then events and timed tasks by time, then the rest.
+    waitFor(app.staticTexts["Sin hora"])
+    let byHour = ["Cumpleaños de Sofi", "Pagar luz", "Daily del estudio", "Revisar propuesta", "Revisión con cliente", "Llamar al contador"]
+    let ys = byHour.map { visibleRow($0).frame.minY }
+    XCTAssertEqual(ys, ys.sorted(), "order: \(zip(byHour, ys).map { "\($0) \($1)" })")
+    shot("agenda-03-by-hour")
+
+    // Ajustes › Calendario: events in their own section, and without the Trabajo calendar.
+    tabBarButton("Perfil").tap()
+    waitFor(app.tabBars.buttons["Configuración"])
+    app.tabBars.buttons["Configuración"].tap()
+    waitFor(app.buttons["settings.calendar"])
+    app.buttons["settings.calendar"].tap()
+    waitFor(app.switches["agenda.toggle"])
+    row("Agenda aparte").tap()
+    row("Trabajo").tap()
+    shot("agenda-04-settings")
+
+    tabBarButton("Inicio").tap()
+    openUpcoming()
+    waitFor(app.staticTexts["Agenda"])
+    XCTAssertTrue(visibleRow("Cumpleaños de Sofi").exists)
+    XCTAssertFalse(visibleRow("Daily del estudio").exists)
+    XCTAssertFalse(app.staticTexts["Sin hora"].exists)
+    XCTAssertLessThan(visibleRow("Cumpleaños de Sofi").frame.minY, visibleRow("Pagar luz").frame.minY)
+    shot("agenda-05-separate")
+
+    // Turned off: Plan is back to tasks only.
+    tabBarButton("Perfil").tap()
+    waitFor(app.switches["agenda.toggle"])
+    app.switches["agenda.toggle"].switches.firstMatch.tap()
+    tabBarButton("Inicio").tap()
+    openUpcoming()
+    waitFor(visibleRow("Pagar luz"))
+    XCTAssertFalse(visibleRow("Cumpleaños de Sofi").exists)
+    shot("agenda-06-off")
   }
 
   /// "Nuevo tag…" from a task's sheet opens once and applies the tag. It used to drop and come back when

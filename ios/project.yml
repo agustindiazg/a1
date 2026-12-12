@@ -61,6 +61,8 @@ targets:
         UILaunchScreen: {}
         # The Session's Live Activity (lock screen and Dynamic Island).
         NSSupportsLiveActivities: true
+        # Plan shows the device's calendar events (Ajustes › Calendario), read-only.
+        NSCalendarsFullAccessUsageDescription: A1 muestra tus eventos en Próximos, junto a tus tareas. No los guarda ni los manda a ningún lado.
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         # iPad: every orientation, which also enables Split View, Slide Over and Stage Manager.
         UISupportedInterfaceOrientations~ipad:
