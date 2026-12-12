@@ -22,7 +22,7 @@ import { CustomizeMobileHome, MobileHomeRecents, useHomeRecents } from "@/compon
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { CustomViewDialog } from "@/components/CustomViewDialog";
 import { ConnectionBadge } from "@/components/Sidebar";
-import { isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
+import { formatTodaySubtitle, isDueTodayOrOverdue, isUpcoming } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
 import { projectColorVar } from "@/lib/project-style";
 import { actions, prefsOf, useStore } from "@/lib/store";
@@ -108,33 +108,36 @@ export function ProjectsHomeView() {
       </header>
 
       {/* Smart views 2-column grid */}
-      <div className="grid grid-cols-2 gap-3">
+      <div className="app-home-shortcuts grid grid-cols-2 gap-3">
         <button
           type="button"
           className="ios-smart-tile"
+          data-home-shortcut="today"
           onClick={() => actions.selectView("today")}
         >
           <div className="flex items-center justify-between">
-            <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--app-tint)] text-[var(--app-tint-foreground)]">
+            <span className="app-home-shortcut-icon inline-flex size-8 items-center justify-center rounded-full bg-[var(--app-tint)] text-[var(--app-tint-foreground)]">
               <CalendarIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
             </span>
-            <span className="text-[24px] leading-none font-bold tracking-tight tabular-nums">{todayCount}</span>
+            <span className="app-home-count text-[24px] leading-none font-bold tracking-tight tabular-nums">{todayCount}</span>
           </div>
-          <span className="text-[14px] font-semibold text-muted-foreground">{t("nav.today", locale)}</span>
+          <span className="app-home-label text-[14px] font-semibold text-muted-foreground">{t("nav.today", locale)}</span>
+          <span className="android-only app-home-date">{formatTodaySubtitle(locale)}</span>
         </button>
 
         <button
           type="button"
           className="ios-smart-tile"
+          data-home-shortcut="upcoming"
           onClick={() => actions.selectView("upcoming")}
         >
           <div className="flex items-center justify-between">
-            <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-red)] text-white">
+            <span className="app-home-shortcut-icon inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-red)] text-white">
               <CalendarDaysIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
             </span>
-            <span className="text-[24px] leading-none font-bold tracking-tight tabular-nums">{upcomingCount}</span>
+            <span className="app-home-count text-[24px] leading-none font-bold tracking-tight tabular-nums">{upcomingCount}</span>
           </div>
-          <span className="text-[14px] font-semibold text-muted-foreground">{t("nav.upcoming", locale)}</span>
+          <span className="app-home-label text-[14px] font-semibold text-muted-foreground">{t("nav.upcoming", locale)}</span>
         </button>
 
         {hasSharedProject ? (
@@ -142,45 +145,48 @@ export function ProjectsHomeView() {
             <button
               type="button"
               className="ios-smart-tile"
+              data-home-shortcut="all"
               onClick={() => actions.selectView("all")}
             >
               <div className="flex items-center justify-between">
-                <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-gray)] text-white">
+                <span className="app-home-shortcut-icon inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-gray)] text-white">
                   <InboxIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
                 </span>
-                <span className="text-[24px] leading-none font-bold tracking-tight tabular-nums">{allOpenCount}</span>
+                <span className="app-home-count text-[24px] leading-none font-bold tracking-tight tabular-nums">{allOpenCount}</span>
               </div>
-              <span className="text-[14px] font-semibold text-muted-foreground">{t("nav.all", locale)}</span>
+              <span className="app-home-label text-[14px] font-semibold text-muted-foreground">{t("nav.all", locale)}</span>
             </button>
 
             <button
               type="button"
               className="ios-smart-tile"
+              data-home-shortcut="assigned"
               onClick={() => actions.selectView("assigned")}
             >
               <div className="flex items-center justify-between">
-                <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-purple)] text-white">
+                <span className="app-home-shortcut-icon inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-purple)] text-white">
                   <UserCheckIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
                 </span>
-                <span className="text-[24px] leading-none font-bold tracking-tight tabular-nums">{assignedCount}</span>
+                <span className="app-home-count text-[24px] leading-none font-bold tracking-tight tabular-nums">{assignedCount}</span>
               </div>
-              <span className="text-[14px] font-semibold text-muted-foreground">{t("nav.assigned", locale)}</span>
+              <span className="app-home-label text-[14px] font-semibold text-muted-foreground">{t("nav.assigned", locale)}</span>
             </button>
           </>
         ) : (
           <button
             type="button"
             className="ios-smart-tile col-span-2"
+            data-home-shortcut="all"
             onClick={() => actions.selectView("all")}
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-gray)] text-white">
+                <span className="app-home-shortcut-icon inline-flex size-8 items-center justify-center rounded-full bg-[var(--project-gray)] text-white">
                   <InboxIcon aria-hidden="true" className="size-4.5 stroke-[2.1]" />
                 </span>
-                <span className="text-[15px] font-semibold text-foreground">{t("nav.all", locale)}</span>
+                <span className="app-home-label text-[15px] font-semibold text-foreground">{t("nav.all", locale)}</span>
               </div>
-              <span className="text-[20px] leading-none font-bold tracking-tight tabular-nums">{allOpenCount}</span>
+              <span className="app-home-count text-[20px] leading-none font-bold tracking-tight tabular-nums">{allOpenCount}</span>
             </div>
           </button>
         )}
@@ -193,7 +199,7 @@ export function ProjectsHomeView() {
         <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
           {t("views.section", locale)}
         </h2>
-        <div className="ios-grouped-card">
+        <div className="ios-grouped-card app-connected-list">
           {customViews.map((v) => {
             const names = v.projectIds.map((id) => projects.get(id)?.name).filter(Boolean).join(" · ");
             const count = v.projectIds.reduce((sum, id) => sum + (openCounts.get(id) ?? 0), 0);
@@ -233,12 +239,12 @@ export function ProjectsHomeView() {
       </section>
 
       {/* My projects inset grouped card + dedicated New Project CTA */}
-      <section className="flex flex-col gap-2.5">
+      <section className="app-home-projects flex flex-col gap-2.5">
         <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
           {t("projects.myProjects", locale)}
         </h2>
         {activeProjects.length > 0 && (
-          <div className="ios-grouped-card">
+          <div className="app-home-project-rows ios-grouped-card app-connected-list">
             {activeProjects.map((l) => (
               <HomeProjectRow
                 key={l.id}
@@ -253,16 +259,18 @@ export function ProjectsHomeView() {
           </div>
         )}
 
-        <div className="ios-grouped-card">
+        <div className="app-home-create-project ios-grouped-card">
           <button
             type="button"
+            aria-label={t("nav.newProject", locale)}
+            title={t("nav.newProject", locale)}
             onClick={() => setCreatingProject(true)}
             className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left text-[16px] font-semibold text-[var(--app-tint)] active:bg-muted/50"
           >
             <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--app-accent-soft)] text-[var(--app-tint)]">
               <PlusIcon aria-hidden="true" className="size-4.5 stroke-[2.35]" />
             </span>
-            <span>{t("nav.newProject", locale)}</span>
+            <span className="app-home-create-label">{t("nav.newProject", locale)}</span>
           </button>
         </div>
       </section>
@@ -277,7 +285,7 @@ export function ProjectsHomeView() {
             </span>
           </CollapsibleTrigger>
           <CollapsiblePanel>
-            <div className="ios-grouped-card">
+            <div className="ios-grouped-card app-connected-list">
               {archivedProjects.map((l) => (
                 <HomeProjectRow
                   key={l.id}

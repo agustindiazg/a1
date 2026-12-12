@@ -109,10 +109,10 @@ function LinkEditor({ projectId, link, onClose }: { projectId: number | null; li
         <DrawerBackdrop className="bg-black/35" />
         <DrawerContent className="ios-sheet ios-capture-sheet">
           <div className="flex shrink-0 flex-col items-center pt-2.5 pb-1.5"><DrawerHandle aria-label={sheetTitle} /></div>
-          <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-1 pb-3">
+          <div className="app-capture-header flex shrink-0 items-center justify-between gap-3 px-5 pt-1 pb-3">
             <DrawerClose className="ios-sheet-close" disabled={pending} aria-label={t("common.cancel", locale)}><XIcon aria-hidden="true" /></DrawerClose>
             <DrawerTitle className="text-[17px] font-semibold tracking-[-0.015em]">{sheetTitle}</DrawerTitle>
-            <button type="submit" form={formId} disabled={pending || !canSave} aria-label={submitLabel} className="ios-sheet-confirm"><CheckIcon aria-hidden="true" /></button>
+            <button type="submit" form={formId} disabled={pending || !canSave} aria-label={submitLabel} className="ios-sheet-confirm"><CheckIcon aria-hidden="true" /><span className="android-only">{t("common.save", locale)}</span></button>
           </div>
           {form}
         </DrawerContent>
@@ -252,7 +252,7 @@ function LinkRow({ link, showPlace = false }: { link: SavedLink; showPlace?: boo
 export function LinkList({ links, onCreate, showPlace }: { links: SavedLink[]; onCreate?: () => void; showPlace?: boolean }) {
   const locale = useLocale();
   return (
-    <div className="ios-grouped-card">
+    <div className="ios-grouped-card app-connected-list">
       {links.map((link) => <LinkRow key={`${link.id}:${link.projectId}`} link={link} showPlace={showPlace} />)}
       {onCreate && <GroupedCreateRow label={t("links.new", locale)} onClick={onCreate} />}
     </div>

@@ -239,6 +239,7 @@ export function App() {
                         : mobileActionKind === "link" ? actions.openLinkComposer() : actions.setCaptureOpen(true)
                   }
                   className={cn("mobile-glass-fab liquid-glass", view === "settings" && "app-action-current")}
+                  data-action-kind={mobileActionKind}
                 >
                   {mobileActionKind === "settings" ? (
                     <SettingsIcon aria-hidden="true" />
@@ -246,6 +247,11 @@ export function App() {
                     <SquarePenIcon aria-hidden="true" />
                   ) : (
                     <PlusIcon aria-hidden="true" />
+                  )}
+                  {mobileActionKind !== "settings" && (
+                    <span className="android-only" aria-hidden="true">
+                      {t(mobileActionKind === "note" ? "notes.new" : mobileActionKind === "link" ? "links.new" : "task.new", locale)}
+                    </span>
                   )}
                 </button>
               </div>

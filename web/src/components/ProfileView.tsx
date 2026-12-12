@@ -112,7 +112,7 @@ export function ProfileView() {
         {locale === "es" ? "Administración" : "Administration"}
       </button>}
       {/* Settings tucked cleanly inside Profile */}
-      <section className="ios-grouped-card">
+      <section className="ios-grouped-card app-connected-list">
         <button
           type="button"
           onClick={() => actions.openSettings()}
@@ -153,7 +153,7 @@ export function ProfileView() {
       </section>
 
       {/* Sign out */}
-      <section className="ios-grouped-card">
+      <section className="ios-grouped-card app-connected-list">
         <button
           type="button"
           onClick={() => {

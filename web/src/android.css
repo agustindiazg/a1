@@ -1,5 +1,6 @@
 /* Mobile Android presentation only. The default iPhone dock and desktop shell stay unchanged. */
-.mobile-tab-label {
+.mobile-tab-label,
+.android-only {
   display: none;
 }
 
@@ -20,7 +21,11 @@
     --ui-ring: var(--app-tint);
     --ui-destructive: light-dark(#ba1a1a, #ffb4ab);
 
-    --android-bar-height: calc(72px + env(safe-area-inset-bottom));
+    --android-nav-height: 64px;
+    --android-bar-height: calc(var(--android-nav-height) + env(safe-area-inset-bottom));
+    --android-connected-edge: 24px;
+    --android-connected-inner: 5px;
+    --android-press-ease: cubic-bezier(0.2, 0.75, 0.35, 1.2);
     --android-fab-space: 84px;
     --android-surface-low: light-dark(#f2f3fa, #1a1d24);
     --android-bar-surface: light-dark(#ebedf6, #232731);
@@ -119,7 +124,7 @@
     background: var(--app-row-selected);
   }
 
-  [data-mobile-platform="android"] :is(.ios-grouped-row + .ios-grouped-row, .task-list-ul > li + li)::before {
+  [data-mobile-platform="android"] .ios-grouped-row + .ios-grouped-row::before {
     left: 16px;
     right: 16px;
     height: 1px;
@@ -159,6 +164,193 @@
     line-height: 1.85rem;
     font-weight: 450;
     letter-spacing: 0;
+  }
+
+  /* Expressive Home: one focal action, then connected shortcuts instead of four equal cards. */
+  [data-mobile-platform="android"] .app-home-shortcuts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px;
+  }
+
+  [data-mobile-platform="android"] .app-home-shortcuts:has([data-home-shortcut="assigned"]) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  [data-mobile-platform="android"] .app-home-shortcuts [data-home-shortcut] {
+    grid-column: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 30px auto;
+    gap: 3px 4px;
+    align-content: start;
+    min-height: 72px;
+    padding: 10px 12px;
+    border-radius: 5px;
+    color: var(--ui-foreground);
+    transition: border-radius 180ms var(--android-press-ease);
+  }
+
+  [data-mobile-platform="android"] .app-home-shortcuts [data-home-shortcut] > div,
+  [data-mobile-platform="android"] .app-home-shortcuts [data-home-shortcut] > div > div {
+    display: contents;
+  }
+
+  [data-mobile-platform="android"] .app-home-shortcuts .app-home-shortcut-icon {
+    grid-area: 1 / 1;
+    width: 28px;
+    height: 28px;
+    background: transparent;
+    color: inherit;
+  }
+
+  [data-mobile-platform="android"] .app-home-shortcuts .app-home-count {
+    grid-area: 1 / 2;
+    align-self: center;
+    font-size: 1.15rem;
+    font-weight: 650;
+    letter-spacing: normal;
+    color: inherit;
+  }
+
+  [data-mobile-platform="android"] .app-home-shortcuts .app-home-label {
+    grid-area: 2 / 1 / 3 / -1;
+    min-width: 0;
+    font-size: 0.8rem;
+    line-height: 1.2;
+    font-weight: 600;
+    color: inherit;
+    overflow-wrap: anywhere;
+  }
+
+  [data-mobile-platform="android"] .app-home-shortcuts [data-home-shortcut="upcoming"] {
+    border-start-start-radius: 22px;
+    border-end-start-radius: 22px;
+  }
+
+  [data-mobile-platform="android"] .app-home-shortcuts [data-home-shortcut]:last-child {
+    border-start-end-radius: 22px;
+    border-end-end-radius: 22px;
+  }
+
+  [data-mobile-platform="android"] .app-home-shortcuts [data-home-shortcut="today"] {
+    grid-column: 1 / -1;
+    grid-template-rows: 36px min-content min-content;
+    align-content: center;
+    min-height: 132px;
+    margin-bottom: 7px;
+    padding: 16px 20px;
+    gap: 6px 14px;
+    border-radius: 28px;
+    background: var(--android-tonal);
+    color: var(--android-tonal-ink);
+  }
+
+  [data-mobile-platform="android"] [data-home-shortcut="today"] .app-home-shortcut-icon {
+    width: 36px;
+    height: 36px;
+    background: var(--app-tint);
+    color: var(--app-tint-foreground);
+  }
+
+  [data-mobile-platform="android"] [data-home-shortcut="today"] .app-home-label {
+    grid-area: 2 / 1;
+    font-size: 1.4rem;
+    font-weight: 600;
+  }
+
+  [data-mobile-platform="android"] [data-home-shortcut="today"] .app-home-date {
+    display: block;
+    grid-area: 3 / 1;
+    font-size: 0.78rem;
+    line-height: 1.25;
+    font-weight: 450;
+  }
+
+  [data-mobile-platform="android"] [data-home-shortcut="today"] .app-home-count {
+    grid-area: 1 / 2 / 4 / 3;
+    font-size: clamp(2.5rem, 12vw, 3.5rem);
+    letter-spacing: -0.04em;
+  }
+
+  [data-mobile-platform="android"] .app-home-shortcuts [data-home-shortcut]:active {
+    border-radius: 14px;
+  }
+
+  /* Create a project from its section header; keep the primary task action separate. */
+  [data-mobile-platform="android"] .app-home-projects {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title create" "rows rows";
+    align-items: center;
+    row-gap: 4px;
+  }
+
+  [data-mobile-platform="android"] .app-home-projects h2 {
+    grid-area: title;
+  }
+
+  [data-mobile-platform="android"] .app-home-project-rows {
+    grid-area: rows;
+  }
+
+  [data-mobile-platform="android"] .app-home-create-project {
+    grid-area: create;
+    border-radius: 9999px;
+    background: transparent;
+  }
+
+  [data-mobile-platform="android"] .app-home-create-project button {
+    min-height: 44px;
+    gap: 5px;
+    padding: 0 12px;
+    border-radius: 9999px;
+    background: var(--android-tonal);
+    color: var(--android-tonal-ink);
+    font-size: 0.8rem;
+  }
+
+  [data-mobile-platform="android"] .app-home-create-project button > span:first-child {
+    width: 18px;
+    height: 18px;
+    background: transparent;
+  }
+
+  /* Segmented lists share a surface role, with larger outer corners and small joins. */
+  [data-mobile-platform="android"] :is(.app-connected-list, .task-list-group) {
+    background: transparent;
+    border-radius: 0;
+    overflow: visible;
+  }
+
+  [data-mobile-platform="android"] :is(.app-connected-list, .task-list-ul) {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  [data-mobile-platform="android"] :is(.app-connected-list > *, .task-list-ul > li) {
+    background: var(--android-list-surface);
+    border-radius: var(--android-connected-inner);
+    overflow: hidden;
+    transition: border-radius 180ms var(--android-press-ease);
+  }
+
+  [data-mobile-platform="android"] :is(.app-connected-list > :first-child, .task-list-ul > li:first-child) {
+    border-start-start-radius: var(--android-connected-edge);
+    border-start-end-radius: var(--android-connected-edge);
+  }
+
+  [data-mobile-platform="android"] :is(.app-connected-list > :last-child, .task-list-ul > li:last-child) {
+    border-end-start-radius: var(--android-connected-edge);
+    border-end-end-radius: var(--android-connected-edge);
+  }
+
+  [data-mobile-platform="android"] :is(.app-connected-list > .ios-grouped-row + .ios-grouped-row, .task-list-ul > li + li)::before {
+    display: none;
+  }
+
+  [data-mobile-platform="android"] :is(.app-connected-list > .ios-grouped-row, .task-list-ul > li):active {
+    border-radius: 14px;
   }
 
   /* Shared controls: keep component behavior and render Material shapes, emphasis and state. */
@@ -262,6 +454,10 @@
     background: var(--app-sheet-bg);
   }
 
+  [data-mobile-platform="android"] .app-field-caption + input:not([type="url"])::placeholder {
+    color: transparent;
+  }
+
   [data-mobile-platform="android"] .app-form-field:focus-within .app-field-caption {
     color: var(--app-tint);
   }
@@ -360,7 +556,7 @@
   [data-mobile-platform="android"] .mobile-glass-tabs {
     width: 100%;
     max-width: none;
-    height: 72px;
+    height: var(--android-nav-height);
     padding: 0 max(4px, env(safe-area-inset-right)) 0 max(4px, env(safe-area-inset-left));
     border-radius: 0;
     gap: 0;
@@ -382,17 +578,22 @@
   }
 
   [data-mobile-platform="android"] .mobile-tab-icon {
-    width: min(100% - 4px, 58px);
-    height: 32px;
+    width: min(100% - 4px, 60px);
+    height: 30px;
     align-items: center;
     justify-content: center;
     border-radius: 9999px;
     color: var(--android-tonal-ink);
+    transition: border-radius 180ms var(--android-press-ease), background-color 130ms ease;
   }
 
   [data-mobile-platform="android"] .mobile-glass-tab[aria-current] .mobile-tab-icon,
   [data-mobile-platform="android"] .mobile-glass-tab:active .mobile-tab-icon {
     background: var(--android-tonal);
+  }
+
+  [data-mobile-platform="android"] .mobile-glass-tab:active .mobile-tab-icon {
+    border-radius: 12px;
   }
 
   [data-mobile-platform="android"] .mobile-tab-icon > .bg-warning {
@@ -426,6 +627,24 @@
     color: var(--android-tonal-ink);
     background: var(--android-tonal);
     box-shadow: 0 4px 12px rgb(0 0 0 / 18%);
+    transition: border-radius 180ms var(--android-press-ease), opacity 140ms ease;
+  }
+
+  [data-mobile-platform="android"] .mobile-glass-fab:not([data-action-kind="settings"]) {
+    width: auto;
+    max-width: calc(100% - 32px);
+    gap: 8px;
+    padding-inline: 16px 22px;
+    font-weight: 600;
+  }
+
+  [data-mobile-platform="android"] .mobile-glass-fab .android-only {
+    display: inline;
+  }
+
+  [data-mobile-platform="android"] .mobile-glass-fab:active:not(:disabled) {
+    transform: none;
+    border-radius: 28px;
   }
 
   /* No floating action inside Settings: it would only reopen the same screen. */
@@ -467,8 +686,43 @@
   }
 
   [data-mobile-platform="android"] .ios-sheet .ios-sheet-confirm {
-    background: var(--android-tonal);
-    color: var(--android-tonal-ink);
+    background: var(--app-tint);
+    color: var(--app-tint-foreground);
+  }
+
+  [data-mobile-platform="android"] .app-capture-header {
+    justify-content: flex-start;
+    gap: 8px;
+    padding-inline: 12px 20px;
+  }
+
+  [data-mobile-platform="android"] .app-capture-header [data-slot="drawer-title"] {
+    flex: 1;
+    min-width: 0;
+  }
+
+  [data-mobile-platform="android"] .app-capture-header .ios-sheet-confirm {
+    width: auto;
+    min-height: 44px;
+    height: auto;
+    padding: 0 16px;
+    border-radius: 9999px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    transition: border-radius 180ms var(--android-press-ease), opacity 140ms ease;
+  }
+
+  [data-mobile-platform="android"] .app-capture-header .ios-sheet-confirm:active:not(:disabled) {
+    transform: none;
+    border-radius: 14px;
+  }
+
+  [data-mobile-platform="android"] .app-capture-header .ios-sheet-confirm > svg {
+    display: none;
+  }
+
+  [data-mobile-platform="android"] .app-capture-header .ios-sheet-confirm .android-only {
+    display: inline;
   }
 
   [data-mobile-platform="android"] .ios-sheet :is(.ios-sheet-close, .ios-sheet-confirm) svg {
@@ -489,5 +743,14 @@
 
   [data-mobile-platform="android"] body:has(.mobile-glass-dock) :is([data-slot="toast-region"], .pwa-update-banner) {
     bottom: max(calc(var(--keyboard-inset, 0px) + 12px), calc(var(--android-bar-height) + var(--android-fab-space)));
+  }
+}
+
+@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
+  [data-mobile-platform="android"] :is(
+    .mobile-tab-icon, .mobile-glass-fab, .app-home-shortcuts [data-home-shortcut],
+    .app-connected-list > *, .task-list-ul > li, .app-capture-header .ios-sheet-confirm
+  ) {
+    transition: none;
   }
 }

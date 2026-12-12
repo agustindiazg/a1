@@ -173,7 +173,7 @@ export function MobileCapture({ userId }: { userId: number }) {
         {step === "form" ? (
           <>
             {/* Native iOS Reminders-style sheet header: × close | Title | ✓ confirm */}
-            <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-1 pb-3">
+            <div className="app-capture-header flex shrink-0 items-center justify-between gap-3 px-5 pt-1 pb-3">
               <DrawerClose className="ios-sheet-close" disabled={pending} aria-label={t("common.cancel", locale)}>
                 <XIcon aria-hidden="true" />
               </DrawerClose>
@@ -186,6 +186,7 @@ export function MobileCapture({ userId }: { userId: number }) {
                 className="ios-sheet-confirm"
               >
                 <CheckIcon aria-hidden="true" />
+                <span className="android-only">{t("common.save", locale)}</span>
               </button>
             </div>
 
