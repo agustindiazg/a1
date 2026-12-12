@@ -13,6 +13,7 @@
     "dev:web": "vite",
     "build": "vite build",
     "start": "node --disable-warning=ExperimentalWarning server/index.ts",
+    "check": "npm run typecheck && npm test && npm run build",
     "typecheck": "tsc -p tsconfig.web.json && tsc -p tsconfig.server.json && tsc -p tsconfig.web-tests.json && tsc -p tsconfig.e2e.json",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\"",
     "lint": "node --disable-warning=ExperimentalWarning scripts/lint.ts",

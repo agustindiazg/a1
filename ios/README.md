@@ -18,13 +18,16 @@ ios/
 
 ## Run it
 
+Start at the repository root. The subshell keeps the server command in that directory.
+
 ```sh
 brew install xcodegen
-cd ios && xcodegen && open A1.xcodeproj
-npm run dev:server        # in the repo root: API on :3000
+(cd ios && xcodegen && open A1.xcodeproj)
+npm run dev:server
 ```
 
 Pick "My Mac" or an iPhone/iPad simulator and run. Debug builds use `http://localhost:3000`. Release builds use production (`A1_SERVER_URL` in `project.yml`).
+For screen changes, follow the [Apple UI and build rules](CLAUDE.md) from the `ios/` directory.
 
 ## TestFlight
 
@@ -36,13 +39,21 @@ The build number is the commit count, so each upload needs a new commit. Commits
 
 ## Tests
 
-`A1Kit` builds and tests with SwiftPM. If `xcode-select` still points at the Command Line Tools, prefix the commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`:
+Run A1Kit tests from the repository root. If `xcode-select` points at the Command Line Tools,
+set `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` in the terminal running Swift.
 
 ```sh
-cd ios/A1Kit
-swift test                                            # parser and model tests
-PORT=3917 DATABASE_PATH=:memory: npm start &          # from the repo root
-A1_TEST_SERVER=http://localhost:3917 swift test       # adds live tests against a real server
+swift test --package-path ios/A1Kit
+```
+
+To include live tests, use two terminals at the repository root. Stop the server with Ctrl+C afterwards.
+
+```sh
+# Terminal 1
+BIND_HOST=127.0.0.1 PORT=3917 DATABASE_PATH=:memory: npm start
+
+# Terminal 2
+A1_TEST_SERVER=http://127.0.0.1:3917 swift test --package-path ios/A1Kit
 ```
 
 End-to-end UI tests (`A1UITests`) drive the real app in a simulator against the dev server on `:3000`. Run them on an iPhone and on an iPad simulator: each layout has its own tests and skips the other's. They cover the calendar view (week, month, scheduling an undated task, adding to a day, swiping between days, and the device's calendar events by hour or in their own section), notes (a checkbox line typed in a note becomes a task in "My tasks"), the guest flow (projects home, "+" new task, tap to complete, the task and project menus, delete and undo, project settings, share and invite link, Today, Search), the Perfil tab and settings, search from the top bar, the iPad sidebar (projects, new task, task menu, Hoy, search, profile, rotation), and a task written from "another device" over HTTP showing up live in the app:

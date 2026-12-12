@@ -21,9 +21,11 @@ One droplet (Ubuntu 24.04, NYC3) runs the app container behind Caddy. Everything
 
 ## Deploying
 
-Every push to `main` runs `.github/workflows/deploy.yml`: tests, builds the image on GitHub, streams it to the
-droplet over SSH (`docker save | docker load`), copies `deploy/*`, snapshots the database
-(`backups/pre-deploy-<sha>.db.gz`), runs `docker compose up -d`, reloads Caddy, then checks `/api/health`. It needs three repository secrets:
+The [production workflow](../.github/workflows/deploy.yml) runs on pushes to `main` unless all changes
+are under `ios/` or in `.github/workflows/testflight.yml`. It runs the tests, builds the image on GitHub,
+streams it to the droplet over SSH (`docker save | docker load`), copies the deployment files, snapshots
+the database (`backups/pre-deploy-<sha>.db.gz`), runs `docker compose up -d`, reloads Caddy and checks
+`/api/health`. It uses three repository secrets.
 
 | Secret | Value |
 |---|---|
@@ -75,3 +77,39 @@ docker compose stop app
 gunzip -c backups/todo-YYYY-MM-DD.db.gz > data/todo.db && rm -f data/todo.db-wal data/todo.db-shm
 docker compose start app
 ```
+
+## Running the Docker image
+
+Build from the repository root. This example binds the app to loopback and keeps the SQLite
+database in a named volume across restarts.
+
+```sh
+docker build -t a1-todo .
+docker run -p 127.0.0.1:3000:3000 -v a1data:/data a1-todo
+```
+
+Use HTTPS for the deployed app. The PWA and service worker need a secure context.
+The [Dockerfile](../Dockerfile) sets the following defaults.
+
+| Variable | Image default | Notes |
+| --- | --- | --- |
+| `PORT` | `3000` | HTTP port inside the container |
+| `DATABASE_PATH` | `/data/todo.db` | Mount persistent storage at `/data`. Outside Docker, Node defaults to `data/todo.db`. |
+| `NODE_ENV` | `production` | Cookies use `Secure` by default. Behind a trusted proxy the server checks `X-Forwarded-Proto`. |
+| `TRUST_PROXY` | Unset | Leave unset for direct connections. Proxy settings affect per-IP rate limits. |
+
+Use `TRUST_PROXY=1` behind a single trusted proxy that appends the client IP to
+`X-Forwarded-For`. Use `TRUST_PROXY=cloudflare` only when all requests reach the origin
+through Cloudflare, which sets `CF-Connecting-IP`.
+
+### Scaling beyond one instance
+
+Live events are fanned out in memory, so run **a single instance** for now.
+To scale out, move to Postgres and replace `sendTo()` in `server/index.ts` with Postgres `LISTEN/NOTIFY` (or Redis pub/sub). The client doesn't change.
+
+## Temporary Links test environment
+
+The [Render blueprint](../render.yaml) targets the `poc/links` branch. It is separate from the shared dev environment.
+
+[Deploy the Links branch to Render](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fagustindiazg%2Fa1%2Ftree%2Fpoc%2Flinks).
+Create a new Free service and set `A1_UAT_KEY` to a unique access key of at least 16 printable ASCII characters (no spaces). On the assigned HTTPS URL, enter username `uat` and that key, then use A1's guest mode. The separate SQLite database contains no production data and is lost when Render replaces the free instance. Do not reuse production passwords or import real data.
