@@ -68,7 +68,7 @@ export function NotesHomeView() {
       </header>
 
       {groups.total > 0 && (
-        <label className="app-search flex h-10 items-center gap-2 rounded-xl bg-[var(--app-surface)] px-3 text-muted-foreground md:h-9 md:rounded-lg md:border md:bg-background">
+        <label className="flex h-10 items-center gap-2 rounded-xl bg-[var(--app-surface)] px-3 text-muted-foreground md:h-9 md:rounded-lg md:border md:bg-background">
           <SearchIcon aria-hidden="true" className="size-4 shrink-0" />
           <input
             type="search"

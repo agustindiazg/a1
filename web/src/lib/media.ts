@@ -26,12 +26,6 @@ export function useIsMobile(): boolean {
   return useSyncExternalStore(subscribeMobile, snapshotMobile, () => false);
 }
 
-/** Android's compact web presentation uses the same platform marker as the stylesheet. */
-export function useIsAndroidMobile(): boolean {
-  const mobile = useIsMobile();
-  return mobile && typeof document !== "undefined" && document.documentElement.dataset["mobilePlatform"] === "android";
-}
-
 /** Reactive match for wide desktop viewports (>= 1024px) where 3 panes fit comfortably. */
 export function useIsWideDesktop(): boolean {
   return useSyncExternalStore(subscribeWide, snapshotWide, () => true);

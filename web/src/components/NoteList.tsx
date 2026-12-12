@@ -58,7 +58,7 @@ export function NoteList({
   const locale = useLocale();
   if (notes.length === 0 && !onCreate) return null;
   return (
-    <div className="ios-grouped-card app-connected-list">
+    <div className="ios-grouped-card">
       {notes.map((n) => (
         <NoteRow key={n.id} note={n} snippet={snippets?.get(n.id)} />
       ))}

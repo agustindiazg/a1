@@ -20,19 +20,6 @@ export function savedDensity(): Density {
 
 const desktopThemeColor = { light: "#ffffff", dark: "#161719" } as const;
 const mobileThemeColor = { light: "#f2f2f7", dark: "#000000" } as const;
-const androidThemeColor = { light: "#f9f9ff", dark: "#111318" } as const;
-const androidDevThemeColor = { light: "#f8f4e3", dark: "#17150e" } as const;
-
-export function applyBrowserThemeColor(theme: Theme): void {
-  const { mobilePlatform, env } = document.documentElement.dataset;
-  const mobile = matchMedia("(max-width: 767px)").matches;
-  const colors = !mobile ? desktopThemeColor : mobilePlatform !== "android" ? mobileThemeColor
-    : env === "dev" ? androidDevThemeColor : androidThemeColor;
-  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
-    const scheme = meta.media.includes("dark") ? "dark" : "light";
-    meta.content = colors[theme === "system" ? scheme : theme];
-  }
-}
 
 /**
  * `color-scheme` switches native controls and scrollbars. `data-theme` switches the tokens:
@@ -48,7 +35,11 @@ export function applyTheme(theme: Theme): void {
   root.style.colorScheme = theme === "system" ? "light dark" : theme;
   if (theme === "system") delete root.dataset["theme"];
   else root.dataset["theme"] = theme;
-  applyBrowserThemeColor(theme);
-  getComputedStyle(root).color; // apply the new colors while transitions are off
+  const colors = matchMedia("(max-width: 767px)").matches ? mobileThemeColor : desktopThemeColor;
+  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+    const scheme = meta.media.includes("dark") ? "dark" : "light";
+    meta.content = colors[theme === "system" ? scheme : theme];
+  }
+   getComputedStyle(root).color; // apply the new colors while transitions are off
   requestAnimationFrame(() => freeze.remove());
 }
