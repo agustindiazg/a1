@@ -11,7 +11,7 @@ const rules: [RegExp, string[]][] = [
   [documentation, ["docs"]],
   [/^\.github\/(workflows\/(apple|browser|ci)\.yml|dependabot\.yml)$/, ["tooling"]],
   [/^test\/contract\//, ["api-contract"]],
-  [/^test\/model\//, ["web-store-model"]],
+  [/^test\/model\//, ["web-store-*"]],
   [/^test\/fixtures\/view-route\./, ["web-view-route"]],
   [/^ios\//, ["api-contract"]],
   [
@@ -66,7 +66,7 @@ const rules: [RegExp, string[]][] = [
   ],
   [/^shared\/tags\.ts$/, ["tags", "mcp-tags", "links", "notes", "api-contract"]],
   [
-    /^web\/src\/lib\/(store|store-entities|api-paths|offline|outbox|temp-ids)\.ts$/,
+    /^web\/src\/lib\/(store|store-entities|store-events|live-sync|api-paths|offline|outbox|temp-ids)\.ts$/,
     ["web-*", "client-op-keys", "realtime"],
   ],
   [/^web\/src\/lib\/note-/, ["web-note-*", "note*", "text-merge"]],

@@ -7,6 +7,8 @@ import { t, tf } from "./i18n";
 import { formatDueDate, localTimezone } from "./dates";
 import { toast } from "@/components/ui/toaster";
 import { api, ApiRequestError, setUnauthorizedHandler, UnauthorizedError } from "./api";
+import { LiveSync, type ConnectionStatus } from "./live-sync";
+import { storeEvents } from "./store-events";
 import { Outbox, queuedCreation, queuedDeletion, subtaskIdsOf } from "./outbox";
 import { normalizeProject } from "./project-style";
 import { isOneOf } from "../../../shared/decode.ts";
@@ -60,7 +62,6 @@ import {
   type RecurrenceRule,
   type ReminderInput,
   type SessionInfo,
-  type ServerEventName,
   START_VIEWS,
   type StartView,
   type ServerEvents,
@@ -75,7 +76,7 @@ import {
   type UserSearchResult,
 } from "../../../shared/types.ts";
 
-export type ConnectionStatus = "connecting" | "live" | "offline";
+export type { ConnectionStatus } from "./live-sync";
 
 export type ProjectDialog = { kind: "share" | "rename" | "settings" | "transfer-leave"; projectId: number };
 
@@ -855,8 +856,6 @@ function isSubtaskAnswer(res: unknown): res is SubtaskAnswer {
 
 // ---------- sync ----------
 
-let events: EventSource | null = null;
-
 /** The start view a cached snapshot applied, so the server's snapshot can correct it. */
 let startViewFromCache: StartView | null = null;
 
@@ -908,8 +907,9 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
 
 let tzSyncedForUser: number | null = null;
 
-async function loadSnapshot(): Promise<void> {
-  const snap = await api<Snapshot>("GET", "/api/state");
+async function loadSnapshot(signal?: AbortSignal): Promise<void> {
+  const snap = await api<Snapshot>("GET", "/api/state", undefined, { signal });
+  if (signal?.aborted) return;
   applySnapshot(snap);
   void saveCachedSnapshot(snap);
   const tz = localTimezone();
@@ -917,10 +917,6 @@ async function loadSnapshot(): Promise<void> {
     tzSyncedForUser = snap.user.id;
     void api<Me>("PATCH", "/api/me", { timezone: tz }).then(applyMe).catch(() => {});
   }
-}
-
-function on<K extends ServerEventName>(source: EventSource, type: K, handle: (data: ServerEvents[K]) => void): void {
-  source.addEventListener(type, (e) => handle(JSON.parse((e as MessageEvent<string>).data) as ServerEvents[K]));
 }
 
 function flash(id: number): void {
@@ -951,148 +947,61 @@ function removeProject(projectId: number): void {
   }
 }
 
-let hasConnectedStream = false;
+const live = new LiveSync({
+  ready: () => state.phase === "ready",
+  status: (status) => set({ status }),
+  drain: () => outbox.drain(),
+  loadSnapshot,
+  signedOut,
+  reconnected: () => { void checkForPwaUpdate({ force: true }); },
+  handlers: storeEvents({
+    getState, set, stopSettling, removeProject, applyMe,
+    unsynced: () => tempIds.unsynced(),
+    hideTask: (task) => deleting.has(task.id) || holdEcho(task),
+    forgetEcho: (id) => heldEchoes.delete(id),
+    invalidateLinks: () => actions.invalidateLinks(),
+    shared: (project) => toast.info(`${whoIs(project.ownerId)} shared "${project.name}" with you`),
+    taskChanged: onLiveTask,
+    reminder: onLiveReminder,
+  }),
+});
 
-function connect(): void {
-  if (!navigator.onLine) {
-    set({ status: "offline" });
-    return;
+function onLiveTask(task: Task, prev: Task | undefined): void {
+  if (prev && prev.done !== task.done) flash(task.id);
+  if (prev && !prev.done && task.done && task.completedBy !== state.user?.id && !prefsOf(task.projectId).muted) {
+    const projectName = state.projects.get(task.projectId)?.name;
+    const inOther = (state.view !== "project" || task.projectId !== state.currentProjectId) && projectName ? ` in "${projectName}"` : "";
+    toast.success(`${whoIs(task.completedBy)} completed a task${inOther}`, { description: task.title });
+    if (document.visibilityState !== "visible" && prefsOf(task.projectId).push) {
+      showLocalNotification(`${displayNameOf(task.completedBy)} completed in ${projectName ?? "A1 Todo"}`, task.title, task.projectId);
+    }
+  } else if (!prev && task.createdBy !== state.user?.id && document.visibilityState !== "visible") {
+    const p = prefsOf(task.projectId);
+    if (p.push && !p.muted) {
+      const projectName = state.projects.get(task.projectId)?.name ?? "A1 Todo";
+      showLocalNotification(`${displayNameOf(task.createdBy)} added to ${projectName}`, task.title, task.projectId);
+    }
   }
-  events?.close();
-  set({ status: "connecting" });
-  const source = new EventSource("/api/events");
-  events = source;
+  if (state.view === "project" && state.currentProjectId === task.projectId) {
+    void actions.markProjectSeen(task.projectId);
+  }
+}
 
-  // Fires on the first connect *and* every reconnect, draining offline ops then resyncing.
-  source.onopen = () => {
-    set({ status: "live" });
-    void outbox.flush().then(() => loadSnapshot().catch(() => {}));
-    if (hasConnectedStream) {
-      // A reconnected SSE stream often means a new deploy just rolled out.
-      void checkForPwaUpdate({ force: true });
-    }
-    hasConnectedStream = true;
-  };
-  source.onerror = () => {
-    hasConnectedStream = true;
-    set({ status: navigator.onLine ? "connecting" : "offline" });
-    // A dead session makes EventSource give up; find out whether to sign in or retry.
-    if (source.readyState === EventSource.CLOSED) {
-      if (!navigator.onLine) return;
-      fetch("/api/state")
-        .then((r) => (r.status === 401 ? signedOut() : setTimeout(connect, 3000)))
-        .catch(() => setTimeout(connect, 3000));
-    }
-  };
-
-  on(source, "task", ({ task: raw }) => {
-    const task = normalizeTask(raw);
-    if (deleting.has(task.id) || holdEcho(task)) return;
-    const prev = state.tasks.get(task.id);
-    if (prev && prev.updatedAt > task.updatedAt) return; // stale echo
-    set((s) => ({ tasks: withEntry(s.tasks, task.id, keepPendingRows(task, prev, tempIds.unsynced())) }));
-    if (!task.done) stopSettling(task.id);
-    if (prev && prev.done !== task.done) flash(task.id);
-    if (prev && !prev.done && task.done && task.completedBy !== state.user?.id && !prefsOf(task.projectId).muted) {
-      const projectName = state.projects.get(task.projectId)?.name;
-      const inOther = (state.view !== "project" || task.projectId !== state.currentProjectId) && projectName ? ` in "${projectName}"` : "";
-      toast.success(`${whoIs(task.completedBy)} completed a task${inOther}`, { description: task.title });
-      if (document.visibilityState !== "visible" && prefsOf(task.projectId).push) {
-        showLocalNotification(`${displayNameOf(task.completedBy)} completed in ${projectName ?? "A1 Todo"}`, task.title, task.projectId);
-      }
-    } else if (!prev && task.createdBy !== state.user?.id && document.visibilityState !== "visible") {
-      const p = prefsOf(task.projectId);
-      if (p.push && !p.muted) {
-        const projectName = state.projects.get(task.projectId)?.name ?? "A1 Todo";
-        showLocalNotification(`${displayNameOf(task.createdBy)} added to ${projectName}`, task.title, task.projectId);
-      }
-    }
-    if (state.view === "project" && state.currentProjectId === task.projectId) {
-      void actions.markProjectSeen(task.projectId);
-    }
+function onLiveReminder(ev: ServerEvents["reminder"]): void {
+  const label = ev.dueTime ? `${ev.title} (${ev.dueTime})` : ev.title;
+  toast.info(`${t("reminder.fired")}: ${label}`, {
+    action: {
+      label: t("reminder.snooze15"),
+      onAction: () => void actions.snoozeReminder(ev.reminderId, 15),
+    },
   });
-  on(source, "tasks-batch", ({ tasks }) => {
-    set((s) => {
-      const next = new Map(s.tasks);
-      for (const raw of tasks) {
-        const task = normalizeTask(raw);
-        if (deleting.has(task.id) || holdEcho(task)) continue;
-        const prev = next.get(task.id);
-        if (prev && prev.updatedAt > task.updatedAt) continue;
-        next.set(task.id, keepPendingRows(task, prev, tempIds.unsynced()));
-        if (!task.done) stopSettling(task.id);
-      }
-      return { tasks: next };
-    });
-  });
-  on(source, "task-removed", ({ taskId }) => {
-    heldEchoes.delete(taskId);
-    set((s) => ({ tasks: without(s.tasks, taskId) }));
-  });
-  on(source, "tasks-removed", ({ taskIds }) => {
-    const drop = new Set(taskIds);
-    for (const id of drop) heldEchoes.delete(id);
-    set((s) => {
-      const next = new Map(s.tasks);
-      for (const id of drop) next.delete(id);
-      return { tasks: next };
-    });
-  });
-  on(source, "project", ({ project, tasks }) => {
-    const isNew = !state.projects.has(project.id);
-    set((s) => {
-      const nextTasks = new Map(s.tasks);
-      for (const t of tasks ?? []) nextTasks.set(t.id, t);
-      const nextUsers = new Map(s.users);
-      for (const m of project.members) nextUsers.set(m.id, m);
-      return {
-        // Keeps our local per-user position if we already have the project.
-        projects: withProject(s.projects, project),
-        tasks: nextTasks,
-        users: nextUsers,
-        currentProjectId: s.currentProjectId ?? project.id,
-      };
-    });
-    if (isNew && project.ownerId !== state.user?.id) toast.info(`${whoIs(project.ownerId)} shared "${project.name}" with you`);
-  });
-  on(source, "project-removed", ({ projectId }) => removeProject(projectId));
-  on(source, "projects-order", ({ projectIds }) => set((s) => ({ projects: reorderProjectMap(s.projects, projectIds) })));
-  on(source, "prefs", ({ projectId, prefs }) => set((s) => ({ prefs: withEntry(s.prefs, projectId, prefs) })));
-  on(source, "project-seen", ({ projectId, lastSeenAt }) =>
-    set((s) => ({ lastSeen: withEntry(s.lastSeen, projectId, Math.max(s.lastSeen.get(projectId) ?? 0, lastSeenAt)) })),
-  );
-  on(source, "presence", ({ userId, online }) =>
-    set((s) => {
-      const next = new Set(s.onlineUsers);
-      if (online) next.add(userId);
-      else next.delete(userId);
-      return { onlineUsers: next };
-    }),
-  );
-  on(source, "user", ({ user }) => set((s) => applyProfile(s, user)));
-  on(source, "me", ({ me }) => applyMe(me));
-  on(source, "links-changed", () => actions.invalidateLinks());
-  on(source, "views", ({ views }) => set({ customViews: views }));
-  on(source, "note", ({ note }) => set((s) => ({ notes: withEntry(s.notes, note.id, note) })));
-  on(source, "note-removed", ({ noteId }) => set((s) => ({ notes: without(s.notes, noteId) })));
-  on(source, "reminder", (ev) => {
-    const label = ev.dueTime ? `${ev.title} (${ev.dueTime})` : ev.title;
-    toast.info(`${t("reminder.fired")}: ${label}`, {
-      action: {
-        label: t("reminder.snooze15"),
-        onAction: () => void actions.snoozeReminder(ev.reminderId, 15),
-      },
-    });
-    if (document.visibilityState !== "visible") {
-      showLocalNotification(t("reminder.fired"), label, ev.projectId);
-    }
-  });
+  if (document.visibilityState !== "visible") {
+    showLocalNotification(t("reminder.fired"), label, ev.projectId);
+  }
 }
 
 function signedOut(): void {
-  events?.close();
-  events = null;
-  hasConnectedStream = false;
+  live.disconnect();
   // The next person to sign in on this device starts at the projects, not on this account's screen.
   storageSet("projectId", "");
   if (location.pathname.startsWith("/settings")) syncRouteUrl({ kind: "default" }, { replace: true });
@@ -1173,19 +1082,6 @@ addEventListener("popstate", (event) => {
     commit("project", target.projectId, () => set({ view: "project", currentProjectId: target.projectId, joinToken: null }));
   }
 });
-
-// Mobile browsers freeze background tabs; resync as soon as the app is visible again.
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible" || state.phase !== "ready") return;
-  if (!navigator.onLine) return set({ status: "offline" });
-  if (!events || events.readyState === EventSource.CLOSED) connect();
-  else void outbox.flush().then(() => loadSnapshot().catch(() => {}));
-});
-addEventListener("online", () => {
-  if (state.phase !== "ready") return;
-  connect();
-});
-addEventListener("offline", () => set({ status: "offline" }));
 
 // ---------- completing a task: hold it in place, then let it leave ----------
 
@@ -1321,9 +1217,9 @@ export const actions = {
       return;
     }
     try {
-      await outbox.flush();
+      await outbox.drain();
       await loadSnapshot();
-      connect();
+      live.connect();
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         signedOut();
@@ -1338,7 +1234,7 @@ export const actions = {
   async signIn(mode: "login" | "signup", username: string, password: string): Promise<void> {
     await api("POST", mode === "login" ? "/api/login" : "/api/signup", { username, password });
     await loadSnapshot();
-    connect();
+    live.connect();
     await finishPendingInvite();
   },
 
@@ -1347,7 +1243,7 @@ export const actions = {
     const viaInvite = getPendingInvite() !== null;
     await api("POST", "/api/guest");
     await loadSnapshot();
-    connect();
+    live.connect();
     await finishPendingInvite();
     // Skip the welcome page when the guest came from an invite link: they're mid-task already.
     if (!viaInvite) set({ onboardingOpen: true });

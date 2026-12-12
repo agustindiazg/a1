@@ -69,7 +69,7 @@ export class Outbox {
   private readonly disk: typeof storage;
   private queueing = 0;
   private lastQueuedAt = 0;
-  private flushing = false;
+  private flushing: Promise<boolean> | null = null;
   private flushAgain = false;
   private readonly dropped = new Set<string>();
 
@@ -87,7 +87,7 @@ export class Outbox {
 
   /** A direct request must not overtake writes still being persisted or replayed. */
   shouldQueue(): boolean {
-    return !this.hooks.online() || this.flushing || this.queueing > 0 || this.hooks.pendingCount() > 0;
+    return !this.hooks.online() || this.flushing !== null || this.queueing > 0 || this.hooks.pendingCount() > 0;
   }
 
   async enqueue(
@@ -152,14 +152,23 @@ export class Outbox {
     return rows;
   }
 
-  /** Only one pass at a time. Writes enqueued during it request another pass. */
-  async flush(): Promise<boolean> {
+  /** A snapshot must wait for a running replay, even when another caller started it. */
+  drain(): Promise<boolean> {
+    return this.flushing ?? this.flush();
+  }
+
+  /** Writes enqueued during replay request another pass without waiting on their own sender. */
+  flush(): Promise<boolean> {
     if (this.flushing) {
       this.flushAgain = true;
-      return false;
+      return Promise.resolve(false);
     }
-    if (!this.hooks.online()) return false;
-    this.flushing = true;
+    if (!this.hooks.online()) return Promise.resolve(false);
+    this.flushing = this.runPasses();
+    return this.flushing;
+  }
+
+  private async runPasses(): Promise<boolean> {
     let sentAny = false;
     try {
       do {
@@ -169,7 +178,7 @@ export class Outbox {
       } while (this.flushAgain);
       return sentAny;
     } finally {
-      this.flushing = false;
+      this.flushing = null;
     }
   }
 
