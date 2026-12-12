@@ -21,6 +21,9 @@ public struct TaskSession: Codable, Equatable, Sendable {
 
     public var id: TaskID { taskId }
 
+    /// Its time, in seconds.
+    var seconds: Double { Double(minutes) * 60 }
+
     public init(taskId: TaskID, title: String, minutes: Int) {
       self.taskId = taskId
       self.title = title
@@ -67,7 +70,7 @@ public struct TaskSession: Codable, Equatable, Sendable {
     self.startedAt = now
     self.breakMinutes = max(0, breakMinutes)
     self.queue = items
-    self.phase = .running(startedAt: now, endsAt: now.addingTimeInterval(Double(first.minutes) * 60))
+    self.phase = Self.running(first, from: now)
   }
 
   // MARK: reading
@@ -112,16 +115,17 @@ public struct TaskSession: Codable, Equatable, Sendable {
       end = max(until, now)
       rest = queue
       if let first = rest.first {
-        end += Double(first.minutes) * 60
+        end += first.seconds
         rest.removeFirst()
       }
     case .deciding:
-      end = now
-      rest = queue
+      // "Hacerla ahora" starts the task asked about at once: no break comes before it.
+      end = now + (queue.first?.seconds ?? 0)
+      rest = Array(queue.dropFirst())
     case let .finished(at):
       return at
     }
-    for item in rest { end += gap + Double(item.minutes) * 60 }
+    for item in rest { end += gap + item.seconds }
     return end
   }
 
@@ -137,8 +141,8 @@ public struct TaskSession: Codable, Equatable, Sendable {
 
   /// The current task is done.
   public mutating func complete(now: Date) {
-    guard case let .running(startedAt, _) = phase, var item = queue.first else { return }
-    item.spentSeconds += max(0, now.timeIntervalSince(startedAt))
+    guard case .running = phase, var item = queue.first else { return }
+    item.spentSeconds += workedSeconds(now: now)
     queue.removeFirst()
     results.append(Result(item: item, outcome: .done))
     advance(now: now, afterWork: true)
@@ -146,8 +150,8 @@ public struct TaskSession: Codable, Equatable, Sendable {
 
   /// Leaves the current task for the end. It asks before starting it again.
   public mutating func skip(now: Date) {
-    guard case let .running(startedAt, _) = phase, var item = queue.first else { return }
-    item.spentSeconds += max(0, now.timeIntervalSince(startedAt))
+    guard case .running = phase, var item = queue.first else { return }
+    item.spentSeconds += workedSeconds(now: now)
     item.skipped = true
     queue.removeFirst()
     queue.append(item)
@@ -163,7 +167,7 @@ public struct TaskSession: Codable, Equatable, Sendable {
   /// A skipped task that came up again: start it now.
   public mutating func doItNow(now: Date) {
     guard case .deciding = phase, let item = queue.first else { return }
-    phase = .running(startedAt: now, endsAt: now.addingTimeInterval(Double(item.minutes) * 60))
+    phase = Self.running(item, from: now)
   }
 
   /// Ends a break early.
@@ -184,9 +188,7 @@ public struct TaskSession: Codable, Equatable, Sendable {
 
   /// Stops here. What's left stays undone.
   public mutating func end(now: Date) {
-    if case let .running(startedAt, _) = phase, !queue.isEmpty {
-      queue[0].spentSeconds += max(0, now.timeIntervalSince(startedAt))
-    }
+    if !queue.isEmpty { queue[0].spentSeconds += workedSeconds(now: now) }
     phase = .finished(at: now)
   }
 
@@ -225,9 +227,7 @@ public struct TaskSession: Codable, Equatable, Sendable {
     guard !isFinished, let index = queue.firstIndex(where: { $0.taskId == taskId }) else { return }
     let isCurrent = index == 0 && current != nil
     var item = queue.remove(at: index)
-    if isCurrent, case let .running(startedAt, _) = phase {
-      item.spentSeconds += max(0, now.timeIntervalSince(startedAt))
-    }
+    if isCurrent { item.spentSeconds += workedSeconds(now: now) }
     results.append(Result(item: item, outcome: outcome))
     if isCurrent {
       advance(now: now, afterWork: outcome == .done)
@@ -251,7 +251,17 @@ public struct TaskSession: Codable, Equatable, Sendable {
       phase = .finished(at: date)
       return
     }
-    phase = item.skipped ? .deciding : .running(startedAt: date, endsAt: date.addingTimeInterval(Double(item.minutes) * 60))
+    phase = item.skipped ? .deciding : Self.running(item, from: date)
+  }
+
+  private static func running(_ item: Item, from date: Date) -> Phase {
+    .running(startedAt: date, endsAt: date.addingTimeInterval(item.seconds))
+  }
+
+  /// Time spent on the current task in this turn (nothing unless it's running).
+  private func workedSeconds(now: Date) -> Double {
+    guard case let .running(startedAt, _) = phase else { return 0 }
+    return max(0, now.timeIntervalSince(startedAt))
   }
 
   // MARK: notifications

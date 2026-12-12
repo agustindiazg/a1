@@ -35,9 +35,9 @@ export async function api<T = void>(
   const raw = isRaw(body);
   const res = await fetch(path, {
     method,
-    signal,
+    signal: signal ?? null,
     headers: body === undefined ? {} : { "Content-Type": raw ? body.contentType : "application/json" },
-    body: body === undefined ? undefined : raw ? body.raw : JSON.stringify(body),
+    body: body === undefined ? null : raw ? body.raw : JSON.stringify(body),
     credentials: "same-origin",
   });
   // A wrong *current* password is a 401 too, but it doesn't mean the session is gone.

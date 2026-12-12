@@ -56,7 +56,6 @@ function ActionMenu({
 export function TaskQuickActions({ task, onAction }: { task: Task; onAction: (value: string) => void }) {
   const locale = useLocale();
   const { projects } = useStore();
-  const members = projects.get(task.projectId)?.members ?? [];
   const moveTargets = [...projects.values()].filter((l) => l.id !== task.projectId);
   // Chips show the task's current value when it has one; set ones stay visible without hover.
   const due = task.dueDate ? formatDueDateTime(task.dueDate, task.dueTime, locale) : null;

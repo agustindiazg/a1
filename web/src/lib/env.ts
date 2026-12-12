@@ -16,7 +16,7 @@ function isLocalHostname(hostname: string): boolean {
 
 function detectAppEnv(): AppEnv {
   // The dev deployment (A1_ENV=development) tags the served page; see server/app-env.ts.
-  if (typeof document !== "undefined" && document.documentElement.dataset.env === "dev") return "dev";
+  if (typeof document !== "undefined" && document.documentElement.dataset["env"] === "dev") return "dev";
   const forced = import.meta.env.VITE_APP_ENV?.toLowerCase();
   if (forced === "dev" || forced === "development") return "dev";
   if (forced === "prod" || forced === "production") return "prod";
@@ -32,7 +32,7 @@ export const APP_ICON_URL: string = IS_DEV_ENV ? "/icon-dev.svg" : "/icon.svg";
 /** Apply environment visual markers (data-env attribute, dev favicon, dev tab prefix). */
 export function applyAppEnv(): void {
   if (typeof document === "undefined") return;
-  document.documentElement.dataset.env = APP_ENV;
+  document.documentElement.dataset["env"] = APP_ENV;
   if (!IS_DEV_ENV) return;
   if (!document.title.startsWith("[DEV] ")) {
     document.title = `[DEV] ${document.title}`;

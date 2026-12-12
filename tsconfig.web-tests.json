@@ -1,7 +1,7 @@
 {
-  "extends": "./tsconfig.json",
+  "extends": "./tsconfig.web.json",
   "compilerOptions": {
     "types": ["vite/client", "node"]
   },
-  "include": ["web/src", "shared", "test/web-*.test.ts"]
+  "include": ["web/src", "shared", "test/web-*.test.ts", "test/model"]
 }

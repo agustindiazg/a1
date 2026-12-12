@@ -1,19 +1,14 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import type { Note, Project, SavedLink, Snapshot } from "../shared/types.ts";
+import type { Note, Project, SavedLink } from "../shared/types.ts";
 import { parseLinkLines } from "../server/notes.ts";
-import { client, startServer, subscribe, type Client, type TestServer } from "./helpers.ts";
+import { type Client, newAccount, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 before(async () => { srv = await startServer(); });
 after(() => srv.stop());
 
-async function signup(username: string) {
-  const c = client(srv.base);
-  assert.equal((await c("POST", "/api/signup", { username, password: "password123" })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id };
-}
+const signup = (username: string) => newAccount(srv.base, username);
 
 async function shared(prefix: string) {
   const owner = await signup(`${prefix}_owner`);

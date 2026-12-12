@@ -1,7 +1,9 @@
 // Shared helpers for end-to-end tests: start a real server, cookie-jar clients, SSE subscriptions.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import type { ServerEventName, ServerEvents } from "../shared/types.ts";
+import type { ServerEventName, ServerEvents, Snapshot } from "../shared/types.ts";
+
+export const PW = "password123";
 
 export type TestServer = { base: string; stop: () => Promise<void> };
 
@@ -11,7 +13,7 @@ export async function startServer(databasePath = ":memory:"): Promise<TestServer
     env: { ...process.env, PORT: "0", DATABASE_PATH: databasePath },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  const [first] = await once(proc.stdout!, "data");
+  const [first] = await once(proc.stdout, "data");
   const port = /localhost:(\d+)/.exec(String(first))?.[1];
   if (!port) throw new Error(`Unexpected server output: ${String(first)}`);
   return {
@@ -44,7 +46,7 @@ export function client(base: string, userAgent = "test-agent"): Client {
     handle(await fetch(base + path, {
       method,
       headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), cookie: call.cookie, "user-agent": userAgent },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? null : JSON.stringify(body),
     }))) as Client;
   call.cookie = "";
   call.raw = (async (method: string, path: string, bytes: Uint8Array, contentType: string) =>
@@ -52,20 +54,50 @@ export function client(base: string, userAgent = "test-agent"): Client {
       method,
       headers: { "Content-Type": contentType, cookie: call.cookie, "user-agent": userAgent },
       body: bytes,
-    }))) as Client["raw"];
+    })));
   call.fetch = (path) => fetch(base + path, { headers: { cookie: call.cookie, "user-agent": userAgent } });
   return call;
 }
 
+/** Signs up `username` and returns its cookie client, user id and starter project id. */
+export async function newAccount(base: string, username: string, userAgent?: string) {
+  const c = client(base, userAgent);
+  const res = await c("POST", "/api/signup", { username, password: PW });
+  if (res.status !== 200) throw new Error(`signup ${username}: ${res.status} ${JSON.stringify(res.body)}`);
+  const { body } = await c<Snapshot>("GET", "/api/state");
+  const project = body.projects[0];
+  if (!project) throw new Error(`signup ${username}: no starter project`);
+  return { c, id: body.user.id, username, projectId: project.id };
+}
+
+/** Raw fetch as an API token (JSON body when given). */
+export function asToken(base: string, secret: string) {
+  return (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
+    fetch(base + path, {
+      method,
+      headers: { Authorization: `Bearer ${secret}`, ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...headers },
+      body: body === undefined ? null : JSON.stringify(body),
+    });
+}
+
 type Received = { [K in ServerEventName]: { type: K; data: ServerEvents[K] } }[ServerEventName];
 
-export async function subscribe(base: string, cookie: string) {
+export async function subscribe(base: string, cookie: string, lastEventId?: string) {
   const ctrl = new AbortController();
-  const res = await fetch(`${base}/api/events`, { headers: { cookie }, signal: ctrl.signal });
+  const headers: Record<string, string> = lastEventId ? { cookie, "last-event-id": lastEventId } : { cookie };
+  const res = await fetch(`${base}/api/events`, { headers, signal: ctrl.signal });
   if (res.status !== 200) throw new Error(`SSE connect failed: ${res.status}`);
   const received: Received[] = [];
   const rawLog: string[] = [];
   let ended = false;
+  let lastSeenId: string | undefined;
+  const onBlock = (block: string) => {
+    rawLog.push(block);
+    lastSeenId = block.match(/^id: (.*)$/m)?.[1] ?? lastSeenId;
+    const type = block.match(/^event: (.*)$/m)?.[1];
+    const data = block.match(/^data: (.*)$/m)?.[1];
+    if (type && data) received.push({ type, data: JSON.parse(data) } as Received);
+  };
   void (async () => {
     const decoder = new TextDecoder();
     let buf = "";
@@ -76,10 +108,7 @@ export async function subscribe(base: string, cookie: string) {
         while ((i = buf.indexOf("\n\n")) >= 0) {
           const block = buf.slice(0, i);
           buf = buf.slice(i + 2);
-          rawLog.push(block);
-          const type = block.match(/^event: (.*)$/m)?.[1];
-          const data = block.match(/^data: (.*)$/m)?.[1];
-          if (type && data) received.push({ type, data: JSON.parse(data) } as Received);
+          onBlock(block);
         }
       }
       ended = true; // the server closed the stream
@@ -100,6 +129,7 @@ export async function subscribe(base: string, cookie: string) {
     /** Everything received so far, verbatim (to assert something never leaked). */
     raw: () => rawLog.join("\n\n"),
     ended: () => ended,
+    lastId: () => lastSeenId,
     waitEnded: (ms = 2000) => waitFor(() => ended, "the server to end the stream", ms),
     async next<K extends ServerEventName>(type: K, pred: (data: ServerEvents[K]) => boolean = () => true, ms = 2000) {
       let hit: ServerEvents[K] | undefined;
@@ -116,5 +146,14 @@ export async function subscribe(base: string, cookie: string) {
       const hit = received.find((e) => e.type === type && pred(e.data as ServerEvents[K]));
       if (hit) throw new Error(`Unexpected "${type}" event: ${JSON.stringify(hit.data)}`);
     },
+  };
+}
+
+/** Calls one MCP tool as an API token; `text` is the first content block (the error message on errors). */
+export function mcpTool(base: string, secret: string) {
+  return async <T = Record<string, unknown>>(name: string, args: Record<string, unknown>) => {
+    const res = await asToken(base, secret)("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+    const body: { result: { isError?: boolean; structuredContent?: T; content: { text: string }[] } } = JSON.parse(await res.text());
+    return { isError: Boolean(body.result.isError), text: body.result.content[0]?.text ?? "", data: body.result.structuredContent };
   };
 }

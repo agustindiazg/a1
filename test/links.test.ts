@@ -1,18 +1,13 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import type { AccountExport, Project, SavedLink, Snapshot } from "../shared/types.ts";
-import { client, startServer, subscribe, type TestServer } from "./helpers.ts";
+import type { AccountExport, Project, SavedLink } from "../shared/types.ts";
+import { client, newAccount, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 let server: TestServer;
 before(async () => { server = await startServer(); });
 after(() => server.stop());
 
-async function signup(username: string) {
-  const c = client(server.base);
-  assert.equal((await c("POST", "/api/signup", { username, password: "password123" })).status, 200);
-  const { user } = (await c<Snapshot>("GET", "/api/state")).body;
-  return { c, id: user.id };
-}
+const signup = (username: string) => newAccount(server.base, username);
 
 test("links start private, can move across containers, and sync without broadcasting their URLs", async (t) => {
   const alice = await signup("links_alice");
@@ -87,7 +82,7 @@ test("links require sign-in and an HTTP(S) URL; API tokens read with read and wr
       headers: { Authorization: `Bearer ${secret}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-    return { status: res.status, body: (await res.json()) as unknown };
+    return { status: res.status, body: (await res.json()) };
   };
   const reader = (await c<{ secret: string }>("POST", "/api/tokens", { name: "Reader", scopes: ["read"] })).body.secret;
   const writer = (await c<{ secret: string }>("POST", "/api/tokens", { name: "Writer", scopes: ["read", "notes:write"] })).body.secret;

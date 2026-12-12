@@ -32,7 +32,6 @@ export function OAuthConsentScreen() {
 
   const params = new URLSearchParams(location.search);
   const codeChallenge = params.get("code_challenge") ?? "";
-  const codeChallengeMethod = params.get("code_challenge_method") ?? "";
 
   useEffect(() => {
     let active = true;
@@ -84,7 +83,7 @@ export function OAuthConsentScreen() {
         clientId: preview.clientId,
         redirectUri: preview.redirectUri,
         codeChallenge,
-        codeChallengeMethod: codeChallengeMethod === "S256" ? "S256" : "S256",
+        codeChallengeMethod: "S256", // the preview request already rejected any other method
         scopes: normalizeScopes(selectedScopes),
         allowedProjectIds: projectMode === "selected" ? [...selectedProjectIds] : null,
         resource: preview.resource,
@@ -204,7 +203,7 @@ export function OAuthConsentScreen() {
                     <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                       {t("tokens.projectsAccessLabel", locale)}
                     </p>
-                    <SegmentedControl value={projectMode} onValueChange={(v) => v && setProjectMode(v as "all" | "selected")}>
+                    <SegmentedControl value={projectMode} onValueChange={(v) => v && setProjectMode(v)}>
                       <SegmentedControlIndicator />
                       <SegmentedControlItem value="all">{t("tokens.projectsAll", locale)}</SegmentedControlItem>
                       <SegmentedControlItem value="selected">{t("tokens.projectsSelected", locale)}</SegmentedControlItem>

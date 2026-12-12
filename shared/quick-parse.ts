@@ -2,7 +2,7 @@
 // Extracts @assignee, priority (p1-p3 / !alta / !high), due date, due time, recurrence, and reminder offset
 // while preserving reversible chips so false positives can be dismissed in 1 click.
 
-import { addUtcDays, formatRecurrenceSummary } from "./recurrence.ts";
+import { addUtcDays, formatRecurrenceSummary, pad2 } from "./recurrence.ts";
 import type { Member, RecurrenceRule, TaskPriority } from "./types.ts";
 
 export type QuickTokenKind = "assignee" | "priority" | "date" | "time" | "recurrence" | "reminder";
@@ -38,7 +38,7 @@ const WEEKDAY_MAP: Record<string, number> = {
 
 function nextWeekdayIso(todayIso: string, targetDow: number): string {
   const [y, m, d] = todayIso.split("-").map(Number);
-  const curDow = new Date(Date.UTC(y!, m! - 1, d!)).getUTCDay();
+  const curDow = new Date(Date.UTC(y!, m! - 1, d)).getUTCDay();
   let diff = (targetDow - curDow + 7) % 7;
   if (diff === 0) diff = 7;
   return addUtcDays(todayIso, diff);
@@ -46,10 +46,6 @@ function nextWeekdayIso(todayIso: string, targetDow: number): string {
 
 function overlaps(spans: Span[], start: number, end: number): boolean {
   return spans.some((s) => start < s.end && end > s.start);
-}
-
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
 }
 
 function priorityLabel(p: TaskPriority, locale: "en" | "es"): string {
@@ -105,7 +101,7 @@ export function parseQuickInput(
       const handle = m[2]!.toLowerCase();
       const member = members.find((u) => u.username.toLowerCase() === handle);
       if (member) {
-        const fullMatchStart = m.index! + (m[0].length - m[1]!.length);
+        const fullMatchStart = m.index + (m[0].length - m[1]!.length);
         const end = fullMatchStart + m[1]!.length;
         spans.push({
           start: fullMatchStart,
@@ -172,7 +168,7 @@ export function parseQuickInput(
         const m = [...raw.matchAll(re)].at(-1);
         if (!m) continue;
         const tokenText = m[1]!;
-        const start = m.index! + (m[0].length - tokenText.length);
+        const start = m.index + (m[0].length - tokenText.length);
         const end = start + tokenText.length;
         if (overlaps(spans, start, end)) continue;
         const rule = build(m);
@@ -189,7 +185,7 @@ export function parseQuickInput(
       const m = [...raw.matchAll(/(?:^|\s)(p[123]|!(?:alta|media|baja|high|medium|med|low)|!{2,3})(?=\s|$)/gi)].at(-1);
       if (m) {
         const tok = m[1]!;
-        const start = m.index! + (m[0].length - tok.length);
+        const start = m.index + (m[0].length - tok.length);
         const end = start + tok.length;
         if (!overlaps(spans, start, end)) {
           const low = tok.toLowerCase();
@@ -208,7 +204,7 @@ export function parseQuickInput(
       const m = [...raw.matchAll(/(?:^|\s)((?:🔔\s*|recordar\s+|remind\s+)(\d+)\s*(m|min|h|hr|d))(?=\s|$)/gi)].at(-1);
       if (m) {
         const tok = m[1]!;
-        const start = m.index! + (m[0].length - tok.length);
+        const start = m.index + (m[0].length - tok.length);
         const end = start + tok.length;
         if (!overlaps(spans, start, end)) {
           const val = Number(m[2]);
@@ -229,7 +225,7 @@ export function parseQuickInput(
       ].at(-1);
       if (m) {
         const tok = m[1]!;
-        const start = m.index! + (m[0].length - tok.length);
+        const start = m.index + (m[0].length - tok.length);
         const end = start + tok.length;
         if (!overlaps(spans, start, end)) {
           let hh: number;
@@ -290,7 +286,7 @@ export function parseQuickInput(
         const m = [...raw.matchAll(re)].at(-1);
         if (!m) continue;
         const tok = m[1]!;
-        const start = m.index! + (m[0].length - tok.length);
+        const start = m.index + (m[0].length - tok.length);
         const end = start + tok.length;
         if (overlaps(spans, start, end)) continue;
         const resolved = resolve(m);
@@ -306,7 +302,7 @@ export function parseQuickInput(
     if (!dueDate && recurrence) {
       if (recurrence.freq === "weekly" && recurrence.byWeekday && recurrence.byWeekday.length === 1) {
         const [y, m, d] = opts.todayIso.split("-").map(Number);
-        const curDow = new Date(Date.UTC(y!, m! - 1, d!)).getUTCDay();
+        const curDow = new Date(Date.UTC(y!, m! - 1, d)).getUTCDay();
         dueDate = curDow === recurrence.byWeekday[0] ? opts.todayIso : nextWeekdayIso(opts.todayIso, recurrence.byWeekday[0]!);
       } else {
         dueDate = opts.todayIso;

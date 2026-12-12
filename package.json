@@ -13,8 +13,13 @@
     "dev:web": "vite",
     "build": "vite build",
     "start": "node --disable-warning=ExperimentalWarning server/index.ts",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.server.json && tsc -p tsconfig.web-tests.json",
-    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\""
+    "typecheck": "tsc -p tsconfig.web.json && tsc -p tsconfig.server.json && tsc -p tsconfig.web-tests.json && tsc -p tsconfig.e2e.json",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\"",
+    "lint": "node --disable-warning=ExperimentalWarning scripts/lint.ts",
+    "measure": "node --disable-warning=ExperimentalWarning scripts/measure.ts",
+    "test:ui": "playwright test",
+    "dead-code": "knip",
+    "mutation": "node --disable-warning=ExperimentalWarning scripts/mutation.ts"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -34,11 +39,17 @@
     "tailwind-merge": "^3.7.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@stryker-mutator/core": "^10.1.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "fast-check": "^4.11.0",
+    "knip": "^6.53.0",
+    "oxlint": "^1.96.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
     "vite": "^8.4.0"

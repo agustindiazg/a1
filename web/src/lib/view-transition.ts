@@ -9,7 +9,7 @@ function isMobileViewport(): boolean {
   return typeof matchMedia === "function" && matchMedia("(max-width: 767px)").matches;
 }
 
-function prefersReducedMotion(): boolean {
+export function prefersReducedMotion(): boolean {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
@@ -79,16 +79,16 @@ export function runNavTransition(kind: NavTransitionKind, update: () => void): v
 
   if (typeof doc.startViewTransition === "function") {
     const id = ++seq;
-    root.dataset.navTransition = navKind;
+    root.dataset["navTransition"] = navKind;
     try {
       const vt = doc.startViewTransition(() => {
         flushSync(update);
       });
       void vt.finished.finally(() => {
-        if (seq === id) delete root.dataset.navTransition;
+        if (seq === id) delete root.dataset["navTransition"];
       });
     } catch {
-      if (seq === id) delete root.dataset.navTransition;
+      if (seq === id) delete root.dataset["navTransition"];
       update();
     }
     return;
@@ -97,10 +97,10 @@ export function runNavTransition(kind: NavTransitionKind, update: () => void): v
   // Fallback for older mobile WebKit without View Transitions API: crisp entrance keyframe on .task-view.
   const id = ++seq;
   if (fallbackTimer !== null) clearTimeout(fallbackTimer);
-  root.dataset.navFallback = navKind;
+  root.dataset["navFallback"] = navKind;
   update();
   fallbackTimer = setTimeout(() => {
     fallbackTimer = null;
-    if (seq === id) delete root.dataset.navFallback;
+    if (seq === id) delete root.dataset["navFallback"];
   }, 340);
 }

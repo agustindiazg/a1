@@ -10,9 +10,9 @@ let cachedVapid: VapidKeys | null = null;
 
 function getVapidKeys(): VapidKeys {
   if (cachedVapid) return cachedVapid;
-  const subject = process.env.VAPID_SUBJECT ?? "mailto:admin@localhost";
-  const envPub = process.env.VAPID_PUBLIC_KEY;
-  const envPriv = process.env.VAPID_PRIVATE_KEY;
+  const subject = process.env["VAPID_SUBJECT"] ?? "mailto:admin@localhost";
+  const envPub = process.env["VAPID_PUBLIC_KEY"];
+  const envPriv = process.env["VAPID_PRIVATE_KEY"];
   if (envPub && envPriv) {
     cachedVapid = { publicKey: envPub, privateKeyPem: envPriv, subject };
     return cachedVapid;

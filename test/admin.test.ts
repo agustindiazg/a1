@@ -76,7 +76,7 @@ test("manual bootstrap, metrics, account actions and last admin protection", asy
   assert.equal((await member("POST", `/api/admin/users/${guestId}`, { action: "deleteOrphan" })).status, 403);
   assert.equal((await action(guestId, "deleteOrphan")).status, 200);
   assert.deepEqual(await directory("?filter=orphans"), []);
-  assert.equal(db.prepare("SELECT actor_id FROM admin_audit WHERE action='deleteOrphan' AND target_id=?").get(guestId)?.actor_id, me.user.id);
+  assert.equal(db.prepare("SELECT actor_id FROM admin_audit WHERE action='deleteOrphan' AND target_id=?").get(guestId)?.["actor_id"], me.user.id);
   const withoutGuest = (await summary()).body;
   assert.equal(withoutGuest.totals.users, 2);
   assert.equal(withoutGuest.history.at(-1)?.users, 3);
@@ -97,7 +97,7 @@ test("manual bootstrap, metrics, account actions and last admin protection", asy
   assert.equal((await fetch(srv.base + "/api/me", { headers: { Authorization: `Bearer ${token}` } })).status, 401);
   assert.equal((await action(id, "reactivate")).status, 200);
   assert.equal((await login()).status, 200);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM admin_audit").get()?.n, 6);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM admin_audit").get()?.["n"], 6);
   const bulk = (action: string, ids: unknown) => owner<{ results: { id: number; ok: boolean; error?: string }[] }>("POST", "/api/admin/bulk", { action, ids });
   assert.equal((await member("POST", "/api/admin/bulk", { action: "revoke", ids: [id] })).status, 403);
   for (const ids of [[], [id, id], ["x"], Array.from({ length: 101 }, (_, i) => i + 1000)]) assert.equal((await bulk("revoke", ids)).status, 400);

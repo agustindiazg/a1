@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { TOKEN_SCOPE_PRESETS, type ApiToken, type Note, type Project, type Snapshot, type TokenScope } from "../shared/types.ts";
 import type { McpNote, McpNoteRevision, McpNoteSummary, McpTask } from "../server/mcp.ts";
-import { client, startServer, type TestServer } from "./helpers.ts";
+import { type Client, newAccount, startServer, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 let BASE = "";
@@ -12,16 +12,10 @@ before(async () => {
 });
 after(() => srv.stop());
 
-const PW = "password123";
 
-async function signup(username: string) {
-  const c = client(BASE);
-  assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, username, projectId: body.projects[0]!.id };
-}
+const signup = (username: string) => newAccount(BASE, username);
 
-async function agent(c: ReturnType<typeof client>, scopes: readonly TokenScope[], name = "Claude", allowedProjectIds?: number[]) {
+async function agent(c: Client, scopes: readonly TokenScope[], name = "Claude", allowedProjectIds?: number[]) {
   const res = await c<{ token: ApiToken; secret: string }>("POST", "/api/tokens", {
     name,
     scopes: [...scopes],

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 // server/db.ts opens DATABASE_PATH on import, so point it at memory before loading the modules.
-process.env.DATABASE_PATH = ":memory:";
+process.env["DATABASE_PATH"] = ":memory:";
 const { db } = await import("../server/db.ts");
 const { buildPushPayload } = await import("../server/push.ts");
 

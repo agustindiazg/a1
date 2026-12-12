@@ -88,7 +88,7 @@ export function GuestUpgradeForm({ onSaved, onSavingChange, id, hideSubmit, clas
 
   return (
     <form id={id} onSubmit={onSubmit} className={cn("flex flex-col gap-4", className)}>
-      <Field name="username" invalid={usernameError ? true : undefined}>
+      <Field name="username" invalid={Boolean(usernameError)}>
         <FieldLabel className="text-sm font-medium">{t("profile.username", locale)}</FieldLabel>
         <div className="relative sm:max-w-sm">
           <span aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-muted-foreground">
@@ -116,7 +116,7 @@ export function GuestUpgradeForm({ onSaved, onSavingChange, id, hideSubmit, clas
           </FieldError>
         )}
       </Field>
-      <Field name="password" invalid={passwordError ? true : undefined}>
+      <Field name="password" invalid={Boolean(passwordError)}>
         <FieldLabel className="text-sm font-medium">{t("auth.password", locale)}</FieldLabel>
         <PasswordInput value={password} onValueChange={setPassword} required autoComplete="new-password" className="sm:max-w-sm">
           <PasswordInputControl
@@ -135,7 +135,7 @@ export function GuestUpgradeForm({ onSaved, onSavingChange, id, hideSubmit, clas
           </FieldError>
         )}
       </Field>
-      <Field name="email" invalid={emailTaken ? true : undefined}>
+      <Field name="email" invalid={Boolean(emailTaken)}>
         <FieldLabel className="text-sm font-medium">{t("account.email", locale)}</FieldLabel>
         <Input
           ref={emailInput}

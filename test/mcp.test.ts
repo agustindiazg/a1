@@ -10,7 +10,7 @@ import {
   type Snapshot,
   type TokenScope,
 } from "../shared/types.ts";
-import { client, startServer, subscribe, type TestServer } from "./helpers.ts";
+import { type Client, client, newAccount, PW, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 let BASE = "";
@@ -20,17 +20,11 @@ before(async () => {
 });
 after(() => srv.stop());
 
-const PW = "password123";
 
-async function signup(username: string) {
-  const c = client(BASE);
-  assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, projectId: body.projects[0]!.id };
-}
+const signup = (username: string) => newAccount(BASE, username);
 
 async function createToken(
-  c: ReturnType<typeof client>,
+  c: Client,
   name: string,
   scopes: readonly TokenScope[],
   expiresInDays: number | null = null,
@@ -60,15 +54,15 @@ async function mcpRaw(
     headers?: Record<string, string>;
   } = {},
 ) {
-  const headers: Record<string, string> = { ...(opts.headers ?? {}) };
-  if (secret !== null) headers.Authorization = `Bearer ${secret}`;
-  if (opts.cookie) headers.cookie = opts.cookie;
+  const headers: Record<string, string> = { ...opts.headers };
+  if (secret !== null) headers["Authorization"] = `Bearer ${secret}`;
+  if (opts.cookie) headers["cookie"] = opts.cookie;
   const method = opts.method ?? "POST";
   if (body !== undefined) headers["Content-Type"] = opts.contentType ?? "application/json";
   const res = await fetch(`${base}${opts.path ?? "/mcp"}`, {
     method,
     headers,
-    body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+    body: body === undefined ? null : typeof body === "string" ? body : JSON.stringify(body),
   });
   const text = await res.text();
   return { status: res.status, headers: res.headers, text, body: text ? JSON.parse(text) : null };
@@ -451,7 +445,7 @@ test("MCP tools end-to-end: filters, pagination, idempotency, batch ops, update_
   const page2 = await callTool<{ tasks: { id: number }[]; nextOffset: number | null; truncated: boolean }>(
     aliceToken.secret,
     "get_tasks",
-    { projectId: alice.projectId, limit: 2, offset: page1.data.nextOffset! },
+    { projectId: alice.projectId, limit: 2, offset: page1.data.nextOffset },
   );
   assert.equal(page2.data.tasks.length, 2);
   assert.equal(page2.data.nextOffset, null);
@@ -639,7 +633,7 @@ test("MCP per-token write rate limit returns 429 with Retry-After while reads an
     env: { ...process.env, PORT: "0", DATABASE_PATH: ":memory:", MCP_WRITE_LIMIT_PER_MIN: "3" },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  const [first] = await once(proc.stdout!, "data");
+  const [first] = await once(proc.stdout, "data");
   const port = /localhost:(\d+)/.exec(String(first))?.[1];
   assert.ok(port);
   const limitBase = `http://localhost:${port}`;

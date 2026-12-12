@@ -1,0 +1,2573 @@
+{
+  "endpoints": {
+    "DELETE /api/links/:id": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "ok": "boolean"
+        }
+      }
+    ],
+    "DELETE /api/me": [
+      {
+        "status": 204,
+        "request": {
+          "password": "string",
+          "planToken": "string"
+        },
+        "response": "null"
+      }
+    ],
+    "DELETE /api/me/avatar": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "avatarVersion": "null",
+          "defaultCompleted": "string",
+          "displayName": "string",
+          "email": "null",
+          "guest": "boolean",
+          "id": "number",
+          "startView": "string",
+          "timezone": "string",
+          "username": "string"
+        }
+      }
+    ],
+    "DELETE /api/me/sessions": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "ok": "boolean",
+          "revokedSessions": "number"
+        }
+      }
+    ],
+    "DELETE /api/me/sessions/:id": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "ok": "boolean"
+        }
+      }
+    ],
+    "DELETE /api/notes/:id": [
+      {
+        "status": 204,
+        "request": null,
+        "response": "null"
+      }
+    ],
+    "DELETE /api/oauth/apps/:id": [
+      {
+        "status": 204,
+        "request": null,
+        "response": "null"
+      }
+    ],
+    "DELETE /api/projects/:id": [
+      {
+        "status": 204,
+        "request": null,
+        "response": "null"
+      }
+    ],
+    "DELETE /api/projects/:id/invite": [
+      {
+        "status": 204,
+        "request": null,
+        "response": "null"
+      }
+    ],
+    "DELETE /api/projects/:id/members/:id": [
+      {
+        "status": 204,
+        "request": null,
+        "response": "null"
+      }
+    ],
+    "DELETE /api/projects/:id/tasks": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "taskIds": [
+            "number"
+          ]
+        }
+      }
+    ],
+    "DELETE /api/subtasks/:id": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "task": {
+            "assignedTo": "number",
+            "completedBy": "null",
+            "createdAt": "number",
+            "createdBy": "number",
+            "createdVia": "null",
+            "done": "boolean",
+            "dueDate": "string",
+            "dueTime": "string",
+            "dueTz": "string",
+            "id": "number",
+            "noteId": "null",
+            "position": "number",
+            "priority": "number",
+            "projectId": "number",
+            "recurrence": "null",
+            "reminders": [
+              {
+                "id": "number",
+                "offsetMinutes": "number",
+                "remindAt": "number",
+                "sentAt": "null",
+                "taskId": "number"
+              }
+            ],
+            "subtasks": [
+              {
+                "done": "boolean",
+                "id": "number",
+                "position": "number",
+                "taskId": "number",
+                "title": "string"
+              }
+            ],
+            "title": "string",
+            "updatedAt": "number"
+          }
+        }
+      }
+    ],
+    "DELETE /api/tasks/:id": [
+      {
+        "status": 204,
+        "request": null,
+        "response": "null"
+      }
+    ],
+    "DELETE /api/tokens/:id": [
+      {
+        "status": 204,
+        "request": null,
+        "response": "null"
+      }
+    ],
+    "DELETE /api/views/:id": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "ok": "boolean"
+        }
+      }
+    ],
+    "GET /api/admin/audit": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "entries": [
+            {
+              "action": "string",
+              "actorId": "number",
+              "actorName": "string",
+              "createdAt": "number",
+              "id": "number",
+              "targetDeleted": "number",
+              "targetId": "number",
+              "targetName": "string"
+            }
+          ],
+          "more": "boolean"
+        }
+      }
+    ],
+    "GET /api/admin/summary": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "breakdown": {
+            "guests": "number",
+            "openTasks": "number",
+            "projectNotes": "number"
+          },
+          "history": [
+            {
+              "day": "string",
+              "notes": "number",
+              "tasks": "number",
+              "users": "number"
+            }
+          ],
+          "metricsStarted": "number",
+          "totals": {
+            "notes": "number",
+            "tasks": "number",
+            "users": "number"
+          }
+        }
+      }
+    ],
+    "GET /api/admin/users": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "more": "boolean",
+          "total": "number",
+          "users": [
+            {
+              "created_at": "number",
+              "email": "null | string",
+              "id": "number",
+              "is_guest": "number",
+              "lastActiveAt": "number",
+              "noteCount": "number",
+              "orphan": "number",
+              "projectCount": "number",
+              "super_admin": "number",
+              "suspended": "number",
+              "taskCount": "number",
+              "username": "string"
+            }
+          ]
+        }
+      }
+    ],
+    "GET /api/events": [
+      {
+        "status": 200,
+        "request": null,
+        "response": "text/event-stream"
+      }
+    ],
+    "GET /api/links": [
+      {
+        "status": 200,
+        "request": null,
+        "response": [
+          {
+            "createdAt": "number",
+            "id": "number",
+            "noteId": "null",
+            "ownerId": "null | number",
+            "projectId": "null | number",
+            "title": "string",
+            "url": "string"
+          }
+        ]
+      }
+    ],
+    "GET /api/me/deletion-preview": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "deletes": [
+            {
+              "projectId": "number",
+              "projectName": "string",
+              "taskCount": "number"
+            }
+          ],
+          "leaves": [],
+          "planToken": "string",
+          "transfers": []
+        }
+      }
+    ],
+    "GET /api/me/export": [
+      {
+        "status": 200,
+        "request": null,
+        "response": "application/json; charset=utf-8"
+      }
+    ],
+    "GET /api/me/sessions": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "sessions": [
+            {
+              "createdAt": "number",
+              "current": "boolean",
+              "id": "number",
+              "lastUsedAt": "number",
+              "userAgent": "string"
+            }
+          ]
+        }
+      }
+    ],
+    "GET /api/notes/:id": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "body": "string",
+          "createdAt": "number",
+          "createdBy": "number",
+          "excerpt": "string",
+          "icon": "null",
+          "id": "number",
+          "ownerId": "null",
+          "parentId": "null",
+          "position": "number",
+          "projectId": "number",
+          "revision": "number",
+          "title": "string",
+          "updatedAt": "number",
+          "updatedBy": "number",
+          "updatedVia": "null"
+        }
+      }
+    ],
+    "GET /api/notes/search": [
+      {
+        "status": 200,
+        "request": null,
+        "response": [
+          {
+            "note": {
+              "createdAt": "number",
+              "createdBy": "number",
+              "excerpt": "string",
+              "icon": "null",
+              "id": "number",
+              "ownerId": "null",
+              "parentId": "null",
+              "position": "number",
+              "projectId": "number",
+              "revision": "number",
+              "title": "string",
+              "updatedAt": "number",
+              "updatedBy": "number",
+              "updatedVia": "null"
+            },
+            "snippet": "string"
+          }
+        ]
+      }
+    ],
+    "GET /api/oauth/apps": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "apps": [
+            {
+              "allowedProjectIds": "null",
+              "clientId": "string",
+              "clientName": "string",
+              "clientUri": "null",
+              "createdAt": "number",
+              "expiresAt": "number",
+              "familyId": "string",
+              "lastUsedAt": "null",
+              "scopes": [
+                "string"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "GET /api/projects/:id/invite": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "token": "null"
+        }
+      },
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "token": "string"
+        }
+      }
+    ],
+    "GET /api/state": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "lastSeen": {
+            "<id>": "number"
+          },
+          "notes": [],
+          "onlineUserIds": [],
+          "prefs": {},
+          "projects": [
+            {
+              "color": "null",
+              "cover": "null",
+              "description": "null",
+              "icon": "null",
+              "id": "number",
+              "invitePolicy": "string",
+              "members": [
+                {
+                  "avatarVersion": "null",
+                  "displayName": "null",
+                  "id": "number",
+                  "username": "string"
+                }
+              ],
+              "name": "string",
+              "ownerId": "number",
+              "position": "number"
+            }
+          ],
+          "tasks": [],
+          "user": {
+            "avatarVersion": "null",
+            "defaultCompleted": "string",
+            "displayName": "null",
+            "email": "null",
+            "guest": "boolean",
+            "id": "number",
+            "startView": "string",
+            "timezone": "null",
+            "username": "string"
+          },
+          "users": {
+            "<id>": {
+              "avatarVersion": "null",
+              "displayName": "null",
+              "id": "number",
+              "username": "string"
+            }
+          },
+          "views": []
+        }
+      },
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "lastSeen": {
+            "<id>": "number"
+          },
+          "notes": [
+            {
+              "createdAt": "number",
+              "createdBy": "number",
+              "excerpt": "string",
+              "icon": "null",
+              "id": "number",
+              "ownerId": "null | number",
+              "parentId": "null",
+              "position": "number",
+              "projectId": "null | number",
+              "revision": "number",
+              "tags": {
+                "anyOf": [
+                  "absent",
+                  [
+                    "string"
+                  ]
+                ]
+              },
+              "title": "string",
+              "updatedAt": "number",
+              "updatedBy": "number",
+              "updatedVia": "null"
+            }
+          ],
+          "onlineUserIds": [
+            "number"
+          ],
+          "prefs": {
+            "<id>": {
+              "muted": "boolean"
+            }
+          },
+          "projects": [
+            {
+              "color": "null",
+              "cover": "null",
+              "description": "null",
+              "icon": "null",
+              "id": "number",
+              "invitePolicy": "string",
+              "members": [
+                {
+                  "avatarVersion": "null",
+                  "displayName": "string",
+                  "id": "number",
+                  "username": "string"
+                }
+              ],
+              "name": "string",
+              "ownerId": "number",
+              "position": "number",
+              "tagColors": {
+                "anyOf": [
+                  "absent",
+                  {
+                    "viaje": "string"
+                  }
+                ]
+              }
+            }
+          ],
+          "tasks": [
+            {
+              "assignedTo": "null | number",
+              "completedBy": "null",
+              "createdAt": "number",
+              "createdBy": "number",
+              "createdVia": "null",
+              "done": "boolean",
+              "dueDate": "null | string",
+              "dueTime": "null | string",
+              "dueTz": "null | string",
+              "id": "number",
+              "noteId": "null",
+              "position": "number",
+              "priority": "number",
+              "projectId": "number",
+              "recurrence": {
+                "anyOf": [
+                  "null",
+                  {
+                    "freq": "string",
+                    "interval": "number",
+                    "mode": "string"
+                  }
+                ]
+              },
+              "reminders": [
+                {
+                  "id": "number",
+                  "offsetMinutes": "null",
+                  "remindAt": "number",
+                  "sentAt": "null",
+                  "taskId": "number"
+                }
+              ],
+              "subtasks": [
+                {
+                  "done": "boolean",
+                  "id": "number",
+                  "position": "number",
+                  "taskId": "number",
+                  "title": "string"
+                }
+              ],
+              "tags": {
+                "anyOf": [
+                  "absent",
+                  [
+                    "string"
+                  ]
+                ]
+              },
+              "title": "string",
+              "updatedAt": "number"
+            }
+          ],
+          "user": {
+            "avatarVersion": "null",
+            "defaultCompleted": "string",
+            "displayName": "string",
+            "email": "null",
+            "guest": "boolean",
+            "id": "number",
+            "startView": "string",
+            "timezone": "string",
+            "username": "string"
+          },
+          "users": {
+            "<id>": {
+              "avatarVersion": "null",
+              "displayName": "string",
+              "id": "number",
+              "username": "string"
+            }
+          },
+          "views": [
+            {
+              "cover": "null",
+              "createdAt": "number",
+              "icon": "null",
+              "id": "number",
+              "name": "string",
+              "position": "number",
+              "projectIds": [
+                "number"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "GET /api/tag-suggestions": [
+      {
+        "status": 200,
+        "request": null,
+        "response": [
+          "string"
+        ]
+      },
+      {
+        "status": 200,
+        "request": null,
+        "response": [
+          "string"
+        ]
+      }
+    ],
+    "GET /api/tokens": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "tokens": [
+            {
+              "allowedProjectIds": {
+                "anyOf": [
+                  "null",
+                  [
+                    "number"
+                  ]
+                ]
+              },
+              "createdAt": "number",
+              "expiresAt": "null | number",
+              "id": "number",
+              "lastUsedAt": "null",
+              "name": "string",
+              "prefix": "string",
+              "scopes": [
+                "string"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "GET /api/users": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "users": []
+        }
+      },
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "users": [
+            {
+              "avatarVersion": "null",
+              "displayName": "null",
+              "id": "number",
+              "sharedProjects": "number",
+              "username": "string"
+            }
+          ]
+        }
+      }
+    ],
+    "GET /api/users/:id/avatar": [
+      {
+        "status": 200,
+        "request": null,
+        "response": "image/png"
+      }
+    ],
+    "GET /api/views": [
+      {
+        "status": 200,
+        "request": null,
+        "response": [
+          {
+            "cover": "null | string",
+            "createdAt": "number",
+            "icon": "null | string",
+            "id": "number",
+            "name": "string",
+            "position": "number",
+            "projectIds": [
+              "number"
+            ]
+          }
+        ]
+      }
+    ],
+    "PATCH /api/links/:id": [
+      {
+        "status": 200,
+        "request": {
+          "projectId": "null"
+        },
+        "response": {
+          "createdAt": "number",
+          "id": "number",
+          "noteId": "null",
+          "ownerId": "number",
+          "projectId": "null",
+          "title": "string",
+          "url": "string"
+        }
+      }
+    ],
+    "PATCH /api/links/:id/tags": [
+      {
+        "status": 200,
+        "request": {
+          "action": "string",
+          "tag": "string"
+        },
+        "response": {
+          "tags": [
+            "string"
+          ]
+        }
+      }
+    ],
+    "PATCH /api/me": [
+      {
+        "status": 200,
+        "request": {
+          "displayName": "string"
+        },
+        "response": {
+          "avatarVersion": "null",
+          "defaultCompleted": "string",
+          "displayName": "string",
+          "email": "null",
+          "guest": "boolean",
+          "id": "number",
+          "startView": "string",
+          "timezone": "null",
+          "username": "string"
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "displayName": "string",
+          "timezone": "string"
+        },
+        "response": {
+          "avatarVersion": "null",
+          "defaultCompleted": "string",
+          "displayName": "string",
+          "email": "null",
+          "guest": "boolean",
+          "id": "number",
+          "startView": "string",
+          "timezone": "string",
+          "username": "string"
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "defaultCompleted": "string",
+          "email": "null",
+          "startView": "string"
+        },
+        "response": {
+          "avatarVersion": "null",
+          "defaultCompleted": "string",
+          "displayName": "string",
+          "email": "null",
+          "guest": "boolean",
+          "id": "number",
+          "startView": "string",
+          "timezone": "string",
+          "username": "string"
+        }
+      }
+    ],
+    "PATCH /api/me/tag-colors": [
+      {
+        "status": 200,
+        "request": {
+          "color": "string",
+          "tag": "string"
+        },
+        "response": {
+          "tagColors": {
+            "ideas": "string"
+          }
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "color": "null",
+          "tag": "string"
+        },
+        "response": {
+          "tagColors": {}
+        }
+      }
+    ],
+    "PATCH /api/notes/:id": [
+      {
+        "status": 200,
+        "request": {
+          "title": "string"
+        },
+        "response": {
+          "body": "string",
+          "createdAt": "number",
+          "createdBy": "number",
+          "excerpt": "string",
+          "icon": "null",
+          "id": "number",
+          "ownerId": "null",
+          "parentId": "null",
+          "position": "number",
+          "projectId": "number",
+          "revision": "number",
+          "title": "string",
+          "updatedAt": "number",
+          "updatedBy": "number",
+          "updatedVia": "null"
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "baseRevision": "number",
+          "body": "string"
+        },
+        "response": {
+          "body": "string",
+          "createdAt": "number",
+          "createdBy": "number",
+          "excerpt": "string",
+          "icon": "null",
+          "id": "number",
+          "ownerId": "null",
+          "parentId": "null",
+          "position": "number",
+          "projectId": "number",
+          "revision": "number",
+          "title": "string",
+          "updatedAt": "number",
+          "updatedBy": "number",
+          "updatedVia": "null"
+        }
+      }
+    ],
+    "PATCH /api/notes/:id/tags": [
+      {
+        "status": 200,
+        "request": {
+          "action": "string",
+          "tag": "string"
+        },
+        "response": {
+          "tags": [
+            "string"
+          ]
+        }
+      }
+    ],
+    "PATCH /api/projects/:id": [
+      {
+        "status": 200,
+        "request": {
+          "color": "string",
+          "cover": "string",
+          "description": "string",
+          "icon": "string",
+          "invitePolicy": "string",
+          "name": "string"
+        },
+        "response": {
+          "color": "string",
+          "cover": "string",
+          "description": "string",
+          "icon": "string",
+          "id": "number",
+          "invitePolicy": "string",
+          "members": [
+            {
+              "avatarVersion": "null",
+              "displayName": "null",
+              "id": "number",
+              "username": "string"
+            }
+          ],
+          "name": "string",
+          "ownerId": "number",
+          "position": "number"
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "color": "null",
+          "cover": "null",
+          "description": "null",
+          "icon": "null"
+        },
+        "response": {
+          "color": "null",
+          "cover": "null",
+          "description": "null",
+          "icon": "null",
+          "id": "number",
+          "invitePolicy": "string",
+          "members": [
+            {
+              "avatarVersion": "null",
+              "displayName": "null",
+              "id": "number",
+              "username": "string"
+            }
+          ],
+          "name": "string",
+          "ownerId": "number",
+          "position": "number"
+        }
+      }
+    ],
+    "PATCH /api/projects/:id/prefs": [
+      {
+        "status": 200,
+        "request": {
+          "archived": "boolean",
+          "completed": "string",
+          "muted": "boolean"
+        },
+        "response": {
+          "completed": "string",
+          "muted": "boolean"
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "completed": "null"
+        },
+        "response": {
+          "muted": "boolean"
+        }
+      }
+    ],
+    "PATCH /api/projects/:id/tag-colors": [
+      {
+        "status": 200,
+        "request": {
+          "color": "string",
+          "tag": "string"
+        },
+        "response": {
+          "tagColors": {
+            "viaje": "string"
+          }
+        }
+      }
+    ],
+    "PATCH /api/projects/order": [
+      {
+        "status": 200,
+        "request": {
+          "projectIds": [
+            "number"
+          ]
+        },
+        "response": {
+          "ok": "boolean"
+        }
+      }
+    ],
+    "PATCH /api/subtasks/:id": [
+      {
+        "status": 200,
+        "request": {
+          "done": "boolean",
+          "title": "string"
+        },
+        "response": {
+          "subtask": {
+            "done": "boolean",
+            "id": "number",
+            "position": "number",
+            "taskId": "number",
+            "title": "string"
+          },
+          "task": {
+            "assignedTo": "number",
+            "completedBy": "null",
+            "createdAt": "number",
+            "createdBy": "number",
+            "createdVia": "null",
+            "done": "boolean",
+            "dueDate": "string",
+            "dueTime": "string",
+            "dueTz": "string",
+            "id": "number",
+            "noteId": "null",
+            "position": "number",
+            "priority": "number",
+            "projectId": "number",
+            "recurrence": "null",
+            "reminders": [
+              {
+                "id": "number",
+                "offsetMinutes": "number",
+                "remindAt": "number",
+                "sentAt": "null",
+                "taskId": "number"
+              }
+            ],
+            "subtasks": [
+              {
+                "done": "boolean",
+                "id": "number",
+                "position": "number",
+                "taskId": "number",
+                "title": "string"
+              }
+            ],
+            "title": "string",
+            "updatedAt": "number"
+          }
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "done": "boolean"
+        },
+        "response": {
+          "subtask": {
+            "done": "boolean",
+            "id": "number",
+            "position": "number",
+            "taskId": "number",
+            "title": "string"
+          },
+          "task": {
+            "assignedTo": "number",
+            "completedBy": "null",
+            "createdAt": "number",
+            "createdBy": "number",
+            "createdVia": "null",
+            "done": "boolean",
+            "dueDate": "string",
+            "dueTime": "string",
+            "dueTz": "string",
+            "id": "number",
+            "noteId": "null",
+            "position": "number",
+            "priority": "number",
+            "projectId": "number",
+            "recurrence": "null",
+            "reminders": [
+              {
+                "id": "number",
+                "offsetMinutes": "number",
+                "remindAt": "number",
+                "sentAt": "null",
+                "taskId": "number"
+              }
+            ],
+            "subtasks": [
+              {
+                "done": "boolean",
+                "id": "number",
+                "position": "number",
+                "taskId": "number",
+                "title": "string"
+              }
+            ],
+            "title": "string",
+            "updatedAt": "number"
+          }
+        }
+      }
+    ],
+    "PATCH /api/tasks/:id": [
+      {
+        "status": 200,
+        "request": {
+          "assignedTo": "null",
+          "dueDate": "null",
+          "dueTime": "null",
+          "dueTz": "null",
+          "position": "number",
+          "priority": "number",
+          "title": "string"
+        },
+        "response": {
+          "assignedTo": "null",
+          "completedBy": "null",
+          "createdAt": "number",
+          "createdBy": "number",
+          "createdVia": "null",
+          "done": "boolean",
+          "dueDate": "null",
+          "dueTime": "null",
+          "dueTz": "null",
+          "id": "number",
+          "noteId": "null",
+          "position": "number",
+          "priority": "number",
+          "projectId": "number",
+          "recurrence": "null",
+          "reminders": [],
+          "subtasks": [],
+          "title": "string",
+          "updatedAt": "number"
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "done": "boolean"
+        },
+        "response": {
+          "assignedTo": "null",
+          "completedBy": "number",
+          "createdAt": "number",
+          "createdBy": "number",
+          "createdVia": "null",
+          "done": "boolean",
+          "dueDate": "null",
+          "dueTime": "null",
+          "dueTz": "null",
+          "id": "number",
+          "noteId": "null",
+          "position": "number",
+          "priority": "number",
+          "projectId": "number",
+          "recurrence": "null",
+          "reminders": [],
+          "subtasks": [],
+          "title": "string",
+          "updatedAt": "number"
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "done": "boolean"
+        },
+        "response": {
+          "assignedTo": "null",
+          "completedBy": "number",
+          "createdAt": "number",
+          "createdBy": "number",
+          "createdVia": "null",
+          "done": "boolean",
+          "dueDate": "string",
+          "dueTime": "null",
+          "dueTz": "null",
+          "id": "number",
+          "nextTask": {
+            "assignedTo": "null",
+            "completedBy": "null",
+            "createdAt": "number",
+            "createdBy": "number",
+            "createdVia": "null",
+            "done": "boolean",
+            "dueDate": "string",
+            "dueTime": "null",
+            "dueTz": "null",
+            "id": "number",
+            "noteId": "null",
+            "position": "number",
+            "priority": "number",
+            "projectId": "number",
+            "recurrence": {
+              "freq": "string",
+              "interval": "number",
+              "mode": "string"
+            },
+            "reminders": [],
+            "subtasks": [],
+            "title": "string",
+            "updatedAt": "number"
+          },
+          "noteId": "null",
+          "position": "number",
+          "priority": "number",
+          "projectId": "number",
+          "recurrence": "null",
+          "reminders": [],
+          "subtasks": [],
+          "title": "string",
+          "updatedAt": "number"
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "done": "boolean"
+        },
+        "response": {
+          "assignedTo": "null",
+          "completedBy": "number",
+          "createdAt": "number",
+          "createdBy": "number",
+          "createdVia": "null",
+          "done": "boolean",
+          "dueDate": "null",
+          "dueTime": "null",
+          "dueTz": "null",
+          "id": "number",
+          "noteId": "null",
+          "position": "number",
+          "priority": "number",
+          "projectId": "number",
+          "recurrence": "null",
+          "reminders": [],
+          "subtasks": [],
+          "title": "string",
+          "updatedAt": "number"
+        }
+      }
+    ],
+    "PATCH /api/tasks/:id/tags": [
+      {
+        "status": 200,
+        "request": {
+          "action": "string",
+          "tag": "string"
+        },
+        "response": {
+          "tags": [
+            "string"
+          ]
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "action": "string",
+          "tag": "string"
+        },
+        "response": {
+          "tags": [
+            "string"
+          ]
+        }
+      }
+    ],
+    "PATCH /api/views/:id": [
+      {
+        "status": 200,
+        "request": {
+          "cover": "null",
+          "icon": "null",
+          "name": "string",
+          "projectIds": [
+            "number"
+          ]
+        },
+        "response": {
+          "cover": "null",
+          "createdAt": "number",
+          "icon": "null",
+          "id": "number",
+          "name": "string",
+          "position": "number",
+          "projectIds": [
+            "number"
+          ]
+        }
+      }
+    ],
+    "PATCH /api/views/order": [
+      {
+        "status": 200,
+        "request": {
+          "viewIds": [
+            "number"
+          ]
+        },
+        "response": [
+          {
+            "cover": "null",
+            "createdAt": "number",
+            "icon": "null",
+            "id": "number",
+            "name": "string",
+            "position": "number",
+            "projectIds": [
+              "number"
+            ]
+          }
+        ]
+      }
+    ],
+    "POST /api/admin/users/:id": [
+      {
+        "status": 200,
+        "request": {
+          "action": "string"
+        },
+        "response": {
+          "ok": "boolean"
+        }
+      }
+    ],
+    "POST /api/guest": [
+      {
+        "status": 200,
+        "request": {},
+        "response": {
+          "ok": "boolean"
+        }
+      }
+    ],
+    "POST /api/links": [
+      {
+        "status": 201,
+        "request": {
+          "projectId": "number",
+          "title": "string",
+          "url": "string"
+        },
+        "response": {
+          "createdAt": "number",
+          "id": "number",
+          "noteId": "null",
+          "ownerId": "null",
+          "projectId": "number",
+          "title": "string",
+          "url": "string"
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "url": "string"
+        },
+        "response": {
+          "createdAt": "number",
+          "id": "number",
+          "noteId": "null",
+          "ownerId": "number",
+          "projectId": "null",
+          "title": "string",
+          "url": "string"
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "projectId": "number",
+          "tags": [
+            "string"
+          ],
+          "url": "string"
+        },
+        "response": {
+          "createdAt": "number",
+          "id": "number",
+          "noteId": "null",
+          "ownerId": "null",
+          "projectId": "number",
+          "tags": [
+            "string"
+          ],
+          "title": "string",
+          "url": "string"
+        }
+      }
+    ],
+    "POST /api/login": [
+      {
+        "status": 200,
+        "request": {
+          "password": "string",
+          "username": "string"
+        },
+        "response": {
+          "ok": "boolean"
+        }
+      }
+    ],
+    "POST /api/logout": [
+      {
+        "status": 200,
+        "request": {},
+        "response": {
+          "ok": "boolean"
+        }
+      }
+    ],
+    "POST /api/me/password": [
+      {
+        "status": 200,
+        "request": {
+          "currentPassword": "string",
+          "newPassword": "string"
+        },
+        "response": {
+          "ok": "boolean",
+          "revokedSessions": "number"
+        }
+      }
+    ],
+    "POST /api/me/upgrade": [
+      {
+        "status": 200,
+        "request": {
+          "email": "string",
+          "password": "string",
+          "username": "string"
+        },
+        "response": {
+          "avatarVersion": "null",
+          "defaultCompleted": "string",
+          "displayName": "null",
+          "email": "string",
+          "guest": "boolean",
+          "id": "number",
+          "startView": "string",
+          "timezone": "null",
+          "username": "string"
+        }
+      }
+    ],
+    "POST /api/notes": [
+      {
+        "status": 201,
+        "request": {
+          "body": "string",
+          "projectId": "number",
+          "title": "string"
+        },
+        "response": {
+          "body": "string",
+          "createdAt": "number",
+          "createdBy": "number",
+          "excerpt": "string",
+          "icon": "null",
+          "id": "number",
+          "ownerId": "null",
+          "parentId": "null",
+          "position": "number",
+          "projectId": "number",
+          "revision": "number",
+          "title": "string",
+          "updatedAt": "number",
+          "updatedBy": "number",
+          "updatedVia": "null"
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "body": "string",
+          "projectId": "null",
+          "title": "string"
+        },
+        "response": {
+          "body": "string",
+          "createdAt": "number",
+          "createdBy": "number",
+          "excerpt": "string",
+          "icon": "null",
+          "id": "number",
+          "ownerId": "number",
+          "parentId": "null",
+          "position": "number",
+          "projectId": "null",
+          "revision": "number",
+          "title": "string",
+          "updatedAt": "number",
+          "updatedBy": "number",
+          "updatedVia": "null"
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "body": "string",
+          "projectId": "null",
+          "title": "string"
+        },
+        "response": {
+          "body": "string",
+          "createdAt": "number",
+          "createdBy": "number",
+          "excerpt": "string",
+          "icon": "null",
+          "id": "number",
+          "ownerId": "number",
+          "parentId": "null",
+          "position": "number",
+          "projectId": "null",
+          "revision": "number",
+          "title": "string",
+          "updatedAt": "number",
+          "updatedBy": "number",
+          "updatedVia": "null"
+        }
+      }
+    ],
+    "POST /api/notes/:id/restore": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "body": "string",
+          "createdAt": "number",
+          "createdBy": "number",
+          "excerpt": "string",
+          "icon": "null",
+          "id": "number",
+          "ownerId": "null",
+          "parentId": "null",
+          "position": "number",
+          "projectId": "number",
+          "revision": "number",
+          "title": "string",
+          "updatedAt": "number",
+          "updatedBy": "number",
+          "updatedVia": "null"
+        }
+      }
+    ],
+    "POST /api/projects": [
+      {
+        "status": 201,
+        "request": {
+          "name": "string"
+        },
+        "response": {
+          "color": "null",
+          "cover": "null",
+          "description": "null",
+          "icon": "null",
+          "id": "number",
+          "invitePolicy": "string",
+          "members": [
+            {
+              "avatarVersion": "null",
+              "displayName": "null",
+              "id": "number",
+              "username": "string"
+            }
+          ],
+          "name": "string",
+          "ownerId": "number",
+          "position": "number"
+        }
+      }
+    ],
+    "POST /api/projects/:id/invite": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "token": "string"
+        }
+      }
+    ],
+    "POST /api/projects/:id/members": [
+      {
+        "status": 200,
+        "request": {
+          "username": "string"
+        },
+        "response": {
+          "color": "null",
+          "cover": "null",
+          "description": "null",
+          "icon": "null",
+          "id": "number",
+          "invitePolicy": "string",
+          "members": [
+            {
+              "avatarVersion": "null",
+              "displayName": "null",
+              "id": "number",
+              "username": "string"
+            }
+          ],
+          "name": "string",
+          "ownerId": "number",
+          "position": "number"
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "userId": "number"
+        },
+        "response": {
+          "color": "null",
+          "cover": "null",
+          "description": "null",
+          "icon": "null",
+          "id": "number",
+          "invitePolicy": "string",
+          "members": [
+            {
+              "avatarVersion": "null",
+              "displayName": "null",
+              "id": "number",
+              "username": "string"
+            }
+          ],
+          "name": "string",
+          "ownerId": "number",
+          "position": "number"
+        }
+      }
+    ],
+    "POST /api/projects/:id/seen": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "lastSeenAt": "number"
+        }
+      }
+    ],
+    "POST /api/projects/:id/tasks": [
+      {
+        "status": 201,
+        "request": {
+          "clientOpId": "string",
+          "dueDate": "null",
+          "priority": "number",
+          "reminders": [
+            {
+              "remindAt": "number"
+            }
+          ],
+          "title": "string"
+        },
+        "response": {
+          "assignedTo": "null",
+          "completedBy": "null",
+          "createdAt": "number",
+          "createdBy": "number",
+          "createdVia": "null",
+          "done": "boolean",
+          "dueDate": "null",
+          "dueTime": "null",
+          "dueTz": "null",
+          "id": "number",
+          "noteId": "null",
+          "position": "number",
+          "priority": "number",
+          "projectId": "number",
+          "recurrence": "null",
+          "reminders": [
+            {
+              "id": "number",
+              "offsetMinutes": "null",
+              "remindAt": "number",
+              "sentAt": "null",
+              "taskId": "number"
+            }
+          ],
+          "subtasks": [],
+          "title": "string",
+          "updatedAt": "number"
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "clientOpId": "string",
+          "dueDate": "string",
+          "title": "string"
+        },
+        "response": {
+          "assignedTo": "null",
+          "completedBy": "null",
+          "createdAt": "number",
+          "createdBy": "number",
+          "createdVia": "null",
+          "done": "boolean",
+          "dueDate": "string",
+          "dueTime": "null",
+          "dueTz": "null",
+          "id": "number",
+          "noteId": "null",
+          "position": "number",
+          "priority": "number",
+          "projectId": "number",
+          "recurrence": "null",
+          "reminders": [],
+          "subtasks": [],
+          "title": "string",
+          "updatedAt": "number"
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "assignedTo": "number",
+          "clientOpId": "string",
+          "dueDate": "string",
+          "dueTime": "string",
+          "dueTz": "string",
+          "priority": "number",
+          "reminders": [
+            {
+              "offsetMinutes": "number"
+            }
+          ],
+          "subtasks": [
+            "string"
+          ],
+          "title": "string"
+        },
+        "response": {
+          "assignedTo": "number",
+          "completedBy": "null",
+          "createdAt": "number",
+          "createdBy": "number",
+          "createdVia": "null",
+          "done": "boolean",
+          "dueDate": "string",
+          "dueTime": "string",
+          "dueTz": "string",
+          "id": "number",
+          "noteId": "null",
+          "position": "number",
+          "priority": "number",
+          "projectId": "number",
+          "recurrence": "null",
+          "reminders": [
+            {
+              "id": "number",
+              "offsetMinutes": "number",
+              "remindAt": "number",
+              "sentAt": "null",
+              "taskId": "number"
+            }
+          ],
+          "subtasks": [
+            {
+              "done": "boolean",
+              "id": "number",
+              "position": "number",
+              "taskId": "number",
+              "title": "string"
+            }
+          ],
+          "title": "string",
+          "updatedAt": "number"
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "clientOpId": "string",
+          "dueDate": "string",
+          "priority": "number",
+          "recurrence": {
+            "freq": "string",
+            "interval": "number",
+            "mode": "string"
+          },
+          "title": "string"
+        },
+        "response": {
+          "assignedTo": "null",
+          "completedBy": "null",
+          "createdAt": "number",
+          "createdBy": "number",
+          "createdVia": "null",
+          "done": "boolean",
+          "dueDate": "string",
+          "dueTime": "null",
+          "dueTz": "null",
+          "id": "number",
+          "noteId": "null",
+          "position": "number",
+          "priority": "number",
+          "projectId": "number",
+          "recurrence": {
+            "freq": "string",
+            "interval": "number",
+            "mode": "string"
+          },
+          "reminders": [],
+          "subtasks": [],
+          "title": "string",
+          "updatedAt": "number"
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "clientOpId": "string",
+          "tags": [
+            "string"
+          ],
+          "title": "string"
+        },
+        "response": {
+          "assignedTo": "null",
+          "completedBy": "null",
+          "createdAt": "number",
+          "createdBy": "number",
+          "createdVia": "null",
+          "done": "boolean",
+          "dueDate": "null",
+          "dueTime": "null",
+          "dueTz": "null",
+          "id": "number",
+          "noteId": "null",
+          "position": "number",
+          "priority": "number",
+          "projectId": "number",
+          "recurrence": "null",
+          "reminders": [],
+          "subtasks": [],
+          "tags": [
+            "string"
+          ],
+          "title": "string",
+          "updatedAt": "number"
+        }
+      }
+    ],
+    "POST /api/projects/:id/uncheck-all": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "tasks": [
+            {
+              "assignedTo": "null",
+              "completedBy": "null",
+              "createdAt": "number",
+              "createdBy": "number",
+              "createdVia": "null",
+              "done": "boolean",
+              "dueDate": "null",
+              "dueTime": "null",
+              "dueTz": "null",
+              "id": "number",
+              "noteId": "null",
+              "position": "number",
+              "priority": "number",
+              "projectId": "number",
+              "recurrence": "null",
+              "reminders": [],
+              "subtasks": [],
+              "title": "string",
+              "updatedAt": "number"
+            }
+          ]
+        }
+      }
+    ],
+    "POST /api/reminders/:id/snooze": [
+      {
+        "status": 200,
+        "request": {
+          "minutes": "number"
+        },
+        "response": {
+          "reminder": {
+            "id": "number",
+            "offsetMinutes": "null",
+            "remindAt": "number",
+            "sentAt": "null",
+            "taskId": "number"
+          },
+          "task": {
+            "assignedTo": "number",
+            "completedBy": "null",
+            "createdAt": "number",
+            "createdBy": "number",
+            "createdVia": "null",
+            "done": "boolean",
+            "dueDate": "string",
+            "dueTime": "string",
+            "dueTz": "string",
+            "id": "number",
+            "noteId": "null",
+            "position": "number",
+            "priority": "number",
+            "projectId": "number",
+            "recurrence": "null",
+            "reminders": [
+              {
+                "id": "number",
+                "offsetMinutes": "null",
+                "remindAt": "number",
+                "sentAt": "null",
+                "taskId": "number"
+              }
+            ],
+            "subtasks": [
+              {
+                "done": "boolean",
+                "id": "number",
+                "position": "number",
+                "taskId": "number",
+                "title": "string"
+              }
+            ],
+            "title": "string",
+            "updatedAt": "number"
+          }
+        }
+      }
+    ],
+    "POST /api/signup": [
+      {
+        "status": 200,
+        "request": {
+          "password": "string",
+          "username": "string"
+        },
+        "response": {
+          "ok": "boolean"
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "password": "string",
+          "username": "string"
+        },
+        "response": {
+          "ok": "boolean"
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "password": "string",
+          "username": "string"
+        },
+        "response": {
+          "ok": "boolean"
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "password": "string",
+          "username": "string"
+        },
+        "response": {
+          "ok": "boolean"
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "password": "string",
+          "username": "string"
+        },
+        "response": {
+          "ok": "boolean"
+        }
+      }
+    ],
+    "POST /api/subtasks/:id/promote": [
+      {
+        "status": 201,
+        "request": null,
+        "response": {
+          "parentTask": {
+            "assignedTo": "number",
+            "completedBy": "null",
+            "createdAt": "number",
+            "createdBy": "number",
+            "createdVia": "null",
+            "done": "boolean",
+            "dueDate": "string",
+            "dueTime": "string",
+            "dueTz": "string",
+            "id": "number",
+            "noteId": "null",
+            "position": "number",
+            "priority": "number",
+            "projectId": "number",
+            "recurrence": "null",
+            "reminders": [
+              {
+                "id": "number",
+                "offsetMinutes": "number",
+                "remindAt": "number",
+                "sentAt": "null",
+                "taskId": "number"
+              }
+            ],
+            "subtasks": [
+              {
+                "done": "boolean",
+                "id": "number",
+                "position": "number",
+                "taskId": "number",
+                "title": "string"
+              }
+            ],
+            "title": "string",
+            "updatedAt": "number"
+          },
+          "task": {
+            "assignedTo": "null",
+            "completedBy": "null",
+            "createdAt": "number",
+            "createdBy": "number",
+            "createdVia": "null",
+            "done": "boolean",
+            "dueDate": "null",
+            "dueTime": "null",
+            "dueTz": "null",
+            "id": "number",
+            "noteId": "null",
+            "position": "number",
+            "priority": "number",
+            "projectId": "number",
+            "recurrence": "null",
+            "reminders": [],
+            "subtasks": [],
+            "title": "string",
+            "updatedAt": "number"
+          }
+        }
+      }
+    ],
+    "POST /api/tasks/:id/restore": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "assignedTo": "number",
+          "completedBy": "null",
+          "createdAt": "number",
+          "createdBy": "number",
+          "createdVia": "null",
+          "done": "boolean",
+          "dueDate": "string",
+          "dueTime": "string",
+          "dueTz": "string",
+          "id": "number",
+          "noteId": "null",
+          "position": "number",
+          "priority": "number",
+          "projectId": "number",
+          "recurrence": "null",
+          "reminders": [
+            {
+              "id": "number",
+              "offsetMinutes": "number",
+              "remindAt": "number",
+              "sentAt": "null",
+              "taskId": "number"
+            }
+          ],
+          "subtasks": [
+            {
+              "done": "boolean",
+              "id": "number",
+              "position": "number",
+              "taskId": "number",
+              "title": "string"
+            }
+          ],
+          "title": "string",
+          "updatedAt": "number"
+        }
+      }
+    ],
+    "POST /api/tasks/:id/subtasks": [
+      {
+        "status": 201,
+        "request": {
+          "title": "string"
+        },
+        "response": {
+          "subtasks": [
+            {
+              "done": "boolean",
+              "id": "number",
+              "position": "number",
+              "taskId": "number",
+              "title": "string"
+            }
+          ],
+          "task": {
+            "assignedTo": "number",
+            "completedBy": "null",
+            "createdAt": "number",
+            "createdBy": "number",
+            "createdVia": "null",
+            "done": "boolean",
+            "dueDate": "string",
+            "dueTime": "string",
+            "dueTz": "string",
+            "id": "number",
+            "noteId": "null",
+            "position": "number",
+            "priority": "number",
+            "projectId": "number",
+            "recurrence": "null",
+            "reminders": [
+              {
+                "id": "number",
+                "offsetMinutes": "number",
+                "remindAt": "number",
+                "sentAt": "null",
+                "taskId": "number"
+              }
+            ],
+            "subtasks": [
+              {
+                "done": "boolean",
+                "id": "number",
+                "position": "number",
+                "taskId": "number",
+                "title": "string"
+              }
+            ],
+            "title": "string",
+            "updatedAt": "number"
+          }
+        }
+      }
+    ],
+    "POST /api/tasks/:id/undo-recurrence": [
+      {
+        "status": 200,
+        "request": {
+          "nextTaskId": "number",
+          "recurrence": {
+            "freq": "string",
+            "interval": "number",
+            "mode": "string"
+          }
+        },
+        "response": {
+          "removedTaskId": "number",
+          "task": {
+            "assignedTo": "null",
+            "completedBy": "null",
+            "createdAt": "number",
+            "createdBy": "number",
+            "createdVia": "null",
+            "done": "boolean",
+            "dueDate": "string",
+            "dueTime": "null",
+            "dueTz": "null",
+            "id": "number",
+            "noteId": "null",
+            "position": "number",
+            "priority": "number",
+            "projectId": "number",
+            "recurrence": {
+              "freq": "string",
+              "interval": "number",
+              "mode": "string"
+            },
+            "reminders": [],
+            "subtasks": [],
+            "title": "string",
+            "updatedAt": "number"
+          }
+        }
+      }
+    ],
+    "POST /api/tokens": [
+      {
+        "status": 201,
+        "request": {
+          "allowedProjectIds": [
+            "number"
+          ],
+          "expiresInDays": "number",
+          "name": "string",
+          "scopes": [
+            "string"
+          ]
+        },
+        "response": {
+          "secret": "string",
+          "token": {
+            "allowedProjectIds": [
+              "number"
+            ],
+            "createdAt": "number",
+            "expiresAt": "number",
+            "id": "number",
+            "lastUsedAt": "null",
+            "name": "string",
+            "prefix": "string",
+            "scopes": [
+              "string"
+            ]
+          }
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "allowedProjectIds": "null",
+          "expiresInDays": "null",
+          "name": "string",
+          "scopes": [
+            "string"
+          ]
+        },
+        "response": {
+          "secret": "string",
+          "token": {
+            "allowedProjectIds": "null",
+            "createdAt": "number",
+            "expiresAt": "null",
+            "id": "number",
+            "lastUsedAt": "null",
+            "name": "string",
+            "prefix": "string",
+            "scopes": [
+              "string"
+            ]
+          }
+        }
+      }
+    ],
+    "POST /api/views": [
+      {
+        "status": 201,
+        "request": {
+          "cover": "string",
+          "icon": "string",
+          "name": "string",
+          "projectIds": [
+            "number"
+          ]
+        },
+        "response": {
+          "cover": "string",
+          "createdAt": "number",
+          "icon": "string",
+          "id": "number",
+          "name": "string",
+          "position": "number",
+          "projectIds": [
+            "number"
+          ]
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "name": "string",
+          "projectIds": [
+            "number"
+          ]
+        },
+        "response": {
+          "cover": "null",
+          "createdAt": "number",
+          "icon": "null",
+          "id": "number",
+          "name": "string",
+          "position": "number",
+          "projectIds": [
+            "number"
+          ]
+        }
+      }
+    ],
+    "PUT /api/me/avatar": [
+      {
+        "status": 200,
+        "request": "image/png",
+        "response": {
+          "avatarVersion": "number",
+          "defaultCompleted": "string",
+          "displayName": "string",
+          "email": "null",
+          "guest": "boolean",
+          "id": "number",
+          "startView": "string",
+          "timezone": "string",
+          "username": "string"
+        }
+      }
+    ]
+  },
+  "events": {
+    "links-changed": {},
+    "me": {
+      "me": {
+        "avatarVersion": "null | number",
+        "defaultCompleted": "string",
+        "displayName": "null | string",
+        "email": "null",
+        "guest": "boolean",
+        "id": "number",
+        "startView": "string",
+        "tagColors": {
+          "anyOf": [
+            "absent",
+            {
+              "ideas": "string"
+            }
+          ]
+        },
+        "timezone": "null | string",
+        "username": "string"
+      }
+    },
+    "note": {
+      "note": {
+        "createdAt": "number",
+        "createdBy": "number",
+        "excerpt": "string",
+        "icon": "null",
+        "id": "number",
+        "ownerId": "null | number",
+        "parentId": "null",
+        "position": "number",
+        "projectId": "null | number",
+        "revision": "number",
+        "tags": {
+          "anyOf": [
+            "absent",
+            [
+              "string"
+            ]
+          ]
+        },
+        "title": "string",
+        "updatedAt": "number",
+        "updatedBy": "number",
+        "updatedVia": "null"
+      }
+    },
+    "note-removed": {
+      "noteId": "number",
+      "projectId": "number"
+    },
+    "prefs": {
+      "prefs": {
+        "completed": "absent | string",
+        "muted": "boolean"
+      },
+      "projectId": "number"
+    },
+    "presence": {
+      "online": "boolean",
+      "userId": "number"
+    },
+    "project": {
+      "project": {
+        "color": "null | string",
+        "cover": "null | string",
+        "description": "null | string",
+        "icon": "null | string",
+        "id": "number",
+        "invitePolicy": "string",
+        "members": [
+          {
+            "avatarVersion": "null",
+            "displayName": "null | string",
+            "id": "number",
+            "username": "string"
+          }
+        ],
+        "name": "string",
+        "ownerId": "number",
+        "position": "number",
+        "tagColors": {
+          "anyOf": [
+            "absent",
+            {
+              "viaje": "string"
+            }
+          ]
+        }
+      },
+      "tasks": {
+        "anyOf": [
+          "absent",
+          []
+        ]
+      }
+    },
+    "project-removed": {
+      "projectId": "number"
+    },
+    "project-seen": {
+      "lastSeenAt": "number",
+      "projectId": "number"
+    },
+    "projects-order": {
+      "projectIds": [
+        "number"
+      ]
+    },
+    "reminder": {
+      "dueDate": "null",
+      "dueTime": "null",
+      "projectId": "number",
+      "remindAt": "number",
+      "reminderId": "number",
+      "taskId": "number",
+      "title": "string"
+    },
+    "task": {
+      "task": {
+        "assignedTo": "null | number",
+        "completedBy": "null | number",
+        "createdAt": "number",
+        "createdBy": "number",
+        "createdVia": "null",
+        "done": "boolean",
+        "dueDate": "null | string",
+        "dueTime": "null | string",
+        "dueTz": "null | string",
+        "id": "number",
+        "noteId": "null",
+        "position": "number",
+        "priority": "number",
+        "projectId": "number",
+        "recurrence": {
+          "anyOf": [
+            "null",
+            {
+              "freq": "string",
+              "interval": "number",
+              "mode": "string"
+            }
+          ]
+        },
+        "reminders": [
+          {
+            "id": "number",
+            "offsetMinutes": "null | number",
+            "remindAt": "number",
+            "sentAt": "null",
+            "taskId": "number"
+          }
+        ],
+        "subtasks": [
+          {
+            "done": "boolean",
+            "id": "number",
+            "position": "number",
+            "taskId": "number",
+            "title": "string"
+          }
+        ],
+        "tags": {
+          "anyOf": [
+            "absent",
+            [
+              "string"
+            ]
+          ]
+        },
+        "title": "string",
+        "updatedAt": "number"
+      }
+    },
+    "task-removed": {
+      "projectId": "number",
+      "taskId": "number"
+    },
+    "tasks-batch": {
+      "projectId": "number",
+      "tasks": [
+        {
+          "assignedTo": "null | number",
+          "completedBy": "null | number",
+          "createdAt": "number",
+          "createdBy": "number",
+          "createdVia": "null",
+          "done": "boolean",
+          "dueDate": "null | string",
+          "dueTime": "null | string",
+          "dueTz": "null | string",
+          "id": "number",
+          "noteId": "null | number",
+          "position": "number",
+          "priority": "number",
+          "projectId": "number",
+          "recurrence": {
+            "anyOf": [
+              "null",
+              {
+                "freq": "string",
+                "interval": "number",
+                "mode": "string"
+              }
+            ]
+          },
+          "reminders": [
+            {
+              "id": "number",
+              "offsetMinutes": "number",
+              "remindAt": "number",
+              "sentAt": "null",
+              "taskId": "number"
+            }
+          ],
+          "subtasks": [
+            {
+              "done": "boolean",
+              "id": "number",
+              "position": "number",
+              "taskId": "number",
+              "title": "string"
+            }
+          ],
+          "title": "string",
+          "updatedAt": "number"
+        }
+      ]
+    },
+    "tasks-removed": {
+      "projectId": "number",
+      "taskIds": [
+        "number"
+      ]
+    },
+    "user": {
+      "user": {
+        "avatarVersion": "null | number",
+        "displayName": "string",
+        "id": "number",
+        "username": "string"
+      }
+    },
+    "views": {
+      "views": [
+        {
+          "cover": "null | string",
+          "createdAt": "number",
+          "icon": "null | string",
+          "id": "number",
+          "name": "string",
+          "position": "number",
+          "projectIds": [
+            "number"
+          ]
+        }
+      ]
+    }
+  }
+}
