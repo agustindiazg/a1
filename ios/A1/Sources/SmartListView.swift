@@ -58,7 +58,8 @@ enum TaskSort: String, CaseIterable, Identifiable {
 
 /// Hoy · Próximos · Todas · Asignadas a mí (web: SmartView). Overdue tasks get their own section with
 /// "Pasar todas a Hoy"; Próximos groups the next 7 days by day, then "Más adelante"; Todas shows every
-/// task in one unified project with a collapsible Completed section.
+/// task in one unified project with a collapsible Completed section. On iOS, Hoy also shows today's calendar
+/// events (Ajustes › Calendario): mixed with the tasks by hour when sorted by Hora, else in a section above them.
 struct SmartListView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -70,6 +71,10 @@ struct SmartListView: View {
   @AppStorage("a1.sort.assigned") private var assignedSortRaw = TaskSort.manual.rawValue
   /// Próximos as a list (by day) or as a calendar for organizing the week (iPhone and iPad). Saved on this device.
   @AppStorage("a1.upcoming.calendar") private var upcomingAsCalendar = false
+  #if os(iOS)
+  @State private var agenda = CalendarAgenda.shared
+  @State private var openEvent: OpenAgendaEvent?
+  #endif
 
   private var showsCalendar: Bool {
     #if os(iOS)
@@ -401,7 +406,16 @@ struct SmartListView: View {
         }
 
         if kind == .today {
-          if g.overdue.isEmpty && g.today.isEmpty && !g.completedToday.isEmpty {
+          let slots = todaySlots
+          let byHour = !slots.isEmpty && sort == .time && agenda.layout == .timeline
+          if !slots.isEmpty && !byHour {
+            Section {
+              ForEach(slots) { eventRow($0) }
+            } header: {
+              AgendaSectionHeader(count: slots.count)
+            }
+          }
+          if g.overdue.isEmpty && g.today.isEmpty && !g.completedToday.isEmpty && slots.isEmpty {
             Section {
               ContentUnavailableView {
                 Label("Listo por hoy", systemImage: "checkmark.circle")
@@ -410,6 +424,8 @@ struct SmartListView: View {
               }
               .listRowBackground(Color.clear)
             }
+          } else if byHour {
+            todayByHour(g, slots: slots)
           } else if !g.today.isEmpty {
             Section {
               ForEach(g.today) { TaskRow(task: $0, showProject: true, hideTodayDue: true, grouped: true) }
@@ -466,10 +482,60 @@ struct SmartListView: View {
     .a1ListStyle()
     .listSectionSpacing(.compact)
     .overlay {
-      if isEmpty(g) {
+      if isEmpty(g) && todaySlots.isEmpty {
         empty
           .background(Color.a1GroupedBackground)
       }
+    }
+    .sheet(item: $openEvent) { open in
+      AgendaEventSheet(event: open.event) { openEvent = nil }
+        .ignoresSafeArea()
+    }
+  }
+
+  /// Hoy's calendar events (Ajustes › Calendario); none elsewhere or with the agenda off.
+  private var todaySlots: [AgendaSlot] {
+    kind == .today ? agenda.slots(on: DueDates.today()) : []
+  }
+
+  /// Hoy sorted by Hora with the agenda "por hora": the all-day events first, then events and timed tasks by
+  /// time, like a day in Próximos' calendar; the tasks without a time follow in "Sin hora".
+  @ViewBuilder private func todayByHour(_ g: Groups, slots: [AgendaSlot]) -> some View {
+    let timed = g.today.filter { $0.dueTime != nil }
+    let untimed = g.today.filter { $0.dueTime == nil }
+    let entries = AgendaDay.timeline(slots, tasks: timed.map { (ref: $0.id, time: String($0.dueTime!.prefix(5))) })
+    Section {
+      ForEach(slots.filter(\.allDay)) { eventRow($0) }
+      ForEach(entries, id: \.self) { entry in
+        switch entry {
+        case .event(let slot):
+          eventRow(slot)
+        case .task(let id):
+          if let task = store.tasks[id] {
+            TaskRow(
+              task: task, showProject: true, hideTodayDue: true, grouped: true,
+              leadingTime: task.dueTime.map { String($0.prefix(5)) }
+            )
+          }
+        }
+      }
+    } header: {
+      if !g.overdue.isEmpty {
+        Text("Para hoy").textCase(nil)
+      }
+    }
+    if !untimed.isEmpty {
+      Section {
+        ForEach(untimed) { TaskRow(task: $0, showProject: true, hideTodayDue: true, grouped: true) }
+      } header: {
+        Text("Sin hora").textCase(nil)
+      }
+    }
+  }
+
+  private func eventRow(_ slot: AgendaSlot) -> some View {
+    AgendaEventRow(slot: slot) {
+      if let event = agenda.ekEvent(slot.id) { openEvent = OpenAgendaEvent(id: slot.id, event: event) }
     }
   }
   #endif

@@ -4,7 +4,10 @@ import SwiftUI
 #if os(iOS)
 /// Próximos, or one project, as a calendar for organizing the week. A week strip (swipe for other
 /// weeks, or open the month) picks a day; below it, that day's tasks (swipe sideways for the day before or
-/// after) and the tasks with no date, ready to pull into it: swipe one right to schedule it on the selected day, or drag any task onto a day in the strip.
+/// after) and the tasks with no date, ready to pull into it: swipe one right to schedule it on the selected day,
+/// drag it into the day's list, or drag any task onto a day in the strip.
+/// In Próximos, the day also shows the device's calendar events when the agenda is on (Ajustes › Calendario):
+/// by default merged with the timed tasks by hour, or in a section of their own above them.
 struct PlanCalendarView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -21,6 +24,8 @@ struct PlanCalendarView: View {
   @State private var undatedOpen = true
   @State private var draft = ""
   @FocusState private var addFocused: Bool
+  @State private var agenda = CalendarAgenda.shared
+  @State private var openEvent: OpenAgendaEvent?
 
   private static let weeks = -26...104
 
@@ -44,6 +49,10 @@ struct PlanCalendarView: View {
       }
     }
     .sensoryFeedback(.selection, trigger: selected)
+    .sheet(item: $openEvent) { open in
+      AgendaEventSheet(event: open.event) { openEvent = nil }
+        .ignoresSafeArea()
+    }
     .onChange(of: selected) { _, day in
       // Swiping to another day moves the strip (and the open month) along with it.
       let week = Self.weekOffset(of: day)
@@ -66,7 +75,10 @@ struct PlanCalendarView: View {
   /// One day: its overdue tasks (today only), its tasks and the add row, then the undated tasks. One list for
   /// every day (not a page per day): changing day only swaps the day's rows, the undated ones stay put.
   private func dayList(_ day: String, plan: Plan, today: String) -> some View {
-    List {
+    // Calendar events only across projects: a project doesn't live on a day.
+    let slots = projectId == nil ? agenda.slots(on: day) : []
+    let dayTasks = plan.byDay[day] ?? []
+    return List {
       if day == today && !plan.overdue.isEmpty {
         Section {
           ForEach(plan.overdue) { row($0, postpone: true) }
@@ -84,19 +96,53 @@ struct PlanCalendarView: View {
         }
       }
 
-      let dayTasks = plan.byDay[day] ?? []
-      Section {
-        ForEach(dayTasks) { row($0, postpone: true) }
-        addRow(day)
-      } header: {
-        HStack {
-          Text(dayTitle(day))
-          Spacer()
-          if !dayTasks.isEmpty {
-            Text("\(dayTasks.count)").monospacedDigit()
-          }
+      if slots.isEmpty {
+        Section {
+          ForEach(dayTasks) { row($0, postpone: true).droppingTasks { schedule($0, on: day) } }
+          addRow(day)
+        } header: {
+          dayHeader(day, count: dayTasks.count)
         }
-        .textCase(nil)
+      } else if agenda.layout == .separate {
+        Section {
+          ForEach(slots) { eventRow($0, day: day) }
+        } header: {
+          AgendaSectionHeader(count: slots.count)
+        }
+        Section {
+          ForEach(dayTasks) { row($0, postpone: true).droppingTasks { schedule($0, on: day) } }
+          addRow(day)
+        } header: {
+          dayHeader(day, count: dayTasks.count)
+        }
+      } else {
+        // Por hora: the all-day events head the day, then events and timed tasks by time; the tasks without
+        // a time (and the add row) follow in their own section.
+        let timed = dayTasks.filter { $0.dueTime != nil }
+        let untimed = dayTasks.filter { $0.dueTime == nil }
+        let entries = AgendaDay.timeline(slots, tasks: timed.map { (ref: $0.id, time: String($0.dueTime!.prefix(5))) })
+        Section {
+          ForEach(slots.filter(\.allDay)) { eventRow($0, day: day) }
+          ForEach(entries, id: \.self) { entry in
+            switch entry {
+            case .event(let slot):
+              eventRow(slot, day: day)
+            case .task(let id):
+              if let task = store.tasks[id] {
+                row(task, postpone: true, time: task.dueTime.map { String($0.prefix(5)) })
+                  .droppingTasks { schedule($0, on: day) }
+              }
+            }
+          }
+        } header: {
+          dayHeader(day, count: dayTasks.count)
+        }
+        Section {
+          ForEach(untimed) { row($0, postpone: true).droppingTasks { schedule($0, on: day) } }
+          addRow(day)
+        } header: {
+          Text("Sin hora").textCase(nil)
+        }
       }
 
       if !plan.undated.isEmpty {
@@ -131,13 +177,31 @@ struct PlanCalendarView: View {
           .textCase(nil)
         } footer: {
           if undatedOpen {
-            Text("Deslizá una tarea a la derecha para programarla \(toDay(day)), o arrastrala a un día de arriba.")
+            Text("Deslizá una tarea a la derecha para programarla \(toDay(day)), o arrastrala a la lista del día o a un día de arriba.")
           }
         }
       }
     }
     .a1ListStyle()
     .listSectionSpacing(.compact)
+  }
+
+  private func dayHeader(_ day: String, count: Int) -> some View {
+    HStack {
+      Text(dayTitle(day))
+      Spacer()
+      if count > 0 {
+        Text("\(count)").monospacedDigit()
+      }
+    }
+    .textCase(nil)
+  }
+
+  private func eventRow(_ slot: AgendaSlot, day: String) -> some View {
+    AgendaEventRow(slot: slot) {
+      if let event = agenda.ekEvent(slot.id) { openEvent = OpenAgendaEvent(id: slot.id, event: event) }
+    }
+    .droppingTasks { schedule($0, on: day) }
   }
 
   // MARK: header
@@ -299,8 +363,8 @@ struct PlanCalendarView: View {
 
   // MARK: rows
 
-  private func row(_ task: TaskItem, postpone: Bool) -> some View {
-    TaskRow(task: task, showProject: projectId == nil, hideTodayDue: true, grouped: true)
+  private func row(_ task: TaskItem, postpone: Bool, time: String? = nil) -> some View {
+    TaskRow(task: task, showProject: projectId == nil, hideTodayDue: true, grouped: true, leadingTime: time)
       .draggable(String(task.id))
       .swipeActions(edge: .leading, allowsFullSwipe: true) {
         if postpone, let due = task.dueDate {
@@ -331,6 +395,7 @@ struct PlanCalendarView: View {
     .listRowBackground(Color.a1CardBackground)
     // Every day has this row, so it's where the list gets its sideways swipe to change day.
     .background(DaySwipe { step in select(Self.adding(days: step, to: selected), animated: false) })
+    .droppingTasks { schedule($0, on: day) }
   }
 
   // MARK: actions
@@ -462,6 +527,17 @@ struct ViewModeMenu: View {
     .accessibilityLabel("Vista")
     .accessibilityValue(asCalendar ? "Calendario" : "Lista")
     .accessibilityIdentifier("action.viewMode")
+  }
+}
+
+private extension View {
+  /// A task dragged from the list (its id as text) dropped here.
+  func droppingTasks(_ onDrop: @escaping (TaskID) -> Void) -> some View {
+    dropDestination(for: String.self) { items, _ in
+      guard let id = items.first.flatMap({ TaskID($0) }) else { return false }
+      onDrop(id)
+      return true
+    }
   }
 }
 
