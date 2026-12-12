@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
+import { CustomizeMobileHome, MobileHomeRecents, useHomeRecents } from "@/components/MobileHomeSections";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { CustomViewDialog } from "@/components/CustomViewDialog";
 import { ConnectionBadge } from "@/components/Sidebar";
@@ -35,6 +36,7 @@ export function ProjectsHomeView() {
   const [creatingView, setCreatingView] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [creatingProject, setCreatingProject] = useState(false);
+  const homeRecents = useHomeRecents(user?.id);
   const [projectMenu] = useState(() => createMenuController<Project>());
 
   const { activeProjects, archivedProjects, hasSharedProject } = useMemo(() => {
@@ -78,7 +80,8 @@ export function ProjectsHomeView() {
     <div className="task-view home-view mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-8">
       {/* Sticky iOS 26 top bar: Search sits top-right while main "+" lives beside the bottom dock */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
-        <div className="flex items-center">
+        <div className="flex items-center gap-2">
+          {user && <CustomizeMobileHome {...homeRecents} />}
           {(status !== "live" || pendingOps > 0) && (
             <ConnectionBadge status={status} pendingOps={pendingOps} className="ml-0" />
           )}
@@ -99,7 +102,8 @@ export function ProjectsHomeView() {
           data-list-heading
           className="text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
         >
-          {t("nav.projects", locale)}
+          <span className="md:hidden">{t("nav.home", locale)}</span>
+          <span className="hidden md:inline">{t("nav.projects", locale)}</span>
         </h1>
       </header>
 
@@ -181,6 +185,8 @@ export function ProjectsHomeView() {
           </button>
         )}
       </div>
+
+      <MobileHomeRecents {...homeRecents} />
 
       {/* My views: pages joining several projects */}
       <section className="flex flex-col gap-2.5">

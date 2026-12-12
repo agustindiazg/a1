@@ -159,7 +159,7 @@ export function App() {
                 ) : view === "profile" ? (
                   <ProfileView />
                 ) : view === "projects" ? (
-                  <ProjectsHomeView />
+                  <ProjectsHomeView key={user?.id} />
                 ) : view === "search" ? (
                   <SearchView />
                 ) : view === "links" ? (
@@ -177,7 +177,7 @@ export function App() {
                 ) : project ? (
                   <ProjectView key={project.id} project={project} onOpenProjects={() => actions.selectView("projects")} />
                 ) : (
-                  <ProjectsHomeView />
+                  <ProjectsHomeView key={user?.id} />
                 )}
               </main>
             </div>
@@ -194,7 +194,7 @@ export function App() {
                   <button
                     type="button"
                     className="mobile-glass-tab"
-                    aria-label={t("nav.projects", locale)}
+                    aria-label={t("nav.home", locale)}
                     aria-current={inProjectsStack ? "page" : undefined}
                     onClick={() => actions.selectView("projects")}
                   >

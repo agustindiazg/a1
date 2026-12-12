@@ -184,10 +184,13 @@ export function LinkComposerDialog() {
   return linkComposer && <LinkEditor key={String(linkComposer.projectId)} projectId={linkComposer.projectId} onClose={() => actions.closeLinkComposer()} />;
 }
 
-function LinkRow({ link }: { link: SavedLink }) {
+function LinkRow({ link, showPlace = false }: { link: SavedLink; showPlace?: boolean }) {
   const locale = useLocale();
   const target = new URL(link.url);
-  const subtitle = link.title === target.hostname ? (target.pathname === "/" ? undefined : target.pathname) : target.hostname;
+  const projects = useStore().projects;
+  const place = link.projectId === null ? t("links.private", locale) : projects.get(link.projectId)?.name;
+  const domain = link.title === target.hostname ? (target.pathname === "/" ? undefined : target.pathname) : target.hostname;
+  const subtitle = showPlace && place ? [place, domain].filter(Boolean).join(" · ") : domain;
   const [sheet, setSheet] = useState<"details" | "move" | null>(null);
   const [deleting, setDeleting] = useState(false);
   const colors = useTagColors(link.projectId);
@@ -246,11 +249,11 @@ function LinkRow({ link }: { link: SavedLink }) {
   );
 }
 
-function LinkList({ links, onCreate }: { links: SavedLink[]; onCreate?: () => void }) {
+export function LinkList({ links, onCreate, showPlace }: { links: SavedLink[]; onCreate?: () => void; showPlace?: boolean }) {
   const locale = useLocale();
   return (
     <div className="ios-grouped-card">
-      {links.map((link) => <LinkRow key={`${link.id}:${link.projectId}`} link={link} />)}
+      {links.map((link) => <LinkRow key={`${link.id}:${link.projectId}`} link={link} showPlace={showPlace} />)}
       {onCreate && <GroupedCreateRow label={t("links.new", locale)} onClick={onCreate} />}
     </div>
   );
