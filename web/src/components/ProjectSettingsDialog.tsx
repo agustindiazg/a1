@@ -103,7 +103,7 @@ export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }:
     >
 
         <Group id={`${ids}-everyone`} title={t("projectSettings.forEveryone", locale)} hint={t("projectSettings.forEveryoneHint", locale)}>
-          <Field name="name" invalid={nameError ? true : undefined} className="flex flex-col gap-1.5">
+          <Field name="name" invalid={Boolean(nameError)} className="flex flex-col gap-1.5">
             <FieldLabel className="text-sm font-medium">{t("projectSettings.name", locale)}</FieldLabel>
             <Input
               value={name}
@@ -300,7 +300,7 @@ function IconPicker({ icon, onChange }: { icon: string | null; onChange: (icon: 
                 </button>
               ))}
             </div>
-            <Field invalid={typedError ? true : undefined} className="flex flex-col gap-1.5">
+            <Field invalid={Boolean(typedError)} className="flex flex-col gap-1.5">
               <FieldLabel className="text-xs text-muted-foreground">{t("projectSettings.pasteEmoji", locale)}</FieldLabel>
               <div className="flex gap-1.5">
                 <Input
@@ -355,7 +355,7 @@ function ColorPicker({ color, onChange }: { color: ProjectColor | null; onChange
       <RadioGroup
         value={color ?? "none"}
         onValueChange={(value) => {
-          const next = value === "none" || value === null ? null : (value as ProjectColor);
+          const next = value === "none" || value === null ? null : (value);
           if (next !== color) onChange(next);
         }}
         className="flex flex-row flex-wrap gap-2.5"

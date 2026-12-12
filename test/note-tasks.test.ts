@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import type { ApiToken, Note, NoteRevisionInfo, Project, Snapshot, Task, TokenScope } from "../shared/types.ts";
 import { parseTaskLines, renderTaskLine, rewriteLines } from "../server/notes.ts";
-import { client, startServer, subscribe, type Client, type TestServer } from "./helpers.ts";
+import { type Client, newAccount, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 let BASE = "";
@@ -13,14 +13,8 @@ before(async () => {
 });
 after(() => srv.stop());
 
-const PW = "password123";
 
-async function signup(username: string) {
-  const c = client(BASE);
-  assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, username, projectId: body.projects[0]!.id };
-}
+const signup = (username: string) => newAccount(BASE, username);
 
 async function shared(prefix: string) {
   const owner = await signup(`${prefix}_owner`);
@@ -187,7 +181,7 @@ test("changing a task anywhere rewrites its line, credited to who did it", async
 
 test("completing a recurring task in a note puts the next one right under it", async () => {
   const alice = await signup("nt_recur");
-  const note = (await alice.c<Note>("POST", "/api/notes", { projectId: alice.projectId, title: "Home", body: "- [ ] Water plants 📅 2026-12-01\n- [ ] Other\n" })).body;
+  const note = (await alice.c<Note>("POST", "/api/notes", { projectId: alice.projectId, title: "Home", body: "- [ ] Water plants 📅 2099-01-01\n- [ ] Other\n" })).body;
   const [water] = await tasksOf(alice.c, note.id);
   await alice.c("PATCH", `/api/tasks/${water!.id}`, { recurrence: { freq: "weekly", interval: 1, mode: "schedule" } });
   // Checked in the note itself.
@@ -195,10 +189,10 @@ test("completing a recurring task in a note puts the next one right under it", a
   assert.equal(res.status, 200);
   const tasks = await tasksOf(alice.c, note.id);
   const next = tasks.find((t) => t.title === "Water plants" && !t.done)!;
-  assert.equal(next.dueDate, "2026-12-08");
+  assert.equal(next.dueDate, "2099-01-08");
   assert.equal(
     await body(alice.c, note.id),
-    `- [x] Water plants 📅 2026-12-01 ^t${water!.id}\n- [ ] Water plants 📅 2026-12-08 ^t${next.id}\n- [ ] Other ^t${tasks.find((t) => t.title === "Other")!.id}\n`,
+    `- [x] Water plants 📅 2099-01-01 ^t${water!.id}\n- [ ] Water plants 📅 2099-01-08 ^t${next.id}\n- [ ] Other ^t${tasks.find((t) => t.title === "Other")!.id}\n`,
   );
 });
 
@@ -303,7 +297,7 @@ test("tokens: checkbox lines need tasks:write too; plain text doesn't", async ()
     fetch(BASE + path, {
       method,
       headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
-      body: payload === undefined ? undefined : JSON.stringify(payload),
+      body: payload === undefined ? null : JSON.stringify(payload),
     });
   const plain = await call("POST", "/api/notes", { projectId: alice.projectId, title: "Summary", body: "Just text" });
   assert.equal(plain.status, 201);

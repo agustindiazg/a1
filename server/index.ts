@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { readFile } from "node:fs/promises";
 import { join, normalize, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual, type BinaryLike } from "node:crypto";
+import { randomBytes, scrypt as scryptCb, timingSafeEqual, type BinaryLike } from "node:crypto";
 import { promisify } from "node:util";
 import {
   db, tx, one, all,
@@ -29,6 +29,7 @@ import {
   type McpService,
   type McpTask,
   type McpTaskUpdateInput,
+  pickTaskUpdate,
 } from "./mcp.ts";
 import {
   OAuthError,
@@ -40,8 +41,10 @@ import {
   publicOrigin,
   purgeExpiredOAuthArtifacts,
   revokeOAuthApp,
+  sha256Hex,
   type OAuthDeps,
 } from "./oauth.ts";
+import { isOneOf, isRecord } from "../shared/decode.ts";
 import { createUatGate } from "./uat.ts";
 import { IS_DEV_DEPLOY, devIndexHtml, devManifest } from "./app-env.ts";
 import { getVapidPublicKey, notifyProjectPush, notifyReminderPush } from "./push.ts";
@@ -64,9 +67,9 @@ import type {
 } from "../shared/types.ts";
 
 const scrypt = promisify(scryptCb) as (password: BinaryLike, salt: BinaryLike, keylen: number) => Promise<Buffer>;
-const PORT = Number(process.env.PORT ?? 3000);
+const PORT = Number(process.env["PORT"] ?? 3000);
 const STATIC_DIR = join(import.meta.dirname, "..", "dist");
-const uatAllows = createUatGate(process.env.A1_UAT === "1", process.env.A1_UAT_KEY);
+const uatAllows = createUatGate(process.env["A1_UAT"] === "1", process.env["A1_UAT_KEY"]);
 const SESSION_DAYS = 30;
 const SESSION_TOUCH_MS = 60_000;
 
@@ -77,15 +80,20 @@ const SESSION_TOUCH_MS = 60_000;
  */
 type SessionUser =
   | { id: number; username: string; guest: boolean; via: "session"; token: string; scopes: null; allowedProjectIds: null; resource: null; tokenId: null; tokenName: null; tokenExpiresAt: null; renewed?: boolean }
-  | { id: number; username: string; guest: boolean; via: "token"; token: ""; scopes: ReadonlySet<TokenScope>; allowedProjectIds: ReadonlySet<number> | null; resource: string | null; tokenId: number; tokenName: string; tokenExpiresAt: number | null };
-type Ctx = { user: SessionUser; params: Record<string, string>; query: URLSearchParams };
+  | { id: number; username: string; guest: boolean; via: "token"; scopes: ReadonlySet<TokenScope>; allowedProjectIds: ReadonlySet<number> | null; resource: string | null; tokenId: number; tokenName: string; tokenExpiresAt: number | null };
+/** A browser session. Its token-grant fields are null: a session acts with the user's full access. */
+type SessionPrincipal = Extract<SessionUser, { via: "session" }>;
+type PublicCtx = { params: Record<string, string>; query: URLSearchParams };
+type Ctx = PublicCtx & { user: SessionUser };
 type Handler = (req: IncomingMessage, res: ServerResponse, ctx: Ctx) => unknown;
+type SessionHandler = (req: IncomingMessage, res: ServerResponse, ctx: PublicCtx & { user: SessionPrincipal }) => unknown;
+type PublicHandler = (req: IncomingMessage, res: ServerResponse, ctx: PublicCtx) => unknown;
 
 class HttpError extends Error {
   status: number;
-  headers?: Record<string, string>;
+  headers: Record<string, string> | undefined;
   /** Extra fields sent next to `error` (e.g. the current note on a 409). */
-  extra?: Record<string, unknown>;
+  extra: Record<string, unknown> | undefined;
   constructor(status: number, message: string, headers?: Record<string, string>, extra?: Record<string, unknown>) {
     super(message);
     this.status = status;
@@ -103,7 +111,7 @@ const rateBuckets = new Map<string, number[]>();
 // TRUST_PROXY=1: one proxy in front that appends the client IP to X-Forwarded-For. Its entry is the
 // RIGHTMOST one; anything to the left came from the client and can be forged.
 // TRUST_PROXY=cloudflare: Cloudflare in front; it sets CF-Connecting-IP and overwrites client values.
-const TRUST_PROXY = process.env.TRUST_PROXY ?? "";
+const TRUST_PROXY = process.env["TRUST_PROXY"] ?? "";
 
 function clientIp(req: IncomingMessage): string {
   if (TRUST_PROXY === "cloudflare") {
@@ -136,6 +144,7 @@ function purgeDeletedTasks(): void {
   db.prepare("DELETE FROM notes WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM links WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").run(cutoff);
+  db.prepare("DELETE FROM task_op_keys WHERE created_at < ?").run(cutoff);
   db.prepare("DELETE FROM mcp_idempotency_keys WHERE created_at < ?").run(cutoff);
   purgeExpiredOAuthArtifacts();
 }
@@ -171,7 +180,7 @@ function sessionCookie(req: IncomingMessage, token: string, maxAge: number): str
   // so the same deploy works on its HTTPS domain and over plain HTTP by IP (where a Secure cookie
   // would be dropped by the browser). Without a proxy, production always marks the cookie Secure.
   const forwardedHttps = req.headers["x-forwarded-proto"] === "https";
-  const secure = TRUST_PROXY ? forwardedHttps : forwardedHttps || process.env.NODE_ENV === "production";
+  const secure = TRUST_PROXY ? forwardedHttps : forwardedHttps || process.env["NODE_ENV"] === "production";
   return `sid=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
 }
 
@@ -191,10 +200,6 @@ function rememberDeletedUserId(userId: number): void {
   db.prepare(`
     INSERT INTO server_config (key, value) VALUES ('max_deleted_user_id', ?1)
     ON CONFLICT (key) DO UPDATE SET value = MAX(CAST(value AS INTEGER), ?1)`).run(userId);
-}
-
-function sha256Hex(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function parseStoredScopes(raw: string): TokenScope[] {
@@ -286,7 +291,6 @@ function currentTokenUser(req: IncomingMessage): Extract<SessionUser, { via: "to
     username: row.username,
     guest: row.is_guest === 1,
     via: "token",
-    token: "",
     scopes: new Set(parseStoredScopes(row.scopes)),
     allowedProjectIds: parsedAllowed ? new Set(parsedAllowed) : null,
     resource: row.resource ?? null,
@@ -297,7 +301,7 @@ function currentTokenUser(req: IncomingMessage): Extract<SessionUser, { via: "to
 }
 
 function currentUser(req: IncomingMessage): SessionUser | null {
-  const token = parseCookies(req.headers.cookie).sid;
+  const token = parseCookies(req.headers.cookie)["sid"];
   if (token) {
     const row = one<{ id: number; username: string; is_guest: 0 | 1; created_at: number; last_used_at: number | null }>(
       q.sessionUser,
@@ -459,6 +463,18 @@ const q = {
   deleteInvite: db.prepare("DELETE FROM project_invites WHERE project_id = ?"),
   idempotency: db.prepare("SELECT task_id FROM idempotency_keys WHERE user_id = ? AND op_key = ?"),
   insertIdempotency: db.prepare("INSERT OR IGNORE INTO idempotency_keys (op_key, user_id, task_id, created_at) VALUES (?, ?, ?, ?)"),
+  taskOpRecall: db.prepare("SELECT result_json FROM task_op_keys WHERE user_id = ? AND task_id = ? AND kind = ? AND op_key = ?"),
+  taskOpRemember: db.prepare("INSERT OR IGNORE INTO task_op_keys (op_key, user_id, task_id, kind, result_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"),
+  mcpOpRecall: db.prepare("SELECT response_json FROM mcp_idempotency_keys WHERE user_id = ? AND op_key = ?"),
+  mcpOpRemember: db.prepare("INSERT OR IGNORE INTO mcp_idempotency_keys (op_key, user_id, response_json, created_at) VALUES (?, ?, ?, ?)"),
+  trashTask: db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?"),
+  untrashTask: db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?"),
+  insertTask: db.prepare(
+    `INSERT INTO tasks
+      (project_id, title, position, due_date, due_time, due_tz, priority, recurrence, assigned_to,
+       created_by, created_via_token_id, created_via_name, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ),
   // "Your people": everyone sharing a project with ?1, most recently connected first
   // (the latest joined_at of either side across the projects you share), minus the members of project ?2
   // (the project being shared, so people who already have access don't use up the 8 slots).
@@ -609,7 +625,7 @@ function groupReminders(rows: TaskReminderRow[]): Map<number, TaskReminder[]> {
 function toTask(
   t: TaskRow,
   forUserId?: number,
-  preloaded?: { subtasks?: Map<number, Subtask[]>; reminders?: Map<number, TaskReminder[]> },
+  preloaded?: { subtasks?: Map<number, Subtask[]>; reminders?: Map<number, TaskReminder[]> | undefined },
 ): Task {
   const subtasks = preloaded?.subtasks
     ? (preloaded.subtasks.get(t.id) ?? [])
@@ -619,7 +635,7 @@ function toTask(
     : forUserId !== undefined
       ? all<TaskReminderRow>(q.remindersForTaskUser, t.id, forUserId).map(toReminder)
       : [];
-  const prio = (TASK_PRIORITIES as readonly number[]).includes(t.priority) ? (t.priority as TaskPriority) : 0;
+  const prio = isOneOf(TASK_PRIORITIES, t.priority) ? t.priority : 0;
   return {
     id: t.id,
     projectId: t.project_id,
@@ -714,7 +730,7 @@ type ProjectAction =
  */
 type StoredRole = "member";
 type ProjectRole = "owner" | StoredRole;
-const STORED_ROLES: readonly string[] = ["member"] satisfies readonly StoredRole[];
+const STORED_ROLES = ["member"] as const satisfies readonly StoredRole[];
 
 type ProjectAccess = { role: ProjectRole | "unknown"; ownerId: number; invitePolicy: InvitePolicy };
 
@@ -751,7 +767,7 @@ const DENIED: Record<ProjectAction, string> = {
 function projectAccess(userId: number, projectId: number): ProjectAccess | null {
   const row = one<{ role: string; owner_id: number; invite_policy: InvitePolicy }>(q.projectAccess, projectId, userId);
   if (!row) return null;
-  const role: ProjectAccess["role"] = row.owner_id === userId ? "owner" : STORED_ROLES.includes(row.role) ? (row.role as StoredRole) : "unknown";
+  const role: ProjectAccess["role"] = row.owner_id === userId ? "owner" : isOneOf(STORED_ROLES, row.role) ? row.role : "unknown";
   return { role, ownerId: row.owner_id, invitePolicy: row.invite_policy };
 }
 
@@ -793,7 +809,7 @@ function transferOwnership(projectId: number, nextOwnerId: number): void {
  * Takes `userId` out of a project: unassigns their tasks there and drops their prefs for it (so a
  * re-invite starts from the defaults). Returns the unassigned tasks. Run it inside a transaction.
  */
-function removeMember(projectId: number, userId: number): Task[] {
+function removeMember(projectId: number, userId: number): TaskRow[] {
   const ids = all<{ id: number }>(
     db.prepare("SELECT id FROM tasks WHERE project_id = ? AND assigned_to = ? AND deleted_at IS NULL"),
     projectId,
@@ -805,16 +821,14 @@ function removeMember(projectId: number, userId: number): Task[] {
   }
   db.prepare("DELETE FROM project_members WHERE project_id = ? AND user_id = ?").run(projectId, userId);
   q.deletePrefs.run(userId, projectId);
-  return ids.map((tid) => toTask(getTask(tid)));
+  return ids.map((tid) => getTask(tid));
 }
 
-function createProject(
-  userId: number,
-  name: string,
-  icon: string | null = null,
-  color: ProjectColor | null = null,
-  description: string | null = null,
-): number {
+type NewProject = { name: string; description: string | null; icon: string | null; color: ProjectColor | null };
+
+const starterProject: NewProject = { name: "My tasks", description: null, icon: null, color: null };
+
+function createProject(userId: number, { name, description, icon, color }: NewProject): number {
   return tx(() => {
     const now = Date.now();
     const { lastInsertRowid } = db
@@ -830,7 +844,7 @@ function createProject(
 // In-memory fan-out with per-user sequence buffer for Last-Event-ID replay.
 
 /** `end()` unregisters the stream synchronously (so no event is written after it) and closes it. */
-type Stream = { res: ServerResponse; token: string; tokenId: number | null; allowedProjectIds: ReadonlySet<number> | null; end: () => void };
+type Stream = { res: ServerResponse; user: SessionUser; end: () => void };
 type BufferedEvent = { seq: number; projectId: number | null; type: ServerEventName; payload: string };
 const streams = new Map<number, Set<Stream>>();
 const eventHistory = new Map<number, BufferedEvent[]>();
@@ -872,7 +886,7 @@ function sendTo<K extends ServerEventName>(userIds: number[], type: K, data: Ser
     if (hist.length > HISTORY_LIMIT) hist.splice(0, hist.length - HISTORY_LIMIT);
     eventHistory.set(uid, hist);
     for (const s of streams.get(uid) ?? []) {
-      if (eventAllowedForStream(s, type, projectId)) s.res.write(payload);
+      if (eventAllowedForStream(s.user, type, projectId)) s.res.write(payload);
     }
   }
 }
@@ -919,17 +933,17 @@ function endSessionStreams(userId: number, tokens: Iterable<string>): void {
   const set = new Set(tokens);
   set.delete(""); // API-token streams aren't sessions
   if (set.size === 0) return;
-  for (const s of [...(streams.get(userId) ?? [])]) if (set.has(s.token)) s.end();
+  for (const s of [...(streams.get(userId) ?? [])]) if (s.user.via === "session" && set.has(s.user.token)) s.end();
 }
 
 /** Ends any open SSE streams authenticated with a revoked API token. */
 function endTokenStreams(userId: number, tokenId: number): void {
-  for (const s of [...(streams.get(userId) ?? [])]) if (s.tokenId === tokenId) s.end();
+  for (const s of [...(streams.get(userId) ?? [])]) if (s.user.tokenId === tokenId) s.end();
 }
 
 function endTokenStreamsByIds(userId: number, tokenIds: number[]): void {
   const set = new Set(tokenIds);
-  for (const s of [...(streams.get(userId) ?? [])]) if (s.tokenId !== null && set.has(s.tokenId)) s.end();
+  for (const s of [...(streams.get(userId) ?? [])]) if (s.user.tokenId !== null && set.has(s.user.tokenId)) s.end();
 }
 
 /** A profile changed: tell everyone who shares a project with this user, and their own devices. */
@@ -983,7 +997,7 @@ function openStream(req: IncomingMessage, res: ServerResponse, user: SessionUser
       if (peers.length > 0) sendTo(peers, "presence", { userId: user.id, online: false });
     }
   };
-  const entry: Stream = { res, token: user.token, tokenId: user.tokenId, allowedProjectIds: user.allowedProjectIds, end: () => { cleanup(); res.end(); } };
+  const entry: Stream = { res, user, end: () => { cleanup(); res.end(); } };
   res.on("close", cleanup);
   streams.set(user.id, set.add(entry));
   if (!wasOnline) {
@@ -1021,8 +1035,8 @@ async function parseJsonBody(req: IncomingMessage, maxChars = 64_000): Promise<R
   }
   try {
     const parsed: unknown = raw ? JSON.parse(raw) : {};
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error();
-    return parsed as Record<string, unknown>;
+    if (!isRecord(parsed)) throw new Error();
+    return parsed;
   } catch {
     throw new HttpError(400, "Invalid JSON");
   }
@@ -1129,7 +1143,7 @@ function parseDueDate(value: unknown): string | null {
     throw new HttpError(400, "dueDate must be YYYY-MM-DD or null");
   }
   const [y, m, d] = value.split("-").map(Number);
-  const dt = new Date(Date.UTC(y!, m! - 1, d!));
+  const dt = new Date(Date.UTC(y!, m! - 1, d));
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) {
     throw new HttpError(400, "Invalid calendar date");
   }
@@ -1155,10 +1169,8 @@ function parseAssignee(value: unknown, projectId: number): number | null {
 function parsePriority(value: unknown): TaskPriority {
   if (value === null || value === undefined) return 0;
   const n = Number(value);
-  if (!Number.isInteger(n) || !(TASK_PRIORITIES as readonly number[]).includes(n)) {
-    throw new HttpError(400, "priority must be 0, 1, 2, or 3");
-  }
-  return n as TaskPriority;
+  if (!isOneOf(TASK_PRIORITIES, n)) throw new HttpError(400, "priority must be 0, 1, 2, or 3");
+  return n;
 }
 
 function parseDueTime(value: unknown): string | null {
@@ -1190,10 +1202,7 @@ function parseSubtaskInputs(value: unknown): { title: string; done: boolean }[] 
   if (value.length > 50) throw new HttpError(400, "At most 50 subtasks per task");
   return value.map((item) => {
     if (typeof item === "string") return { title: text(item, "Subtask title"), done: false };
-    if (typeof item === "object" && item !== null && !Array.isArray(item)) {
-      const obj = item as Record<string, unknown>;
-      return { title: text(obj.title, "Subtask title"), done: obj.done === true };
-    }
+    if (isRecord(item)) return { title: text(item["title"], "Subtask title"), done: item["done"] === true };
     throw new HttpError(400, "Each subtask must be a string or { title, done? }");
   });
 }
@@ -1202,22 +1211,20 @@ function parseReminderInputs(value: unknown): ReminderInput[] {
   if (!Array.isArray(value)) throw new HttpError(400, "reminders must be an array");
   if (value.length > 5) throw new HttpError(400, "At most 5 reminders per task");
   return value.map((item) => {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) {
-      throw new HttpError(400, "Each reminder must be an object");
-    }
-    const obj = item as Record<string, unknown>;
+    if (!isRecord(item)) throw new HttpError(400, "Each reminder must be an object");
+    const obj = item;
     const out: ReminderInput = {};
-    if (obj.offsetMinutes !== undefined && obj.offsetMinutes !== null) {
-      const n = Number(obj.offsetMinutes);
+    if (obj["offsetMinutes"] !== undefined && obj["offsetMinutes"] !== null) {
+      const n = Number(obj["offsetMinutes"]);
       if (!Number.isInteger(n) || n < 0 || n > 43200) {
         throw new HttpError(400, "reminder.offsetMinutes must be an integer between 0 and 43200");
       }
       out.offsetMinutes = n;
-    } else if (obj.offsetMinutes === null) {
+    } else if (obj["offsetMinutes"] === null) {
       out.offsetMinutes = null;
     }
-    if (obj.remindAt !== undefined) {
-      const ts = Number(obj.remindAt);
+    if (obj["remindAt"] !== undefined) {
+      const ts = Number(obj["remindAt"]);
       if (!Number.isFinite(ts) || ts <= 0) throw new HttpError(400, "reminder.remindAt must be a positive timestamp");
       out.remindAt = Math.round(ts);
     }
@@ -1440,44 +1447,64 @@ function parseDescription(value: unknown): string | null {
 
 function parseCover(value: unknown): ProjectCover | null {
   if (value === null) return null;
-  if (!(PROJECT_COVERS as readonly unknown[]).includes(value)) {
-    throw new HttpError(400, `cover must be one of: ${PROJECT_COVERS.join(", ")}, or null`);
-  }
-  return value as ProjectCover;
+  if (!isOneOf(PROJECT_COVERS, value)) throw new HttpError(400, `cover must be one of: ${PROJECT_COVERS.join(", ")}, or null`);
+  return value;
 }
 
 function parseColor(value: unknown): ProjectColor | null {
   if (value === null) return null;
-  if (!(PROJECT_COLORS as readonly unknown[]).includes(value)) {
-    throw new HttpError(400, `color must be one of: ${PROJECT_COLORS.join(", ")}, or null`);
-  }
-  return value as ProjectColor;
+  if (!isOneOf(PROJECT_COLORS, value)) throw new HttpError(400, `color must be one of: ${PROJECT_COLORS.join(", ")}, or null`);
+  return value;
 }
 
 function parseInvitePolicy(value: unknown): InvitePolicy {
-  if (!(INVITE_POLICIES as readonly unknown[]).includes(value)) {
-    throw new HttpError(400, `invitePolicy must be one of: ${INVITE_POLICIES.join(", ")}`);
-  }
-  return value as InvitePolicy;
+  if (!isOneOf(INVITE_POLICIES, value)) throw new HttpError(400, `invitePolicy must be one of: ${INVITE_POLICIES.join(", ")}`);
+  return value;
 }
 
 // ---------- routes ----------
 
-export type Route = { method: string; pattern: string; regex: RegExp; handler: Handler; auth: boolean; scope?: TokenScope; maxBody?: number };
+/** Who may call a route: anyone, browser sessions only, or sessions plus API tokens carrying that scope. */
+export type Access = "public" | "session-only" | TokenScope;
+export type Route = { method: string; pattern: string; regex: RegExp; maxBody?: number } & (
+  | { access: "public"; handler: PublicHandler }
+  | { access: "session-only"; handler: SessionHandler }
+  | { access: TokenScope; handler: Handler }
+);
 export const routes: Route[] = [];
 
-/**
- * Registers an API route. Safe by default: omitting `scope` makes an authenticated route
- * session-only (API tokens receive 403). Declaring `scope` allows tokens carrying that scope.
- */
-function route(
-  method: string,
-  pattern: string,
-  handler: Handler,
-  { auth = true, scope, maxBody }: { auth?: boolean; scope?: TokenScope; maxBody?: number } = {},
-): void {
-  const regex = new RegExp(`^${pattern.replace(/:(\w+)/g, (_, name: string) => `(?<${name}>${name === "token" || name === "familyId" ? "[a-zA-Z0-9_-]+" : "\\d+"})`)}$`);
-  routes.push({ method, pattern, regex, handler, auth, ...(scope ? { scope } : {}), ...(maxBody ? { maxBody } : {}) });
+function routeRegex(pattern: string): RegExp {
+  return new RegExp(`^${pattern.replace(/:(\w+)/g, (_, name: string) => `(?<${name}>${name === "token" || name === "familyId" ? "[a-zA-Z0-9_-]+" : "\\d+"})`)}$`);
+}
+
+/** Runs an authenticated route after checking the principal may call it (session-only, or token scope). */
+function callRoute(r: Exclude<Route, { access: "public" }>, req: IncomingMessage, res: ServerResponse, ctx: Ctx): unknown {
+  const { user } = ctx;
+  if (r.access === "session-only") {
+    if (user.via === "token") throw new HttpError(403, "This endpoint requires a browser session");
+    return r.handler(req, res, { ...ctx, user });
+  }
+  if (user.via === "token" && !user.scopes.has(r.access)) {
+    throw new HttpError(403, `Missing required scope: ${r.access}`, {
+      "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${r.access}"`,
+    });
+  }
+  return r.handler(req, res, ctx);
+}
+
+/** Registers a route for browser sessions only (API tokens get 403); its handler gets a SessionPrincipal. */
+function sessionRoute(method: string, pattern: string, handler: SessionHandler): void {
+  routes.push({ method, pattern, regex: routeRegex(pattern), handler, access: "session-only" });
+}
+
+/** Registers a route for sessions and for API tokens carrying `scope` (which is required, so no route is open by accident). */
+function route(method: string, pattern: string, handler: Handler, { scope, maxBody }: { scope: TokenScope; maxBody?: number }): void {
+  routes.push({ method, pattern, regex: routeRegex(pattern), handler, access: scope, ...(maxBody ? { maxBody } : {}) });
+}
+
+/** Registers a route anyone may call; its handler gets no user. */
+function publicRoute(method: string, pattern: string, handler: PublicHandler): void {
+  routes.push({ method, pattern, regex: routeRegex(pattern), handler, access: "public" });
 }
 
 function startSession(req: IncomingMessage, res: ServerResponse, userId: number): void {
@@ -1489,18 +1516,18 @@ function startSession(req: IncomingMessage, res: ServerResponse, userId: number)
   json(res, 200, { ok: true }, { "Set-Cookie": sessionCookie(req, token, SESSION_DAYS * 86400) });
 }
 
-route("POST", "/api/signup", async (req, res) => {
+publicRoute("POST", "/api/signup", async (req, res) => {
   checkRateLimit(`signup:ip:${clientIp(req)}`, 50, 15 * 60_000);
   const body = await readJson(req);
-  const username = parseUsername(body.username);
-  const password = parsePassword(body.password, "Password");
+  const username = parseUsername(body["username"]);
+  const password = parsePassword(body["password"], "Password");
   if (q.userByName.get(username)) throw new HttpError(409, "Username is taken");
   const hash = await hashPassword(password);
   const userId = uniqueWrite(() =>
     tx(() => Number(db.prepare("INSERT INTO users (id, username, password_hash, default_completed, created_at) VALUES (?, ?, ?, ?, ?)").run(nextUserId(), username, hash, DEFAULT_COMPLETED_MODE, Date.now()).lastInsertRowid)));
-  createProject(userId, "My tasks");
+  createProject(userId, starterProject);
   startSession(req, res, userId);
-}, { auth: false });
+});
 
 // One-click guest account: a random guest_xxxxxxxx user with no password, signed in right away.
 // It's a normal user otherwise (can share, be invited), so it can be upgraded in place (POST /api/me/upgrade).
@@ -1510,7 +1537,7 @@ const WELCOME_TASKS = [
   "Share a project: open it and press Share",
 ];
 
-route("POST", "/api/guest", (req, res) => {
+publicRoute("POST", "/api/guest", (req, res) => {
   checkRateLimit(`guest:ip:${clientIp(req)}`, 20, 60 * 60_000);
   const userId = tx(() => {
     let username = "";
@@ -1522,7 +1549,7 @@ route("POST", "/api/guest", (req, res) => {
       .run(nextUserId(), username, DEFAULT_COMPLETED_MODE, now);
     return Number(lastInsertRowid);
   });
-  const projectId = createProject(userId, "My tasks");
+  const projectId = createProject(userId, starterProject);
   const insert = db.prepare("INSERT INTO tasks (project_id, title, position, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)");
   const base = Date.now();
   WELCOME_TASKS.forEach((title, i) => {
@@ -1530,25 +1557,25 @@ route("POST", "/api/guest", (req, res) => {
     insert.run(projectId, title, ts, userId, ts, ts);
   });
   startSession(req, res, userId);
-}, { auth: false });
+});
 
-route("POST", "/api/login", async (req, res) => {
+publicRoute("POST", "/api/login", async (req, res) => {
   const ip = clientIp(req);
   checkRateLimit(`login:ip:${ip}`, 60, 5 * 60_000);
   const body = await readJson(req);
-  const rawUsername = String(body.username ?? "").trim();
+  const rawUsername = String(body["username"] ?? "").trim();
   checkRateLimit(`login:user:${ip}:${rawUsername.toLowerCase()}`, 10, 5 * 60_000);
   // Also per account across all IPs, so rotating addresses doesn't allow unlimited guesses.
   checkRateLimit(`login:account:${rawUsername.toLowerCase()}`, 30, 15 * 60_000);
   const row = one<UserRow>(q.userByName, rawUsername);
-  if (!row || !(await verifyPassword(String(body.password ?? ""), row.password_hash))) {
+  if (!row || !(await verifyPassword(String(body["password"] ?? ""), row.password_hash))) {
     throw new HttpError(401, "Wrong username or password");
   }
   if (!db.prepare("SELECT 1 FROM users WHERE id = ? AND suspended = 0").get(row.id)) throw new HttpError(403, "Account suspended");
   startSession(req, res, row.id);
-}, { auth: false });
+});
 
-route("POST", "/api/logout", (req, res, { user }) => {
+sessionRoute("POST", "/api/logout", (req, res, { user }) => {
   // A guest has no password, so once signed out nobody can get back in: delete the account now
   // (projects shared with others pass to them, like any account deletion) instead of leaving it for
   // the inactive-guest cleanup.
@@ -1637,7 +1664,7 @@ function auditAdmin(actorId: number, targetId: number, action: AdminAction): voi
     VALUES (?, ?, (SELECT username FROM users WHERE id = ?), ?, ?)`).run(actorId, targetId, targetId, action, Date.now());
 }
 
-route("GET", "/api/admin/audit", (_req, res, { user, query }) => {
+sessionRoute("GET", "/api/admin/audit", (_req, res, { user, query }) => {
   requireAdmin(user);
   const page = Number(query.get("page") ?? 0);
   if (!Number.isSafeInteger(page) || page < 0 || page > 1e7) throw new HttpError(400, "Invalid page");
@@ -1650,7 +1677,7 @@ route("GET", "/api/admin/audit", (_req, res, { user, query }) => {
   json(res, 200, { entries: rows.slice(0, 20), more: rows.length > 20 }, { "Cache-Control": "no-store" });
 });
 
-route("GET", "/api/admin/summary", (_req, res, { user, query }) => {
+sessionRoute("GET", "/api/admin/summary", (_req, res, { user, query }) => {
   requireAdmin(user);
   const days = Number(query.get("days") ?? 7);
   if (days !== 7 && days !== 30) throw new HttpError(400, "Invalid period");
@@ -1671,7 +1698,7 @@ route("GET", "/api/admin/summary", (_req, res, { user, query }) => {
   const totals = { users, tasks, notes };
   const breakdown = { guests, openTasks, projectNotes };
   const config = db.prepare("SELECT value FROM server_config WHERE key = 'metrics_started'").get();
-  json(res, 200, { totals, breakdown, history, metricsStarted: Number(config?.value) }, { "Cache-Control": "no-store" });
+  json(res, 200, { totals, breakdown, history, metricsStarted: Number(config?.["value"]) }, { "Cache-Control": "no-store" });
 });
 
 // Guests have no login password. Include credentials that can still issue a new access token.
@@ -1688,7 +1715,7 @@ function guestAccessWindow() {
 
 const ADMIN_USER_FILTERS = ["all", "registered", "guests", "orphans", "suspended", "admins"] as const;
 
-route("GET", "/api/admin/users", (_req, res, { user, query }) => {
+sessionRoute("GET", "/api/admin/users", (_req, res, { user, query }) => {
   requireAdmin(user);
   const page = Number(query.get("page") ?? 0);
   if (!Number.isSafeInteger(page) || page < 0 || page > 1e7) throw new HttpError(400, "Invalid page");
@@ -1723,8 +1750,8 @@ route("GET", "/api/admin/users", (_req, res, { user, query }) => {
 const ADMIN_ACTIONS = ["promote", "demote", "suspend", "reactivate", "revoke", "deleteOrphan"] as const satisfies readonly AdminAction[];
 
 function parseAdminAction(value: unknown): AdminAction {
-  if (!(ADMIN_ACTIONS as readonly unknown[]).includes(value)) throw new HttpError(400, "Unknown action");
-  return value as AdminAction;
+  if (!isOneOf(ADMIN_ACTIONS, value)) throw new HttpError(400, "Unknown action");
+  return value;
 }
 
 /** Applies one administrator action to one account, audits it, and tells open clients. Throws HttpError when not allowed. */
@@ -1736,11 +1763,11 @@ function applyAdminAction(actorId: number, id: number, action: AdminAction): voi
   tx(() => {
     const target = db.prepare("SELECT is_guest, suspended FROM users WHERE id = ?").get(id);
     if (!target) throw new HttpError(404, "User not found");
-    if (target.is_guest) throw new HttpError(409, "Guest accounts must be upgraded first");
+    if (target["is_guest"]) throw new HttpError(409, "Guest accounts must be upgraded first");
     if (action === "suspend" || action === "demote") protectLastAdmin(id);
     switch (action) {
       case "promote":
-        if (target.suspended) throw new HttpError(409, "Account suspended");
+        if (target["suspended"]) throw new HttpError(409, "Account suspended");
         db.prepare("UPDATE users SET super_admin = 1 WHERE id = ?").run(id);
         break;
       case "demote":
@@ -1764,24 +1791,24 @@ function applyAdminAction(actorId: number, id: number, action: AdminAction): voi
   if (action === "promote" || action === "demote") announceMe(getMe(id));
   if (action === "suspend" || action === "revoke") {
     for (const stream of [...(streams.get(id) ?? [])]) {
-      if (action === "suspend" || stream.tokenId === null) stream.end();
+      if (action === "suspend" || stream.user.via === "session") stream.end();
     }
   }
 }
 
-route("POST", "/api/admin/users/:id", async (req, res, { user, params }) => {
+sessionRoute("POST", "/api/admin/users/:id", async (req, res, { user, params }) => {
   const body = await readJson(req);
   requireAdmin(user);
-  applyAdminAction(user.id, Number(params.id), parseAdminAction(body.action));
+  applyAdminAction(user.id, Number(params["id"]), parseAdminAction(body["action"]));
   json(res, 200, { ok: true });
 });
 
 // Each account succeeds or fails on its own (e.g. the last administrator stays protected), so one refusal doesn't block the rest.
-route("POST", "/api/admin/bulk", async (req, res, { user }) => {
+sessionRoute("POST", "/api/admin/bulk", async (req, res, { user }) => {
   const body = await readJson(req);
   requireAdmin(user);
-  const action = parseAdminAction(body.action);
-  const ids = body.ids;
+  const action = parseAdminAction(body["action"]);
+  const ids = body["ids"];
   if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100 || !ids.every(Number.isSafeInteger) || new Set(ids).size !== ids.length) {
     throw new HttpError(400, "ids must be 1 to 100 distinct account IDs");
   }
@@ -1801,46 +1828,45 @@ route("GET", "/api/me", (_req, res, { user }) => {
   json(res, 200, getMe(user.id));
 }, { scope: "read" });
 
-route("PATCH", "/api/me", async (req, res, { user }) => {
+sessionRoute("PATCH", "/api/me", async (req, res, { user }) => {
   const body = await readJson(req);
   const before = getMe(user.id);
   const sets: string[] = [];
   const values: (string | null)[] = [];
-  if (body.username !== undefined) {
+  if (body["username"] !== undefined) {
     if (before.guest) throw new HttpError(400, "Guests need to create an account (upgrade) before choosing a username");
-    const username = parseUsername(body.username);
+    const username = parseUsername(body["username"]);
     if (q.usernameTaken.get(username, user.id)) throw new HttpError(409, "Username is taken");
     sets.push("username = ?");
     values.push(username);
   }
-  if (body.displayName !== undefined) {
+  if (body["displayName"] !== undefined) {
     sets.push("display_name = ?");
-    values.push(parseDisplayName(body.displayName));
+    values.push(parseDisplayName(body["displayName"]));
   }
-  if (body.email !== undefined) {
+  if (body["email"] !== undefined) {
     if (before.guest) throw new HttpError(400, "Guests need to create an account (upgrade) before adding an email");
-    const email = parseEmail(body.email);
+    const email = parseEmail(body["email"]);
     if (email !== null && q.emailTaken.get(email, user.id)) throw new HttpError(409, "Email is already in use");
     sets.push("email = ?");
     values.push(email);
   }
-  if (body.defaultCompleted !== undefined) {
-    if (!COMPLETED_MODES.includes(body.defaultCompleted as CompletedMode)) {
+  const { defaultCompleted, startView } = body;
+  if (defaultCompleted !== undefined) {
+    if (!isOneOf(COMPLETED_MODES, defaultCompleted)) {
       throw new HttpError(400, `defaultCompleted must be one of: ${COMPLETED_MODES.join(", ")}`);
     }
     sets.push("default_completed = ?");
-    values.push(body.defaultCompleted as CompletedMode);
+    values.push(defaultCompleted);
   }
-  if (body.startView !== undefined) {
-    if (!(START_VIEWS as readonly unknown[]).includes(body.startView)) {
-      throw new HttpError(400, `startView must be one of: ${START_VIEWS.join(", ")}`);
-    }
+  if (startView !== undefined) {
+    if (!isOneOf(START_VIEWS, startView)) throw new HttpError(400, `startView must be one of: ${START_VIEWS.join(", ")}`);
     sets.push("start_view = ?");
-    values.push(body.startView as StartView);
+    values.push(startView);
   }
-  if (body.timezone !== undefined) {
+  if (body["timezone"] !== undefined) {
     sets.push("timezone = ?");
-    values.push(parseDueTz(body.timezone));
+    values.push(parseDueTz(body["timezone"]));
   }
   if (sets.length > 0) {
     uniqueWrite(() => db.prepare(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`).run(...values, user.id));
@@ -1850,13 +1876,13 @@ route("PATCH", "/api/me", async (req, res, { user }) => {
   json(res, 200, after);
 });
 
-route("PUT", "/api/me/avatar", async (req, res, { user }) => {
+sessionRoute("PUT", "/api/me/avatar", async (req, res, { user }) => {
   const type = (req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
-  if (!(AVATAR_TYPES as readonly string[]).includes(type)) {
+  if (!isOneOf(AVATAR_TYPES, type)) {
     throw new HttpError(415, `Photo must be one of: ${AVATAR_TYPES.join(", ")}`);
   }
   const image = await readRaw(req, AVATAR_MAX_BYTES);
-  if (!matchesMagic(type as AvatarType, image)) throw new HttpError(415, `The file isn't a valid ${type} image`);
+  if (!matchesMagic(type, image)) throw new HttpError(415, `The file isn't a valid ${type} image`);
   const before = getMe(user.id);
   // Versions only grow, even across delete + re-upload, so an old immutable-cached URL never shows a new photo.
   q.upsertAvatar.run(user.id, image, type, Math.max(Date.now(), (before.avatarVersion ?? 0) + 1));
@@ -1865,7 +1891,7 @@ route("PUT", "/api/me/avatar", async (req, res, { user }) => {
   json(res, 200, after);
 });
 
-route("DELETE", "/api/me/avatar", (_req, res, { user }) => {
+sessionRoute("DELETE", "/api/me/avatar", (_req, res, { user }) => {
   const before = getMe(user.id);
   q.deleteAvatar.run(user.id);
   const after = getMe(user.id);
@@ -1873,8 +1899,8 @@ route("DELETE", "/api/me/avatar", (_req, res, { user }) => {
   json(res, 200, after);
 });
 
-route("GET", "/api/users/:id/avatar", (_req, res, { user, params }) => {
-  const ownerId = Number(params.id);
+sessionRoute("GET", "/api/users/:id/avatar", (_req, res, { user, params }) => {
+  const ownerId = Number(params["id"]);
   // Only you and people you share a project with (the people who see your profile) get your photo.
   // Others get the same 404 as "no photo", so ids can't be probed.
   const visible = ownerId === user.id || q.sharesProject.get(user.id, ownerId);
@@ -1892,7 +1918,7 @@ route("GET", "/api/users/:id/avatar", (_req, res, { user, params }) => {
   res.end(row.image);
 });
 
-route("POST", "/api/me/temporary-password", (req, res, { user }) => {
+sessionRoute("POST", "/api/me/temporary-password", (_req, res, { user }) => {
   checkRateLimit(`temporary-password:${user.id}`, 5, 15 * 60_000);
   if (user.guest) throw new HttpError(400, "Create an account first");
   const password = randomBytes(18).toString("base64url");
@@ -1904,28 +1930,28 @@ route("POST", "/api/me/temporary-password", (req, res, { user }) => {
   json(res, 200, { password, expiresAt }, { "Cache-Control": "no-store" });
 });
 
-route("POST", "/api/me/password", async (req, res, { user }) => {
+sessionRoute("POST", "/api/me/password", async (req, res, { user }) => {
   checkRateLimit(`password:user:${user.id}`, 10, 5 * 60_000);
   checkRateLimit(`password-day:user:${user.id}`, 50, 24 * 60 * 60_000);
   const body = await readJson(req);
   const row = one<UserRow>(q.userById, user.id)!;
   if (row.is_guest) throw new HttpError(400, "Guests don't have a password yet: create an account instead");
-  const newPassword = parsePassword(body.newPassword, "New password");
+  const newPassword = parsePassword(body["newPassword"], "New password");
   const temporary = one<{ password_hash: string; expires_at: number }>(
     db.prepare("SELECT password_hash, expires_at FROM temporary_passwords WHERE user_id = ? AND session_token = ?"), user.id, user.token);
-  const usesTemporary = typeof body.currentPassword === "string" && temporary !== undefined && temporary !== null
-    && temporary.expires_at > Date.now() && sha256Hex(body.currentPassword) === temporary.password_hash;
-  if (typeof body.currentPassword !== "string" || (!usesTemporary && !(await verifyPassword(body.currentPassword, row.password_hash)))) {
+  const usesTemporary = typeof body["currentPassword"] === "string" && temporary !== undefined && temporary !== null
+    && temporary.expires_at > Date.now() && sha256Hex(body["currentPassword"]) === temporary.password_hash;
+  if (typeof body["currentPassword"] !== "string" || (!usesTemporary && !(await verifyPassword(body["currentPassword"], row.password_hash)))) {
     throw new HttpError(401, "Current password is wrong or temporary password expired");
   }
-  if (newPassword === body.currentPassword) throw new HttpError(400, "Choose a different new password");
+  if (newPassword === body["currentPassword"]) throw new HttpError(400, "Choose a different new password");
   const hash = await hashPassword(newPassword);
   const revoked = tx(() => {
     // Revalidate after asynchronous hashing: concurrent changes must not reuse a credential.
     if (one<UserRow>(q.userById, user.id)?.password_hash !== row.password_hash) throw new HttpError(409, "Password changed. Try again");
     if (usesTemporary) {
       const consumed = db.prepare("DELETE FROM temporary_passwords WHERE user_id = ? AND session_token = ? AND password_hash = ? AND expires_at > ?")
-        .run(user.id, user.token, temporary!.password_hash, Date.now());
+        .run(user.id, user.token, temporary.password_hash, Date.now());
       if (!consumed.changes) throw new HttpError(401, "Temporary password expired or already used");
     }
     db.prepare("DELETE FROM temporary_passwords WHERE user_id = ?").run(user.id);
@@ -1939,13 +1965,13 @@ route("POST", "/api/me/password", async (req, res, { user }) => {
   json(res, 200, { ok: true, revokedSessions: revoked.length });
 });
 
-route("POST", "/api/me/upgrade", async (req, res, { user }) => {
+sessionRoute("POST", "/api/me/upgrade", async (req, res, { user }) => {
   const body = await readJson(req);
   const before = getMe(user.id);
   if (!before.guest) throw new HttpError(400, "This account already has a password");
-  const username = parseUsername(body.username);
-  const password = parsePassword(body.password, "Password");
-  const email = parseEmail(body.email);
+  const username = parseUsername(body["username"]);
+  const password = parsePassword(body["password"], "Password");
+  const email = parseEmail(body["email"]);
   if (q.usernameTaken.get(username, user.id)) throw new HttpError(409, "Username is taken");
   if (email !== null && q.emailTaken.get(email, user.id)) throw new HttpError(409, "Email is already in use");
   const hash = await hashPassword(password);
@@ -1959,7 +1985,7 @@ route("POST", "/api/me/upgrade", async (req, res, { user }) => {
   json(res, 200, after);
 });
 
-route("GET", "/api/me/sessions", (_req, res, { user }) => {
+sessionRoute("GET", "/api/me/sessions", (_req, res, { user }) => {
   const rows = all<{ id: number; token: string; user_agent: string | null; created_at: number; last_used_at: number }>(
     q.sessionsForUser, user.id, Date.now() - SESSION_DAYS * 864e5,
   );
@@ -1973,8 +1999,8 @@ route("GET", "/api/me/sessions", (_req, res, { user }) => {
   json(res, 200, { sessions });
 });
 
-route("DELETE", "/api/me/sessions/:id", (_req, res, { user, params }) => {
-  const row = one<{ token: string }>(q.sessionById, Number(params.id), user.id);
+sessionRoute("DELETE", "/api/me/sessions/:id", (_req, res, { user, params }) => {
+  const row = one<{ token: string }>(q.sessionById, Number(params["id"]), user.id);
   if (!row) throw new HttpError(404, "Session not found");
   if (row.token === user.token) throw new HttpError(400, "That's this device: sign out instead");
   q.deleteSession.run(row.token);
@@ -1982,7 +2008,7 @@ route("DELETE", "/api/me/sessions/:id", (_req, res, { user, params }) => {
   json(res, 200, { ok: true });
 });
 
-route("DELETE", "/api/me/sessions", (_req, res, { user }) => {
+sessionRoute("DELETE", "/api/me/sessions", (_req, res, { user }) => {
   const revoked = tx(() => {
     const tokens = all<{ token: string }>(q.otherSessionTokens, user.id, user.token).map((r) => r.token);
     db.prepare("DELETE FROM sessions WHERE user_id = ? AND token != ?").run(user.id, user.token);
@@ -2031,6 +2057,7 @@ const qLife = {
     "DELETE FROM project_prefs WHERE user_id = ?",
     "DELETE FROM avatars WHERE user_id = ?",
     "DELETE FROM idempotency_keys WHERE user_id = ?",
+    "DELETE FROM task_op_keys WHERE user_id = ?",
     "DELETE FROM project_members WHERE user_id = ?",
   ].map((sql) => db.prepare(sql)),
   deleteUser: db.prepare("DELETE FROM users WHERE id = ?"),
@@ -2116,12 +2143,12 @@ export function deleteUser(userId: number, admin?: { orphanDeletionBy: number })
     for (const stmt of qLife.deleteRows) stmt.run(userId);
     qLife.deleteUser.run(userId);
     rememberDeletedUserId(userId);
-    return [...touched].map(([projectId, ids]) => ({ projectId, tasks: ids.map((id) => toTask(getTask(id))) }));
+    return [...touched].map(([projectId, ids]) => ({ projectId, rows: ids.map((id) => getTask(id)) }));
   });
   if (!done) return false;
-  for (const { projectId, tasks } of done) {
+  for (const { projectId, rows } of done) {
     broadcast(projectId, "project", { project: getProject(projectId) });
-    if (tasks.length > 0) broadcast(projectId, "tasks-batch", { projectId, tasks });
+    broadcastTaskRows(projectId, rows);
   }
   const wasOnline = (streams.get(userId)?.size ?? 0) > 0;
   for (const s of [...(streams.get(userId) ?? [])]) s.end();
@@ -2151,11 +2178,11 @@ async function readOptionalJson(req: IncomingMessage): Promise<Record<string, un
   return (req.headers["content-type"] ?? "").startsWith("application/json") ? readJson(req) : {};
 }
 
-route("GET", "/api/me/deletion-preview", (_req, res, { user }) => {
+sessionRoute("GET", "/api/me/deletion-preview", (_req, res, { user }) => {
   json(res, 200, deletionPreview(user.id));
 });
 
-route("DELETE", "/api/me", async (req, res, { user }) => {
+sessionRoute("DELETE", "/api/me", async (req, res, { user }) => {
   // Same budget as changing the password: both check the current password.
   checkRateLimit(`password:user:${user.id}`, 10, 5 * 60_000);
   checkRateLimit(`password-day:user:${user.id}`, 50, 24 * 60 * 60_000);
@@ -2163,19 +2190,19 @@ route("DELETE", "/api/me", async (req, res, { user }) => {
   const row = one<UserRow>(q.userById, user.id);
   if (!row) throw new HttpError(401, "Not signed in");
   // 403, not 401: a wrong password must not look like "signed out" to the client.
-  if (!row.is_guest && (typeof body.password !== "string" || !(await verifyPassword(body.password, row.password_hash)))) {
+  if (!row.is_guest && (typeof body["password"] !== "string" || !(await verifyPassword(body["password"], row.password_hash)))) {
     throw new HttpError(403, "Password is wrong");
   }
   // What the person confirmed must still be what happens (e.g. nobody joined a "will be deleted"
   // project through an invite link meanwhile). No await between this check and the deletion.
-  if (body.planToken !== undefined && body.planToken !== planToken(planDeletion(user.id))) {
+  if (body["planToken"] !== undefined && body["planToken"] !== planToken(planDeletion(user.id))) {
     throw new HttpError(409, "Your projects changed since you opened this. Review the changes and confirm again.");
   }
   deleteUser(user.id);
   json(res, 204, undefined, { "Set-Cookie": sessionCookie(req, "", 0) });
 });
 
-route("GET", "/api/me/export", (_req, res, { user }) => {
+sessionRoute("GET", "/api/me/export", (_req, res, { user }) => {
   checkRateLimit(`export:user:${user.id}`, 10, 10 * 60_000);
   const row = one<UserRow>(q.userById, user.id);
   if (!row) throw new HttpError(401, "Not signed in");
@@ -2217,20 +2244,20 @@ const oauthDeps: OAuthDeps = {
   endTokenStreamsByIds,
 };
 
-route("GET", "/api/tokens", (_req, res, { user }) => {
+sessionRoute("GET", "/api/tokens", (_req, res, { user }) => {
   const tokens = all<ApiTokenRow>(q.tokensForUser, user.id).map(toApiToken);
   json(res, 200, { tokens });
 });
 
-route("POST", "/api/tokens", async (req, res, { user }) => {
+sessionRoute("POST", "/api/tokens", async (req, res, { user }) => {
   const existingCount = all<ApiTokenRow>(q.tokensForUser, user.id).length;
   if (existingCount >= 20) throw new HttpError(400, "Maximum of 20 API tokens per account");
   const body = await readJson(req);
-  const name = text(body.name, "Name", 64);
-  const scopes = parseTokenScopes(body.scopes);
-  const allowedProjectIds = parseAllowedProjectIds(body.allowedProjectIds, user.id);
+  const name = text(body["name"], "Name", 64);
+  const scopes = parseTokenScopes(body["scopes"]);
+  const allowedProjectIds = parseAllowedProjectIds(body["allowedProjectIds"], user.id);
   const now = Date.now();
-  const expiresAt = parseTokenExpiry(body.expiresInDays, now);
+  const expiresAt = parseTokenExpiry(body["expiresInDays"], now);
   const secret = `a1_${randomBytes(24).toString("base64url")}`;
   const prefix = secret.slice(0, 11);
   const { lastInsertRowid } = db
@@ -2240,47 +2267,48 @@ route("POST", "/api/tokens", async (req, res, { user }) => {
   json(res, 201, { token: toApiToken(row), secret });
 });
 
-route("DELETE", "/api/tokens/:id", (_req, res, { user, params }) => {
-  const id = Number(params.id);
+sessionRoute("DELETE", "/api/tokens/:id", (_req, res, { user, params }) => {
+  const id = Number(params["id"]);
   const resDel = db.prepare("DELETE FROM api_tokens WHERE id = ? AND user_id = ? AND oauth_client_id IS NULL").run(id, user.id);
   if (resDel.changes === 0) throw new HttpError(404, "Token not found");
   endTokenStreams(user.id, id);
   json(res, 204);
 });
 
-route("GET", "/api/oauth/authorize/preview", async (req, res, { query }) => {
+sessionRoute("GET", "/api/oauth/authorize/preview", async (req, res, { query }) => {
   const preview = await previewOAuthAuthorization(req, query, oauthDeps);
   json(res, 200, preview);
 });
 
-route("POST", "/api/oauth/authorize", async (req, res, { user }) => {
+sessionRoute("POST", "/api/oauth/authorize", async (req, res, { user }) => {
   const body = await readJson(req);
   const result = await approveOAuthAuthorization(req, user.id, body, oauthDeps);
   json(res, 200, result);
 });
 
-route("GET", "/api/oauth/apps", (_req, res, { user }) => {
+sessionRoute("GET", "/api/oauth/apps", (_req, res, { user }) => {
   json(res, 200, { apps: listOAuthApps(user.id, oauthDeps) });
 });
 
-route("DELETE", "/api/oauth/apps/:familyId", (_req, res, { user, params }) => {
-  if (!revokeOAuthApp(user.id, params.familyId!, oauthDeps)) {
+sessionRoute("DELETE", "/api/oauth/apps/:familyId", (_req, res, { user, params }) => {
+  if (!revokeOAuthApp(user.id, params["familyId"]!, oauthDeps)) {
     throw new HttpError(404, "Connected app not found");
   }
   json(res, 204);
 });
 
-route("GET", "/api/push/public-key", (_req, res) => {
+sessionRoute("GET", "/api/push/public-key", (_req, res) => {
   json(res, 200, { publicKey: getVapidPublicKey() });
 });
 
-route("POST", "/api/push/subscribe", async (req, res, { user }) => {
+sessionRoute("POST", "/api/push/subscribe", async (req, res, { user }) => {
   const body = await readJson(req);
-  const endpoint = text(body.endpoint, "Endpoint", 2048);
+  const endpoint = text(body["endpoint"], "Endpoint", 2048);
   if (!/^https?:\/\//.test(endpoint)) throw new HttpError(400, "Invalid endpoint URL");
-  const keys = typeof body.keys === "object" && body.keys !== null ? (body.keys as Record<string, unknown>) : {};
-  const p256dh = text(keys.p256dh, "p256dh", 256);
-  const auth = text(keys.auth, "auth", 128);
+  // Arrays read as having no keys, so they fail just like a missing object.
+  const keys: Record<string, unknown> = isRecord(body["keys"]) ? body["keys"] : {};
+  const p256dh = text(keys["p256dh"], "p256dh", 256);
+  const auth = text(keys["auth"], "auth", 128);
   db.prepare(`
     INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth
@@ -2288,9 +2316,9 @@ route("POST", "/api/push/subscribe", async (req, res, { user }) => {
   json(res, 201, { ok: true });
 });
 
-route("DELETE", "/api/push/subscribe", async (req, res, { user }) => {
+sessionRoute("DELETE", "/api/push/subscribe", async (req, res, { user }) => {
   const body = await readJson(req);
-  const endpoint = text(body.endpoint, "Endpoint", 2048);
+  const endpoint = text(body["endpoint"], "Endpoint", 2048);
   db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?").run(endpoint, user.id);
   json(res, 204);
 });
@@ -2316,22 +2344,87 @@ route("GET", "/api/users", (_req, res, { user, query }) => {
 
 route("GET", "/api/events", (req, res, { user }) => openStream(req, res, user), { scope: "read" });
 
-route("POST", "/api/projects", async (req, res, { user }) => {
+// Project operations: one implementation each for REST (web, iOS) and MCP (agents).
+type ProjectActor = { id: number; allowedProjectIds: ReadonlySet<number> | null };
+
+/** Creates a project owned by `user` and tells its (one) member. Project-restricted tokens can't. */
+function createProjectFor(user: ProjectActor, raw: { name: unknown; description?: unknown; icon?: unknown; color?: unknown }): Project {
   if (user.allowedProjectIds !== null) {
     throw new HttpError(403, "This token is restricted to specific projects and cannot create new projects");
   }
-  const body = await readJson(req);
-  const name = text(body.name, "Name", 100);
-  const description = body.description === undefined ? null : parseDescription(body.description);
-  const project = getProject(createProject(user.id, name, null, null, description), user.id);
+  const id = createProject(user.id, {
+    name: text(raw.name, "Name", 100),
+    description: raw.description === undefined ? null : parseDescription(raw.description),
+    icon: raw.icon === undefined ? null : parseIcon(raw.icon),
+    color: raw.color === undefined ? null : parseColor(raw.color),
+  });
+  const project = getProject(id, user.id);
   broadcast(project.id, "project", { project, tasks: [] });
-  json(res, 201, project);
+  return project;
+}
+
+/** The shared project columns an edit may set, each with its validator, in validation order. */
+const PROJECT_FIELDS = [
+  ["name", (v: unknown) => text(v, "Name", 100)],
+  ["description", parseDescription],
+  ["icon", parseIcon],
+  ["color", parseColor],
+  ["cover", parseCover],
+] as const satisfies readonly (readonly [string, (v: unknown) => string | null])[];
+type ProjectFieldEdit = { [K in (typeof PROJECT_FIELDS)[number][0]]?: unknown };
+
+/** Validates the given fields (all of them, before any write) into SET clauses; absent fields stay. */
+function projectFieldSets(raw: ProjectFieldEdit): { sets: string[]; values: (string | null)[] } {
+  const given = PROJECT_FIELDS.filter(([column]) => raw[column] !== undefined);
+  return { sets: given.map(([column]) => `${column} = ?`), values: given.map(([column, parse]) => parse(raw[column])) };
+}
+
+const touchesProjectFields = (raw: ProjectFieldEdit): boolean => PROJECT_FIELDS.some(([column]) => raw[column] !== undefined);
+
+/** Stores one user's prefs for a project (no row when everything is default) and tells their devices. */
+function writeProjectPrefs(userId: number, projectId: number, p: { completed: CompletedMode | null; muted: boolean; archived: boolean; push: boolean }): ProjectPrefs {
+  if (p.completed === null && !p.muted && !p.archived && !p.push) q.deletePrefs.run(userId, projectId);
+  else q.upsertPrefs.run(userId, projectId, p.completed, p.muted ? 1 : 0, p.archived ? 1 : 0, p.push ? 1 : 0);
+  const prefs = prefsFrom(p);
+  sendTo([userId], "prefs", { projectId, prefs });
+  return prefs;
+}
+
+/** The wire form: only non-default prefs are present. */
+function prefsFrom({ completed, muted, archived, push }: { completed: CompletedMode | null; muted: boolean; archived: boolean; push: boolean }): ProjectPrefs {
+  return {
+    ...(completed ? { completed } : {}),
+    ...(muted ? { muted: true } : {}),
+    ...(archived ? { archived: true } : {}),
+    ...(push ? { push: true } : {}),
+  };
+}
+
+/** Adds `invitee` to the project, refreshes everyone's copy and hands the invitee its tasks. */
+function shareProjectWith(user: ProjectActor, projectId: number, invitee: UserRow): Project {
+  addProjectMember(projectId, invitee.id);
+  const project = getProject(projectId, user.id);
+  broadcast(projectId, "project", { project });
+  // The new member also needs the project's existing tasks.
+  sendTo([invitee.id], "project", { project: getProject(projectId, invitee.id), tasks: tasksOf(projectId) });
+  return project;
+}
+
+/** Seeing the link is inviting: with invitePolicy "owner", members can't read it to pass it on. */
+function inviteTokenFor(user: ProjectActor, projectId: number): string | null {
+  requireCan(user, projectId, "invite");
+  return one<{ token: string }>(q.inviteForProject, projectId)?.token ?? null;
+}
+
+route("POST", "/api/projects", async (req, res, { user }) => {
+  const body = await readJson(req);
+  json(res, 201, createProjectFor(user, { name: body["name"], description: body["description"] }));
 }, { scope: "projects:write" });
 
 route("PATCH", "/api/projects/order", async (req, res, { user }) => {
   const body = await readJson(req);
-  if (!Array.isArray(body.projectIds) || body.projectIds.length === 0) throw new HttpError(400, "projectIds array is required");
-  const ids = body.projectIds.map(Number);
+  if (!Array.isArray(body["projectIds"]) || body["projectIds"].length === 0) throw new HttpError(400, "projectIds array is required");
+  const ids = body["projectIds"].map(Number);
   if (ids.some((id) => !Number.isInteger(id))) throw new HttpError(400, "Invalid projectId");
   if (user.allowedProjectIds !== null && ids.some((id) => !user.allowedProjectIds!.has(id))) {
     throw new HttpError(403, "This token is restricted to specific projects");
@@ -2348,44 +2441,17 @@ route("PATCH", "/api/projects/order", async (req, res, { user }) => {
 
 // ProjectUpdate: every field optional. Permissions first, then every value is validated, then one write.
 route("PATCH", "/api/projects/:id", async (req, res, { user, params }) => {
-  const id = Number(params.id);
+  const id = Number(params["id"]);
   const body = await readJson(req);
-  const styled =
-    body.name !== undefined ||
-    body.description !== undefined ||
-    body.icon !== undefined ||
-    body.color !== undefined ||
-    body.cover !== undefined;
-  requireCan(user, id, styled ? "edit-settings" : "view");
-  if (body.invitePolicy !== undefined) {
+  requireCan(user, id, touchesProjectFields(body) ? "edit-settings" : "view");
+  if (body["invitePolicy"] !== undefined) {
     requireScope(user, "sharing");
     requireCan(user, id, "set-invite-policy");
   }
-  const sets: string[] = [];
-  const values: (string | null)[] = [];
-  if (body.name !== undefined) {
-    sets.push("name = ?");
-    values.push(text(body.name, "Name", 100));
-  }
-  if (body.description !== undefined) {
-    sets.push("description = ?");
-    values.push(parseDescription(body.description));
-  }
-  if (body.icon !== undefined) {
-    sets.push("icon = ?");
-    values.push(parseIcon(body.icon));
-  }
-  if (body.color !== undefined) {
-    sets.push("color = ?");
-    values.push(parseColor(body.color));
-  }
-  if (body.cover !== undefined) {
-    sets.push("cover = ?");
-    values.push(parseCover(body.cover));
-  }
+  const { sets, values } = projectFieldSets(body);
   let rotateInvite = false;
-  if (body.invitePolicy !== undefined) {
-    const policy = parseInvitePolicy(body.invitePolicy);
+  if (body["invitePolicy"] !== undefined) {
+    const policy = parseInvitePolicy(body["invitePolicy"]);
     sets.push("invite_policy = ?");
     values.push(policy);
     // Members could read the link until now; a new one makes the old copies stop working.
@@ -2403,7 +2469,7 @@ route("PATCH", "/api/projects/:id", async (req, res, { user, params }) => {
 }, { scope: "projects:write" });
 
 route("DELETE", "/api/projects/:id", (_req, res, { user, params }) => {
-  const id = Number(params.id);
+  const id = Number(params["id"]);
   requireCan(user, id, "delete-project");
   const members = memberIds(id);
   db.prepare("DELETE FROM projects WHERE id = ?").run(id);
@@ -2412,39 +2478,30 @@ route("DELETE", "/api/projects/:id", (_req, res, { user, params }) => {
 }, { scope: "projects:write" });
 
 route("POST", "/api/projects/:id/members", async (req, res, { user, params }) => {
-  const id = Number(params.id);
+  const id = Number(params["id"]);
   requireCan(user, id, "invite");
   // Prefer `userId`: usernames can change, so a name picked from search a moment ago could
   // belong to someone else by now. `username` stays for typed names and API clients.
   const body = await readJson(req);
   let invitee: UserRow | undefined;
-  if (body.userId !== undefined) {
-    if (!Number.isInteger(body.userId)) throw new HttpError(400, "userId must be an integer");
-    invitee = one<UserRow>(q.userById, body.userId as number);
+  if (body["userId"] !== undefined) {
+    if (!Number.isInteger(body["userId"])) throw new HttpError(400, "userId must be an integer");
+    invitee = one<UserRow>(q.userById, body["userId"] as number);
     if (!invitee) throw new HttpError(404, "That person no longer exists");
   } else {
-    const username = text(body.username, "Username", 32);
+    const username = text(body["username"], "Username", 32);
     invitee = one<UserRow>(q.userByName, username);
     if (!invitee) throw new HttpError(404, `No user named "${username}"`);
   }
-  addProjectMember(id, invitee.id);
-  const project = getProject(id, user.id);
-  broadcast(id, "project", { project });
-  // The new member also needs the project's existing tasks.
-  sendTo([invitee.id], "project", { project: getProject(id, invitee.id), tasks: tasksOf(id) });
-  json(res, 200, project);
+  json(res, 200, shareProjectWith(user, id, invitee));
 }, { scope: "sharing" });
 
 route("GET", "/api/projects/:id/invite", (_req, res, { user, params }) => {
-  const id = Number(params.id);
-  // Seeing the link is inviting: with invitePolicy "owner", members can't read it to pass it on.
-  requireCan(user, id, "invite");
-  const row = one<{ token: string }>(q.inviteForProject, id);
-  json(res, 200, { token: row?.token ?? null });
+  json(res, 200, { token: inviteTokenFor(user, Number(params["id"])) });
 }, { scope: "sharing" });
 
 route("POST", "/api/projects/:id/invite", (_req, res, { user, params }) => {
-  const id = Number(params.id);
+  const id = Number(params["id"]);
   requireCan(user, id, "manage-invite-links");
   const token = randomBytes(18).toString("base64url");
   q.upsertInvite.run(id, token, user.id, Date.now());
@@ -2452,21 +2509,21 @@ route("POST", "/api/projects/:id/invite", (_req, res, { user, params }) => {
 }, { scope: "sharing" });
 
 route("DELETE", "/api/projects/:id/invite", (_req, res, { user, params }) => {
-  const id = Number(params.id);
+  const id = Number(params["id"]);
   requireCan(user, id, "manage-invite-links");
   q.deleteInvite.run(id);
   json(res, 204);
 }, { scope: "sharing" });
 
-route("GET", "/api/health", (_req, res) => {
+publicRoute("GET", "/api/health", (_req, res) => {
   one(db.prepare("SELECT 1"));
   json(res, 200, { ok: true });
-}, { auth: false });
+});
 
-route("GET", "/api/invites/:token", (req, res, { params }) => {
+publicRoute("GET", "/api/invites/:token", (req, res, { params }) => {
   const row = one<{ project_id: number; token: string; project_name: string; owner_username: string; member_count: number }>(
     q.inviteByToken,
-    params.token!,
+    params["token"]!,
   );
   if (!row) throw new HttpError(404, "This invite link is invalid or has been disabled");
   const user = currentUser(req);
@@ -2480,13 +2537,13 @@ route("GET", "/api/invites/:token", (req, res, { params }) => {
     ...(alreadyMember ? { projectId: row.project_id } : {}),
   };
   json(res, 200, preview);
-}, { auth: false });
+});
 
 route("POST", "/api/invites/:token/join", (_req, res, { user, params }) => {
   if (user.allowedProjectIds !== null) {
     throw new HttpError(403, "This token is restricted to specific projects");
   }
-  const row = one<{ project_id: number }>(q.inviteByToken, params.token!);
+  const row = one<{ project_id: number }>(q.inviteByToken, params["token"]!);
   if (!row) throw new HttpError(404, "This invite link is invalid or has been disabled");
   const already = Boolean(q.isMember.get(row.project_id, user.id));
   if (!already) addProjectMember(row.project_id, user.id);
@@ -2499,9 +2556,9 @@ route("POST", "/api/invites/:token/join", (_req, res, { user, params }) => {
 }, { scope: "sharing" });
 
 route("PATCH", "/api/projects/:id/owner", async (req, res, { user, params }) => {
-  const id = Number(params.id);
+  const id = Number(params["id"]);
   requireCan(user, id, "transfer-ownership");
-  const nextOwnerId = Number((await readJson(req)).userId);
+  const nextOwnerId = Number((await readJson(req))["userId"]);
   if (!Number.isInteger(nextOwnerId) || nextOwnerId === user.id || !q.isMember.get(id, nextOwnerId)) {
     throw new HttpError(400, "New owner must be another member of this project");
   }
@@ -2512,8 +2569,8 @@ route("PATCH", "/api/projects/:id/owner", async (req, res, { user, params }) => 
 }, { scope: "sharing" });
 
 route("DELETE", "/api/projects/:id/members/:userId", (_req, res, { user, params, query }) => {
-  const id = Number(params.id);
-  const target = Number(params.userId);
+  const id = Number(params["id"]);
+  const target = Number(params["userId"]);
   const { ownerId } = requireCan(user, id, "view");
   const transferParam = query.get("transferTo");
   if (target === ownerId) {
@@ -2531,19 +2588,19 @@ route("DELETE", "/api/projects/:id/members/:userId", (_req, res, { user, params,
     });
     sendTo([target], "project-removed", { projectId: id });
     broadcast(id, "project", { project: getProject(id) });
-    if (cleared.length > 0) broadcast(id, "tasks-batch", { projectId: id, tasks: cleared });
+    broadcastTaskRows(id, cleared);
     return json(res, 204);
   }
   if (target !== user.id) requireCan(user, id, "remove-member");
   const clearedTasks = tx(() => removeMember(id, target));
   sendTo([target], "project-removed", { projectId: id });
   broadcast(id, "project", { project: getProject(id) });
-  if (clearedTasks.length > 0) broadcast(id, "tasks-batch", { projectId: id, tasks: clearedTasks });
+  broadcastTaskRows(id, clearedTasks);
   json(res, 204);
 }, { scope: "sharing" });
 
 route("POST", "/api/projects/:id/seen", (_req, res, { user, params }) => {
-  const projectId = Number(params.id);
+  const projectId = Number(params["id"]);
   requireCan(user, projectId, "view");
   const lastSeenAt = Date.now();
   q.markSeen.run(lastSeenAt, projectId, user.id);
@@ -2552,7 +2609,7 @@ route("POST", "/api/projects/:id/seen", (_req, res, { user, params }) => {
 }, { scope: "projects:write" });
 
 route("PATCH", "/api/projects/:id/prefs", async (req, res, { user, params }) => {
-  const projectId = Number(params.id);
+  const projectId = Number(params["id"]);
   requireCan(user, projectId, "view");
   const body = await readJson(req);
   const current = prefsOf(user.id, projectId);
@@ -2561,51 +2618,116 @@ route("PATCH", "/api/projects/:id/prefs", async (req, res, { user, params }) => 
   let muted = Boolean(current.muted);
   let archived = Boolean(current.archived);
   let push = Boolean(current.push);
-  if (body.completed !== undefined) {
-    if (body.completed !== null && !COMPLETED_MODES.includes(body.completed as CompletedMode)) {
+  if (body["completed"] !== undefined) {
+    const value = body["completed"];
+    if (value !== null && !isOneOf(COMPLETED_MODES, value)) {
       throw new HttpError(400, `completed must be one of: ${COMPLETED_MODES.join(", ")}, or null`);
     }
-    completed = body.completed as CompletedMode | null;
+    completed = value;
     changed = true;
   }
-  if (body.muted !== undefined) {
-    if (typeof body.muted !== "boolean") throw new HttpError(400, "muted must be a boolean");
-    muted = body.muted;
+  if (body["muted"] !== undefined) {
+    if (typeof body["muted"] !== "boolean") throw new HttpError(400, "muted must be a boolean");
+    muted = body["muted"];
     changed = true;
   }
-  if (body.archived !== undefined) {
-    if (typeof body.archived !== "boolean") throw new HttpError(400, "archived must be a boolean");
-    archived = body.archived;
+  if (body["archived"] !== undefined) {
+    if (typeof body["archived"] !== "boolean") throw new HttpError(400, "archived must be a boolean");
+    archived = body["archived"];
     changed = true;
   }
-  if (body.push !== undefined) {
-    if (typeof body.push !== "boolean") throw new HttpError(400, "push must be a boolean");
-    push = body.push;
+  if (body["push"] !== undefined) {
+    if (typeof body["push"] !== "boolean") throw new HttpError(400, "push must be a boolean");
+    push = body["push"];
     changed = true;
   }
-  const next: ProjectPrefs = {
-    ...(completed ? { completed } : {}),
-    ...(muted ? { muted: true } : {}),
-    ...(archived ? { archived: true } : {}),
-    ...(push ? { push: true } : {}),
-  };
-  if (changed) {
-    if (completed === null && !muted && !archived && !push) {
-      q.deletePrefs.run(user.id, projectId);
-    } else {
-      q.upsertPrefs.run(user.id, projectId, completed, muted ? 1 : 0, archived ? 1 : 0, push ? 1 : 0);
-    }
-    sendTo([user.id], "prefs", { projectId, prefs: next });
-  }
-  json(res, 200, next);
+  const next = { completed, muted, archived, push };
+  json(res, 200, changed ? writeProjectPrefs(user.id, projectId, next) : prefsFrom(next));
 }, { scope: "projects:write" });
 
+type NewTask = {
+  title: string;
+  dueDate: string | null;
+  dueTime: string | null;
+  dueTz: string | null;
+  priority: TaskPriority;
+  recurrence: RecurrenceRule | null;
+  subtasks: { title: string; done: boolean }[];
+  reminders: ReminderInput[];
+  assignedTo: number | null;
+};
+
+const blankTask = (title: string): NewTask => ({
+  title, dueDate: null, dueTime: null, dueTz: null, priority: 0, recurrence: null, subtasks: [], reminders: [], assignedTo: null,
+});
+
+type TaskCreator = { id: number; tokenId: number | null; tokenName: string | null };
+
+/** Inserts one task with its subtasks and reminders (call inside tx). */
+function insertTask(creator: TaskCreator, projectId: number, item: NewTask, { position, ts }: { position: number; ts: number }): TaskRow {
+  const { dueDate, dueTime, dueTz } = item;
+  const { lastInsertRowid } = q.insertTask.run(
+    projectId, item.title, position, dueDate, dueTime, dueTz, item.priority,
+    item.recurrence ? JSON.stringify(item.recurrence) : null, item.assignedTo,
+    creator.id, creator.tokenId, creator.tokenName, ts, ts,
+  );
+  const id = Number(lastInsertRowid);
+  if (item.subtasks.length > 0) replaceSubtasksForTask(id, item.subtasks, ts);
+  if (item.reminders.length > 0) replaceRemindersForTask(id, creator.id, dueDate, dueTime, dueTz, item.reminders, ts);
+  return getTask(id);
+}
+
+/**
+ * Inserts tasks on top of a project (call inside tx). Lists sort by position DESC, createdAt DESC, so
+ * the items get descending positions and timestamps to keep their given top-to-bottom order.
+ * One implementation for REST create, REST bulk paste and MCP add_tasks.
+ */
+function insertTasks(creator: TaskCreator, projectId: number, items: readonly NewTask[], now: number): TaskRow[] {
+  const basePos = nextTaskPosition(projectId);
+  return items.map((item, i) => {
+    const rank = items.length - 1 - i;
+    return insertTask(creator, projectId, item, { position: basePos + rank * 1024, ts: now + rank });
+  });
+}
+
+/** Live events for new tasks; a single new task also pushes "added to" to the other members. */
+function announceNewTasks(actorId: number, projectId: number, rows: TaskRow[]): void {
+  const [only] = rows;
+  if (rows.length !== 1 || !only) {
+    broadcastTaskRows(projectId, rows);
+    return;
+  }
+  broadcastTaskRow(projectId, only);
+  const projectRow = one<ProjectRow>(q.project, projectId);
+  if (projectRow) notifyProjectPush(projectId, actorId, { action: "added to", projectName: projectRow.name, body: only.title });
+}
+
+/** The optional key a client sends with a creation so that sending it again doesn't create twice (`clientOpId`). */
+function clientOpIdOf(body: Record<string, unknown>): string | null {
+  const raw = body["clientOpId"];
+  return typeof raw === "string" && raw.trim() ? raw.trim().slice(0, 64) : null;
+}
+
+/** An add on a task by a user, with the client key it came with (null: none); `kind` is "subtasks", "reminder" or "snooze". */
+type TaskOp = { userId: number; taskId: number; kind: "subtasks" | "reminder" | "snooze"; opKey: string | null };
+
+/** What an earlier add of this kind on this task with the same client key answered, if any. */
+function recallTaskOp({ userId, taskId, kind, opKey }: TaskOp): { value: unknown } | null {
+  if (!opKey) return null;
+  const row = one<{ result_json: string }>(q.taskOpRecall, userId, taskId, kind, opKey);
+  return row ? { value: JSON.parse(row.result_json) } : null;
+}
+
+function rememberTaskOp({ userId, taskId, kind, opKey }: TaskOp, value: unknown, now: number): void {
+  if (opKey) q.taskOpRemember.run(opKey, userId, taskId, kind, JSON.stringify(value), now);
+}
+
 route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
-  const projectId = Number(params.id);
+  const projectId = Number(params["id"]);
   requireCan(user, projectId, "edit-tasks");
   const body = await readJson(req);
-  const tags = parseTags(body.tags);
-  const clientOpId = typeof body.clientOpId === "string" && body.clientOpId.trim() ? body.clientOpId.trim().slice(0, 64) : null;
+  const tags = parseTags(body["tags"]);
+  const clientOpId = clientOpIdOf(body);
   if (clientOpId) {
     const seen = one<{ task_id: number }>(q.idempotency, user.id, clientOpId);
     if (seen) {
@@ -2613,238 +2735,72 @@ route("POST", "/api/projects/:id/tasks", async (req, res, { user, params }) => {
       if (existing) return json(res, 200, toTask(existing, user.id));
     }
   }
-  const title = text(body.title, "Title");
-  const dueDate = body.dueDate === undefined ? null : parseDueDate(body.dueDate);
-  const dueTime = body.dueTime === undefined ? null : parseDueTime(body.dueTime);
-  const dueTz = body.dueTz === undefined ? (dueTime ? userTimezone(user.id) : null) : parseDueTz(body.dueTz);
+  const title = text(body["title"], "Title");
+  const dueDate = body["dueDate"] === undefined ? null : parseDueDate(body["dueDate"]);
+  const dueTime = body["dueTime"] === undefined ? null : parseDueTime(body["dueTime"]);
+  const dueTz = body["dueTz"] === undefined ? (dueTime ? userTimezone(user.id) : null) : parseDueTz(body["dueTz"]);
   if (dueTime && !dueDate) throw new HttpError(400, "dueDate is required when dueTime is set");
-  const priority = body.priority === undefined ? 0 : parsePriority(body.priority);
-  const recurrence = body.recurrence === undefined ? null : parseRecurrence(body.recurrence);
-  const subtasks = body.subtasks === undefined ? [] : parseSubtaskInputs(body.subtasks);
-  const reminders = body.reminders === undefined ? [] : parseReminderInputs(body.reminders);
-  const assignedTo = body.assignedTo === undefined ? null : parseAssignee(body.assignedTo, projectId);
-  rejectTaskNotes(body.notes);
-  const viaTokenId = user.via === "token" ? user.tokenId : null;
-  const viaTokenName = user.via === "token" ? user.tokenName : null;
+  const priority = body["priority"] === undefined ? 0 : parsePriority(body["priority"]);
+  const recurrence = body["recurrence"] === undefined ? null : parseRecurrence(body["recurrence"]);
+  const subtasks = body["subtasks"] === undefined ? [] : parseSubtaskInputs(body["subtasks"]);
+  const reminders = body["reminders"] === undefined ? [] : parseReminderInputs(body["reminders"]);
+  const assignedTo = body["assignedTo"] === undefined ? null : parseAssignee(body["assignedTo"], projectId);
+  rejectTaskNotes(body["notes"]);
   const now = Date.now();
+  const item: NewTask = { title, dueDate, dueTime, dueTz, priority, recurrence, subtasks, reminders, assignedTo };
   const row = tx(() => {
-    const position = nextTaskPosition(projectId);
-    const { lastInsertRowid } = db
-      .prepare(
-        `INSERT INTO tasks
-          (project_id, title, position, due_date, due_time, due_tz, priority, recurrence, assigned_to,
-           created_by, created_via_token_id, created_via_name, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        projectId,
-        title,
-        position,
-        dueDate,
-        dueTime,
-        dueTz,
-        priority,
-        recurrence ? JSON.stringify(recurrence) : null,
-        assignedTo,
-        user.id,
-        viaTokenId,
-        viaTokenName,
-        now,
-        now,
-      );
-    const id = Number(lastInsertRowid);
-    if (subtasks.length > 0) replaceSubtasksForTask(id, subtasks, now);
-    if (reminders.length > 0) replaceRemindersForTask(id, user.id, dueDate, dueTime, dueTz, reminders, now);
-    if (tags.length) setEntityTags.tasks.run(JSON.stringify(tags), id);
-    if (clientOpId) q.insertIdempotency.run(clientOpId, user.id, id, now);
-    return getTask(id);
+    const created = insertTask(user, projectId, item, { position: nextTaskPosition(projectId), ts: now });
+    if (tags.length) setEntityTags.tasks.run(JSON.stringify(tags), created.id);
+    if (clientOpId) q.insertIdempotency.run(clientOpId, user.id, created.id, now);
+    return tags.length ? getTask(created.id) : created;
   });
   const task = toTask(row, user.id);
-  broadcastTaskRow(projectId, row);
-  const projectRow = one<ProjectRow>(q.project, projectId);
-  if (projectRow) {
-    notifyProjectPush(projectId, user.id, { action: "added to", projectName: projectRow.name, body: task.title });
-  }
+  announceNewTasks(user.id, projectId, [row]);
   json(res, 201, task);
 }, { scope: "tasks:write" });
 
 route("POST", "/api/projects/:id/tasks/bulk", async (req, res, { user, params }) => {
-  const projectId = Number(params.id);
+  const projectId = Number(params["id"]);
   requireCan(user, projectId, "edit-tasks");
   const body = await readJson(req);
-  if (!Array.isArray(body.titles) || body.titles.length === 0) throw new HttpError(400, "At least one title is required");
-  if (body.titles.length > 50) throw new HttpError(400, "At most 50 tasks can be added at once");
-  const titles = body.titles.map((raw) => text(raw, "Title"));
-  const viaTokenId = user.via === "token" ? user.tokenId : null;
-  const viaTokenName = user.via === "token" ? user.tokenName : null;
-  const base = Date.now();
-  const insert = db.prepare(
-    "INSERT INTO tasks (project_id, title, position, created_by, created_via_token_id, created_via_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-  );
-  const tasks = tx(() => {
-    const basePos = nextTaskPosition(projectId);
-    return titles.map((title, i) => {
-      // Preserve pasted top-to-bottom order under position DESC / createdAt DESC sorting.
-      const ts = base + (titles.length - 1 - i);
-      const pos = basePos + (titles.length - 1 - i) * 1024;
-      const { lastInsertRowid } = insert.run(projectId, title, pos, user.id, viaTokenId, viaTokenName, ts, ts);
-      return toTask(getTask(Number(lastInsertRowid)));
-    });
-  });
-  broadcast(projectId, "tasks-batch", { projectId, tasks });
-  json(res, 201, { tasks });
+  if (!Array.isArray(body["titles"]) || body["titles"].length === 0) throw new HttpError(400, "At least one title is required");
+  if (body["titles"].length > 50) throw new HttpError(400, "At most 50 tasks can be added at once");
+  const titles = body["titles"].map((raw) => text(raw, "Title"));
+  const rows = tx(() => insertTasks(user, projectId, titles.map(blankTask), Date.now()));
+  broadcastTaskRows(projectId, rows);
+  json(res, 201, { tasks: rows.map((row) => toTask(row)) });
 }, { scope: "tasks:write" });
 
 route("DELETE", "/api/projects/:id/tasks", (_req, res, { user, params, query }) => {
-  const projectId = Number(params.id);
+  const projectId = Number(params["id"]);
   requireCan(user, projectId, "edit-tasks");
   if (query.get("done") !== "1") throw new HttpError(400, "Only done=1 bulk deletion is supported");
-  const now = Date.now();
-  const taskIds = tx(() => {
-    const rows = all<{ id: number }>(
-      db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL"),
-      projectId,
-    );
-    if (rows.length > 0) {
-      db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL")
-        .run(now, now, projectId);
-    }
-    return rows.map((r) => r.id);
-  });
-  if (taskIds.length > 0) broadcast(projectId, "tasks-removed", { projectId, taskIds });
-  json(res, 200, { taskIds });
+  json(res, 200, { taskIds: clearCompletedTasks(user, projectId) });
 }, { scope: "tasks:write" });
 
 route("POST", "/api/projects/:id/uncheck-all", (_req, res, { user, params }) => {
-  const projectId = Number(params.id);
-  requireCan(user, projectId, "edit-tasks");
-  const now = Date.now();
-  const tasks = tx(() => {
-    const ids = all<{ id: number }>(
-      db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL"),
-      projectId,
-    ).map((r) => r.id);
-    if (ids.length === 0) return [];
-    db.prepare("UPDATE tasks SET done = 0, completed_by = NULL, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL")
-      .run(now, projectId);
-    return ids.map((id) => toTask(getTask(id)));
-  });
-  if (tasks.length > 0) broadcast(projectId, "tasks-batch", { projectId, tasks });
-  json(res, 200, { tasks });
+  const projectId = Number(params["id"]);
+  const rows = uncheckDoneTasks(user, projectId);
+  broadcastTaskRows(projectId, rows); // each member gets their own reminders with the tasks, as from MCP uncheck_all_tasks
+  json(res, 200, { tasks: rows.map((row) => toTask(row, user.id)) });
 }, { scope: "tasks:write" });
 
 route("PATCH", "/api/tasks/:id", async (req, res, { user, params }) => {
-  const existing = getTask(Number(params.id));
-  requireCan(user, existing.project_id, "edit-tasks");
   const body = await readJson(req);
-  const title = body.title === undefined ? existing.title : text(body.title, "Title");
-  const done = body.done === undefined ? existing.done === 1 : body.done === true;
-  const completedBy = done ? (existing.done ? existing.completed_by : user.id) : null;
-  const dueDate = body.dueDate === undefined ? existing.due_date : parseDueDate(body.dueDate);
-  let dueTime = body.dueTime === undefined ? (existing.due_time ?? null) : parseDueTime(body.dueTime);
-  if (dueDate === null) dueTime = null;
-  let dueTz = body.dueTz === undefined ? (existing.due_tz ?? null) : parseDueTz(body.dueTz);
-  if (dueTime && !dueTz) dueTz = userTimezone(user.id);
-  const priority = body.priority === undefined ? parsePriority(existing.priority) : parsePriority(body.priority);
-  const recurrence =
-    body.recurrence === undefined ? parseStoredRecurrence(existing.recurrence ?? null) : parseRecurrence(body.recurrence);
-  const subtasksInput = body.subtasks === undefined ? undefined : parseSubtaskInputs(body.subtasks);
-  const remindersInput = body.reminders === undefined ? undefined : parseReminderInputs(body.reminders);
-  rejectTaskNotes(body.notes);
-  let nextProjectId = existing.project_id;
-  if (body.projectId !== undefined) {
-    const parsed = Number(body.projectId);
-    if (!Number.isInteger(parsed)) throw new HttpError(400, "Invalid projectId");
-    requireCan(user, parsed, "edit-tasks");
-    nextProjectId = parsed;
-  }
-  let assignedTo: number | null;
-  if (body.assignedTo !== undefined) {
-    assignedTo = parseAssignee(body.assignedTo, nextProjectId);
-  } else if (nextProjectId !== existing.project_id && existing.assigned_to !== null && !q.isMember.get(nextProjectId, existing.assigned_to)) {
-    assignedTo = null;
-  } else {
-    assignedTo = existing.assigned_to;
-  }
-  let position = existing.position;
-  if (body.position !== undefined) {
-    if (typeof body.position !== "number" || !Number.isFinite(body.position)) {
-      throw new HttpError(400, "position must be a finite number");
-    }
-    position = body.position;
-  } else if (nextProjectId !== existing.project_id) {
-    position = nextTaskPosition(nextProjectId);
-  }
-  const now = Date.now();
-  const dueChanged = dueDate !== existing.due_date || dueTime !== (existing.due_time ?? null) || dueTz !== (existing.due_tz ?? null);
-
-  const { updatedRow, nextRow } = tx(() => {
-    db.prepare(
-      `UPDATE tasks SET project_id = ?, title = ?, done = ?, position = ?, due_date = ?, due_time = ?, due_tz = ?,
-         priority = ?, recurrence = ?, assigned_to = ?, completed_by = ?, updated_at = ?
-       WHERE id = ?`,
-    ).run(
-      nextProjectId,
-      title,
-      done ? 1 : 0,
-      position,
-      dueDate,
-      dueTime,
-      dueTz,
-      priority,
-      recurrence ? JSON.stringify(recurrence) : null,
-      assignedTo,
-      completedBy,
-      now,
-      existing.id,
-    );
-    if (subtasksInput !== undefined) replaceSubtasksForTask(existing.id, subtasksInput, now);
-    if (remindersInput !== undefined) {
-      replaceRemindersForTask(existing.id, user.id, dueDate, dueTime, dueTz, remindersInput, now);
-    } else if (dueChanged) {
-      recalculateOffsetReminders(existing.id, dueDate, dueTime, dueTz);
-    }
-
-    let spawned: TaskRow | null = null;
-    if (!existing.done && done && recurrence) {
-      spawned = spawnNextRecurrence(getTask(existing.id), recurrence, user.id, now);
-    }
-    return { updatedRow: getTask(existing.id), nextRow: spawned };
-  });
-
-  const task = toTask(updatedRow, user.id);
-  const nextTask = nextRow ? toTask(nextRow, user.id) : undefined;
-  const rowsToSend = nextRow ? [updatedRow, nextRow] : [updatedRow];
-
-  if (nextProjectId !== existing.project_id) {
-    const oldMembers = memberIds(existing.project_id);
-    const newMembers = memberIds(nextProjectId);
-    const newSet = new Set(newMembers);
-    const removedFor = oldMembers.filter((uid) => !newSet.has(uid));
-    if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: task.id, projectId: existing.project_id });
-    if (rowsToSend.length === 1) broadcastTaskRow(nextProjectId, updatedRow, newMembers);
-    else broadcastTaskRows(nextProjectId, rowsToSend, newMembers);
-  } else {
-    if (rowsToSend.length === 1) broadcastTaskRow(task.projectId, updatedRow);
-    else broadcastTaskRows(task.projectId, rowsToSend);
-  }
-  if (!existing.done && task.done) {
-    const projectRow = one<ProjectRow>(q.project, task.projectId);
-    if (projectRow) {
-      notifyProjectPush(task.projectId, user.id, { action: "completed in", projectName: projectRow.name, body: task.title });
-    }
-  }
-  const response: TaskPatchResponse = nextTask ? { ...task, nextTask } : task;
+  const input = { ...pickTaskUpdate(body), taskId: Number(params["id"]), position: body["position"] };
+  const result = tx(() => applyTaskUpdate(user, input, "rest", Date.now()));
+  announceTaskUpdate(user.id, result);
+  const response: TaskPatchResponse = result.nextRow ? { ...result.task, nextTask: toTask(result.nextRow, user.id) } : result.task;
   json(res, 200, response);
 }, { scope: "tasks:write" });
 
 route("POST", "/api/tasks/:id/undo-recurrence", async (req, res, { user, params }) => {
-  const existing = getTask(Number(params.id));
+  const existing = getTask(Number(params["id"]));
   requireCan(user, existing.project_id, "edit-tasks");
   const body = await readJson(req);
-  const recurrence = parseRecurrence(body.recurrence);
+  const recurrence = parseRecurrence(body["recurrence"]);
   if (!recurrence) throw new HttpError(400, "recurrence is required to undo recurring completion");
-  const nextTaskId = body.nextTaskId === undefined || body.nextTaskId === null ? null : Number(body.nextTaskId);
+  const nextTaskId = body["nextTaskId"] === undefined || body["nextTaskId"] === null ? null : Number(body["nextTaskId"]);
   if (nextTaskId !== null && (!Number.isInteger(nextTaskId) || nextTaskId < 1)) {
     throw new HttpError(400, "Invalid nextTaskId");
   }
@@ -2855,7 +2811,7 @@ route("POST", "/api/tasks/:id/undo-recurrence", async (req, res, { user, params 
       const spawned = one<TaskRow>(q.task, nextTaskId);
       if (spawned && spawned.project_id === existing.project_id) {
         // Trashed, not deleted: a note showing it drops its line, and its id isn't handed to a new task.
-        db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?").run(now, now, spawned.id);
+        q.trashTask.run(now, now, spawned.id);
         removedId = spawned.id;
       }
     }
@@ -2871,12 +2827,15 @@ route("POST", "/api/tasks/:id/undo-recurrence", async (req, res, { user, params 
 // ---------- subtasks (lightweight 1-level checklist) ----------
 
 route("POST", "/api/tasks/:id/subtasks", async (req, res, { user, params }) => {
-  const parent = getTask(Number(params.id));
+  const parent = getTask(Number(params["id"]));
   requireCan(user, parent.project_id, "edit-tasks");
   const body = await readJson(req);
-  const titles: string[] = Array.isArray(body.titles)
-    ? body.titles.map((t) => text(t, "Subtask title"))
-    : [text(body.title, "Subtask title")];
+  const op: TaskOp = { userId: user.id, taskId: parent.id, kind: "subtasks", opKey: clientOpIdOf(body) };
+  const replay = recallTaskOp(op);
+  if (replay) return json(res, 200, { task: toTask(parent, user.id), subtasks: replay.value });
+  const titles: string[] = Array.isArray(body["titles"])
+    ? body["titles"].map((t) => text(t, "Subtask title"))
+    : [text(body["title"], "Subtask title")];
   if (titles.length === 0) throw new HttpError(400, "At least one subtask title is required");
   const existingCount = all<SubtaskRow>(q.subtasksForTask, parent.id).length;
   if (existingCount + titles.length > 50) throw new HttpError(400, "At most 50 subtasks per task");
@@ -2892,6 +2851,7 @@ route("POST", "/api/tasks/:id/subtasks", async (req, res, { user, params }) => {
       return toSubtask(one<SubtaskRow>(q.subtaskById, Number(lastInsertRowid))!);
     });
     db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now, parent.id);
+    rememberTaskOp(op, added, now);
     return { updatedParent: getTask(parent.id), created: added };
   });
   broadcastTaskRow(parent.project_id, updatedParent);
@@ -2899,19 +2859,19 @@ route("POST", "/api/tasks/:id/subtasks", async (req, res, { user, params }) => {
 }, { scope: "tasks:write" });
 
 route("PATCH", "/api/subtasks/:id", async (req, res, { user, params }) => {
-  const existing = one<SubtaskRow>(q.subtaskById, Number(params.id));
+  const existing = one<SubtaskRow>(q.subtaskById, Number(params["id"]));
   if (!existing) throw new HttpError(404, "Subtask not found");
   const parent = getTask(existing.task_id);
   requireCan(user, parent.project_id, "edit-tasks");
   const body = await readJson(req);
-  const title = body.title === undefined ? existing.title : text(body.title, "Subtask title");
-  const done = body.done === undefined ? existing.done === 1 : body.done === true;
+  const title = body["title"] === undefined ? existing.title : text(body["title"], "Subtask title");
+  const done = body["done"] === undefined ? existing.done === 1 : body["done"] === true;
   let position = existing.position;
-  if (body.position !== undefined) {
-    if (typeof body.position !== "number" || !Number.isFinite(body.position)) {
+  if (body["position"] !== undefined) {
+    if (typeof body["position"] !== "number" || !Number.isFinite(body["position"])) {
       throw new HttpError(400, "position must be a finite number");
     }
-    position = body.position;
+    position = body["position"];
   }
   const now = Date.now();
   const { updatedParent, updatedSub } = tx(() => {
@@ -2925,7 +2885,7 @@ route("PATCH", "/api/subtasks/:id", async (req, res, { user, params }) => {
 }, { scope: "tasks:write" });
 
 route("DELETE", "/api/subtasks/:id", (_req, res, { user, params }) => {
-  const existing = one<SubtaskRow>(q.subtaskById, Number(params.id));
+  const existing = one<SubtaskRow>(q.subtaskById, Number(params["id"]));
   if (!existing) throw new HttpError(404, "Subtask not found");
   const parent = getTask(existing.task_id);
   requireCan(user, parent.project_id, "edit-tasks");
@@ -2940,7 +2900,7 @@ route("DELETE", "/api/subtasks/:id", (_req, res, { user, params }) => {
 }, { scope: "tasks:write" });
 
 route("POST", "/api/subtasks/:id/promote", (_req, res, { user, params }) => {
-  const existing = one<SubtaskRow>(q.subtaskById, Number(params.id));
+  const existing = one<SubtaskRow>(q.subtaskById, Number(params["id"]));
   if (!existing) throw new HttpError(404, "Subtask not found");
   const parent = getTask(existing.task_id);
   requireCan(user, parent.project_id, "edit-tasks");
@@ -2964,9 +2924,12 @@ route("POST", "/api/subtasks/:id/promote", (_req, res, { user, params }) => {
 // ---------- personal task reminders ----------
 
 route("POST", "/api/tasks/:id/reminders", async (req, res, { user, params }) => {
-  const parent = getTask(Number(params.id));
+  const parent = getTask(Number(params["id"]));
   requireCan(user, parent.project_id, "view");
   const body = await readJson(req);
+  const op: TaskOp = { userId: user.id, taskId: parent.id, kind: "reminder", opKey: clientOpIdOf(body) };
+  const replay = recallTaskOp(op);
+  if (replay) return json(res, 200, { task: toTask(parent, user.id), reminder: replay.value });
   const [input] = parseReminderInputs([body]);
   const existingCount = all<TaskReminderRow>(q.remindersForTaskUser, parent.id, user.id).length;
   if (existingCount >= 5) throw new HttpError(400, "At most 5 reminders per task");
@@ -2978,7 +2941,9 @@ route("POST", "/api/tasks/:id/reminders", async (req, res, { user, params }) => 
         "INSERT INTO task_reminders (task_id, user_id, offset_minutes, remind_at, sent_at, created_at) VALUES (?, ?, ?, ?, NULL, ?)",
       )
       .run(parent.id, user.id, offsetMinutes, remindAt, now);
-    return toReminder(one<TaskReminderRow>(q.reminderById, Number(lastInsertRowid))!);
+    const added = toReminder(one<TaskReminderRow>(q.reminderById, Number(lastInsertRowid))!);
+    rememberTaskOp(op, added, now);
+    return added;
   });
   const task = toTask(parent, user.id);
   sendTo([user.id], "task", { task });
@@ -2986,7 +2951,7 @@ route("POST", "/api/tasks/:id/reminders", async (req, res, { user, params }) => 
 }, { scope: "tasks:write" });
 
 route("DELETE", "/api/reminders/:id", (_req, res, { user, params }) => {
-  const existing = one<TaskReminderRow>(q.reminderById, Number(params.id));
+  const existing = one<TaskReminderRow>(q.reminderById, Number(params["id"]));
   if (!existing || existing.user_id !== user.id) throw new HttpError(404, "Reminder not found");
   const parent = getTask(existing.task_id);
   requireCan(user, parent.project_id, "view");
@@ -2996,50 +2961,104 @@ route("DELETE", "/api/reminders/:id", (_req, res, { user, params }) => {
   json(res, 200, { task });
 }, { scope: "tasks:write" });
 
+/** When a snooze request says the reminder fires again: `until` (a time) or `minutes` (from now, 15 by default). */
+function snoozeUntil(body: Record<string, unknown>): number {
+  if (body["until"] !== undefined) {
+    const ts = Number(body["until"]);
+    if (!Number.isFinite(ts) || ts <= Date.now() - 60_000) throw new HttpError(400, "until must be a valid future timestamp");
+    return Math.round(ts);
+  }
+  const mins = body["minutes"] === undefined ? 15 : Number(body["minutes"]);
+  if (!Number.isFinite(mins) || mins < 1 || mins > 43200) throw new HttpError(400, "minutes must be between 1 and 43200");
+  return Date.now() + Math.round(mins * 60_000);
+}
+
 route("POST", "/api/reminders/:id/snooze", async (req, res, { user, params }) => {
-  const existing = one<TaskReminderRow>(q.reminderById, Number(params.id));
+  const existing = one<TaskReminderRow>(q.reminderById, Number(params["id"]));
   if (!existing || existing.user_id !== user.id) throw new HttpError(404, "Reminder not found");
   const parent = getTask(existing.task_id);
   requireCan(user, parent.project_id, "view");
   const body = await readJson(req);
-  let nextAt: number;
-  if (body.until !== undefined) {
-    const ts = Number(body.until);
-    if (!Number.isFinite(ts) || ts <= Date.now() - 60_000) throw new HttpError(400, "until must be a valid future timestamp");
-    nextAt = Math.round(ts);
-  } else {
-    const mins = body.minutes === undefined ? 15 : Number(body.minutes);
-    if (!Number.isFinite(mins) || mins < 1 || mins > 43200) throw new HttpError(400, "minutes must be between 1 and 43200");
-    nextAt = Date.now() + Math.round(mins * 60_000);
-  }
+  // A snooze sent again with the same client key (its answer was lost) answers the first one's reminder.
+  const op: TaskOp = { userId: user.id, taskId: parent.id, kind: "snooze", opKey: clientOpIdOf(body) };
+  const replay = recallTaskOp(op);
+  if (replay) return json(res, 200, { task: toTask(parent, user.id), reminder: replay.value });
+  const nextAt = snoozeUntil(body);
   db.prepare("UPDATE task_reminders SET remind_at = ?, sent_at = NULL, offset_minutes = NULL WHERE id = ? AND user_id = ?")
     .run(nextAt, existing.id, user.id);
   const reminder = toReminder(one<TaskReminderRow>(q.reminderById, existing.id)!);
+  rememberTaskOp(op, reminder, Date.now());
   const task = toTask(parent, user.id);
   sendTo([user.id], "task", { task });
   json(res, 200, { task, reminder });
 }, { scope: "tasks:write" });
 
-route("DELETE", "/api/tasks/:id", (_req, res, { user, params }) => {
-  const existing = getTask(Number(params.id));
+// Task lifecycle: one implementation each for REST (web, iOS) and MCP (agents).
+type TaskActor = { id: number; allowedProjectIds?: ReadonlySet<number> | null };
+
+/** Soft-deletes a task (restorable for 24 hours) and tells the project. */
+function trashTask(user: TaskActor, taskId: number): TaskRow {
+  const existing = getTask(taskId);
   requireCan(user, existing.project_id, "edit-tasks");
   const now = Date.now();
-  db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?").run(now, now, existing.id);
+  q.trashTask.run(now, now, existing.id);
   broadcast(existing.project_id, "task-removed", { taskId: existing.id, projectId: existing.project_id });
+  return existing;
+}
+
+function restoreTrashedTask(user: TaskActor, taskId: number): TaskRow {
+  const existing = one<TaskRow>(q.taskAny, taskId);
+  if (!existing) throw new HttpError(404, "Task not found");
+  requireCan(user, existing.project_id, "edit-tasks");
+  if (existing.deleted_at === null) throw new HttpError(409, "Task is not deleted");
+  q.untrashTask.run(Date.now(), existing.id);
+  const row = getTask(existing.id);
+  broadcastTaskRow(row.project_id, row);
+  return row;
+}
+
+/** Soft-deletes a project's completed tasks (note-linked ones stay: their note owns them). */
+function clearCompletedTasks(user: TaskActor, projectId: number): number[] {
+  requireCan(user, projectId, "edit-tasks");
+  const now = Date.now();
+  const taskIds = tx(() => {
+    const rows = all<{ id: number }>(
+      db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL"),
+      projectId,
+    );
+    if (rows.length > 0) {
+      db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL")
+        .run(now, now, projectId);
+    }
+    return rows.map((r) => r.id);
+  });
+  if (taskIds.length > 0) broadcast(projectId, "tasks-removed", { projectId, taskIds });
+  return taskIds;
+}
+
+/** Unchecks every done task in a project; the caller sends the rows (REST and MCP shape them differently). */
+function uncheckDoneTasks(user: TaskActor, projectId: number): TaskRow[] {
+  requireCan(user, projectId, "edit-tasks");
+  const now = Date.now();
+  return tx(() => {
+    const ids = all<{ id: number }>(
+      db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL"),
+      projectId,
+    ).map((r) => r.id);
+    if (ids.length === 0) return [];
+    db.prepare("UPDATE tasks SET done = 0, completed_by = NULL, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL")
+      .run(now, projectId);
+    return ids.map((id) => getTask(id));
+  });
+}
+
+route("DELETE", "/api/tasks/:id", (_req, res, { user, params }) => {
+  trashTask(user, Number(params["id"]));
   json(res, 204);
 }, { scope: "tasks:write" });
 
 route("POST", "/api/tasks/:id/restore", (_req, res, { user, params }) => {
-  const existing = one<TaskRow>(q.taskAny, Number(params.id));
-  if (!existing) throw new HttpError(404, "Task not found");
-  requireCan(user, existing.project_id, "edit-tasks");
-  if (existing.deleted_at === null) throw new HttpError(409, "Task is not deleted");
-  const now = Date.now();
-  db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?").run(now, existing.id);
-  const row = getTask(existing.id);
-  const task = toTask(row, user.id);
-  broadcastTaskRow(task.projectId, row);
-  json(res, 200, task);
+  json(res, 200, toTask(restoreTrashedTask(user, Number(params["id"])), user.id));
 }, { scope: "tasks:write" });
 
 // ---------- notes: Markdown pages in a project, or private (see shared/types.ts) ----------
@@ -3094,8 +3113,6 @@ const qNotes = {
   taskNote: db.prepare("SELECT note_id FROM tasks WHERE id = ?"),
   linkTask: db.prepare("UPDATE tasks SET note_id = ? WHERE id = ?"),
   unlinkTask: db.prepare("UPDATE tasks SET note_id = NULL WHERE id = ?"),
-  trashTask: db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?"),
-  untrashTask: db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?"),
   insertTask: db.prepare(`
     INSERT INTO tasks (project_id, title, done, position, due_date, assigned_to, note_id,
       created_by, completed_by, created_via_token_id, created_via_name, created_at, updated_at)
@@ -3204,7 +3221,8 @@ function parseNoteEdits(value: unknown): NoteEdit[] {
   if (value.length > NOTE_EDITS_MAX) throw new HttpError(400, `At most ${NOTE_EDITS_MAX} edits per request`);
   return value.map((e, i) => {
     if (typeof e !== "object" || e === null) throw new HttpError(400, `edits[${i}] must be an object`);
-    const { oldText, newText } = e as Record<string, unknown>;
+    const oldText: unknown = Reflect.get(e, "oldText");
+    const newText: unknown = Reflect.get(e, "newText");
     if (typeof oldText !== "string" || typeof newText !== "string") {
       throw new HttpError(400, `edits[${i}] needs oldText and newText strings`);
     }
@@ -3278,7 +3296,7 @@ function noteTaskProject(note: Pick<NoteRow, "project_id" | "owner_id">, create:
   const ownerId = note.owner_id!;
   const found = one<{ id: number }>(qNotes.ownedProject, ownerId) ?? one<{ id: number }>(qNotes.memberProject, ownerId);
   if (found) return found.id;
-  return create ? createProject(ownerId, "My tasks") : null;
+  return create ? createProject(ownerId, starterProject) : null;
 }
 
 /** Changing a note's checkbox lines changes tasks: members may; tokens also need tasks:write. */
@@ -3291,7 +3309,7 @@ function requireNoteTaskWrite(actor: NoteActor, projectId: number): void {
   }
 }
 
-type NoteTaskUpdate = ReturnType<typeof applySingleTaskUpdate>;
+type NoteTaskUpdate = TaskUpdateResult;
 /** Task changes made while saving a note, to announce once the transaction committed. */
 type NoteTaskChanges = { projectId: number; created: TaskRow[]; updated: NoteTaskUpdate[]; deletedIds: number[] };
 
@@ -3374,8 +3392,8 @@ function reconcileNoteTasks(actor: NoteActor, noteId: number, taskProjectId: num
       allow();
       if (title.length > 500) throw new HttpError(400, `Task title is too long: "${title.slice(0, 40)}…"`);
       if (relink) qNotes.linkTask.run(noteId, taskId);
-      if (restore) qNotes.untrashTask.run(now, taskId);
-      changes.updated.push(applySingleTaskUpdate(actor, input, now));
+      if (restore) q.untrashTask.run(now, taskId);
+      changes.updated.push(applyTaskUpdate(actor, input, "mcp", now));
     }
     if (line.id !== taskId) lineEdits.set(line.index, renderTaskLine({ ...line, title, id: taskId }));
   }
@@ -3401,7 +3419,7 @@ function reconcileNoteTasks(actor: NoteActor, noteId: number, taskProjectId: num
 
   for (const t of removed) {
     allow();
-    qNotes.trashTask.run(now, now, t.id);
+    q.trashTask.run(now, now, t.id);
     changes.deletedIds.push(t.id);
   }
 
@@ -3431,7 +3449,7 @@ function moveNoteTasks(actor: NoteActor, noteId: number, toProjectId: number, no
   if (tasks.length === 0) return [];
   requireNoteTaskWrite(actor, tasks[0]!.project_id);
   requireNoteTaskWrite(actor, toProjectId);
-  return tasks.map((t) => applySingleTaskUpdate(actor, { taskId: t.id, projectId: toProjectId }, now));
+  return tasks.map((t) => applyTaskUpdate(actor, { taskId: t.id, projectId: toProjectId }, "mcp", now));
 }
 
 function announceMovedTasks(moved: NoteTaskUpdate[]): void {
@@ -3672,7 +3690,7 @@ function deleteNote(actor: NoteActor, id: number): NoteRow {
     if (tasks.length > 0) requireNoteTaskWrite(actor, tasks[0]!.project_id);
     if (links.length > 0) requireLinkContainer(actor, row.project_id);
     qNotes.softDelete.run(now, now, row.id);
-    for (const t of tasks) qNotes.trashTask.run(now, now, t.id);
+    for (const t of tasks) q.trashTask.run(now, now, t.id);
     for (const l of links) qLinks.trash.run(now, l.id);
   });
   sendTo(noteAudience(row), "note-removed", { noteId: row.id, projectId: row.project_id });
@@ -3695,7 +3713,7 @@ function restoreNote(actor: NoteActor, id: number): NoteRow {
     if (links.length > 0) requireLinkContainer(actor, existing.project_id);
     const now = Date.now();
     qNotes.restore.run(now, existing.id);
-    for (const t of tasks) qNotes.untrashTask.run(now, t.id);
+    for (const t of tasks) q.untrashTask.run(now, t.id);
     for (const l of links) qLinks.untrash.run(l.id);
   });
   const row = one<NoteRow>(qNotes.any, existing.id)!;
@@ -4047,27 +4065,27 @@ route("GET", "/api/links", (_req, res, { user }) => {
 
 route("POST", "/api/links", async (req, res, { user }) => {
   const body = await readJson(req);
-  const { link } = saveLink(user, { url: body.url, title: body.title, projectId: parseOptionalId(body.projectId, "projectId"), tags: parseTags(body.tags) });
+  const { link } = saveLink(user, { url: body["url"], title: body["title"], projectId: parseOptionalId(body["projectId"], "projectId"), tags: parseTags(body["tags"]) });
   json(res, 201, toSavedLink(link));
 }, { scope: "notes:write" });
 
 route("PATCH", "/api/links/:id", async (req, res, { user, params }) => {
   const body = await readJson(req);
   const change: LinkChange = {};
-  if (body.projectId !== undefined) change.projectId = parseOptionalId(body.projectId, "projectId");
-  if (body.title !== undefined) change.title = body.title;
-  if (body.url !== undefined) change.url = body.url;
+  if (body["projectId"] !== undefined) change.projectId = parseOptionalId(body["projectId"], "projectId");
+  if (body["title"] !== undefined) change.title = body["title"];
+  if (body["url"] !== undefined) change.url = body["url"];
   if (Object.keys(change).length === 0) throw new HttpError(400, "Send projectId, title or url");
-  json(res, 200, toSavedLink(changeLink(user, Number(params.id), change)));
+  json(res, 200, toSavedLink(changeLink(user, Number(params["id"]), change)));
 }, { scope: "notes:write" });
 
 route("DELETE", "/api/links/:id", (_req, res, { user, params }) => {
-  trashLink(user, Number(params.id));
+  trashLink(user, Number(params["id"]));
   json(res, 200, { ok: true });
 }, { scope: "notes:write" });
 
 route("POST", "/api/links/:id/restore", (_req, res, { user, params }) => {
-  json(res, 200, toSavedLink(restoreLink(user, Number(params.id))));
+  json(res, 200, toSavedLink(restoreLink(user, Number(params["id"]))));
 }, { scope: "notes:write" });
 
 // ---------- Custom views: one person's page joining several projects (web/app sessions only) ----------
@@ -4119,16 +4137,16 @@ function sendViews(userId: number): void {
   sendTo([userId], "views", { views: viewsOf(userId) });
 }
 
-route("GET", "/api/views", (_req, res, { user }) => {
+sessionRoute("GET", "/api/views", (_req, res, { user }) => {
   json(res, 200, viewsOf(user.id), { "Cache-Control": "no-store" });
 });
 
-route("POST", "/api/views", async (req, res, { user }) => {
+sessionRoute("POST", "/api/views", async (req, res, { user }) => {
   const body = await readJson(req);
-  const name = text(body.name, "name", VIEW_NAME_MAX);
-  const icon = body.icon === undefined ? null : parseIcon(body.icon);
-  const cover = body.cover === undefined ? null : parseCover(body.cover);
-  const projectIds = parseViewProjects(user, body.projectIds);
+  const name = text(body["name"], "name", VIEW_NAME_MAX);
+  const icon = body["icon"] === undefined ? null : parseIcon(body["icon"]);
+  const cover = body["cover"] === undefined ? null : parseCover(body["cover"]);
+  const projectIds = parseViewProjects(user, body["projectIds"]);
   if ((one<{ n: number }>(qViews.count, user.id)?.n ?? 0) >= VIEWS_MAX) throw new HttpError(400, `You can have at most ${VIEWS_MAX} views`);
   const position = (one<{ p: number | null }>(qViews.lastPosition, user.id)?.p ?? 0) + 1;
   const row = one<ViewRow>(qViews.insert, user.id, name, icon, cover, JSON.stringify(projectIds), position, Date.now())!;
@@ -4136,31 +4154,31 @@ route("POST", "/api/views", async (req, res, { user }) => {
   json(res, 201, toCustomView(row));
 });
 
-route("PATCH", "/api/views/:id", async (req, res, { user, params }) => {
+sessionRoute("PATCH", "/api/views/:id", async (req, res, { user, params }) => {
   const body = await readJson(req);
-  const before = requireView(user, Number(params.id));
-  const name = body.name === undefined ? before.name : text(body.name, "name", VIEW_NAME_MAX);
-  const icon = body.icon === undefined ? before.icon : parseIcon(body.icon);
-  const cover = body.cover === undefined ? before.cover : parseCover(body.cover);
-  const projectIds = body.projectIds === undefined ? null : parseViewProjects(user, body.projectIds);
+  const before = requireView(user, Number(params["id"]));
+  const name = body["name"] === undefined ? before.name : text(body["name"], "name", VIEW_NAME_MAX);
+  const icon = body["icon"] === undefined ? before.icon : parseIcon(body["icon"]);
+  const cover = body["cover"] === undefined ? before.cover : parseCover(body["cover"]);
+  const projectIds = body["projectIds"] === undefined ? null : parseViewProjects(user, body["projectIds"]);
   const row = one<ViewRow>(qViews.update, name, icon, cover, projectIds ? JSON.stringify(projectIds) : before.project_ids, before.id)!;
   sendViews(user.id);
   json(res, 200, toCustomView(row));
 });
 
 /** body: { viewIds: number[] } — the user's views in their new order. */
-route("PATCH", "/api/views/order", async (req, res, { user }) => {
+sessionRoute("PATCH", "/api/views/order", async (req, res, { user }) => {
   const body = await readJson(req);
-  if (!Array.isArray(body.viewIds)) throw new HttpError(400, "viewIds is required");
-  const ids = body.viewIds.map(Number);
+  if (!Array.isArray(body["viewIds"])) throw new HttpError(400, "viewIds is required");
+  const ids = body["viewIds"].map(Number);
   if (ids.some((id) => !Number.isInteger(id))) throw new HttpError(400, "Invalid viewId");
   tx(() => ids.forEach((id, i) => qViews.setPosition.run(i + 1, id, user.id)));
   sendViews(user.id);
   json(res, 200, viewsOf(user.id));
 });
 
-route("DELETE", "/api/views/:id", (_req, res, { user, params }) => {
-  const row = requireView(user, Number(params.id));
+sessionRoute("DELETE", "/api/views/:id", (_req, res, { user, params }) => {
+  const row = requireView(user, Number(params["id"]));
   qViews.remove.run(row.id);
   sendViews(user.id);
   json(res, 200, { ok: true });
@@ -4336,39 +4354,39 @@ for (const entity of ["tasks", "notes", "links"] as const) {
   route("PATCH", `/api/${entity}/:id/tags`, async (req, res, { user, params }) => {
     const body = await readJson(req);
     let change: { add?: unknown; remove?: unknown };
-    if (body.action !== undefined) {
-      if (body.action !== "add" && body.action !== "remove") throw new HttpError(400, "Invalid tag action");
-      change = { [body.action]: [body.tag] };
+    if (body["action"] !== undefined) {
+      if (body["action"] !== "add" && body["action"] !== "remove") throw new HttpError(400, "Invalid tag action");
+      change = { [body["action"]]: [body["tag"]] };
     } else {
-      change = { add: body.add, remove: body.remove };
+      change = { add: body["add"], remove: body["remove"] };
     }
-    json(res, 200, { tags: changeTags(user, entity, Number(params.id), change) });
+    json(res, 200, { tags: changeTags(user, entity, Number(params["id"]), change) });
   }, { scope: TAG_ROUTE_SCOPES[entity] });
 }
 
 // A tag's color, like a project's, is a setting of the place it's used in.
 route("PATCH", "/api/projects/:id/tag-colors", async (req, res, { user, params }) => {
   const body = await readJson(req);
-  json(res, 200, { tagColors: setTagColor(user, Number(params.id), body.tag, body.color) });
+  json(res, 200, { tagColors: setTagColor(user, Number(params["id"]), body["tag"], body["color"]) });
 }, { scope: "projects:write" });
 
 route("PATCH", "/api/me/tag-colors", async (req, res, { user }) => {
   const body = await readJson(req);
-  json(res, 200, { tagColors: setTagColor(user, null, body.tag, body.color) });
+  json(res, 200, { tagColors: setTagColor(user, null, body["tag"], body["color"]) });
 }, { scope: "projects:write" });
 
 route("POST", "/api/notes", async (req, res, { user }) => {
   const body = await readJson(req);
-  const tags = parseTags(body.tags);
+  const tags = parseTags(body["tags"]);
   const created = createNote(user, {
-    projectId: parseOptionalId(body.projectId, "projectId"),
-    title: parseNoteTitle(body.title),
-    icon: body.icon === undefined ? null : parseIcon(body.icon),
-    body: body.body === undefined ? "" : parseNoteMarkdown(body.body, "body"),
-    parentId: parseOptionalId(body.parentId, "parentId"),
+    projectId: parseOptionalId(body["projectId"], "projectId"),
+    title: parseNoteTitle(body["title"]),
+    icon: body["icon"] === undefined ? null : parseIcon(body["icon"]),
+    body: body["body"] === undefined ? "" : parseNoteMarkdown(body["body"], "body"),
+    parentId: parseOptionalId(body["parentId"], "parentId"),
   });
   if (tags.length > 0) changeTags(user, "notes", created.id, { add: tags });
-  const row = tags.length > 0 ? one<NoteRow>(qNotes.live, created.id)! : created;
+  const row = tags.length > 0 ? (one<NoteRow>(qNotes.live, created.id) ?? created) : created;
   json(res, 201, toNote(row));
 }, { scope: "notes:write", maxBody: NOTE_REQUEST_MAX_CHARS });
 
@@ -4378,56 +4396,56 @@ route("GET", "/api/notes/search", (_req, res, { user, query }) => {
 }, { scope: "read" });
 
 route("GET", "/api/notes/:id", (_req, res, { user, params }) => {
-  json(res, 200, toNote(requireNote(user, Number(params.id), "view")));
+  json(res, 200, toNote(requireNote(user, Number(params["id"]), "view")));
 }, { scope: "read" });
 
 route("PATCH", "/api/notes/:id", async (req, res, { user, params }) => {
   const body = await readJson(req);
-  const existing = requireNote(user, Number(params.id), "edit");
+  const existing = requireNote(user, Number(params["id"]), "edit");
   const change: NoteChange = {};
-  if (body.title !== undefined) change.title = parseNoteTitle(body.title);
-  if (body.icon !== undefined) change.icon = parseIcon(body.icon);
-  if (body.body !== undefined) change.body = parseNoteMarkdown(body.body, "body");
-  if (body.edits !== undefined) change.edits = parseNoteEdits(body.edits);
-  if (body.append !== undefined) {
-    const afterHeading = body.afterHeading === undefined ? undefined : text(body.afterHeading, "afterHeading", 300);
-    change.append = { markdown: parseNoteMarkdown(body.append, "append"), ...(afterHeading !== undefined ? { afterHeading } : {}) };
+  if (body["title"] !== undefined) change.title = parseNoteTitle(body["title"]);
+  if (body["icon"] !== undefined) change.icon = parseIcon(body["icon"]);
+  if (body["body"] !== undefined) change.body = parseNoteMarkdown(body["body"], "body");
+  if (body["edits"] !== undefined) change.edits = parseNoteEdits(body["edits"]);
+  if (body["append"] !== undefined) {
+    const afterHeading = body["afterHeading"] === undefined ? undefined : text(body["afterHeading"], "afterHeading", 300);
+    change.append = { markdown: parseNoteMarkdown(body["append"], "append"), ...(afterHeading !== undefined ? { afterHeading } : {}) };
   }
-  if (body.baseRevision !== undefined) {
-    if (typeof body.baseRevision !== "number" || !Number.isInteger(body.baseRevision)) throw new HttpError(400, "baseRevision must be an integer");
-    change.baseRevision = body.baseRevision;
+  if (body["baseRevision"] !== undefined) {
+    if (typeof body["baseRevision"] !== "number" || !Number.isInteger(body["baseRevision"])) throw new HttpError(400, "baseRevision must be an integer");
+    change.baseRevision = body["baseRevision"];
   }
-  if (body.projectId !== undefined) change.projectId = parseOptionalId(body.projectId, "projectId");
-  if (body.parentId !== undefined) change.parentId = parseOptionalId(body.parentId, "parentId");
+  if (body["projectId"] !== undefined) change.projectId = parseOptionalId(body["projectId"], "projectId");
+  if (body["parentId"] !== undefined) change.parentId = parseOptionalId(body["parentId"], "parentId");
   json(res, 200, toNote(updateNote(user, existing, change)));
 }, { scope: "notes:write", maxBody: NOTE_REQUEST_MAX_CHARS });
 
 route("DELETE", "/api/notes/:id", (_req, res, { user, params }) => {
-  deleteNote(user, Number(params.id));
+  deleteNote(user, Number(params["id"]));
   json(res, 204);
 }, { scope: "notes:write" });
 
 route("POST", "/api/notes/:id/restore", (_req, res, { user, params }) => {
-  json(res, 200, toNote(restoreNote(user, Number(params.id))));
+  json(res, 200, toNote(restoreNote(user, Number(params["id"]))));
 }, { scope: "notes:write" });
 
 route("GET", "/api/notes/:id/revisions", (_req, res, { user, params }) => {
-  json(res, 200, noteRevisions(user, Number(params.id)));
+  json(res, 200, noteRevisions(user, Number(params["id"])));
 }, { scope: "read" });
 
 route("GET", "/api/notes/:id/revisions/:revision", (_req, res, { user, params }) => {
-  json(res, 200, noteRevision(user, Number(params.id), Number(params.revision)));
+  json(res, 200, noteRevision(user, Number(params["id"]), Number(params["revision"])));
 }, { scope: "read" });
 
 route("POST", "/api/notes/:id/revert", async (req, res, { user, params }) => {
   const body = await readJson(req);
-  if (typeof body.revision !== "number" || !Number.isInteger(body.revision)) throw new HttpError(400, "revision must be an integer");
-  json(res, 200, toNote(revertNote(user, Number(params.id), body.revision)));
+  if (typeof body["revision"] !== "number" || !Number.isInteger(body["revision"])) throw new HttpError(400, "revision must be an integer");
+  json(res, 200, toNote(revertNote(user, Number(params["id"]), body["revision"])));
 }, { scope: "notes:write" });
 
 // ---------- MCP endpoint (/mcp) ----------
 
-const MCP_WRITE_LIMIT_PER_MIN = Math.max(1, Number(process.env.MCP_WRITE_LIMIT_PER_MIN ?? 60) || 60);
+const MCP_WRITE_LIMIT_PER_MIN = Math.max(1, Number(process.env["MCP_WRITE_LIMIT_PER_MIN"] ?? 60) || 60);
 
 function toMcpPerson(p: Profile): McpPerson {
   return { id: p.id, username: p.username, displayName: p.displayName };
@@ -4574,8 +4592,8 @@ function explainNoteConflict<T>(fn: () => T): T {
   try {
     return fn();
   } catch (err) {
-    if (err instanceof HttpError && err.status === 409 && err.extra?.note) {
-      const current = err.extra.note as Note;
+    if (err instanceof HttpError && err.status === 409 && err.extra?.["note"]) {
+      const current = err.extra["note"] as Note;
       throw new HttpError(409, `The note changed since you read it (it's now at revision ${current.revision}). Read it again with get_note and apply your change to the new text.`);
     }
     throw err;
@@ -4643,7 +4661,42 @@ function resolveAssignedToFilter(
   return { kind: "user", userId: found.id };
 }
 
-function applySingleTaskUpdate(user: { id: number; allowedProjectIds?: ReadonlySet<number> | null }, input: McpTaskUpdateInput, now: number) {
+/**
+ * Where an update comes from. REST (web, iOS) and MCP (agents, note sync) share one implementation and
+ * differ only here: MCP also takes usernames as assignees, and rejects projectId < 1 itself.
+ */
+type UpdateSurface = "rest" | "mcp";
+
+function parseTargetProject(surface: UpdateSurface, raw: unknown): number {
+  const id = Number(raw);
+  switch (surface) {
+    case "rest":
+      if (!Number.isInteger(id)) throw new HttpError(400, "Invalid projectId");
+      return id;
+    case "mcp":
+      if (!Number.isInteger(id) || id < 1) throw new HttpError(400, "Invalid projectId");
+      return id;
+  }
+}
+
+function parseAssigneeFrom(surface: UpdateSurface, raw: unknown, projectId: number): number | null {
+  switch (surface) {
+    case "rest":
+      return parseAssignee(raw, projectId);
+    case "mcp":
+      return parseMcpAssignee(raw, projectId);
+  }
+}
+
+type TaskUpdateResult = { existing: TaskRow; updatedRow: TaskRow; nextRow: TaskRow | null; task: Task; movedFrom: number | null };
+
+/** Applies one task update; call inside tx. `position` is REST-only (MCP never sends it). */
+function applyTaskUpdate(
+  user: { id: number; allowedProjectIds?: ReadonlySet<number> | null },
+  input: McpTaskUpdateInput & { position?: unknown },
+  surface: UpdateSurface,
+  now: number,
+): TaskUpdateResult {
   const existing = getTask(input.taskId);
   requireCan(user, existing.project_id, "edit-tasks");
   const title = input.title === undefined ? existing.title : text(input.title, "Title");
@@ -4663,20 +4716,24 @@ function applySingleTaskUpdate(user: { id: number; allowedProjectIds?: ReadonlyS
   const tagChange = input.addTags === undefined && input.removeTags === undefined ? null : parseTagChange({ add: input.addTags, remove: input.removeTags });
   let nextProjectId = existing.project_id;
   if (input.projectId !== undefined) {
-    const parsed = Number(input.projectId);
-    if (!Number.isInteger(parsed) || parsed < 1) throw new HttpError(400, "Invalid projectId");
-    requireCan(user, parsed, "edit-tasks");
-    nextProjectId = parsed;
+    nextProjectId = parseTargetProject(surface, input.projectId);
+    requireCan(user, nextProjectId, "edit-tasks");
   }
   let assignedTo: number | null;
   if (input.assignedTo !== undefined) {
-    assignedTo = parseMcpAssignee(input.assignedTo, nextProjectId);
+    assignedTo = parseAssigneeFrom(surface, input.assignedTo, nextProjectId);
   } else if (nextProjectId !== existing.project_id && existing.assigned_to !== null && !q.isMember.get(nextProjectId, existing.assigned_to)) {
     assignedTo = null;
   } else {
     assignedTo = existing.assigned_to;
   }
-  const position = nextProjectId !== existing.project_id ? nextTaskPosition(nextProjectId) : existing.position;
+  let position = existing.position;
+  if (input.position !== undefined) {
+    if (typeof input.position !== "number" || !Number.isFinite(input.position)) throw new HttpError(400, "position must be a finite number");
+    position = input.position;
+  } else if (nextProjectId !== existing.project_id) {
+    position = nextTaskPosition(nextProjectId);
+  }
   const dueChanged = dueDate !== existing.due_date || dueTime !== (existing.due_time ?? null) || dueTz !== (existing.due_tz ?? null);
 
   db.prepare(
@@ -4719,6 +4776,57 @@ function applySingleTaskUpdate(user: { id: number; allowedProjectIds?: ReadonlyS
     task: toTask(updatedRow, user.id),
     movedFrom: nextProjectId !== existing.project_id ? existing.project_id : null,
   };
+}
+
+/** Live events for one applied update; a moved task also leaves members who lost access to it. */
+function sendTaskUpdate({ updatedRow, nextRow, task, movedFrom }: TaskUpdateResult): void {
+  const recipients = memberIds(task.projectId);
+  if (movedFrom !== null) {
+    const stillIn = new Set(recipients);
+    const removedFor = memberIds(movedFrom).filter((uid) => !stillIn.has(uid));
+    if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: task.id, projectId: movedFrom });
+  }
+  if (nextRow) broadcastTaskRows(task.projectId, [updatedRow, nextRow], recipients);
+  else broadcastTaskRow(task.projectId, updatedRow, recipients);
+}
+
+/** sendTaskUpdate plus the "completed in" push when the update checked the task off. */
+function announceTaskUpdate(actorId: number, result: TaskUpdateResult): void {
+  sendTaskUpdate(result);
+  const { existing, task } = result;
+  const projectRow = one<ProjectRow>(q.project, task.projectId);
+  if (!existing.done && task.done && projectRow) {
+    notifyProjectPush(task.projectId, actorId, { action: "completed in", projectName: projectRow.name, body: task.title });
+  }
+}
+
+// ---------- MCP-only plumbing ----------
+
+/** A retried MCP write with the same key gets the first call's result (keys expire with the table's sweep). */
+function recallMcpOp(userId: number, opKey: string): { value: unknown } | null {
+  const row = one<{ response_json: string }>(q.mcpOpRecall, userId, opKey);
+  return row ? { value: JSON.parse(row.response_json) } : null;
+}
+
+function rememberMcpOp(userId: number, opKey: string, value: unknown, now: number): void {
+  q.mcpOpRemember.run(opKey, userId, JSON.stringify(value), now);
+}
+
+const isNoteRef = (v: unknown): v is { noteId: number } =>
+  typeof v === "object" && v !== null && "noteId" in v && typeof v.noteId === "number";
+
+/** The note an earlier create_note with this key made, if it's still there and visible to `user`. */
+function recalledNote(user: McpPrincipal, opKey: string): NoteRow | null {
+  const seen = recallMcpOp(user.id, opKey);
+  const row = seen && isNoteRef(seen.value) ? one<NoteRow>(qNotes.live, seen.value.noteId) : undefined;
+  return row && noteAccess(user, row) ? row : null;
+}
+
+/** One page of `rows` plus where the next one starts (null on the last page). */
+function pageOf<T>(rows: readonly T[], offset: number, limit: number) {
+  const page = rows.slice(offset, offset + limit);
+  const end = offset + page.length;
+  return { page, total: rows.length, offset, nextOffset: end < rows.length ? end : null };
 }
 
 const mcpService: McpService = {
@@ -4897,17 +5005,9 @@ const mcpService: McpService = {
 
   addTasks(user, { projectId, idempotencyKey, tasks: rawTasks }) {
     requireCan(user, projectId, "edit-tasks");
-    if (idempotencyKey) {
-      const seen = one<{ response_json: string }>(
-        db.prepare("SELECT response_json FROM mcp_idempotency_keys WHERE user_id = ? AND op_key = ?"),
-        user.id,
-        idempotencyKey,
-      );
-      if (seen) {
-        const cachedTasks = JSON.parse(seen.response_json) as McpTask[];
-        return { tasks: cachedTasks, deduplicated: true };
-      }
-    }
+    const seen = idempotencyKey ? recallMcpOp(user.id, idempotencyKey) : null;
+    // The stored value is the exact add_tasks response this server wrote for the key.
+    if (seen) return { tasks: seen.value as McpTask[], deduplicated: true };
     const parsed = rawTasks.map((item) => {
       const dueDate = item.dueDate === undefined ? null : parseDueDate(item.dueDate);
       const dueTime = item.dueTime === undefined ? null : parseDueTime(item.dueTime);
@@ -4928,104 +5028,47 @@ const mcpService: McpService = {
       };
     });
     const base = Date.now();
-    const insert = db.prepare(
-      `INSERT INTO tasks
-        (project_id, title, position, due_date, due_time, due_tz, priority, recurrence, assigned_to,
-         created_by, created_via_token_id, created_via_name, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
     const projectRow = one<ProjectRow>(q.project, projectId);
     const createdRows = tx(() => {
-      const basePos = nextTaskPosition(projectId);
-      const rows = parsed.map((item, i) => {
-        const ts = base + (parsed.length - 1 - i);
-        const pos = basePos + (parsed.length - 1 - i) * 1024;
-        const { lastInsertRowid } = insert.run(
-          projectId,
-          item.title,
-          pos,
-          item.dueDate,
-          item.dueTime,
-          item.dueTz,
-          item.priority,
-          item.recurrence ? JSON.stringify(item.recurrence) : null,
-          item.assignedTo,
-          user.id,
-          user.tokenId,
-          user.tokenName,
-          ts,
-          ts,
-        );
-        const taskId = Number(lastInsertRowid);
-        if (item.subtasks.length > 0) replaceSubtasksForTask(taskId, item.subtasks, ts);
-        if (item.reminders.length > 0) replaceRemindersForTask(taskId, user.id, item.dueDate, item.dueTime, item.dueTz, item.reminders, ts);
-        if (item.tags.length > 0) setEntityTags.tasks.run(JSON.stringify(item.tags), taskId);
-        return getTask(taskId);
+      const rows = insertTasks(user, projectId, parsed, base).map((row, i) => {
+        const tags = parsed[i]?.tags ?? [];
+        if (tags.length === 0) return row;
+        setEntityTags.tasks.run(JSON.stringify(tags), row.id);
+        return getTask(row.id);
       });
       if (idempotencyKey) {
         const mcpResult = toMcpTasks(rows, new Map([[projectId, projectRow?.name ?? ""]]), user.id);
-        db.prepare("INSERT OR IGNORE INTO mcp_idempotency_keys (op_key, user_id, response_json, created_at) VALUES (?, ?, ?, ?)")
-          .run(idempotencyKey, user.id, JSON.stringify(mcpResult), base);
+        rememberMcpOp(user.id, idempotencyKey, mcpResult, base);
       }
       return rows;
     });
-    if (createdRows.length === 1) {
-      broadcastTaskRow(projectId, createdRows[0]!);
-    } else {
-      broadcastTaskRows(projectId, createdRows);
-    }
-    if (projectRow && createdRows.length === 1) {
-      notifyProjectPush(projectId, user.id, { action: "added to", projectName: projectRow.name, body: createdRows[0]!.title });
-    }
+    announceNewTasks(user.id, projectId, createdRows);
     return { tasks: toMcpTasks(createdRows, new Map([[projectId, projectRow?.name ?? ""]]), user.id), deduplicated: false };
   },
 
   updateTask(user, input) {
-    const now = Date.now();
-    const { existing, updatedRow, nextRow, task, movedFrom } = tx(() => applySingleTaskUpdate(user, input, now));
-    const rowsToSend = nextRow ? [updatedRow, nextRow] : [updatedRow];
-    if (movedFrom !== null) {
-      const oldMembers = memberIds(movedFrom);
-      const newMembers = memberIds(task.projectId);
-      const newSet = new Set(newMembers);
-      const removedFor = oldMembers.filter((uid) => !newSet.has(uid));
-      if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: task.id, projectId: movedFrom });
-      if (rowsToSend.length === 1) broadcastTaskRow(task.projectId, updatedRow, newMembers);
-      else broadcastTaskRows(task.projectId, rowsToSend, newMembers);
-    } else {
-      if (rowsToSend.length === 1) broadcastTaskRow(task.projectId, updatedRow);
-      else broadcastTaskRows(task.projectId, rowsToSend);
-    }
-    const projectRow = one<ProjectRow>(q.project, task.projectId);
-    if (!existing.done && task.done && projectRow) {
-      notifyProjectPush(task.projectId, user.id, { action: "completed in", projectName: projectRow.name, body: task.title });
-    }
-    return toMcpTasks([updatedRow], new Map([[task.projectId, projectRow?.name ?? ""]]), user.id)[0]!;
+    const result = tx(() => applyTaskUpdate(user, input, "mcp", Date.now()));
+    announceTaskUpdate(user.id, result);
+    const projectName = one<ProjectRow>(q.project, result.task.projectId)?.name ?? "";
+    return toMcpTasks([result.updatedRow], new Map([[result.task.projectId, projectName]]), user.id)[0]!;
   },
 
   updateTasks(user, updates) {
     const now = Date.now();
-    const applied = tx(() => updates.map((u, i) => applySingleTaskUpdate(user, u, now + i)));
+    const applied = tx(() => updates.map((u, i) => applyTaskUpdate(user, u, "mcp", now + i)));
     const projectNames = new Map<number, string>();
     const byProject = new Map<number, TaskRow[]>();
     for (const item of applied) {
       if (!projectNames.has(item.task.projectId)) {
         projectNames.set(item.task.projectId, one<ProjectRow>(q.project, item.task.projectId)?.name ?? "");
       }
-      const rowsForItem = item.nextRow ? [item.updatedRow, item.nextRow] : [item.updatedRow];
       if (item.movedFrom !== null) {
-        const oldMembers = memberIds(item.movedFrom);
-        const newMembers = memberIds(item.task.projectId);
-        const newSet = new Set(newMembers);
-        const removedFor = oldMembers.filter((uid) => !newSet.has(uid));
-        if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: item.task.id, projectId: item.movedFrom });
-        if (rowsForItem.length === 1) broadcastTaskRow(item.task.projectId, item.updatedRow, newMembers);
-        else broadcastTaskRows(item.task.projectId, rowsForItem, newMembers);
-      } else {
-        const arr = byProject.get(item.task.projectId) ?? [];
-        arr.push(...rowsForItem);
-        byProject.set(item.task.projectId, arr);
+        sendTaskUpdate(item);
+        continue;
       }
+      const arr = byProject.get(item.task.projectId) ?? [];
+      arr.push(item.updatedRow, ...(item.nextRow ? [item.nextRow] : []));
+      byProject.set(item.task.projectId, arr);
     }
     for (const [lid, projectRows] of byProject) {
       if (projectRows.length === 1) broadcastTaskRow(lid, projectRows[0]!);
@@ -5035,11 +5078,7 @@ const mcpService: McpService = {
   },
 
   deleteTask(user, taskId) {
-    const existing = getTask(taskId);
-    requireCan(user, existing.project_id, "edit-tasks");
-    const now = Date.now();
-    db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?").run(now, now, existing.id);
-    broadcast(existing.project_id, "task-removed", { taskId: existing.id, projectId: existing.project_id });
+    const existing = trashTask(user, taskId);
     return {
       deleted: true,
       taskId: existing.id,
@@ -5054,11 +5093,10 @@ const mcpService: McpService = {
     const now = Date.now();
     const byProject = tx(() => {
       const grouped = new Map<number, number[]>();
-      const stmt = db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?");
       for (const id of taskIds) {
         const existing = getTask(id);
         requireCan(user, existing.project_id, "edit-tasks");
-        stmt.run(now, now, existing.id);
+        q.trashTask.run(now, now, existing.id);
         const arr = grouped.get(existing.project_id) ?? [];
         arr.push(existing.id);
         grouped.set(existing.project_id, arr);
@@ -5078,31 +5116,13 @@ const mcpService: McpService = {
   },
 
   restoreTask(user, taskId) {
-    const existing = one<TaskRow>(q.taskAny, taskId);
-    if (!existing) throw new HttpError(404, "Task not found");
-    requireCan(user, existing.project_id, "edit-tasks");
-    if (existing.deleted_at === null) throw new HttpError(409, "Task is not deleted");
-    const now = Date.now();
-    db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?").run(now, existing.id);
-    const restoredRow = getTask(existing.id);
-    broadcastTaskRow(restoredRow.project_id, restoredRow);
+    const restoredRow = restoreTrashedTask(user, taskId);
     const projectRow = one<ProjectRow>(q.project, restoredRow.project_id);
     return toMcpTasks([restoredRow], new Map([[restoredRow.project_id, projectRow?.name ?? ""]]), user.id)[0]!;
   },
 
   uncheckAllTasks(user, projectId) {
-    requireCan(user, projectId, "edit-tasks");
-    const now = Date.now();
-    const rows = tx(() => {
-      const ids = all<{ id: number }>(
-        db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL"),
-        projectId,
-      ).map((r) => r.id);
-      if (ids.length === 0) return [];
-      db.prepare("UPDATE tasks SET done = 0, completed_by = NULL, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL")
-        .run(now, projectId);
-      return ids.map((id) => getTask(id));
-    });
+    const rows = uncheckDoneTasks(user, projectId);
     if (rows.length > 0) broadcastTaskRows(projectId, rows);
     const projectRow = one<ProjectRow>(q.project, projectId);
     const mcpTasks = toMcpTasks(rows, new Map([[projectId, projectRow?.name ?? ""]]), user.id);
@@ -5110,20 +5130,7 @@ const mcpService: McpService = {
   },
 
   clearCompleted(user, projectId) {
-    requireCan(user, projectId, "edit-tasks");
-    const now = Date.now();
-    const taskIds = tx(() => {
-      const rows = all<{ id: number }>(
-        db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL"),
-        projectId,
-      );
-      if (rows.length > 0) {
-        db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL")
-          .run(now, now, projectId);
-      }
-      return rows.map((r) => r.id);
-    });
-    if (taskIds.length > 0) broadcast(projectId, "tasks-removed", { projectId, taskIds });
+    const taskIds = clearCompletedTasks(user, projectId);
     return {
       projectId,
       count: taskIds.length,
@@ -5136,17 +5143,7 @@ const mcpService: McpService = {
   },
 
   createProject(user, input) {
-    if (user.allowedProjectIds !== null) {
-      throw new HttpError(403, "This token is restricted to specific projects and cannot create new projects");
-    }
-    const name = text(input.name, "Name", 100);
-    const description = input.description === undefined ? null : parseDescription(input.description);
-    const icon = input.icon === undefined ? null : parseIcon(input.icon);
-    const color = input.color === undefined ? null : parseColor(input.color);
-    const id = createProject(user.id, name, icon, color, description);
-    const project = getProject(id, user.id);
-    broadcast(project.id, "project", { project, tasks: [] });
-    return buildMcpProjectSummary(user.id, project.id);
+    return buildMcpProjectSummary(user.id, createProjectFor(user, input).id);
   },
 
   renameProject(user, { projectId, name: rawName }) {
@@ -5158,30 +5155,10 @@ const mcpService: McpService = {
   },
 
   updateProject(user, input) {
-    const sharedEdit =
-      input.name !== undefined ||
-      input.description !== undefined ||
-      input.icon !== undefined ||
-      input.color !== undefined;
-    requireCan(user, input.projectId, sharedEdit ? "edit-settings" : "view");
-    const sets: string[] = [];
-    const values: (string | null)[] = [];
-    if (input.name !== undefined) {
-      sets.push("name = ?");
-      values.push(text(input.name, "Name", 100));
-    }
-    if (input.description !== undefined) {
-      sets.push("description = ?");
-      values.push(parseDescription(input.description));
-    }
-    if (input.icon !== undefined) {
-      sets.push("icon = ?");
-      values.push(parseIcon(input.icon));
-    }
-    if (input.color !== undefined) {
-      sets.push("color = ?");
-      values.push(parseColor(input.color));
-    }
+    // MCP edits name, description, icon and color (never cover or invitePolicy).
+    const fields = { name: input.name, description: input.description, icon: input.icon, color: input.color };
+    requireCan(user, input.projectId, touchesProjectFields(fields) ? "edit-settings" : "view");
+    const { sets, values } = projectFieldSets(fields);
     if (sets.length > 0) {
       db.prepare(`UPDATE projects SET ${sets.join(", ")} WHERE id = ?`).run(...values, input.projectId);
       broadcast(input.projectId, "project", { project: getProject(input.projectId) });
@@ -5191,19 +5168,7 @@ const mcpService: McpService = {
       const completed: CompletedMode | null = current.completed ?? null;
       const muted = input.muted !== undefined ? input.muted : Boolean(current.muted);
       const archived = input.archived !== undefined ? input.archived : Boolean(current.archived);
-      const push = Boolean(current.push);
-      const next: ProjectPrefs = {
-        ...(completed ? { completed } : {}),
-        ...(muted ? { muted: true } : {}),
-        ...(archived ? { archived: true } : {}),
-        ...(push ? { push: true } : {}),
-      };
-      if (completed === null && !muted && !archived && !push) {
-        q.deletePrefs.run(user.id, input.projectId);
-      } else {
-        q.upsertPrefs.run(user.id, input.projectId, completed, muted ? 1 : 0, archived ? 1 : 0, push ? 1 : 0);
-      }
-      sendTo([user.id], "prefs", { projectId: input.projectId, prefs: next });
+      writeProjectPrefs(user.id, input.projectId, { completed, muted, archived, push: Boolean(current.push) });
     }
     return buildMcpProjectSummary(user.id, input.projectId);
   },
@@ -5230,17 +5195,12 @@ const mcpService: McpService = {
       invitee = one<UserRow>(q.userByName, cleaned);
       if (!invitee) throw new HttpError(404, `No user named "${cleaned}"`);
     }
-    addProjectMember(input.projectId, invitee.id);
-    const project = getProject(input.projectId, user.id);
-    broadcast(input.projectId, "project", { project });
-    sendTo([invitee.id], "project", { project: getProject(input.projectId, invitee.id), tasks: tasksOf(input.projectId) });
+    shareProjectWith(user, input.projectId, invitee);
     return buildMcpProjectSummary(user.id, input.projectId);
   },
 
   getInviteLink(user, projectId, origin) {
-    requireCan(user, projectId, "invite");
-    const row = one<{ token: string }>(q.inviteForProject, projectId);
-    const token = row?.token ?? null;
+    const token = inviteTokenFor(user, projectId);
     return {
       projectId,
       token,
@@ -5257,13 +5217,8 @@ const mcpService: McpService = {
         (onlyPrivate === undefined || (r.project_id === null) === onlyPrivate) &&
         matchesTag({ tags: storedTags(r.tags) }, tag),
     );
-    const page = rows.slice(offset, offset + limit);
-    return {
-      notes: toMcpNoteSummaries(page),
-      total: rows.length,
-      offset,
-      nextOffset: offset + page.length < rows.length ? offset + page.length : null,
-    };
+    const { page, ...paging } = pageOf(rows, offset, limit);
+    return { notes: toMcpNoteSummaries(page), ...paging };
   },
 
   getNote(user, noteId, { revision, withLineNumbers }) {
@@ -5281,14 +5236,8 @@ const mcpService: McpService = {
 
   createNote(user, { projectId, title, markdown, icon, parentId, tags: rawTags, idempotencyKey }) {
     const opKey = idempotencyKey ? `create_note:${idempotencyKey}` : null;
-    if (opKey) {
-      const seen = one<{ response_json: string }>(db.prepare("SELECT response_json FROM mcp_idempotency_keys WHERE user_id = ? AND op_key = ?"), user.id, opKey);
-      if (seen) {
-        const { noteId } = JSON.parse(seen.response_json) as { noteId: number };
-        const existing = one<NoteRow>(qNotes.live, noteId);
-        if (existing && noteAccess(user, existing)) return { note: toMcpNote(existing), deduplicated: true };
-      }
-    }
+    const existing = opKey ? recalledNote(user, opKey) : null;
+    if (existing) return { note: toMcpNote(existing), deduplicated: true };
     const tags = parseTags(rawTags);
     const created = createNote(user, {
       projectId,
@@ -5298,11 +5247,8 @@ const mcpService: McpService = {
       parentId: parentId ?? null,
     });
     if (tags.length > 0) changeTags(user, "notes", created.id, { add: tags });
-    const row = tags.length > 0 ? one<NoteRow>(qNotes.live, created.id)! : created;
-    if (opKey) {
-      db.prepare("INSERT OR IGNORE INTO mcp_idempotency_keys (op_key, user_id, response_json, created_at) VALUES (?, ?, ?, ?)")
-        .run(opKey, user.id, JSON.stringify({ noteId: row.id }), Date.now());
-    }
+    const row = tags.length > 0 ? (one<NoteRow>(qNotes.live, created.id) ?? created) : created;
+    if (opKey) rememberMcpOp(user.id, opKey, { noteId: row.id }, Date.now());
     return { note: toMcpNote(row), deduplicated: false };
   },
 
@@ -5365,13 +5311,8 @@ const mcpService: McpService = {
       const haystack = foldForSearch(`${l.title} ${l.url}`);
       return words.every((w) => haystack.includes(w));
     });
-    const page = rows.slice(offset, offset + limit);
-    return {
-      links: toMcpLinks(page),
-      total: rows.length,
-      offset,
-      nextOffset: offset + page.length < rows.length ? offset + page.length : null,
-    };
+    const { page, ...paging } = pageOf(rows, offset, limit);
+    return { links: toMcpLinks(page), ...paging };
   },
 
   saveLinks(user, { projectId, links }) {
@@ -5504,7 +5445,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       setRequestActor(user);
       // Sliding sessions: keep the cookie alive as long as the session is being used.
       if (user?.via === "session" && user.renewed) res.setHeader("Set-Cookie", sessionCookie(req, user.token, SESSION_DAYS * 86400));
-      if (r.auth && !user) {
+      const ctx = { params: match.groups ?? {}, query: searchParams };
+      if (r.access === "public") return await r.handler(req, res, ctx);
+      if (!user) {
         const hasBearer = typeof req.headers.authorization === "string" && /^Bearer\s+/i.test(req.headers.authorization);
         throw new HttpError(
           401,
@@ -5512,17 +5455,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
           hasBearer ? { "WWW-Authenticate": 'Bearer error="invalid_token"' } : undefined,
         );
       }
-      if (r.auth && user?.via === "token") {
-        if (!r.scope) {
-          throw new HttpError(403, "This endpoint requires a browser session");
-        }
-        if (!user.scopes.has(r.scope)) {
-          throw new HttpError(403, `Missing required scope: ${r.scope}`, {
-            "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${r.scope}"`,
-          });
-        }
-      }
-      return await r.handler(req, res, { user: user as SessionUser, params: match.groups ?? {}, query: searchParams });
+      return await callRoute(r, req, res, { ...ctx, user });
     }
     throw new HttpError(404, "Not found");
   } catch (err) {
@@ -5537,7 +5470,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
 
 const isMain = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 if (isMain) {
-  server.listen({ port: PORT, host: process.env.BIND_HOST }, () => {
+  server.listen({ port: PORT, host: process.env["BIND_HOST"] }, () => {
     // The actual port (PORT=0 picks a free one; the tests read it from this line).
     const { port } = server.address() as AddressInfo;
     console.log(`Todo server on http://localhost:${port}`);

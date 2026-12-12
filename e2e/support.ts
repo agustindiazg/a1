@@ -1,0 +1,104 @@
+// Shared fixtures: every test gets its own labeled account, signed in when asked, and deleted afterwards.
+import { randomBytes } from "node:crypto";
+import { expect, test as base, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+
+export type Account = { username: string; password: string };
+
+const RUN = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+
+/** A throwaway account whose name says where it came from, so a leftover is easy to spot. */
+function newAccount(): Account {
+  return { username: `samwise_ui_${RUN}_${randomBytes(3).toString("hex")}`, password: `Ui-${randomBytes(9).toString("base64url")}` };
+}
+
+/** Deletes the account (and with it its projects) whatever state the test left the browser in. */
+async function deleteAccount(request: APIRequestContext, account: Account): Promise<void> {
+  const login = await request.post("/api/login", { data: account });
+  if (login.status() === 401) return; // never created, or already gone
+  expect(login.ok(), `log in to clean up ${account.username}`).toBe(true);
+  const res = await request.delete("/api/me", { data: { password: account.password } });
+  expect(res.status(), `delete ${account.username}`).toBe(204);
+}
+
+type Fixtures = {
+  /** A fresh account that exists only if the test creates it. */
+  account: Account;
+  /** The page, signed in as a fresh account (see `account`) with the app loaded on its first project. */
+  signedInPage: Page;
+};
+
+export const test = base.extend<Fixtures>({
+  // The local build checks the store's invariants (VITE_A1_INVARIANTS in playwright.config.ts) and
+  // reports each break as an uncaught error "a1 invariant: …"; any such error fails the test.
+  page: async ({ page }, use) => {
+    const broken: string[] = [];
+    page.on("pageerror", (err) => {
+      if (err.message.startsWith("a1 invariant:")) broken.push(err.message);
+    });
+    await use(page);
+    expect(broken, "store invariants held").toEqual([]);
+  },
+  account: async ({ request }, use) => {
+    const account = newAccount();
+    await use(account);
+    await deleteAccount(request, account);
+  },
+  signedInPage: async ({ page, account }, use) => {
+    const signup = await page.request.post("/api/signup", { data: account });
+    expect(signup.status(), "sign up through the API").toBe(200);
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/projects\/\d+$/);
+    await expect(newTaskBox(page)).toBeVisible();
+    // Wait for the live connection: an edit made while it is still "connecting" can be queued as offline.
+    await waitUntilLive(page);
+    await use(page);
+  },
+});
+
+export { expect };
+
+export const newTaskBox = (page: Page) => page.getByRole("textbox", { name: "New task" });
+export const taskList = (page: Page) => page.getByRole("list", { name: "Tasks" });
+export const sidebar = (page: Page) => page.getByRole("navigation", { name: "Projects" });
+export const pageTitle = (page: Page) => page.getByRole("heading", { level: 1 });
+
+/**
+ * Types into the composer (quick-add syntax like "today" is parsed out of the title) and waits until the server has confirmed it. The row appears at once
+ * (optimistically) but acting on it before the server answers queues the change as an offline write
+ * that is only sent on the next reconnect, and until then the row can be in the list twice.
+ */
+export async function addTask(page: Page, typed: string, title = typed): Promise<void> {
+  const created = page.waitForResponse((r) => r.request().method() === "POST" && /\/api\/projects\/\d+\/tasks$/.test(r.url()));
+  await newTaskBox(page).fill(typed);
+  await newTaskBox(page).press("Enter");
+  expect((await created).status()).toBe(201);
+  await expect(taskCheckbox(page, title)).toHaveCount(1);
+}
+
+/** A task's checkbox in the main column (the details pane, outside it, has its own with the same name). */
+export const taskCheckbox = (page: Page, title: string) => page.getByRole("main").getByRole("checkbox", { name: title, exact: true });
+
+/**
+ * Adds a subtask in the open details pane and waits for the server to confirm it. Until then the
+ * subtask has a temporary id, and changing it in that window is rejected by the server.
+ */
+export async function addSubtask(details: Locator, page: Page, title: string): Promise<void> {
+  const created = page.waitForResponse((r) => r.request().method() === "POST" && /\/api\/tasks\/\d+\/subtasks$/.test(r.url()));
+  await details.getByRole("textbox", { name: "Add subtask…" }).fill(title);
+  await details.getByRole("textbox", { name: "Add subtask…" }).press("Enter");
+  expect((await created).status()).toBe(201);
+  await expect(details.getByRole("region", { name: "Subtasks" }).getByRole("checkbox", { name: title })).toBeVisible();
+}
+
+/**
+ * Reloads once the app has had time to save its offline copy (it does so 150ms after the last change
+ * and a reload before that starts from the previous copy), then waits for the live connection.
+ */
+export async function reload(page: Page): Promise<void> {
+  await page.waitForTimeout(500);
+  await page.reload();
+  await waitUntilLive(page);
+}
+
+/** The server's snapshot has loaded and the live connection is up (the sidebar badge says "Live"). */
+export const waitUntilLive = (page: Page) => expect(page.getByRole("status").filter({ hasText: /^Live$/ })).toBeVisible();

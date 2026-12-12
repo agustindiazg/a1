@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import type { ApiToken, Note, NoteRevision, NoteRevisionInfo, NoteSearchResult, Project, Snapshot, TokenScope } from "../shared/types.ts";
 import { NoteOpError, appendMarkdown, applyEdits, excerptOf, ftsQuery } from "../server/notes.ts";
-import { client, startServer, subscribe, type Client, type TestServer } from "./helpers.ts";
+import { asToken, type Client, newAccount, PW, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 let BASE = "";
@@ -13,14 +13,8 @@ before(async () => {
 });
 after(() => srv.stop());
 
-const PW = "password123";
 
-async function signup(username: string) {
-  const c = client(BASE);
-  assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, projectId: body.projects[0]!.id };
-}
+const signup = (username: string) => newAccount(BASE, username);
 
 /** An owner with a fresh project shared with one member. */
 async function shared(prefix: string) {
@@ -39,12 +33,9 @@ async function token(c: Client, scopes: TokenScope[], allowedProjectIds?: number
   });
   assert.equal(res.status, 201);
   const { secret } = res.body;
+  const send = asToken(BASE, secret);
   return async <T = unknown>(method: string, path: string, body?: unknown) => {
-    const r = await fetch(BASE + path, {
-      method,
-      headers: { Authorization: `Bearer ${secret}`, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    const r = await send(method, path, body);
     const text = await r.text();
     return { status: r.status, body: (text ? JSON.parse(text) : null) as T };
   };

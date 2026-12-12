@@ -1,21 +1,16 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { TOKEN_SCOPE_PRESETS, type ApiToken, type Project, type SavedLink, type Snapshot, type TokenScope } from "../shared/types.ts";
+import { TOKEN_SCOPE_PRESETS, type ApiToken, type Project, type SavedLink, type TokenScope } from "../shared/types.ts";
 import type { McpLink, McpNote } from "../server/mcp.ts";
-import { client, startServer, type TestServer } from "./helpers.ts";
+import { type Client, newAccount, startServer, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 before(async () => { srv = await startServer(); });
 after(() => srv.stop());
 
-async function signup(username: string) {
-  const c = client(srv.base);
-  assert.equal((await c("POST", "/api/signup", { username, password: "password123" })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id };
-}
+const signup = (username: string) => newAccount(srv.base, username);
 
-async function agent(c: ReturnType<typeof client>, scopes: readonly TokenScope[], allowedProjectIds?: number[]) {
+async function agent(c: Client, scopes: readonly TokenScope[], allowedProjectIds?: number[]) {
   const res = await c<{ token: ApiToken; secret: string }>("POST", "/api/tokens", {
     name: "Claude", scopes: [...scopes], ...(allowedProjectIds ? { allowedProjectIds } : {}),
   });
@@ -127,7 +122,7 @@ test("the server tells agents that URLs go to Links, not into task titles", asyn
   const alice = await signup("ml_instructions");
   const claude = await agent(alice.c, TOKEN_SCOPE_PRESETS.full);
   const init = await claude.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
-  assert.match(String(init.result?.instructions), /save_links/);
+  assert.match(String(init.result?.["instructions"]), /save_links/);
   const tools = (await claude.rpc("tools/list")).result as { tools: { name: string; description: string }[] };
   const describe = (name: string) => tools.tools.find((t) => t.name === name)!.description;
   assert.match(describe("save_links"), /never put a URL in a task title/i);

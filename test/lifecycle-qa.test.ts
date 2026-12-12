@@ -3,7 +3,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { request } from "node:http";
 import type { DeletionPreview, Project, Snapshot } from "../shared/types.ts";
-import { client, startServer, subscribe, type TestServer } from "./helpers.ts";
+import { client, newAccount, PW, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 let BASE = "";
@@ -13,14 +13,8 @@ before(async () => {
 });
 after(() => srv.stop());
 
-const PW = "password123";
 
-async function signup(username: string) {
-  const c = client(BASE);
-  assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, projectId: body.projects[0]!.id };
-}
+const signup = (username: string) => newAccount(BASE, username);
 
 test("QA: if a project changes between preview and confirm, deletion is refused (409) and nothing is deleted", async () => {
   const alice = await signup("q2_alice");

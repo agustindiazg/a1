@@ -154,7 +154,7 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
       for (const el of rows) {
         const rect = el.getBoundingClientRect();
         if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
-          const id = Number(el.dataset.sidebarProjectId);
+          const id = Number(el.dataset["sidebarProjectId"]);
           if (id !== project.id) {
             hit = { id, edge: e.clientY < rect.top + rect.height / 2 ? "before" : "after" };
           }

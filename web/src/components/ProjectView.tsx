@@ -380,7 +380,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
       for (const li of rows) {
         const rect = li.getBoundingClientRect();
         if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
-          const id = Number(li.dataset.taskId);
+          const id = Number(li.dataset["taskId"]);
           if (id !== task.id) {
             hit = { id, edge: e.clientY < rect.top + rect.height / 2 ? "before" : "after" };
           }

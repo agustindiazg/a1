@@ -11,13 +11,13 @@ import {
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
-function pad2(n: number): string {
+export function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
 function parseUtcDate(iso: string): Date {
   const [y, m, d] = iso.split("-").map(Number);
-  return new Date(Date.UTC(y!, m! - 1, d!));
+  return new Date(Date.UTC(y!, m! - 1, d));
 }
 
 function formatUtcDate(d: Date): string {
@@ -57,7 +57,7 @@ function addUtcYears(iso: string, years: number): string {
 export function isValidIsoDate(value: string): boolean {
   if (!ISO_DATE_RE.test(value)) return false;
   const [y, m, d] = value.split("-").map(Number);
-  const dt = new Date(Date.UTC(y!, m! - 1, d!));
+  const dt = new Date(Date.UTC(y!, m! - 1, d));
   return dt.getUTCFullYear() === y && dt.getUTCMonth() + 1 === m && dt.getUTCDate() === d;
 }
 
@@ -82,15 +82,15 @@ export function validateRecurrenceRule(raw: unknown): RecurrenceRule | null {
     throw new Error("recurrence must be an object or null");
   }
   const obj = raw as Record<string, unknown>;
-  const freq = obj.freq;
+  const freq = obj["freq"];
   if (typeof freq !== "string" || !(RECURRENCE_FREQS as readonly string[]).includes(freq)) {
     throw new Error(`recurrence.freq must be one of: ${RECURRENCE_FREQS.join(", ")}`);
   }
-  const rawInterval = obj.interval === undefined ? 1 : Number(obj.interval);
+  const rawInterval = obj["interval"] === undefined ? 1 : Number(obj["interval"]);
   if (!Number.isInteger(rawInterval) || rawInterval < 1 || rawInterval > 365) {
     throw new Error("recurrence.interval must be an integer between 1 and 365");
   }
-  const mode = obj.mode === undefined ? "schedule" : obj.mode;
+  const mode = obj["mode"] === undefined ? "schedule" : obj["mode"];
   if (typeof mode !== "string" || !(RECURRENCE_MODES as readonly string[]).includes(mode)) {
     throw new Error(`recurrence.mode must be one of: ${RECURRENCE_MODES.join(", ")}`);
   }
@@ -101,32 +101,32 @@ export function validateRecurrenceRule(raw: unknown): RecurrenceRule | null {
     mode: mode as RecurrenceMode,
   };
 
-  if (obj.byWeekday !== undefined && obj.byWeekday !== null) {
-    if (!Array.isArray(obj.byWeekday)) throw new Error("recurrence.byWeekday must be an array of integers 0..6");
-    const unique = [...new Set(obj.byWeekday.map(Number))].sort((a, b) => a - b);
+  if (obj["byWeekday"] !== undefined && obj["byWeekday"] !== null) {
+    if (!Array.isArray(obj["byWeekday"])) throw new Error("recurrence.byWeekday must be an array of integers 0..6");
+    const unique = [...new Set(obj["byWeekday"].map(Number))].sort((a, b) => a - b);
     if (unique.length === 0 || unique.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) {
       throw new Error("recurrence.byWeekday values must be integers between 0 (Sun) and 6 (Sat)");
     }
     if (rule.freq === "weekly") rule.byWeekday = unique;
   }
 
-  if (obj.byMonthDay !== undefined && obj.byMonthDay !== null) {
-    const md = Number(obj.byMonthDay);
+  if (obj["byMonthDay"] !== undefined && obj["byMonthDay"] !== null) {
+    const md = Number(obj["byMonthDay"]);
     if (!Number.isInteger(md) || (md !== -1 && (md < 1 || md > 31))) {
       throw new Error("recurrence.byMonthDay must be 1..31 or -1");
     }
     if (rule.freq === "monthly") rule.byMonthDay = md;
   }
 
-  if (obj.endDate !== undefined && obj.endDate !== null && obj.endDate !== "") {
-    if (typeof obj.endDate !== "string" || !isValidIsoDate(obj.endDate)) {
+  if (obj["endDate"] !== undefined && obj["endDate"] !== null && obj["endDate"] !== "") {
+    if (typeof obj["endDate"] !== "string" || !isValidIsoDate(obj["endDate"])) {
       throw new Error("recurrence.endDate must be YYYY-MM-DD or null");
     }
-    rule.endDate = obj.endDate;
+    rule.endDate = obj["endDate"];
   }
 
-  if (obj.remainingCount !== undefined && obj.remainingCount !== null) {
-    const rc = Number(obj.remainingCount);
+  if (obj["remainingCount"] !== undefined && obj["remainingCount"] !== null) {
+    const rc = Number(obj["remainingCount"]);
     if (!Number.isInteger(rc) || rc < 1 || rc > 9999) {
       throw new Error("recurrence.remainingCount must be an integer between 1 and 9999");
     }
@@ -223,7 +223,7 @@ export function computeReminderEpochMs(
   const [hh, mm] = (dueTime && isValidDueTime(dueTime) ? dueTime : "09:00").split(":").map(Number);
   const tz = dueTz && isValidIanaTimezone(dueTz) ? dueTz : "UTC";
 
-  const targetAsUtc = Date.UTC(y!, m! - 1, d!, hh!, mm!, 0, 0);
+  const targetAsUtc = Date.UTC(y!, m! - 1, d, hh, mm, 0, 0);
   if (tz === "UTC") {
     return targetAsUtc - offsetMinutes * 60_000;
   }

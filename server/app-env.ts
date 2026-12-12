@@ -2,7 +2,7 @@
 // serves both, so the server tags the page itself: <html data-env="dev"> switches the web app to its
 // dev look (see web/src/lib/env.ts), and the PWA gets its own name and icon so both installs stay apart.
 
-export const IS_DEV_DEPLOY = process.env.A1_ENV === "development";
+export const IS_DEV_DEPLOY = process.env["A1_ENV"] === "development";
 
 export function devIndexHtml(html: string): string {
   return html

@@ -95,7 +95,6 @@ function Overview({ openUsers }: { openUsers: () => void }) {
   const data = result?.data;
   const labels = { users: es ? "Cuentas" : "Accounts", tasks: es ? "Tareas" : "Tasks", notes: es ? "Notas" : "Notes" };
   const date = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" });
-  const fmt = (day: string) => date.format(new Date(day));
   const format = (n: number) => n.toLocaleString(locale);
   const metrics = data && [
     { label: es ? "Cuentas registradas" : "Registered accounts", icon: UserRoundCheck, count: data.totals.users - data.breakdown.guests,

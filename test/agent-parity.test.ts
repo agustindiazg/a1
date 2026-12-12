@@ -10,7 +10,7 @@ import { client, startServer, type TestServer } from "./helpers.ts";
 // name the MCP tools that cover it, or say why agents must not have it. A new resource fails here
 // until someone decides.
 
-process.env.DATABASE_PATH = ":memory:";
+process.env["DATABASE_PATH"] = ":memory:";
 const { routes } = await import("../server/index.ts");
 
 type Coverage = { tools: string[] } | { appOnly: string };
@@ -48,8 +48,8 @@ const EXPORTED_DATA: Record<string, Coverage> = {
   projects: { tools: ["list_projects", "get_tasks"] },
   notes: { tools: ["list_notes", "get_note"] },
   links: { tools: ["list_links"] },
-  views: API_RESOURCES.views!,
-  apiTokens: API_RESOURCES.tokens!,
+  views: API_RESOURCES["views"]!,
+  apiTokens: API_RESOURCES["tokens"]!,
 };
 const EXPORT_ENVELOPE = new Set(["format", "exportedAt"]);
 

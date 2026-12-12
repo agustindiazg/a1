@@ -1,92 +1,18 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
-import { once } from "node:events";
-import type { ApiToken, InvitePreview, Project, ProjectPrefs, ServerEventName, ServerEvents, Snapshot, Task, UserSearchResponse } from "../shared/types.ts";
+import type { ApiToken, InvitePreview, Project, ProjectPrefs, Snapshot, Task, UserSearchResponse } from "../shared/types.ts";
+import { client as clientAt, newAccount, PW, startServer, subscribe as subscribeAt, type TestServer } from "./helpers.ts";
 
-const PORT = 3900 + Math.floor(Math.random() * 90);
-const BASE = `http://localhost:${PORT}`;
-let server: ChildProcess;
-
+let srv: TestServer;
+let BASE = "";
 before(async () => {
-  server = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "server/index.ts"], {
-    env: { ...process.env, PORT: String(PORT), DATABASE_PATH: ":memory:" },
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  await once(server.stdout!, "data");
+  srv = await startServer();
+  BASE = srv.base;
 });
-after(() => server.kill());
+after(() => srv.stop());
 
-type Response<T> = { status: number; body: T; headers: Headers };
-type Client = (<T = unknown>(method: string, path: string, body?: unknown) => Promise<Response<T>>) & { cookie: string };
-
-// Minimal cookie-jar client, one per "device".
-function client(): Client {
-  const call = (async (method: string, path: string, body?: unknown) => {
-    const res = await fetch(BASE + path, {
-      method,
-      headers: { ...(body ? { "Content-Type": "application/json" } : {}), cookie: call.cookie },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const set = res.headers.get("set-cookie");
-    if (set) call.cookie = set.split(";")[0] ?? "";
-    return { status: res.status, body: res.status === 204 ? null : await res.json(), headers: res.headers };
-  }) as Client;
-  call.cookie = "";
-  return call;
-}
-
-type Received = { [K in ServerEventName]: { type: K; data: ServerEvents[K] } }[ServerEventName];
-
-// Open an SSE stream and collect events.
-async function subscribe(cookie: string, lastEventId?: string) {
-  const ctrl = new AbortController();
-  const headers: Record<string, string> = { cookie };
-  if (lastEventId) headers["last-event-id"] = lastEventId;
-  const res = await fetch(`${BASE}/api/events`, { headers, signal: ctrl.signal });
-  const received: Received[] = [];
-  let lastSeenId: string | undefined;
-  void (async () => {
-    const decoder = new TextDecoder();
-    let buf = "";
-    try {
-      for await (const chunk of res.body!) {
-        buf += decoder.decode(chunk, { stream: true });
-        let i;
-        while ((i = buf.indexOf("\n\n")) >= 0) {
-          const block = buf.slice(0, i);
-          buf = buf.slice(i + 2);
-          const id = block.match(/^id: (.*)$/m)?.[1];
-          const type = block.match(/^event: (.*)$/m)?.[1];
-          const data = block.match(/^data: (.*)$/m)?.[1];
-          if (id) lastSeenId = id;
-          if (type && data) received.push({ type, data: JSON.parse(data) } as Received);
-        }
-      }
-    } catch {
-      // aborted
-    }
-  })();
-  return {
-    close: () => ctrl.abort(),
-    lastId: () => lastSeenId,
-    async next<K extends ServerEventName>(type: K, pred: (data: ServerEvents[K]) => boolean = () => true, ms = 2000) {
-      const deadline = Date.now() + ms;
-      while (Date.now() < deadline) {
-        const i = received.findIndex((e) => e.type === type && pred(e.data as ServerEvents[K]));
-        if (i >= 0) return received.splice(i, 1)[0]!.data as ServerEvents[K];
-        await new Promise((r) => setTimeout(r, 10));
-      }
-      throw new Error(`Timed out waiting for "${type}" event`);
-    },
-    /** Resolves if no matching event arrives within `ms`; throws if one does. */
-    async none<K extends ServerEventName>(type: K, pred: (data: ServerEvents[K]) => boolean = () => true, ms = 300) {
-      await new Promise((r) => setTimeout(r, ms));
-      const hit = received.find((e) => e.type === type && pred(e.data as ServerEvents[K]));
-      if (hit) throw new Error(`Unexpected "${type}" event: ${JSON.stringify(hit.data)}`);
-    },
-  };
-}
+const client = () => clientAt(BASE);
+const subscribe = (cookie: string, lastEventId?: string) => subscribeAt(BASE, cookie, lastEventId);
 
 test("completing a task on one device shows up live on other users and devices", async () => {
   const alicePhone = client();
@@ -140,12 +66,7 @@ test("auth rejects bad credentials and unauthenticated access", async () => {
   assert.equal((await anon("POST", "/api/signup", { username: "carol", password: "short" })).status, 400);
 });
 
-async function signup(username: string) {
-  const c = client();
-  assert.equal((await c("POST", "/api/signup", { username, password: "password123" })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, projectId: body.projects[0]!.id };
-}
+const signup = (username: string) => newAccount(BASE, username);
 
 const names = (r: { body: UserSearchResponse }) => r.body.users.map((u) => u.username);
 
@@ -266,7 +187,7 @@ test("guest accounts: one click, real user, can't be logged into with a password
   assert.equal((await anon("POST", "/api/signup", { username: "guest_12345678", password: "password123" })).status, 400);
 
   // Guests are normal users otherwise: they can be found and invited.
-  await guest("POST", `/api/projects/${state.projects[0]!.id}/members`, { username: otherName });
+  await guest("POST", `/api/projects/${state.projects[0].id}/members`, { username: otherName });
   assert.equal((await other<Snapshot>("GET", "/api/state")).body.projects.length, 2);
 
   // A regular account reports guest: false.
@@ -358,6 +279,76 @@ test("soft-delete restore, bulk paste, uncheck-all, and clear-completed sync liv
   assert.deepEqual(remaining, ["Bread", "Milk"]);
 
   peerStream.close();
+});
+
+test("uncheck-all gives each member their own reminders with the tasks, in the answer and in the live event", async () => {
+  const owner = await signup("uc_owner");
+  const peer = await signup("uc_peer");
+  await owner.c("POST", `/api/projects/${owner.projectId}/members`, { username: "uc_peer" });
+  const { body: task } = await owner.c<Task>("POST", `/api/projects/${owner.projectId}/tasks`, { title: "Water the plants" });
+  const soon = Date.now() + 3_600_000;
+  assert.equal((await owner.c("POST", `/api/tasks/${task.id}/reminders`, { remindAt: soon })).status, 201);
+  assert.equal((await peer.c("POST", `/api/tasks/${task.id}/reminders`, { remindAt: soon + 60_000 })).status, 201);
+  assert.equal((await owner.c("PATCH", `/api/tasks/${task.id}`, { done: true })).status, 200);
+  const ownerStream = await subscribe(owner.c.cookie);
+  const peerStream = await subscribe(peer.c.cookie);
+
+  const res = await owner.c<{ tasks: Task[] }>("POST", `/api/projects/${owner.projectId}/uncheck-all`);
+  assert.equal(res.status, 200);
+  const remindAts = (tasks: Task[]) => tasks.flatMap((t) => t.reminders.map((r) => r.remindAt));
+  assert.deepEqual(remindAts(res.body.tasks), [soon], "the answer has the caller's reminder");
+  const ownEvent = await ownerStream.next("tasks-batch", (d) => d.tasks.some((t) => t.id === task.id));
+  assert.deepEqual(remindAts(ownEvent.tasks), [soon]);
+  const peerEvent = await peerStream.next("tasks-batch", (d) => d.tasks.some((t) => t.id === task.id));
+  assert.deepEqual(remindAts(peerEvent.tasks), [soon + 60_000], "a member gets only their own reminders");
+  assert.ok(peerEvent.tasks.every((t) => !t.done));
+
+  // Nothing to uncheck: no event.
+  assert.deepEqual((await owner.c<{ tasks: Task[] }>("POST", `/api/projects/${owner.projectId}/uncheck-all`)).body.tasks, []);
+  ownerStream.close();
+  peerStream.close();
+});
+
+test("tasks-batch events from member removal, account deletion and bulk paste carry each member's own reminders", async () => {
+  const host = await signup("tb_host");
+  const guest = await signup("tb_guest");
+  const leaver = await signup("tb_leaver");
+  for (const m of ["tb_guest", "tb_leaver"]) await host.c("POST", `/api/projects/${host.projectId}/members`, { username: m });
+  const soon = Date.now() + 3_600_000;
+  const mine = (tasks: Task[], id: number) => tasks.find((t) => t.id === id)?.reminders.map((r) => r.remindAt);
+  const hostStream = await subscribe(host.c.cookie);
+  const guestStream = await subscribe(guest.c.cookie);
+
+  // A member leaves: the tasks assigned to them are freed, each remaining member keeps their own reminders on them.
+  const { body: assigned } = await host.c<Task>("POST", `/api/projects/${host.projectId}/tasks`, { title: "Assigned to the leaver", assignedTo: leaver.id });
+  assert.equal((await host.c("POST", `/api/tasks/${assigned.id}/reminders`, { remindAt: soon })).status, 201);
+  assert.equal((await guest.c("POST", `/api/tasks/${assigned.id}/reminders`, { remindAt: soon + 1000 })).status, 201);
+  assert.equal((await host.c("DELETE", `/api/projects/${host.projectId}/members/${leaver.id}`)).status, 204);
+  const hostLeft = await hostStream.next("tasks-batch", (d) => d.tasks.some((t) => t.id === assigned.id));
+  const guestLeft = await guestStream.next("tasks-batch", (d) => d.tasks.some((t) => t.id === assigned.id));
+  assert.equal(hostLeft.tasks.find((t) => t.id === assigned.id)?.assignedTo, null);
+  assert.deepEqual(mine(hostLeft.tasks, assigned.id), [soon]);
+  assert.deepEqual(mine(guestLeft.tasks, assigned.id), [soon + 1000]);
+
+  // An account is deleted: tasks that mentioned it are sent again, with each member's own reminders.
+  const author = await signup("tb_author");
+  await host.c("POST", `/api/projects/${host.projectId}/members`, { username: "tb_author" });
+  const { body: authored } = await author.c<Task>("POST", `/api/projects/${host.projectId}/tasks`, { title: "By the author" });
+  assert.equal((await host.c("POST", `/api/tasks/${authored.id}/reminders`, { remindAt: soon })).status, 201);
+  assert.equal((await guest.c("POST", `/api/tasks/${authored.id}/reminders`, { remindAt: soon + 1000 })).status, 201);
+  assert.equal((await author.c("DELETE", "/api/me", { password: PW })).status, 204);
+  const hostGone = await hostStream.next("tasks-batch", (d) => d.tasks.some((t) => t.id === authored.id));
+  const guestGone = await guestStream.next("tasks-batch", (d) => d.tasks.some((t) => t.id === authored.id));
+  assert.equal(hostGone.tasks.find((t) => t.id === authored.id)?.createdBy, null);
+  assert.deepEqual(mine(hostGone.tasks, authored.id), [soon]);
+  assert.deepEqual(mine(guestGone.tasks, authored.id), [soon + 1000]);
+
+  // Bulk paste: new tasks have no reminders yet; same event as before.
+  const bulk = await host.c<{ tasks: Task[] }>("POST", `/api/projects/${host.projectId}/tasks/bulk`, { titles: ["x", "y"] });
+  const bulkEvent = await guestStream.next("tasks-batch", (d) => d.tasks.length === 2 && d.tasks.every((t) => bulk.body.tasks.some((b) => b.id === t.id)));
+  assert.deepEqual(bulkEvent.tasks.map((t) => t.reminders), [[], []]);
+  hostStream.close();
+  guestStream.close();
 });
 
 test("moving a task between projects updates SSE audiences accurately", async () => {

@@ -9,7 +9,7 @@ async function startProd(env: Record<string, string>) {
     env: { ...process.env, PORT: "0", DATABASE_PATH: ":memory:", NODE_ENV: "production", ...env },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  const [first] = await once(proc.stdout!, "data");
+  const [first] = await once(proc.stdout, "data");
   const port = /localhost:(\d+)/.exec(String(first))?.[1];
   if (!port) throw new Error(`Unexpected server output: ${String(first)}`);
   return { proc, base: `http://localhost:${port}` };

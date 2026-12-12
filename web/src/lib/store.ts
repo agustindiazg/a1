@@ -8,6 +8,7 @@ import { formatDueDate, localTimezone } from "./dates";
 import { toast } from "@/components/ui/toaster";
 import { api, ApiRequestError, setUnauthorizedHandler, UnauthorizedError } from "./api";
 import { normalizeProject } from "./project-style";
+import { routeTargetOf, snapshotView, type ActiveView } from "./view-route";
 import { applyTheme, DENSITY_KEY, savedDensity, savedTheme, THEME_KEY, type Density, type Theme } from "./appearance";
 import {
   clearOfflineData,
@@ -25,13 +26,14 @@ import {
   parseRoute,
   setPendingInvite,
   syncRouteUrl,
-  type RouteTarget,
   type SettingsSection,
 } from "./router";
 import { ensurePushSubscription, showLocalNotification } from "./push";
 import { checkForPwaUpdate } from "./pwa-update";
 import { storageGet, storageSet } from "./storage";
-import { classifyNavTransition, runNavTransition } from "./view-transition";
+import { createdSubtaskId, createTempIds, isServerId, isTempId, keepLocalEdits, keepPendingRows, keepReminders, mergeSnapshotTasks, tempIdViolations, toServerId, type ServerId, type TempId } from "./temp-ids";
+import { queuedReminderPath, queuedSubtaskPath, queuedTaskPath, reminderPath, subtaskPath, taskPath } from "./api-paths";
+import { classifyNavTransition, prefersReducedMotion, runNavTransition } from "./view-transition";
 import {
   DEFAULT_COMPLETED_MODE,
   DEFAULT_PROJECT_PREFS,
@@ -75,23 +77,7 @@ export type ConnectionStatus = "connecting" | "live" | "offline";
 
 export type ProjectDialog = { kind: "share" | "rename" | "settings" | "transfer-leave"; projectId: number };
 
-export type ActiveView =
-  | "projects"
-  | "project"
-  | "custom-view"
-  | "today"
-  | "upcoming"
-  | "all"
-  | "assigned"
-  | "search"
-  | "notes"
-  | "links"
-  | "note"
-  | "admin"
-  | "profile"
-  | "settings"
-  | "join"
-  | "oauth-authorize";
+export type { ActiveView } from "./view-route";
 
 /** A task the local user just checked: shown in place ("hold"), then animating out ("leave"). */
 export type Settling = "hold" | "leave";
@@ -229,9 +215,9 @@ function schedulePersistSnapshot(): void {
       projects: [...state.projects.values()],
       tasks: [...state.tasks.values()],
       notes: [...state.notes.values()],
-      prefs: Object.fromEntries([...state.prefs.entries()]),
-      users: Object.fromEntries([...state.users.entries()]),
-      lastSeen: Object.fromEntries([...state.lastSeen.entries()]),
+      prefs: Object.fromEntries(state.prefs.entries()),
+      users: Object.fromEntries(state.users.entries()),
+      lastSeen: Object.fromEntries(state.lastSeen.entries()),
       views: [...state.customViews],
       onlineUserIds: [],
     };
@@ -251,6 +237,7 @@ function set(patch: Partial<State> | ((s: State) => Partial<State>)): void {
     state = { ...state, selectedTaskId: null, detailFocus: null };
   }
   if (state.currentProjectId !== null) storageSet("projectId", String(state.currentProjectId));
+  if (CHECK_INVARIANTS) checkInvariants();
   for (const l of listeners) l();
   schedulePersistSnapshot();
 }
@@ -304,25 +291,6 @@ function reorderProjectMap(projects: ReadonlyMap<number, Project>, orderedIds: n
   return next;
 }
 
-function currentRouteTarget(s: State): RouteTarget {
-  if (s.view === "projects") return { kind: "projects" };
-  if (s.view === "today") return { kind: "today" };
-  if (s.view === "upcoming") return { kind: "upcoming" };
-  if (s.view === "all") return { kind: "all" };
-  if (s.view === "assigned") return { kind: "assigned" };
-  if (s.view === "search") return { kind: "search" };
-  if (s.view === "notes") return { kind: "notes" };
-  if (s.view === "links") return { kind: "links" };
-  if (s.view === "note" && s.currentNoteId !== null) return { kind: "note", noteId: s.currentNoteId };
-  if (s.view === "custom-view" && s.currentCustomViewId !== null) return { kind: "custom-view", viewId: s.currentCustomViewId };
-  if (s.view === "admin") return { kind: "admin" };
-  if (s.view === "profile") return { kind: "profile" };
-  if (s.view === "settings") return { kind: "settings", section: s.settingsSection };
-  if (s.view === "join" && s.joinToken) return { kind: "join", token: s.joinToken };
-  if (s.view === "oauth-authorize") return { kind: "oauth-authorize" };
-  if (s.currentProjectId !== null) return { kind: "project", projectId: s.currentProjectId };
-  return { kind: "default" };
-}
 
 /** The name to show for a person: their display name, else their username. */
 export function displayName(p: Pick<Profile, "username" | "displayName">): string {
@@ -434,23 +402,313 @@ export function completedModeOf(projectId: number): CompletedMode {
   return state.prefs.get(projectId)?.completed ?? defaultCompletedMode();
 }
 
-export function prefersReducedMotion(): boolean {
-  return matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
 
 // ---------- offline outbox ----------
 
 let flushing = false;
-const tempIdMap = new Map<number, number>();
+/** Rows made on this device have temporary (negative) ids until the server confirms them. */
+const tempIds = createTempIds();
 
-function remapId(id: number): number {
-  return tempIdMap.get(id) ?? id;
+/**
+ * Tasks this device is creating, as it sent them (by temporary id). The server's own copy of such a task
+ * can come back (live event, snapshot) before the answer to its creation does; shown, it would be a
+ * second row for the same task, and edits to either could overtake each other. It is held back instead
+ * (`heldEchoes`) until the creation settles.
+ */
+const creating = new Map<number, { projectId: number; title: string; subtasks: number }>();
+const heldEchoes = new Map<number, Task>();
+
+/**
+ * Tasks this device is deleting (sent or queued): a live copy or a snapshot from before the deletion
+ * reached the server doesn't bring one back.
+ */
+const deleting = new Set<number>();
+
+/**
+ * Tasks deleted here (by server id) whose Undo may still come, and the subtask edits that came due
+ * meanwhile (they waited for their subtask's creation): sent after the task is restored, onto the
+ * server's copy, instead of failing against the deleted task.
+ */
+const heldForRestore = new Map<number, { subtaskId: ServerId; patch: SubtaskPatch }[]>();
+
+/** A subtask edit whose task was deleted here: kept for its Undo (false if the task isn't one deleted here). */
+function holdForRestore(taskId: ServerId | TempId, subtaskId: ServerId | TempId, patch: SubtaskPatch): boolean {
+  const held = heldForRestore.get(taskId);
+  if (!held || isTempId(subtaskId) || state.tasks.has(taskId)) return false;
+  held.push({ subtaskId, patch });
+  return true;
+}
+
+/**
+ * The Undo toast of a task deleted here closed without Undo (pressing it is `reason` "action", and
+ * restoring then needs what was held): the task can't be restored from here any more, so nothing is kept for it.
+ */
+function undoWindowClosed(taskId: ServerId, reason: string): void {
+  if (reason !== "action") heldForRestore.delete(taskId);
+}
+
+/** The task deleted here is back: the subtask edits held for it are made again on it (queued when the restore is). */
+async function sendHeldEdits(taskId: ServerId, queued: boolean): Promise<void> {
+  const held = heldForRestore.get(taskId) ?? [];
+  heldForRestore.delete(taskId);
+  for (const { subtaskId, patch } of held) {
+    if (queued) await queueOfflineOp({ method: "PATCH", path: queuedSubtaskPath(subtaskId), body: patch });
+    else void actions.updateSubtask(taskId, subtaskId, patch);
+  }
+}
+
+/** The server's copy of a task this device is still creating, not yet on screen. */
+function isEchoOfCreating(task: Task): boolean {
+  if (task.createdBy !== state.user?.id || state.tasks.has(task.id)) return false;
+  for (const c of creating.values()) if (c.projectId === task.projectId && c.title === task.title) return true;
+  return false;
+}
+
+/** Holds the task back if it is such a copy (keeping the newest); false if it isn't one. */
+function holdEcho(task: Task): boolean {
+  if (!isEchoOfCreating(task)) return false;
+  const held = heldEchoes.get(task.id);
+  if (!held || held.updatedAt <= task.updatedAt) heldEchoes.set(task.id, task);
+  return true;
+}
+
+/** A creation went through or failed: the copies no other creation explains appear (unless already newer here). */
+function stopCreating(tempId: number): void {
+  if (!creating.delete(tempId)) return;
+  for (const task of heldEchoes.values()) {
+    if (isEchoOfCreating(task)) continue;
+    heldEchoes.delete(task.id);
+    set((s) => {
+      const cur = s.tasks.get(task.id);
+      return cur && cur.updatedAt > task.updatedAt ? {} : { tasks: withEntry(s.tasks, task.id, task) };
+    });
+  }
+}
+
+/** The server's answer to a creation, or its copy held back meanwhile if that one is newer (the copy is used up). */
+function latestOf(saved: Task): Task {
+  const echo = heldEchoes.get(saved.id);
+  heldEchoes.delete(saved.id);
+  return echo && echo.updatedAt > saved.updatedAt ? echo : saved;
+}
+
+/** A queued task creation, by its path and body, for `creating`. */
+function queuedCreation(op: OutboxOp): { projectId: number; title: string; subtasks: number } | null {
+  const projectId = Number(/^\/api\/(?:projects|lists)\/(\d+)\/tasks$/.exec(op.path)?.[1]);
+  const body = op.body && typeof op.body === "object" ? op.body : {};
+  const title = "title" in body ? body.title : undefined;
+  const subtasks = "subtasks" in body && Array.isArray(body.subtasks) ? body.subtasks.length : 0;
+  return Number.isInteger(projectId) && typeof title === "string" ? { projectId, title: title.trim(), subtasks } : null;
+}
+
+/** The task a queued op deletes (by the path it is sent to), if it is a deletion. */
+function queuedDeletion(method: string, path: string): number | null {
+  const id = Number(/^\/api\/tasks\/(\d+)$/.exec(path)?.[1]);
+  return method === "DELETE" && Number.isInteger(id) ? id : null;
+}
+
+/** A queued deletion was sent (or turned down): the server's word on the task counts again. */
+function deletionSent(method: string, path: string): void {
+  const id = queuedDeletion(method, path);
+  if (id !== null) deleting.delete(id);
+}
+
+/** Subtasks added to a task whose creation is queued: queued behind it (by temporary id). */
+const queuedSubtasks = new Set<number>();
+
+/** The temporary ids of the subtasks a queued op is to create. */
+function subtaskIdsOf(op: OutboxOp): number[] {
+  return [...(op.tempSubtaskId !== undefined ? [op.tempSubtaskId] : []), ...(op.tempSubtaskIds ?? [])];
+}
+
+/** After a reload: what queued ops still have on their way (a creation's temporary id and echo, a deletion). */
+function rememberQueued(op: OutboxOp): void {
+  const deleted = queuedDeletion(op.method, op.path);
+  if (deleted !== null) deleting.add(deleted);
+  for (const id of subtaskIdsOf(op)) {
+    tempIds.queued(id);
+    queuedSubtasks.add(id);
+  }
+  if (op.tempReminderId !== undefined) tempIds.queued(op.tempReminderId);
+  if (op.tempTaskId === undefined) return;
+  tempIds.queued(op.tempTaskId);
+  const creation = queuedCreation(op);
+  if (!creation) return;
+  creating.set(op.tempTaskId, creation);
+  tempIds.reserve(createdSubtaskId(op.tempTaskId, creation.subtasks - 1)); // the ids of the subtasks it was made with
+}
+
+/**
+ * The temporary ids of a task and of the subtasks it was created with, now that the server has given
+ * them real ones. Those subtasks are in the order they were made, and their temporary ids follow the
+ * task's (one below the other); so each is known by its place, even if some were deleted here since.
+ */
+function settleCreated(tempTaskId: number, saved: Task): void {
+  addedWhileCreating.delete(tempTaskId); // they wait for their own requests' answers
+  tempIds.together(() => {
+    tempIds.settle(tempTaskId, toServerId(saved.id));
+    const count = creating.get(tempTaskId)?.subtasks ?? 0;
+    for (let place = 0; place < count; place++) {
+      const real = saved.subtasks[place];
+      if (real) tempIds.settle(createdSubtaskId(tempTaskId, place), toServerId(real.id));
+    }
+  });
+}
+
+/**
+ * Subtasks added to a task while its creation is on its way, by the task's temporary id: when that
+ * creation ends up queued or refused, so do they, together with it (see `releaseCreated`).
+ */
+const addedWhileCreating = new Map<number, number[]>();
+
+function addingWhileCreating(taskId: number, tempSubId: number): void {
+  if (isTempId(taskId)) addedWhileCreating.set(taskId, [...(addedWhileCreating.get(taskId) ?? []), tempSubId]);
+}
+
+/** Something that happens to a task made on this device (and to its subtasks): tracked, queued to send later, or refused. */
+function releaseCreated(temp: Task, release: "track" | "queued" | "rejected"): void {
+  const added = release === "track" ? [] : (addedWhileCreating.get(temp.id) ?? []);
+  if (release !== "track") addedWhileCreating.delete(temp.id);
+  tempIds.together(() => {
+    tempIds[release](temp.id);
+    for (const st of temp.subtasks) tempIds[release](st.id);
+    // So an edit waiting on one of them is woken in its turn: before a deletion of the task made after it.
+    for (const id of added) tempIds[release](id);
+  });
+}
+
+/**
+ * A request that would name a row the server doesn't have yet (created offline, its creation still
+ * queued): it isn't sent, and the action fails as if offline.
+ */
+function sendable(id: ServerId | TempId): ServerId {
+  if (isTempId(id)) throw new ApiRequestError(t("err.offline"), 409);
+  return id;
+}
+
+/** Dev and test builds (VITE_A1_INVARIANTS=1, set by playwright.config.ts) check the store's invariants on every change; production doesn't. */
+const CHECK_INVARIANTS = import.meta.env.DEV || import.meta.env.VITE_A1_INVARIANTS === "1";
+
+/**
+ * Reports each broken invariant as an uncaught error "a1 invariant: …" (the console shows it, and the
+ * UI tests fail on any) without throwing into whatever action changed the state.
+ */
+function checkInvariants(): void {
+  for (const problem of tempIdViolations(state.tasks.values(), tempIds.unsynced())) reportError(new Error(`a1 invariant: ${problem}`));
+}
+
+/**
+ * Puts a row back as it was after its action failed (`removed`: the action took it off the screen), under
+ * its real id if the server has confirmed it since. Not if the server turned its creation down, nor (for an
+ * edit) if the task was deleted here meanwhile: neither brings it back.
+ */
+function restoreRow(id: number, prev: Task, removed = false): void {
+  const unsynced = tempIds.unsynced();
+  const target = tempIds.resolve(id);
+  if (isTempId(target)) {
+    if (!state.tasks.has(target) && !unsynced.has(target)) return;
+    set((s) => ({ tasks: withEntry(s.tasks, target, prev) }));
+    return;
+  }
+  if (!removed && (!state.tasks.has(target) || deleting.has(target))) return;
+  const row = { ...prev, id: target, subtasks: settledSubtasks(prev.subtasks, unsynced).map((st) => ({ ...st, taskId: target })) };
+  set((s) => ({ tasks: withEntry(s.tasks, target, row) }));
+}
+
+/**
+ * Subtasks from a copy of a row made a while ago: those the server has confirmed since get their real
+ * ids, and those it turned down (no longer on their way) are left out.
+ */
+function settledSubtasks(subtasks: readonly Subtask[], unsynced: ReadonlySet<number>): Subtask[] {
+  return subtasks.flatMap((st) => {
+    if (!isTempId(st.id) || unsynced.has(st.id)) return [st];
+    const real = tempIds.resolve(st.id);
+    return isServerId(real) ? [{ ...st, id: real }] : [];
+  });
+}
+
+/**
+ * Undoes a failed subtask write on the task's row as it is now (under its real id once the server has
+ * confirmed it), not by restoring the copy from before: the server's answers to other writes, live
+ * events and a deletion may have landed since. `bumped` is the `updatedAt` the write gave the row.
+ */
+function undoSubtaskWrite(taskId: number, prev: Task, bumped: number, undo: (subtasks: Subtask[]) => Subtask[]): void {
+  const id = state.tasks.has(taskId) ? taskId : tempIds.resolve(taskId);
+  set((s) => {
+    const cur = s.tasks.get(id);
+    if (!cur) return {};
+    const updatedAt = cur.updatedAt === bumped ? prev.updatedAt : cur.updatedAt;
+    return { tasks: withEntry(s.tasks, id, { ...cur, subtasks: undo(cur.subtasks), updatedAt }) };
+  });
+}
+
+type SubtaskPatch = { title?: string; done?: boolean; position?: number };
+
+/** A subtask edit that is queued: checking the last subtask still completes the task, on the row as it is here. */
+function completeQueuedSubtask(taskId: number, patch: SubtaskPatch): void {
+  const row = state.tasks.get(taskId) ?? state.tasks.get(tempIds.resolve(taskId));
+  if (row) completeWithSubtasks(row, patch);
+}
+
+/**
+ * A task with subtasks is done exactly when all of them are: after a subtask edit, checking the last one
+ * completes the task, unchecking one reopens it (`task`: the row after the edit).
+ */
+function completeWithSubtasks(task: Task, patch: SubtaskPatch): void {
+  if (patch.done === true && !task.done && task.subtasks.length > 0 && task.subtasks.every((st) => st.done)) {
+    actions.checkTask(task.id, true);
+  } else if (patch.done === false && task.done) {
+    actions.checkTask(task.id, false);
+  }
+}
+
+/**
+ * Subtask edits made here: for each field of each subtask (by its server id), the number (in the order
+ * the edits were made) of the latest edit that is sending it. An edit that waited for its subtask's
+ * creation to be answered may find a later edit of the same field already on its way: that one wins.
+ */
+const subtaskWrites = new Map<string, number>();
+let subtaskWriteCount = 0;
+
+/** `patch` without the fields a later edit already sends (null if nothing is left); the rest is now this edit's to send. */
+function claimSubtaskFields(write: number, subtaskId: number, patch: SubtaskPatch): SubtaskPatch | null {
+  const mine: SubtaskPatch = { ...patch };
+  for (const field of Object.keys(patch)) {
+    const key = `${subtaskId}:${field}`;
+    if ((subtaskWrites.get(key) ?? 0) > write) Reflect.deleteProperty(mine, field);
+    else subtaskWrites.set(key, write);
+  }
+  return Object.keys(mine).length > 0 ? mine : null;
+}
+
+/** `patch` without the fields a later edit of the same subtask has taken over (null if nothing is left). */
+function unsupersededSubtaskPatch(write: number, subtaskId: number, patch: SubtaskPatch): SubtaskPatch | null {
+  const left: SubtaskPatch = { ...patch };
+  for (const field of Object.keys(patch)) if (subtaskWrites.get(`${subtaskId}:${field}`) !== write) Reflect.deleteProperty(left, field);
+  return Object.keys(left).length > 0 ? left : null;
+}
+
+/** Undoes a failed subtask edit: the fields it changed go back to what they were (`ids`: the subtask's temporary and real id). */
+function undoSubtaskPatch({ taskId, prev, bumped, ids, patch }: { taskId: number; prev: Task; bumped: number; ids: readonly number[]; patch: SubtaskPatch }): void {
+  const before = prev.subtasks.find((st) => st.id === ids[0]);
+  if (!before) return;
+  const revert = revertedFields(before, patch);
+  undoSubtaskWrite(taskId, prev, bumped, (subtasks) => subtasks.map((st) => (ids.includes(st.id) ? { ...st, ...revert } : st)));
+}
+
+/** The fields of `patch` as `before` had them. */
+function revertedFields(before: Subtask, patch: SubtaskPatch): Partial<Subtask> {
+  return {
+    ...(patch.title !== undefined ? { title: before.title } : {}),
+    ...(patch.done !== undefined ? { done: before.done } : {}),
+    ...(patch.position !== undefined ? { position: before.position } : {}),
+  };
 }
 
 function remapPath(path: string): string {
   return path
     .replace(/^\/api\/lists(?=\/)/, "/api/projects") // queued by the app before lists became projects
-    .replace(/\/tasks\/(-\d+)/, (_, neg: string) => `/tasks/${remapId(Number(neg))}`);
+    .replace(/\/(tasks|subtasks|reminders)\/(-\d+)/, (_, kind: string, neg: string) => `/${kind}/${tempIds.resolve(Number(neg))}`);
 }
 
 /** A body queued before lists became projects, in today's terms (task descriptions are gone). */
@@ -460,53 +718,431 @@ function remapBody(body: unknown): unknown {
   return { ...rest, ...(listId !== undefined && { projectId: listId }), ...(listIds !== undefined && { projectIds: listIds }) };
 }
 
-async function queueOfflineOp(op: Omit<OutboxOp, "opId" | "createdAt">, opId = newOpId()): Promise<void> {
-  await enqueueOutbox({ ...op, opId, createdAt: Date.now() });
-  const count = (await projectOutbox()).length;
-  set({ pendingOps: count, status: "offline" });
+/**
+ * The server's copy of a task, answering a subtask or reminder request, takes the row's place; if the
+ * row is gone meanwhile (deleted here) the answer doesn't bring the task back.
+ */
+function applySavedTask(saved: Task): void {
+  set((s) => {
+    const cur = s.tasks.get(saved.id);
+    return cur ? { tasks: withEntry(s.tasks, saved.id, keepPendingRows(saved, cur, tempIds.unsynced())) } : {};
+  });
+}
+
+/**
+ * Task edits made here, by number in the order they were made: which task (as named then) and which
+ * fields. Kept while an earlier edit is still unanswered, which may need to know it was overtaken.
+ */
+const taskWrites = new Map<number, { id: number; fields: readonly string[] }>();
+const openTaskWrites = new Set<number>();
+let taskWriteCount = 0;
+
+function startTaskWrite(id: number, fields: readonly string[]): number {
+  const write = ++taskWriteCount;
+  taskWrites.set(write, { id, fields });
+  openTaskWrites.add(write);
+  return write;
+}
+
+/** A task edit is over; a refused one (rolled back) overtakes nothing. */
+function endTaskWrite(write: number, rejected: boolean): void {
+  openTaskWrites.delete(write);
+  if (rejected) taskWrites.delete(write);
+  const oldest = Math.min(...openTaskWrites);
+  for (const n of taskWrites.keys()) if (n < oldest) taskWrites.delete(n);
+}
+
+/** `patch` without the fields a later edit of the same task changed again (null if nothing is left). */
+function unsupersededPatch<P extends object>(write: number, targetId: number, patch: P): Partial<P> | null {
+  const later = new Set([...taskWrites].filter(([n, w]) => n > write && tempIds.resolve(w.id) === targetId).flatMap(([, w]) => w.fields));
+  const left: Partial<P> = { ...patch };
+  for (const field of later) Reflect.deleteProperty(left, field);
+  return Object.keys(left).length > 0 ? left : null;
+}
+
+/** The fields of a task being created that edits on their way to the server will change, by the task's temporary id. */
+function editsUnderway(tempTaskId: number, queued: readonly OutboxOp[]): Set<string> {
+  const path = isTempId(tempTaskId) ? queuedTaskPath(tempTaskId) : null;
+  const writes = [...openTaskWrites].map((w) => taskWrites.get(w)).filter((write) => write?.id === tempTaskId);
+  const bodies = queued.filter((op) => op.method === "PATCH" && op.path === path).map((op) => op.body);
+  return new Set([...writes.flatMap((write) => write?.fields ?? []), ...bodies.flatMap((body) => (body && typeof body === "object" ? Object.keys(body) : []))]);
+}
+
+/** Writes being queued right now (not yet counted in `pendingOps`). */
+let queueing = 0;
+/** The last `createdAt` given to a queued op: the outbox sends in this order, so it never repeats. */
+let lastQueuedAt = 0;
+
+/** A `createdAt` after every op already queued, even within the same millisecond. */
+function nextQueuedAt(): number {
+  lastQueuedAt = Math.max(Date.now(), lastQueuedAt + 1);
+  return lastQueuedAt;
+}
+
+/**
+ * A write must wait in the outbox: the device is offline, or earlier writes are still queued or being
+ * sent (sent directly, it would overtake them).
+ */
+function behindOutbox(): boolean {
+  return !navigator.onLine || flushing || queueing > 0 || state.pendingOps > 0;
+}
+
+/**
+ * Queues a write. `offline`: the network is why (the badge says so). Otherwise it only waits for the
+ * writes queued before it, and the outbox is sent now.
+ */
+async function queueOfflineOp(op: Omit<OutboxOp, "opId" | "createdAt">, opId = newOpId(), offline = !navigator.onLine): Promise<void> {
+  queueing++;
+  try {
+    await enqueueOutbox({ ...op, opId, createdAt: nextQueuedAt() });
+    const count = (await projectOutbox()).length;
+    set({ pendingOps: count, ...(offline ? { status: "offline" as const } : {}) });
+  } finally {
+    queueing--;
+  }
+  if (!offline) void flushOutbox();
+}
+
+/**
+ * Queued ops behind a creation that just went through name its task by the server's id from now on,
+ * so a reload (which forgets temporary ids) still sends them to the right task.
+ */
+async function rewriteQueuedPaths(): Promise<void> {
+  for (const op of await projectOutbox()) {
+    const path = remapPath(op.path);
+    if (path === op.path) continue;
+    await enqueueOutbox({ ...op, path });
+    // A deletion queued behind the creation: the server's copy stays hidden until it is sent.
+    const deleted = queuedDeletion(op.method, path);
+    if (deleted !== null) deleting.add(deleted);
+  }
+}
+
+/** A queued task creation went through: the server's task takes the place of the one made here. */
+async function adoptCreatedTask(tempTaskId: number, saved: Task): Promise<void> {
+  const queued = await projectOutbox();
+  const temp = state.tasks.get(tempTaskId);
+  // Subtasks added after the creation was queued are queued behind it, and settle on their own.
+  settleCreated(tempTaskId, saved);
+  const made = keepLocalEdits(latestOf(saved), temp, editsUnderway(tempTaskId, queued), creating.get(tempTaskId)?.subtasks ?? 0);
+  const latest = keepPendingRows(made, temp, tempIds.unsynced());
+  await rewriteQueuedPaths();
+  set((s) => {
+    const next = without(s.tasks, tempTaskId);
+    // Unless it was deleted here while its creation was queued (its deletion is queued behind it).
+    if (!deleting.has(latest.id)) next.set(latest.id, latest);
+    return {
+      tasks: next,
+      ...(s.selectedTaskId === tempTaskId ? { selectedTaskId: saved.id } : {}),
+    };
+  });
+  stopCreating(tempTaskId);
+}
+
+/** The server turned a queued op down: drop it, and whoever waited on the task it would have created. */
+async function dropOp(op: OutboxOp): Promise<void> {
+  await removeOutboxOp(op.opId);
+  deletionSent(op.method, remapPath(op.path));
+  if (op.tempTaskId !== undefined) await dropCreation(op.tempTaskId);
+  for (const id of subtaskIdsOf(op)) dropQueuedSubtask(id);
+  if (op.tempReminderId !== undefined) dropQueuedReminder(op.tempReminderId);
+}
+
+/** A queued reminder won't be added (its task's creation or itself was turned down): it goes. */
+function dropQueuedReminder(tempReminderId: number): void {
+  tempIds.rejected(tempReminderId);
+  set((s) => {
+    const task = [...s.tasks.values()].find((t) => t.reminders.some((r) => r.id === tempReminderId));
+    return task ? { tasks: withEntry(s.tasks, task.id, { ...task, reminders: task.reminders.filter((r) => r.id !== tempReminderId) }) } : {};
+  });
+}
+
+/** A deletion the server says is already done (a retry after its answer was lost): nothing to report. */
+function alreadyDone(op: OutboxOp, err: unknown): boolean {
+  return op.method === "DELETE" && err instanceof ApiRequestError && err.status === 404;
+}
+
+/** Queued ops dropped with a creation the server turned down, while the outbox was being sent: skipped. */
+const droppedWithCreation = new Set<string>();
+
+/** Whether a queued op's path names one of these rows by temporary id. */
+function namesRow(op: OutboxOp, ids: ReadonlySet<number>): boolean {
+  const named = /\/(?:tasks|subtasks|reminders)\/(-\d+)(?:\/|$)/.exec(remapPath(op.path))?.[1];
+  return named !== undefined && ids.has(Number(named));
+}
+
+/**
+ * A queued task creation the server turned down: the row made here goes, with what waited on it
+ * (actions waiting for it are dropped, and so are the ops queued behind it on the task or its subtasks).
+ */
+async function dropCreation(tempTaskId: number): Promise<void> {
+  const made = creating.get(tempTaskId)?.subtasks ?? 0;
+  const rows = new Set([tempTaskId, ...Array.from({ length: made }, (_, place) => createdSubtaskId(tempTaskId, place))]);
+  const behind = (await projectOutbox()).filter((op) => namesRow(op, rows) || subtaskIdsOf(op).some((id) => rows.has(id)) || (op.tempReminderId !== undefined && rows.has(op.tempReminderId)));
+  for (const op of behind) {
+    for (const id of subtaskIdsOf(op)) rows.add(id);
+    if (op.tempReminderId !== undefined) rows.add(op.tempReminderId);
+  }
+  const dependents = (await projectOutbox()).filter((op) => namesRow(op, rows));
+  for (const op of new Set([...behind, ...dependents])) {
+    droppedWithCreation.add(op.opId);
+    await removeOutboxOp(op.opId);
+    for (const id of subtaskIdsOf(op)) queuedSubtasks.delete(id);
+  }
+  tempIds.together(() => {
+    for (const id of rows) tempIds.rejected(id);
+  });
+  set((s) => ({ tasks: without(s.tasks, tempTaskId), ...(s.selectedTaskId === tempTaskId ? { selectedTaskId: null } : {}) }));
+  stopCreating(tempTaskId);
+}
+
+/** A queued subtask won't be created (its task's creation or itself was turned down): it goes. */
+function dropQueuedSubtask(tempSubtaskId: number): void {
+  queuedSubtasks.delete(tempSubtaskId);
+  tempIds.rejected(tempSubtaskId);
+  set((s) => {
+    const task = [...s.tasks.values()].find((t) => t.subtasks.some((st) => st.id === tempSubtaskId));
+    return task ? { tasks: withEntry(s.tasks, task.id, { ...task, subtasks: task.subtasks.filter((st) => st.id !== tempSubtaskId) }) } : {};
+  });
+}
+
+/**
+ * Queued subtasks went through (`tempSubtaskIds`, in the order of the request's titles): the server's task
+ * (with them) takes the row's place, with each subtask as it is here by now (renamed or checked while it
+ * waited: those edits are queued behind it) or without it (deleted here meanwhile: its deletion is queued behind it).
+ */
+function adoptCreatedSubtasks(tempSubtaskIds: readonly number[], res: SubtaskAnswer): void {
+  const created = tempSubtaskIds.map((tempId, place) => ({ tempId, real: res.subtasks[place] }));
+  for (const { tempId, real } of created) {
+    queuedSubtasks.delete(tempId);
+    if (real) tempIds.settle(tempId, toServerId(real.id));
+    else tempIds.rejected(tempId);
+  }
+  const saved = normalizeTask(res.task);
+  set((s) => {
+    const cur = s.tasks.get(saved.id);
+    if (!cur) return {};
+    const subtasks = saved.subtasks.flatMap((st) => {
+      const own = created.find(({ real }) => real?.id === st.id);
+      const mine = own && cur.subtasks.find((x) => x.id === own.tempId);
+      return !own ? [st] : mine ? [{ ...st, title: mine.title, done: mine.done }] : [];
+    });
+    return { tasks: withEntry(s.tasks, saved.id, keepPendingRows({ ...saved, subtasks }, cur, tempIds.unsynced())) };
+  });
+}
+
+/**
+ * Adds subtasks (titles already trimmed) to a task: they show at once with temporary ids, and are sent
+ * with a key that lets the server tell a request sent again (its answer lost with the connection) from a
+ * new add. Offline, behind queued ops or behind its task's creation they are queued, to go with the real id
+ * (also after a reload). `single`: one title, sent as `title` (the apps' shape), not as `titles`.
+ * Returns how many were added (queued ones count), 0 if the server refused them.
+ */
+async function addSubtasksTo(taskId: number, titles: string[], single: boolean): Promise<number> {
+  const prev = state.tasks.get(taskId);
+  if (!prev) return 0;
+  const tempSubIds = titles.map(() => tempIds.next());
+  const maxPos = prev.subtasks.reduce((m, s) => Math.max(m, s.position), 0);
+  const optimistic: Subtask[] = titles.map((title, place) => ({ id: tempSubIds[place] ?? 0, taskId, title, done: false, position: maxPos + (place + 1) * 1024 }));
+  const bumped = Date.now();
+  for (const id of tempSubIds) {
+    tempIds.track(id);
+    addingWhileCreating(taskId, id);
+  }
+  set((s) => ({ tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: [...prev.subtasks, ...optimistic], updatedAt: bumped }) }));
+  const parentId = await tempIds.whenConfirmed(taskId);
+  if (parentId === null) {
+    tempIds.together(() => tempSubIds.forEach((id) => tempIds.rejected(id)));
+    return 0;
+  }
+  const opId = newOpId();
+  const body = { ...(single ? { title: titles[0] } : { titles }), clientOpId: opId };
+  const queue = async (offline?: boolean) => {
+    tempIds.together(() => tempSubIds.forEach((id) => tempIds.queued(id)));
+    for (const id of tempSubIds) queuedSubtasks.add(id);
+    await queueOfflineOp({ method: "POST", path: queuedTaskPath(parentId, "subtasks"), body, tempSubtaskIds: tempSubIds }, opId, offline);
+    return titles.length;
+  };
+  // Offline, behind queued ops, or its task's creation is queued: so are the subtasks (behind the creation, sent with the real id).
+  if (behindOutbox() || isTempId(parentId)) return queue();
+  try {
+    const res = await api<SubtaskAnswer>("POST", taskPath(sendable(parentId), "subtasks"), body);
+    tempIds.together(() => tempSubIds.forEach((id, place) => { const real = res.subtasks[place]; if (real) tempIds.settle(id, toServerId(real.id)); }));
+    applySavedTask(normalizeTask(res.task));
+    return res.subtasks.length;
+  } catch (err) {
+    // Sent again when the connection is back, with the same key: if it had gone through, the server answers with those subtasks.
+    if (isNetworkError(err)) return queue(true);
+    tempIds.together(() => tempSubIds.forEach((id) => tempIds.rejected(id)));
+    undoSubtaskWrite(taskId, prev, bumped, (subtasks) => subtasks.filter((st) => !tempSubIds.some((id) => id === st.id)));
+    fail(err);
+    return 0;
+  }
+}
+
+type SubtaskAnswer = { task: Task; subtasks: Subtask[] };
+/** What the server answers to a queued op. */
+type QueuedAnswer = Task | SubtaskAnswer | ReminderAnswer | PromotionAnswer | ProjectPrefs | { ok: boolean } | void;
+
+/** A queued op on a subtask, or a reminder on a task, whose creation was turned down: nowhere to go (its path still names a temporary id). */
+function orphanedSubtask(op: OutboxOp, path: string): boolean {
+  return (subtaskIdsOf(op).length > 0 && /\/-\d+(?:\/|$)/.test(path)) || /^\/api\/subtasks\/-\d+(?:\/|$)/.test(path) || /^\/api\/tasks\/-\d+\/reminders$/.test(path) || /^\/api\/reminders\/-\d+(?:\/|$)/.test(path);
+}
+
+/** A queued creation (of a task or of a subtask) went through: the server's rows take the place of the ones made here. */
+async function adoptAnswer(op: OutboxOp, res: QueuedAnswer): Promise<void> {
+  if (op.tempTaskId !== undefined && res && typeof res === "object" && "id" in res) await adoptCreatedTask(op.tempTaskId, normalizeTask(res));
+  if (subtaskIdsOf(op).length > 0 && isSubtaskAnswer(res)) {
+    adoptCreatedSubtasks(subtaskIdsOf(op), res);
+    await rewriteQueuedPaths();
+  }
+  if (isReminderAnswer(res)) {
+    if (op.tempReminderId !== undefined) tempIds.settle(op.tempReminderId, toServerId(res.reminder.id));
+    adoptReminders(normalizeTask(res.task));
+    await rewriteQueuedPaths();
+  }
+  if (isPromotionAnswer(res)) showPromotion(res);
+}
+
+type ReminderAnswer = { task: Task; reminder: TaskReminder };
+
+/** The reminder with this id as the page shows it, and its task. */
+function reminderOf(reminderId: number): { task: Task; reminder: TaskReminder } | null {
+  for (const task of state.tasks.values()) {
+    const reminder = task.reminders.find((r) => r.id === reminderId);
+    if (reminder) return { task, reminder };
+  }
+  return null;
+}
+
+/** Shows a task's reminders changed (before the server says so). */
+function showReminders(taskId: number, change: (reminders: TaskReminder[]) => TaskReminder[]): void {
+  set((s) => {
+    const task = s.tasks.get(taskId);
+    return task ? { tasks: withEntry(s.tasks, taskId, { ...task, reminders: change(task.reminders) }) } : {};
+  });
+}
+
+/** The server turned a change of this reminder down: it is shown as it was. */
+function putBackReminder(taskId: number, was: TaskReminder): void {
+  showReminders(taskId, (rs) => (rs.some((r) => r.id === was.id) ? rs.map((r) => (r.id === was.id ? was : r)) : [...rs, was]));
+}
+
+/** What the server will make of a reminder to add, as far as can be told here (the server's own answer replaces it). */
+function guessedReminder(task: Task, id: number, input: ReminderInput): TaskReminder {
+  const offset = input.offsetMinutes ?? null;
+  const due = task.dueDate ? Date.parse(`${task.dueDate}T${task.dueTime ?? "09:00"}`) : Number.NaN;
+  const remindAt = input.remindAt ?? (Number.isNaN(due) ? Date.now() + 60_000 : due - (offset ?? 0) * 60_000);
+  return { id, taskId: task.id, offsetMinutes: input.remindAt === undefined ? offset : null, remindAt, sentAt: null };
+}
+
+/** Queues a reminder to add (to a task by its server or temporary id), shown at once with a temporary id of its own. */
+async function queueReminder(taskId: number, targetId: ServerId | TempId, input: ReminderInput): Promise<void> {
+  const task = state.tasks.get(taskId);
+  const tempReminderId = tempIds.next();
+  // The key lets the server tell a request sent again (its answer lost with the connection) from a new add.
+  const opId = newOpId();
+  tempIds.queued(tempReminderId);
+  if (task) showReminders(taskId, (rs) => [...rs, guessedReminder(task, tempReminderId, input)]);
+  await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "reminders"), body: { ...input, clientOpId: opId }, tempReminderId }, opId);
+}
+type PromotionAnswer = { parentTask: Task; task: Task };
+
+function isReminderAnswer(res: unknown): res is ReminderAnswer {
+  return typeof res === "object" && res !== null && "task" in res && "reminder" in res;
+}
+
+function isPromotionAnswer(res: unknown): res is PromotionAnswer {
+  return typeof res === "object" && res !== null && "task" in res && "parentTask" in res;
+}
+
+/** A queued reminder add, snooze or deletion went through: the task has the server's reminders now (those added here and still queued, and whatever else was edited here since, stay). */
+function adoptReminders(saved: Task): void {
+  set((s) => {
+    const cur = s.tasks.get(saved.id);
+    return cur ? { tasks: withEntry(s.tasks, saved.id, keepReminders({ ...cur, reminders: saved.reminders }, cur, tempIds.unsynced())) } : {};
+  });
+}
+
+/** A subtask became a task: the server's copy of its task, and the new task, take their places (if the parent is still here). */
+function showPromotion(res: PromotionAnswer): void {
+  const parent = normalizeTask(res.parentTask);
+  const created = normalizeTask(res.task);
+  set((s) => {
+    const next = new Map(s.tasks);
+    const cur = next.get(parent.id);
+    if (cur) next.set(parent.id, keepPendingRows(parent, cur, tempIds.unsynced()));
+    next.set(created.id, created);
+    return { tasks: next };
+  });
+  toast.success(t("subtask.promoted"), { description: created.title });
+}
+
+function isSubtaskAnswer(res: unknown): res is SubtaskAnswer {
+  return typeof res === "object" && res !== null && "task" in res && "subtasks" in res && Array.isArray(res.subtasks);
+}
+
+/** Something was queued while the outbox was being sent: read it again before stopping. */
+let flushAgain = false;
+
+function takeFlushAgain(): boolean {
+  const again = flushAgain;
+  flushAgain = false;
+  return again;
 }
 
 async function flushOutbox(): Promise<boolean> {
+  if (flushing) flushAgain = true;
   if (flushing || !navigator.onLine) return false;
   flushing = true;
   let flushedAny = false;
   try {
-    const ops = await projectOutbox();
-    set({ pendingOps: ops.length });
-    for (const op of ops) {
-      const path = remapPath(op.path);
-      try {
-        const res = await api<Task | ProjectPrefs | { ok: boolean } | void>(op.method, path, remapBody(op.body));
-        if (op.tempTaskId !== undefined && res && typeof res === "object" && "id" in res) {
-          const saved = res as Task;
-          tempIdMap.set(op.tempTaskId, saved.id);
-          set((s) => {
-            const next = without(s.tasks, op.tempTaskId!);
-            next.set(saved.id, saved);
-            return {
-              tasks: next,
-              ...(s.selectedTaskId === op.tempTaskId ? { selectedTaskId: saved.id } : {}),
-            };
-          });
-        }
-        await removeOutboxOp(op.opId);
-        flushedAny = true;
-      } catch (err) {
-        if (err instanceof UnauthorizedError) return false;
-        if (isNetworkError(err)) {
-          set({ status: "offline" });
-          return false;
-        }
-        // Server rejected with 4xx (e.g. task already deleted): drop bad op so queue doesn't jam.
-        await removeOutboxOp(op.opId);
-      }
-      const remaining = (await projectOutbox()).length;
-      set({ pendingOps: remaining });
-    }
+    flushAgain = false;
+    do {
+      const sent = await flushQueued();
+      if (sent === null) return false;
+      flushedAny ||= sent;
+    } while (takeFlushAgain());
     return flushedAny;
   } finally {
     flushing = false;
   }
+}
+
+/** One pass over the outbox, oldest first: whether anything went through, or null if it stopped (offline, signed out). */
+async function flushQueued(): Promise<boolean | null> {
+  let flushedAny = false;
+  droppedWithCreation.clear();
+  const ops = await projectOutbox();
+  for (const op of ops) lastQueuedAt = Math.max(lastQueuedAt, op.createdAt);
+  set({ pendingOps: ops.length });
+  for (const op of ops) {
+    if (droppedWithCreation.has(op.opId)) continue;
+    const path = remapPath(op.path);
+    if (orphanedSubtask(op, path)) {
+      await dropOp(op);
+      continue;
+    }
+    try {
+      const res = await api<QueuedAnswer>(op.method, path, remapBody(op.body));
+      await adoptAnswer(op, res);
+      await removeOutboxOp(op.opId);
+      deletionSent(op.method, path);
+      flushedAny = true;
+    } catch (err) {
+      if (err instanceof UnauthorizedError) return null;
+      if (isNetworkError(err)) {
+        set({ status: "offline" });
+        return null;
+      }
+      // Server rejected with 4xx (e.g. task already deleted): drop bad op so queue doesn't jam.
+      await dropOp(op);
+      if (!alreadyDone(op, err)) fail(err); // say why, as when online (nothing is rolled back: what was shown stays as the server's copy corrects it)
+    }
+    const remaining = (await projectOutbox()).length;
+    set({ pendingOps: remaining });
+  }
+  return flushedAny;
 }
 
 // ---------- sync ----------
@@ -529,46 +1165,24 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
   if (startView && !fromCache) startViewPending = false;
   // The server says "last" but the cache had jumped to another view: go back to the last project.
   const undoCachedStart = !fromCache && startView === "last" && startViewFromCache !== null && startViewFromCache !== "last";
+  // The server's list is the truth for the copies held back too: those it no longer has are gone.
+  const snapIds = new Set(snap.tasks.map((t) => t.id));
+  if (!fromCache) for (const id of heldEchoes.keys()) if (!snapIds.has(id)) heldEchoes.delete(id);
+  const fresh = snap.tasks.map(normalizeTask).filter((task) => !deleting.has(task.id) && !holdEcho(task));
   set((s) => {
-    // Keep any offline-created optimistic tasks (negative ids) until outbox finishes flushing.
-    const tasks = new Map(snap.tasks.map((t) => [t.id, normalizeTask(t)]));
-    for (const [id, t] of s.tasks) if (id < 0 && !tasks.has(id)) tasks.set(id, normalizeTask(t));
+    // Keep tasks made on this device (negative ids) only while the server is still to confirm them.
+    const tasks = mergeSnapshotTasks(fresh, s.tasks, tempIds.unsynced());
 
     const preferred = route.kind === "project" && projects.has(route.projectId) ? route.projectId : s.currentProjectId;
     const nextCurrent = preferred !== null && projects.has(preferred) ? preferred : firstProjectId(projects);
     const isPhone = typeof matchMedia === "function" && matchMedia("(max-width: 767px)").matches;
     const defaultView: ActiveView = isPhone && route.kind === "default" ? "projects" : "project";
-    const nextView: ActiveView =
-      route.kind === "oauth-authorize"
-        ? "oauth-authorize"
-        : startView && startView !== "last"
-          ? startView
-          : undoCachedStart
-            ? defaultView
-            : route.kind === "join"
-              ? "join"
-              : route.kind === "admin"
-                ? (snap.user.superAdmin ? "admin" : "profile")
-              : route.kind === "settings"
-                ? "settings"
-                : route.kind === "note"
-                  ? "note"
-                  : route.kind === "custom-view"
-                  ? "custom-view"
-                  : route.kind === "links"
-                    ? "links"
-                    : s.view === "projects" ||
-                    s.view === "today" ||
-                    s.view === "upcoming" ||
-                    s.view === "all" ||
-                    s.view === "assigned" ||
-                    s.view === "search" ||
-                    s.view === "notes" ||
-                    s.view === "note" ||
-                    s.view === "custom-view" ||
-                    s.view === "settings"
-                  ? s.view
-                  : defaultView;
+    const nextView = snapshotView(route, s.view, {
+      startView,
+      undoCachedStart,
+      superAdmin: Boolean(snap.user.superAdmin),
+      fallback: defaultView,
+    });
     // JSON object keys arrive as strings.
     const users = new Map<number, Profile>(
       Object.entries((snap.users ?? {}) as Record<string, Profile | string>).map(([id, p]) => [Number(id), toProfile(Number(id), p)]),
@@ -600,7 +1214,7 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
       currentProjectId: nextCurrent,
     };
   });
-  if (syncUrl) syncRouteUrl(currentRouteTarget(state), { replace: true });
+  if (syncUrl) syncRouteUrl(routeTargetOf(state), { replace: true });
 }
 
 let tzSyncedForUser: number | null = null;
@@ -644,7 +1258,7 @@ function removeProject(projectId: number): void {
     };
   });
   if (state.phase === "ready" && state.view === "project") {
-    syncRouteUrl(currentRouteTarget(state), { replace: true });
+    syncRouteUrl(routeTargetOf(state), { replace: true });
   }
 }
 
@@ -684,9 +1298,10 @@ function connect(): void {
 
   on(source, "task", ({ task: raw }) => {
     const task = normalizeTask(raw);
+    if (deleting.has(task.id) || holdEcho(task)) return;
     const prev = state.tasks.get(task.id);
     if (prev && prev.updatedAt > task.updatedAt) return; // stale echo
-    set((s) => ({ tasks: withEntry(s.tasks, task.id, task) }));
+    set((s) => ({ tasks: withEntry(s.tasks, task.id, keepPendingRows(task, prev, tempIds.unsynced())) }));
     if (!task.done) stopSettling(task.id);
     if (prev && prev.done !== task.done) flash(task.id);
     if (prev && !prev.done && task.done && task.completedBy !== state.user?.id && !prefsOf(task.projectId).muted) {
@@ -712,17 +1327,22 @@ function connect(): void {
       const next = new Map(s.tasks);
       for (const raw of tasks) {
         const task = normalizeTask(raw);
+        if (deleting.has(task.id) || holdEcho(task)) continue;
         const prev = next.get(task.id);
         if (prev && prev.updatedAt > task.updatedAt) continue;
-        next.set(task.id, task);
+        next.set(task.id, keepPendingRows(task, prev, tempIds.unsynced()));
         if (!task.done) stopSettling(task.id);
       }
       return { tasks: next };
     });
   });
-  on(source, "task-removed", ({ taskId }) => set((s) => ({ tasks: without(s.tasks, taskId) })));
+  on(source, "task-removed", ({ taskId }) => {
+    heldEchoes.delete(taskId);
+    set((s) => ({ tasks: without(s.tasks, taskId) }));
+  });
   on(source, "tasks-removed", ({ taskIds }) => {
     const drop = new Set(taskIds);
+    for (const id of drop) heldEchoes.delete(id);
     set((s) => {
       const next = new Map(s.tasks);
       for (const id of drop) next.delete(id);
@@ -787,7 +1407,14 @@ function signedOut(): void {
   // The next person to sign in on this device starts at the projects, not on this account's screen.
   storageSet("projectId", "");
   if (location.pathname.startsWith("/settings")) syncRouteUrl({ kind: "default" }, { replace: true });
-  tempIdMap.clear();
+  tempIds.clear();
+  creating.clear();
+  queuedSubtasks.clear();
+  subtaskWrites.clear();
+  heldForRestore.clear();
+  addedWhileCreating.clear();
+  heldEchoes.clear();
+  deleting.clear();
   void clearOfflineData();
   set({
     phase: "signed-out",
@@ -899,8 +1526,6 @@ function startSettling(id: number): void {
 
 // ---------- helpers ----------
 
-let nextTempId = -1;
-
 function nextLocalTaskPosition(projectId: number): number {
   let max = 0;
   for (const t of state.tasks.values()) if (t.projectId === projectId && t.position > max) max = t.position;
@@ -937,11 +1562,68 @@ async function finishPendingInvite(): Promise<void> {
   }
 }
 
+/** What `updateTaskWithResult` can change on a task. */
+type TaskPatch = {
+  done?: boolean;
+  title?: string;
+  projectId?: number;
+  position?: number;
+  dueDate?: string | null;
+  dueTime?: string | null;
+  dueTz?: string | null;
+  priority?: TaskPriority;
+  recurrence?: RecurrenceRule | null;
+  reminders?: ReminderInput[];
+  assignedTo?: number | null;
+};
+
+type TaskUpdate = { id: number; prev: Task; optimistic: Task; patch: TaskPatch; write: number };
+type TaskUpdateResult = { result: { task: Task; nextTask?: Task } | null; rejected: boolean };
+
+/** Sends a task edit (`updateTaskWithResult`, its row already updated here); `rejected`: it was refused and rolled back. */
+async function sendTaskEdit({ id, prev, optimistic, patch, write }: TaskUpdate): Promise<TaskUpdateResult> {
+  // A task still being created waits for its real id; one queued offline is queued behind its creation.
+  const targetId = await tempIds.whenConfirmed(id);
+  if (targetId === null) return { result: null, rejected: true };
+  if (behindOutbox() || isTempId(targetId)) {
+    await queueOfflineOp({ method: "PATCH", path: queuedTaskPath(targetId), body: patch });
+    return { result: { task: optimistic }, rejected: false };
+  }
+  try {
+    const savedRaw = await api<TaskPatchResponse>("PATCH", taskPath(targetId), patch);
+    const { nextTask: rawNext, ...savedBase } = savedRaw;
+    const saved = normalizeTask(savedBase);
+    const nextTask = rawNext ? normalizeTask(rawNext) : undefined;
+    set((s) => {
+      const next = new Map(s.tasks);
+      const cur = next.get(saved.id);
+      // Not if the row is gone meanwhile (deleted here): the answer doesn't bring it back.
+      if (cur && cur.updatedAt <= saved.updatedAt) next.set(saved.id, saved);
+      if (nextTask) next.set(nextTask.id, nextTask);
+      return { tasks: next };
+    });
+    return { result: { task: saved, ...(nextTask ? { nextTask } : {}) }, rejected: false };
+  } catch (err) {
+    if (isNetworkError(err)) {
+      // The request may have gone through before the connection dropped, and a later edit of the
+      // same fields may have too: send again only what nothing later has changed since.
+      const retry = unsupersededPatch(write, targetId, patch);
+      if (retry) await queueOfflineOp({ method: "PATCH", path: queuedTaskPath(targetId), body: retry }, newOpId(), true);
+      return { result: { task: optimistic }, rejected: false };
+    }
+    restoreRow(id, prev);
+    if (!prev.done) stopSettling(id);
+    fail(err);
+    return { result: null, rejected: true };
+  }
+}
+
 // ---------- actions ----------
 
 export const actions = {
   async boot(): Promise<void> {
     const [cached, queued] = await Promise.all([loadCachedSnapshot(), projectOutbox()]);
+    for (const op of queued) rememberQueued(op);
     if (cached) {
       applySnapshot(cached, { syncUrl: false, fromCache: true });
       set({ pendingOps: queued.length, status: navigator.onLine ? "connecting" : "offline" });
@@ -1308,7 +1990,7 @@ export const actions = {
       tags?: string[];
     } = {},
   ): Promise<boolean> {
-    const tempId = nextTempId--;
+    const tempId = tempIds.next();
     const opId = newOpId();
     const now = Date.now();
     const position = nextLocalTaskPosition(projectId);
@@ -1319,7 +2001,7 @@ export const actions = {
     const recurrence = opts.recurrence ?? null;
     const assignedTo = opts.assignedTo ?? null;
     const optimisticSubtasks: Subtask[] = (opts.subtasks ?? []).map((st, i) => ({
-      id: nextTempId--,
+      id: tempIds.next(),
       taskId: tempId,
       title: st,
       done: false,
@@ -1347,6 +2029,8 @@ export const actions = {
       createdAt: now,
       updatedAt: now,
     };
+    releaseCreated(optimistic, "track");
+    creating.set(tempId, { projectId, title: title.trim(), subtasks: optimisticSubtasks.length });
     set((s) => ({ tasks: withEntry(s.tasks, tempId, optimistic) }));
     const body = {
       title,
@@ -1361,29 +2045,40 @@ export const actions = {
       ...(assignedTo !== null ? { assignedTo } : {}),
       clientOpId: opId,
     };
-    if (!navigator.onLine) {
+    if (behindOutbox()) {
       await queueOfflineOp({ method: "POST", path: `/api/projects/${projectId}/tasks`, body, tempTaskId: tempId }, opId);
+      releaseCreated(optimistic, "queued");
       return true;
     }
     try {
-      const task = normalizeTask(await api<Task>("POST", `/api/projects/${projectId}/tasks`, body));
-      tempIdMap.set(tempId, task.id);
+      const answer = normalizeTask(await api<Task>("POST", `/api/projects/${projectId}/tasks`, body));
+      settleCreated(tempId, answer);
+      const here = state.tasks.get(tempId);
+      const made = keepLocalEdits(latestOf(answer), here, editsUnderway(tempId, []), optimisticSubtasks.length);
+      const task = keepPendingRows(made, here, tempIds.unsynced());
+      // Deleted here while it was being created: the deletion waited for this answer and is on its way.
+      const deletedHere = !state.tasks.has(tempId);
+      if (deletedHere) deleting.add(task.id);
       set((s) => {
         const next = without(s.tasks, tempId);
         const cur = next.get(task.id);
-        if (!cur || cur.updatedAt <= task.updatedAt) next.set(task.id, task);
+        if (!deletedHere && (!cur || cur.updatedAt <= task.updatedAt)) next.set(task.id, task);
         return {
           tasks: next,
           ...(s.selectedTaskId === tempId ? { selectedTaskId: task.id } : {}),
         };
       });
+      stopCreating(tempId);
       return true;
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "POST", path: `/api/projects/${projectId}/tasks`, body, tempTaskId: tempId }, opId);
+        await queueOfflineOp({ method: "POST", path: `/api/projects/${projectId}/tasks`, body, tempTaskId: tempId }, opId, true);
+        releaseCreated(optimistic, "queued");
         return true;
       }
+      releaseCreated(optimistic, "rejected");
       set((s) => ({ tasks: without(s.tasks, tempId) }));
+      stopCreating(tempId);
       fail(err);
       return false;
     }
@@ -1414,12 +2109,14 @@ export const actions = {
       if (!result || !done) return;
       if (originalRecurrence && result.nextTask) {
         const nextDueLabel = result.nextTask.dueDate ? formatDueDate(result.nextTask.dueDate).label : "";
-        const nextId = result.nextTask.id;
+        // The server's ids (the row may have been created on this device a moment ago).
+        const taskId = toServerId(result.task.id);
+        const nextId = toServerId(result.nextTask.id);
         toast.success(tf("repeat.nextToast", { date: nextDueLabel }), {
           description: task.title,
           action: {
             label: t("task.restore"),
-            onAction: () => void actions.undoRecurrence(id, nextId, originalRecurrence),
+            onAction: () => void actions.undoRecurrence(taskId, nextId, originalRecurrence),
           },
         });
         return;
@@ -1435,9 +2132,9 @@ export const actions = {
     });
   },
 
-  async undoRecurrence(taskId: number, nextTaskId: number | null, recurrence: RecurrenceRule): Promise<void> {
+  async undoRecurrence(taskId: ServerId, nextTaskId: ServerId | null, recurrence: RecurrenceRule): Promise<void> {
     try {
-      const res = await api<{ task: Task; removedTaskId: number | null }>("POST", `/api/tasks/${taskId}/undo-recurrence`, {
+      const res = await api<{ task: Task; removedTaskId: number | null }>("POST", taskPath(taskId, "undo-recurrence"), {
         nextTaskId,
         recurrence,
       });
@@ -1477,19 +2174,7 @@ export const actions = {
 
   async updateTaskWithResult(
     id: number,
-    patch: {
-      done?: boolean;
-      title?: string;
-      projectId?: number;
-      position?: number;
-      dueDate?: string | null;
-      dueTime?: string | null;
-      dueTz?: string | null;
-      priority?: TaskPriority;
-      recurrence?: RecurrenceRule | null;
-      reminders?: ReminderInput[];
-      assignedTo?: number | null;
-    },
+    patch: TaskPatch,
   ): Promise<{ task: Task; nextTask?: Task } | null> {
     const prev = state.tasks.get(id);
     if (!prev || !state.user) return null;
@@ -1506,92 +2191,58 @@ export const actions = {
       updatedAt: Date.now(),
     };
     set((s) => ({ tasks: withEntry(s.tasks, id, optimistic) }));
-    const targetId = remapId(id);
-    if (!navigator.onLine || targetId < 0) {
-      await queueOfflineOp({ method: "PATCH", path: `/api/tasks/${targetId}`, body: patch });
-      return { task: optimistic };
-    }
-    try {
-      const savedRaw = await api<TaskPatchResponse>("PATCH", `/api/tasks/${targetId}`, patch);
-      const { nextTask: rawNext, ...savedBase } = savedRaw;
-      const saved = normalizeTask(savedBase);
-      const nextTask = rawNext ? normalizeTask(rawNext) : undefined;
-      set((s) => {
-        const next = new Map(s.tasks);
-        const cur = next.get(saved.id);
-        if (!cur || cur.updatedAt <= saved.updatedAt) next.set(saved.id, saved);
-        if (nextTask) next.set(nextTask.id, nextTask);
-        return { tasks: next };
-      });
-      return { task: saved, ...(nextTask ? { nextTask } : {}) };
-    } catch (err) {
-      if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "PATCH", path: `/api/tasks/${targetId}`, body: patch });
-        return { task: optimistic };
-      }
-      set((s) => ({ tasks: withEntry(s.tasks, id, prev) }));
-      if (!prev.done) stopSettling(id);
-      fail(err);
-      return null;
-    }
+    const write = startTaskWrite(id, Object.keys(patch));
+    const { result, rejected } = await sendTaskEdit({ id, prev, optimistic, patch, write });
+    endTaskWrite(write, rejected);
+    return result;
   },
 
   // ---------- subtasks ----------
 
   async addSubtask(taskId: number, title: string): Promise<boolean> {
     const clean = title.trim();
-    if (!clean) return false;
-    const prev = state.tasks.get(taskId);
-    if (!prev) return false;
-    const tempSubId = nextTempId--;
-    const maxPos = prev.subtasks.reduce((m, s) => Math.max(m, s.position), 0);
-    const optimisticSub: Subtask = { id: tempSubId, taskId, title: clean, done: false, position: maxPos + 1024 };
-    set((s) => ({ tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: [...prev.subtasks, optimisticSub], updatedAt: Date.now() }) }));
-    try {
-      const res = await api<{ task: Task }>("POST", `/api/tasks/${remapId(taskId)}/subtasks`, { title: clean });
-      const saved = normalizeTask(res.task);
-      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
-      return true;
-    } catch (err) {
-      set((s) => ({ tasks: withEntry(s.tasks, taskId, prev) }));
-      fail(err);
-      return false;
-    }
+    return clean ? (await addSubtasksTo(taskId, [clean], true)) > 0 : false;
   },
 
   async addSubtasksBulk(taskId: number, titles: string[]): Promise<number> {
     const clean = titles.map((x) => x.trim()).filter(Boolean);
-    if (clean.length === 0) return 0;
-    try {
-      const res = await api<{ task: Task; subtasks: Subtask[] }>("POST", `/api/tasks/${remapId(taskId)}/subtasks`, { titles: clean });
-      const saved = normalizeTask(res.task);
-      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
-      return res.subtasks.length;
-    } catch (err) {
-      fail(err);
-      return 0;
-    }
+    return clean.length === 0 ? 0 : addSubtasksTo(taskId, clean, false);
   },
 
   async updateSubtask(taskId: number, subtaskId: number, patch: { title?: string; done?: boolean; position?: number }): Promise<boolean> {
     const prev = state.tasks.get(taskId);
     if (!prev) return false;
+    const write = ++subtaskWriteCount;
     const updatedSubs = prev.subtasks.map((st) => (st.id === subtaskId ? { ...st, ...patch } : st));
-    set((s) => ({ tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: updatedSubs, updatedAt: Date.now() }) }));
+    const bumped = Date.now();
+    set((s) => ({ tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: updatedSubs, updatedAt: bumped }) }));
+    const targetId = await tempIds.whenConfirmed(subtaskId);
+    if (targetId === null) return false;
+    const sending = claimSubtaskFields(write, targetId, patch);
+    if (!sending) return true; // a later edit of the same fields is on its way
+    if (holdForRestore(tempIds.resolve(taskId), targetId, sending)) return true; // its task was deleted here meanwhile
+    // Offline, behind queued ops, or its task's creation is queued: this is queued too (behind the creation, sent with the real id).
+    if (behindOutbox() || isTempId(targetId)) {
+      await queueOfflineOp({ method: "PATCH", path: queuedSubtaskPath(targetId), body: sending });
+      completeQueuedSubtask(taskId, patch);
+      return true;
+    }
     try {
-      const res = await api<{ task: Task }>("PATCH", `/api/subtasks/${subtaskId}`, patch);
+      const res = await api<{ task: Task }>("PATCH", subtaskPath(sendable(targetId)), sending);
       const saved = normalizeTask(res.task);
-      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
-      // A task with subtasks is done exactly when all of them are: checking the last one completes it,
-      // unchecking one reopens it.
-      if (patch.done === true && !saved.done && saved.subtasks.length > 0 && saved.subtasks.every((st) => st.done)) {
-        actions.checkTask(saved.id, true);
-      } else if (patch.done === false && saved.done) {
-        actions.checkTask(saved.id, false);
-      }
+      applySavedTask(saved);
+      completeWithSubtasks(saved, patch);
       return true;
     } catch (err) {
-      set((s) => ({ tasks: withEntry(s.tasks, taskId, prev) }));
+      if (isNetworkError(err)) {
+        // The request may have gone through before the connection dropped, and a later edit of the same
+        // fields may have too: send again only what nothing later has changed since.
+        const retry = unsupersededSubtaskPatch(write, targetId, sending);
+        if (retry) await queueOfflineOp({ method: "PATCH", path: queuedSubtaskPath(targetId), body: retry }, newOpId(), true);
+        completeQueuedSubtask(taskId, patch);
+        return true;
+      }
+      undoSubtaskPatch({ taskId, prev, bumped, ids: [subtaskId, targetId], patch });
       fail(err);
       return false;
     }
@@ -1600,31 +2251,48 @@ export const actions = {
   async deleteSubtask(taskId: number, subtaskId: number): Promise<void> {
     const prev = state.tasks.get(taskId);
     if (!prev) return;
+    const bumped = Date.now();
     set((s) => ({
-      tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: prev.subtasks.filter((st) => st.id !== subtaskId), updatedAt: Date.now() }),
+      tasks: withEntry(s.tasks, taskId, { ...prev, subtasks: prev.subtasks.filter((st) => st.id !== subtaskId), updatedAt: bumped }),
     }));
+    const targetId = await tempIds.whenConfirmed(subtaskId);
+    if (targetId === null) return;
+    if (behindOutbox() || isTempId(targetId)) {
+      await queueOfflineOp({ method: "DELETE", path: queuedSubtaskPath(targetId) });
+      return;
+    }
     try {
-      const res = await api<{ task: Task }>("DELETE", `/api/subtasks/${subtaskId}`);
+      const res = await api<{ task: Task }>("DELETE", subtaskPath(sendable(targetId)));
       const saved = normalizeTask(res.task);
-      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      applySavedTask(saved);
     } catch (err) {
-      set((s) => ({ tasks: withEntry(s.tasks, taskId, prev) }));
+      if (isNetworkError(err)) {
+        // Sent again when the connection is back (if it had gone through, the server says "not found" and the op is dropped).
+        await queueOfflineOp({ method: "DELETE", path: queuedSubtaskPath(targetId) }, newOpId(), true);
+        return;
+      }
+      const index = prev.subtasks.findIndex((st) => st.id === subtaskId);
+      const before = prev.subtasks[index];
+      if (before) {
+        const back = { ...before, id: targetId };
+        undoSubtaskWrite(taskId, prev, bumped, (subtasks) =>
+          subtasks.some((st) => st.id === back.id) ? subtasks : [...subtasks.slice(0, index), back, ...subtasks.slice(index)],
+        );
+      }
       fail(err);
     }
   },
 
-  async promoteSubtask(taskId: number, subtaskId: number): Promise<void> {
+  async promoteSubtask(_taskId: number, subtaskId: number): Promise<void> {
+    const targetId = await tempIds.whenConfirmed(subtaskId);
+    if (targetId === null) return;
+    // Offline, behind queued ops, or its subtask's creation is queued: so is this (behind the creation, sent with the real id); the task appears when the server answers.
+    if (behindOutbox() || isTempId(targetId)) {
+      await queueOfflineOp({ method: "POST", path: queuedSubtaskPath(targetId, "promote") });
+      return;
+    }
     try {
-      const res = await api<{ parentTask: Task; task: Task }>("POST", `/api/subtasks/${subtaskId}/promote`);
-      const parent = normalizeTask(res.parentTask);
-      const created = normalizeTask(res.task);
-      set((s) => {
-        const next = new Map(s.tasks);
-        next.set(parent.id, parent);
-        next.set(created.id, created);
-        return { tasks: next };
-      });
-      toast.success(t("subtask.promoted"), { description: created.title });
+      showPromotion(await api<PromotionAnswer>("POST", subtaskPath(sendable(targetId), "promote")));
     } catch (err) {
       fail(err);
     }
@@ -1633,10 +2301,17 @@ export const actions = {
   // ---------- personal reminders ----------
 
   async addReminder(taskId: number, input: ReminderInput): Promise<TaskReminder | null> {
+    const targetId = await tempIds.whenConfirmed(taskId);
+    if (targetId === null) return null;
+    // Offline, behind queued ops, or its task's creation is queued: so is this (behind the creation, sent with the real id); it shows at once.
+    if (behindOutbox() || isTempId(targetId)) {
+      await queueReminder(taskId, targetId, input);
+      return null;
+    }
     try {
-      const res = await api<{ task: Task; reminder: TaskReminder }>("POST", `/api/tasks/${remapId(taskId)}/reminders`, input);
+      const res = await api<ReminderAnswer>("POST", taskPath(sendable(targetId), "reminders"), input);
       const saved = normalizeTask(res.task);
-      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      applySavedTask(saved);
       return res.reminder;
     } catch (err) {
       fail(err);
@@ -1645,22 +2320,45 @@ export const actions = {
   },
 
   async deleteReminder(reminderId: number): Promise<void> {
+    const found = reminderOf(reminderId);
+    if (found) showReminders(found.task.id, (rs) => rs.filter((r) => r.id !== reminderId));
+    const targetId = await tempIds.whenConfirmed(reminderId);
+    if (targetId === null) return;
+    if (behindOutbox() || isTempId(targetId)) {
+      await queueOfflineOp({ method: "DELETE", path: queuedReminderPath(targetId) });
+      return;
+    }
     try {
-      const res = await api<{ task: Task }>("DELETE", `/api/reminders/${reminderId}`);
-      const saved = normalizeTask(res.task);
-      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      const res = await api<{ task: Task }>("DELETE", reminderPath(sendable(targetId)));
+      applySavedTask(normalizeTask(res.task));
     } catch (err) {
+      // Sent again when the connection is back (if it had gone through, the server says "not found" and that is quiet).
+      if (isNetworkError(err)) return queueOfflineOp({ method: "DELETE", path: queuedReminderPath(targetId) }, newOpId(), true);
+      if (found && !(err instanceof ApiRequestError && err.status === 404)) putBackReminder(found.task.id, found.reminder);
       fail(err);
     }
   },
 
   async snoozeReminder(reminderId: number, minutes = 15): Promise<void> {
+    const found = reminderOf(reminderId);
+    if (found) showReminders(found.task.id, (rs) => rs.map((r) => (r.id === reminderId ? { ...r, remindAt: Date.now() + minutes * 60_000, sentAt: null, offsetMinutes: null } : r)));
+    const targetId = await tempIds.whenConfirmed(reminderId);
+    if (targetId === null) return;
+    // The key lets the server tell a request sent again (its answer lost with the connection) from a new snooze.
+    const opId = newOpId();
+    const body = { minutes, clientOpId: opId };
+    const queue = async (offline?: boolean) => {
+      await queueOfflineOp({ method: "POST", path: queuedReminderPath(targetId, "snooze"), body }, opId, offline);
+      toast.success(t("reminder.snoozed"));
+    };
+    if (behindOutbox() || isTempId(targetId)) return queue();
     try {
-      const res = await api<{ task: Task }>("POST", `/api/reminders/${reminderId}/snooze`, { minutes });
-      const saved = normalizeTask(res.task);
-      set((s) => ({ tasks: withEntry(s.tasks, saved.id, saved) }));
+      const res = await api<{ task: Task }>("POST", reminderPath(sendable(targetId), "snooze"), body);
+      applySavedTask(normalizeTask(res.task));
       toast.success(t("reminder.snoozed"));
     } catch (err) {
+      if (isNetworkError(err)) return queue(true);
+      if (found) putBackReminder(found.task.id, found.reminder);
       fail(err);
     }
   },
@@ -1760,44 +2458,64 @@ export const actions = {
     if (!prev) return;
     stopSettling(id);
     set((s) => ({ tasks: without(s.tasks, id) }));
-    const targetId = remapId(id);
-    if (!navigator.onLine || targetId < 0) {
-      await queueOfflineOp({ method: "DELETE", path: `/api/tasks/${targetId}` });
+    const targetId = await tempIds.whenConfirmed(id);
+    if (targetId === null) return;
+    if (!isTempId(targetId)) heldForRestore.set(targetId, []);
+    if (behindOutbox() || isTempId(targetId)) {
+      if (!isTempId(targetId)) deleting.add(targetId);
+      await queueOfflineOp({ method: "DELETE", path: queuedTaskPath(targetId) });
       toast("Task deleted", {
         description: prev.title,
         action: { label: "Undo", onAction: () => void actions.restoreTask(id) },
+        onDismiss: ({ reason }) => {
+          if (!isTempId(targetId)) undoWindowClosed(targetId, reason);
+        },
       });
       return;
     }
+    deleting.add(targetId);
     try {
-      await api("DELETE", `/api/tasks/${targetId}`);
+      await api("DELETE", taskPath(targetId));
+      deleting.delete(targetId);
       toast("Task deleted", {
         description: prev.title,
         action: {
           label: "Undo",
           onAction: () => void actions.restoreTask(targetId),
         },
+        onDismiss: ({ reason }) => undoWindowClosed(targetId, reason),
       });
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "DELETE", path: `/api/tasks/${targetId}` });
+        await queueOfflineOp({ method: "DELETE", path: queuedTaskPath(targetId) }, newOpId(), true);
         return;
       }
-      set((s) => ({ tasks: withEntry(s.tasks, id, prev) }));
+      deleting.delete(targetId);
+      restoreRow(id, prev, true);
       fail(err);
     }
   },
 
   async restoreTask(id: number): Promise<void> {
-    const targetId = remapId(id);
-    if (!navigator.onLine || targetId < 0) {
-      await queueOfflineOp({ method: "POST", path: `/api/tasks/${targetId}/restore` });
+    const targetId = await tempIds.whenConfirmed(id);
+    if (targetId === null) return;
+    deleting.delete(targetId);
+    if (behindOutbox() || isTempId(targetId)) {
+      await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "restore") });
+      if (!isTempId(targetId)) await sendHeldEdits(targetId, true);
       return;
     }
     try {
-      const task = await api<Task>("POST", `/api/tasks/${targetId}/restore`);
+      const task = await api<Task>("POST", taskPath(targetId, "restore"));
       set((s) => ({ tasks: withEntry(s.tasks, task.id, task) }));
+      await sendHeldEdits(targetId, false);
     } catch (err) {
+      if (isNetworkError(err)) {
+        await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "restore") }, newOpId(), true);
+        await sendHeldEdits(targetId, true);
+        return;
+      }
+      heldForRestore.delete(targetId);
       fail(err);
     }
   },
@@ -1885,7 +2603,7 @@ export const actions = {
     const optimistic: Project = { ...prev, ...patch };
     set((s) => ({ projects: withEntry(s.projects, projectId, optimistic) }));
     const path = `/api/projects/${projectId}`;
-    if (!navigator.onLine) {
+    if (behindOutbox()) {
       await queueOfflineOp({ method: "PATCH", path, body: patch });
       return;
     }
@@ -1895,7 +2613,7 @@ export const actions = {
       if (state.projects.get(projectId) === optimistic) set((s) => ({ projects: withProject(s.projects, saved) }));
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "PATCH", path, body: patch });
+        await queueOfflineOp({ method: "PATCH", path, body: patch }, newOpId(), true);
         return;
       }
       if (state.projects.get(projectId) === optimistic) set((s) => ({ projects: withEntry(s.projects, projectId, prev) }));
@@ -1907,7 +2625,7 @@ export const actions = {
   async reorderProjects(projectIds: number[]): Promise<void> {
     const prev = state.projects;
     set((s) => ({ projects: reorderProjectMap(s.projects, projectIds) }));
-    if (!navigator.onLine) {
+    if (behindOutbox()) {
       await queueOfflineOp({ method: "PATCH", path: "/api/projects/order", body: { projectIds } });
       return;
     }
@@ -1915,7 +2633,7 @@ export const actions = {
       await api("PATCH", "/api/projects/order", { projectIds });
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "PATCH", path: "/api/projects/order", body: { projectIds } });
+        await queueOfflineOp({ method: "PATCH", path: "/api/projects/order", body: { projectIds } }, newOpId(), true);
         return;
       }
       set({ projects: prev });
@@ -1949,7 +2667,7 @@ export const actions = {
       ...(merged.push ? { push: true } : {}),
     };
     set((s) => ({ prefs: withEntry(s.prefs, projectId, optimistic) }));
-    if (!navigator.onLine) {
+    if (behindOutbox()) {
       await queueOfflineOp({ method: "PATCH", path: `/api/projects/${projectId}/prefs`, body: patch });
       return;
     }
@@ -1958,7 +2676,7 @@ export const actions = {
       if (state.prefs.get(projectId) === optimistic) set((s) => ({ prefs: withEntry(s.prefs, projectId, saved) }));
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "PATCH", path: `/api/projects/${projectId}/prefs`, body: patch });
+        await queueOfflineOp({ method: "PATCH", path: `/api/projects/${projectId}/prefs`, body: patch }, newOpId(), true);
         return;
       }
       // A newer choice may have been made (and saved) meanwhile; don't clobber it.

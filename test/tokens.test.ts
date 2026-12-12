@@ -16,10 +16,10 @@ import {
   type Task,
   type TokenScope,
 } from "../shared/types.ts";
-import { client, startServer, type TestServer } from "./helpers.ts";
+import { type Client, asToken, client, newAccount, PW, startServer, type TestServer } from "./helpers.ts";
 
 // Import the route table with an in-memory database so importing server/index.ts never touches data/todo.db.
-process.env.DATABASE_PATH = ":memory:";
+process.env["DATABASE_PATH"] = ":memory:";
 const { routes } = await import("../server/index.ts");
 
 let srv: TestServer;
@@ -30,17 +30,11 @@ before(async () => {
 });
 after(() => srv.stop());
 
-const PW = "password123";
 
-async function signup(username: string) {
-  const c = client(BASE);
-  assert.equal((await c("POST", "/api/signup", { username, password: PW })).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, projectId: body.projects[0]!.id };
-}
+const signup = (username: string) => newAccount(BASE, username);
 
 async function createToken(
-  c: ReturnType<typeof client>,
+  c: Client,
   name: string,
   opts?: { scopes?: TokenScope[]; expiresInDays?: number | null },
 ) {
@@ -49,23 +43,8 @@ async function createToken(
   return res.body;
 }
 
-async function bearerFetch(
-  secret: string,
-  method: string,
-  path: string,
-  body?: unknown,
-  headers: Record<string, string> = {},
-) {
-  return fetch(BASE + path, {
-    method,
-    headers: {
-      Authorization: `Bearer ${secret}`,
-      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-      ...headers,
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-}
+const bearerFetch = (secret: string, method: string, path: string, body?: unknown, headers?: Record<string, string>) =>
+  asToken(BASE, secret)(method, path, body, headers);
 
 // Expected authorization classification for every route registered in server/index.ts.
 // Adding a new route to server/index.ts without classifying it here fails the test.
@@ -179,20 +158,7 @@ test("route table exhaustiveness: every route has an explicit, reviewed auth/sco
     "route table changed — classify new/removed routes in EXPECTED_ROUTE_POLICIES",
   );
 
-  for (const r of routes) {
-    const key = `${r.method} ${r.pattern}`;
-    const expected = EXPECTED_ROUTE_POLICIES[key];
-    if (expected === "public") {
-      assert.equal(r.auth, false, `${key} should be public`);
-      assert.equal(r.scope, undefined, `${key} should not declare a scope`);
-    } else if (expected === "session-only") {
-      assert.equal(r.auth, true, `${key} should require auth`);
-      assert.equal(r.scope, undefined, `${key} should be session-only (no scope)`);
-    } else {
-      assert.equal(r.auth, true, `${key} should require auth`);
-      assert.equal(r.scope, expected, `${key} should require scope ${expected}`);
-    }
-  }
+  for (const r of routes) assert.equal(r.access, EXPECTED_ROUTE_POLICIES[`${r.method} ${r.pattern}`], `${r.method} ${r.pattern} access`);
 });
 
 test("route scope enforcement matrix: missing scope returns 403 + WWW-Authenticate; session-only rejects all tokens", async () => {
@@ -348,17 +314,17 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
       case "POST /api/tasks/:id/subtasks":
         return { path: `/api/tasks/${taskSub.id}/subtasks`, body: { title: "New sub" } };
       case "PATCH /api/subtasks/:id":
-        return { path: `/api/subtasks/${taskSub.subtasks![0]!.id}`, body: { done: true } };
+        return { path: `/api/subtasks/${taskSub.subtasks[0]!.id}`, body: { done: true } };
       case "DELETE /api/subtasks/:id":
-        return { path: `/api/subtasks/${taskSub.subtasks![1]!.id}` };
+        return { path: `/api/subtasks/${taskSub.subtasks[1]!.id}` };
       case "POST /api/subtasks/:id/promote":
-        return { path: `/api/subtasks/${taskSub.subtasks![2]!.id}/promote` };
+        return { path: `/api/subtasks/${taskSub.subtasks[2]!.id}/promote` };
       case "POST /api/tasks/:id/reminders":
         return { path: `/api/tasks/${taskSub.id}/reminders`, body: { offsetMinutes: 30 } };
       case "DELETE /api/reminders/:id":
-        return { path: `/api/reminders/${taskSub.reminders![0]!.id}` };
+        return { path: `/api/reminders/${taskSub.reminders[0]!.id}` };
       case "POST /api/reminders/:id/snooze":
-        return { path: `/api/reminders/${taskSub.reminders![1]!.id}/snooze`, body: { minutes: 15 } };
+        return { path: `/api/reminders/${taskSub.reminders[1]!.id}/snooze`, body: { minutes: 15 } };
       case "GET /api/tag-suggestions":
         return { path: "/api/tag-suggestions" };
       case "PATCH /api/projects/:id/tag-colors":
@@ -415,11 +381,11 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
   };
 
   for (const r of routes) {
-    if (!r.auth) continue;
+    if (r.access === "public") continue;
     const key = `${r.method} ${r.pattern}`;
     const sample = requestFor(r.method, r.pattern);
 
-    if (!r.scope) {
+    if (r.access === "session-only") {
       // Session-only: even a full-access token must be rejected with 403.
       const res = await bearerFetch(full.secret, r.method, sample.path, sample.body);
       assert.equal(res.status, 403, `${key} should reject full-access token with 403`);
@@ -427,7 +393,7 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
       continue;
     }
 
-    if (r.scope === "read") {
+    if (r.access === "read") {
       // Every token includes `read`. Verify read-only token succeeds (abort SSE stream promptly).
       const ctrl = new AbortController();
       const res = await fetch(BASE + sample.path, {
@@ -441,11 +407,11 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
     }
 
     // Scoped write route: token missing this scope gets 403 + RFC 6750 WWW-Authenticate header.
-    const denied = await bearerFetch(withoutScope[r.scope], r.method, sample.path, sample.body);
-    assert.equal(denied.status, 403, `${key} should reject token without ${r.scope}`);
+    const denied = await bearerFetch(withoutScope[r.access], r.method, sample.path, sample.body);
+    assert.equal(denied.status, 403, `${key} should reject token without ${r.access}`);
     assert.equal(
       denied.headers.get("www-authenticate"),
-      `Bearer error="insufficient_scope", scope="${r.scope}"`,
+      `Bearer error="insufficient_scope", scope="${r.access}"`,
       `${key} should return RFC 6750 WWW-Authenticate header`,
     );
 
@@ -454,14 +420,14 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
     assert.equal(deniedRead.status, 403, `${key} should reject read-only token`);
     assert.equal(
       deniedRead.headers.get("www-authenticate"),
-      `Bearer error="insufficient_scope", scope="${r.scope}"`,
+      `Bearer error="insufficient_scope", scope="${r.access}"`,
     );
 
     // Token carrying only `read` + this route's scope passes the scope gate.
-    const allowed = await bearerFetch(withScope[r.scope], r.method, sample.path, sample.body);
+    const allowed = await bearerFetch(withScope[r.access], r.method, sample.path, sample.body);
     assert.ok(
       allowed.status !== 401 && allowed.status !== 403,
-      `${key} should allow token with ${r.scope} (got ${allowed.status})`,
+      `${key} should allow token with ${r.access} (got ${allowed.status})`,
     );
   }
 });
