@@ -7,6 +7,7 @@ import { t, tf } from "./i18n";
 import { formatDueDate, localTimezone } from "./dates";
 import { toast } from "@/components/ui/toaster";
 import { api, ApiRequestError, setUnauthorizedHandler, UnauthorizedError } from "./api";
+import { Outbox, queuedCreation, queuedDeletion, subtaskIdsOf } from "./outbox";
 import { normalizeProject } from "./project-style";
 import { isOneOf } from "../../../shared/decode.ts";
 import {
@@ -16,12 +17,9 @@ import { routeTargetOf, snapshotView, type ActiveView } from "./view-route";
 import { applyTheme, DENSITY_KEY, savedDensity, savedTheme, THEME_KEY, type Density, type Theme } from "./appearance";
 import {
   clearOfflineData,
-  enqueueOutbox,
   isNetworkError,
-  projectOutbox,
   loadCachedSnapshot,
   newOpId,
-  removeOutboxOp,
   saveCachedSnapshot,
   type OutboxOp,
 } from "./offline";
@@ -295,7 +293,6 @@ export function completedModeOf(projectId: number): CompletedMode {
 
 // ---------- offline outbox ----------
 
-let flushing = false;
 /** Rows made on this device have temporary (negative) ids until the server confirms them. */
 const tempIds = createTempIds();
 
@@ -313,6 +310,20 @@ const heldEchoes = new Map<number, Task>();
  * reached the server doesn't bring one back.
  */
 const deleting = new Set<number>();
+
+const outbox = new Outbox({
+  online: () => navigator.onLine,
+  pendingCount: () => state.pendingOps,
+  update: set,
+  resolve: (id) => tempIds.resolve(id),
+  deleting,
+  async send(op) {
+    const answer = await api<QueuedAnswer>(op.method, op.path, op.body);
+    await adoptAnswer(op, answer);
+  },
+  reject: dropOp,
+  fail,
+});
 
 /**
  * Tasks deleted here (by server id) whose Undo may still come, and the subtask edits that came due
@@ -342,7 +353,7 @@ async function sendHeldEdits(taskId: ServerId, queued: boolean): Promise<void> {
   const held = heldForRestore.get(taskId) ?? [];
   heldForRestore.delete(taskId);
   for (const { subtaskId, patch } of held) {
-    if (queued) await queueOfflineOp({ method: "PATCH", path: queuedSubtaskPath(subtaskId), body: patch });
+    if (queued) await outbox.enqueue({ method: "PATCH", path: queuedSubtaskPath(subtaskId), body: patch });
     else void actions.updateSubtask(taskId, subtaskId, patch);
   }
 }
@@ -382,43 +393,11 @@ function latestOf(saved: Task): Task {
   return echo && echo.updatedAt > saved.updatedAt ? echo : saved;
 }
 
-/** A queued task creation, by its path and body, for `creating`. */
-function queuedCreation(op: OutboxOp): { projectId: number; title: string; subtasks: number } | null {
-  const projectId = Number(/^\/api\/(?:projects|lists)\/(\d+)\/tasks$/.exec(op.path)?.[1]);
-  const body = op.body && typeof op.body === "object" ? op.body : {};
-  const title = "title" in body ? body.title : undefined;
-  const subtasks = "subtasks" in body && Array.isArray(body.subtasks) ? body.subtasks.length : 0;
-  return Number.isInteger(projectId) && typeof title === "string" ? { projectId, title: title.trim(), subtasks } : null;
-}
-
-/** The task a queued op deletes (by the path it is sent to), if it is a deletion. */
-function queuedDeletion(method: string, path: string): number | null {
-  const id = Number(/^\/api\/tasks\/(\d+)$/.exec(path)?.[1]);
-  return method === "DELETE" && Number.isInteger(id) ? id : null;
-}
-
-/** A queued deletion was sent (or turned down): the server's word on the task counts again. */
-function deletionSent(method: string, path: string): void {
-  const id = queuedDeletion(method, path);
-  if (id !== null) deleting.delete(id);
-}
-
-/** Subtasks added to a task whose creation is queued: queued behind it (by temporary id). */
-const queuedSubtasks = new Set<number>();
-
-/** The temporary ids of the subtasks a queued op is to create. */
-function subtaskIdsOf(op: OutboxOp): number[] {
-  return [...(op.tempSubtaskId !== undefined ? [op.tempSubtaskId] : []), ...(op.tempSubtaskIds ?? [])];
-}
-
 /** After a reload: what queued ops still have on their way (a creation's temporary id and echo, a deletion). */
 function rememberQueued(op: OutboxOp): void {
   const deleted = queuedDeletion(op.method, op.path);
   if (deleted !== null) deleting.add(deleted);
-  for (const id of subtaskIdsOf(op)) {
-    tempIds.queued(id);
-    queuedSubtasks.add(id);
-  }
+  for (const id of subtaskIdsOf(op)) tempIds.queued(id);
   if (op.tempReminderId !== undefined) tempIds.queued(op.tempReminderId);
   if (op.tempTaskId === undefined) return;
   tempIds.queued(op.tempTaskId);
@@ -595,19 +574,6 @@ function revertedFields(before: Subtask, patch: SubtaskPatch): Partial<Subtask> 
   };
 }
 
-function remapPath(path: string): string {
-  return path
-    .replace(/^\/api\/lists(?=\/)/, "/api/projects") // queued by the app before lists became projects
-    .replace(/\/(tasks|subtasks|reminders)\/(-\d+)/, (_, kind: string, neg: string) => `/${kind}/${tempIds.resolve(Number(neg))}`);
-}
-
-/** A body queued before lists became projects, in today's terms (task descriptions are gone). */
-function remapBody(body: unknown): unknown {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return body;
-  const { listId, listIds, notes: _notes, ...rest } = body as Record<string, unknown>;
-  return { ...rest, ...(listId !== undefined && { projectId: listId }), ...(listIds !== undefined && { projectIds: listIds }) };
-}
-
 /**
  * The server's copy of a task, answering a subtask or reminder request, takes the row's place; if the
  * row is gone meanwhile (deleted here) the answer doesn't bring the task back.
@@ -658,65 +624,15 @@ function editsUnderway(tempTaskId: number, queued: readonly OutboxOp[]): Set<str
   return new Set([...writes.flatMap((write) => write?.fields ?? []), ...bodies.flatMap((body) => (body && typeof body === "object" ? Object.keys(body) : []))]);
 }
 
-/** Writes being queued right now (not yet counted in `pendingOps`). */
-let queueing = 0;
-/** The last `createdAt` given to a queued op: the outbox sends in this order, so it never repeats. */
-let lastQueuedAt = 0;
-
-/** A `createdAt` after every op already queued, even within the same millisecond. */
-function nextQueuedAt(): number {
-  lastQueuedAt = Math.max(Date.now(), lastQueuedAt + 1);
-  return lastQueuedAt;
-}
-
-/**
- * A write must wait in the outbox: the device is offline, or earlier writes are still queued or being
- * sent (sent directly, it would overtake them).
- */
-function behindOutbox(): boolean {
-  return !navigator.onLine || flushing || queueing > 0 || state.pendingOps > 0;
-}
-
-/**
- * Queues a write. `offline`: the network is why (the badge says so). Otherwise it only waits for the
- * writes queued before it, and the outbox is sent now.
- */
-async function queueOfflineOp(op: Omit<OutboxOp, "opId" | "createdAt">, opId = newOpId(), offline = !navigator.onLine): Promise<void> {
-  queueing++;
-  try {
-    await enqueueOutbox({ ...op, opId, createdAt: nextQueuedAt() });
-    const count = (await projectOutbox()).length;
-    set({ pendingOps: count, ...(offline ? { status: "offline" as const } : {}) });
-  } finally {
-    queueing--;
-  }
-  if (!offline) void flushOutbox();
-}
-
-/**
- * Queued ops behind a creation that just went through name its task by the server's id from now on,
- * so a reload (which forgets temporary ids) still sends them to the right task.
- */
-async function rewriteQueuedPaths(): Promise<void> {
-  for (const op of await projectOutbox()) {
-    const path = remapPath(op.path);
-    if (path === op.path) continue;
-    await enqueueOutbox({ ...op, path });
-    // A deletion queued behind the creation: the server's copy stays hidden until it is sent.
-    const deleted = queuedDeletion(op.method, path);
-    if (deleted !== null) deleting.add(deleted);
-  }
-}
-
 /** A queued task creation went through: the server's task takes the place of the one made here. */
 async function adoptCreatedTask(tempTaskId: number, saved: Task): Promise<void> {
-  const queued = await projectOutbox();
+  const queued = await outbox.read();
   const temp = state.tasks.get(tempTaskId);
   // Subtasks added after the creation was queued are queued behind it, and settle on their own.
   settleCreated(tempTaskId, saved);
   const made = keepLocalEdits(latestOf(saved), temp, editsUnderway(tempTaskId, queued), creating.get(tempTaskId)?.subtasks ?? 0);
   const latest = keepPendingRows(made, temp, tempIds.unsynced());
-  await rewriteQueuedPaths();
+  await outbox.rewritePaths();
   set((s) => {
     const next = without(s.tasks, tempTaskId);
     // Unless it was deleted here while its creation was queued (its deletion is queued behind it).
@@ -731,8 +647,6 @@ async function adoptCreatedTask(tempTaskId: number, saved: Task): Promise<void> 
 
 /** The server turned a queued op down: drop it, and whoever waited on the task it would have created. */
 async function dropOp(op: OutboxOp): Promise<void> {
-  await removeOutboxOp(op.opId);
-  deletionSent(op.method, remapPath(op.path));
   if (op.tempTaskId !== undefined) await dropCreation(op.tempTaskId);
   for (const id of subtaskIdsOf(op)) dropQueuedSubtask(id);
   if (op.tempReminderId !== undefined) dropQueuedReminder(op.tempReminderId);
@@ -747,38 +661,13 @@ function dropQueuedReminder(tempReminderId: number): void {
   });
 }
 
-/** A deletion the server says is already done (a retry after its answer was lost): nothing to report. */
-function alreadyDone(op: OutboxOp, err: unknown): boolean {
-  return op.method === "DELETE" && err instanceof ApiRequestError && err.status === 404;
-}
-
-/** Queued ops dropped with a creation the server turned down, while the outbox was being sent: skipped. */
-const droppedWithCreation = new Set<string>();
-
-/** Whether a queued op's path names one of these rows by temporary id. */
-function namesRow(op: OutboxOp, ids: ReadonlySet<number>): boolean {
-  const named = /\/(?:tasks|subtasks|reminders)\/(-\d+)(?:\/|$)/.exec(remapPath(op.path))?.[1];
-  return named !== undefined && ids.has(Number(named));
-}
-
 /**
  * A queued task creation the server turned down: the row made here goes, with what waited on it
  * (actions waiting for it are dropped, and so are the ops queued behind it on the task or its subtasks).
  */
 async function dropCreation(tempTaskId: number): Promise<void> {
   const made = creating.get(tempTaskId)?.subtasks ?? 0;
-  const rows = new Set([tempTaskId, ...Array.from({ length: made }, (_, place) => createdSubtaskId(tempTaskId, place))]);
-  const behind = (await projectOutbox()).filter((op) => namesRow(op, rows) || subtaskIdsOf(op).some((id) => rows.has(id)) || (op.tempReminderId !== undefined && rows.has(op.tempReminderId)));
-  for (const op of behind) {
-    for (const id of subtaskIdsOf(op)) rows.add(id);
-    if (op.tempReminderId !== undefined) rows.add(op.tempReminderId);
-  }
-  const dependents = (await projectOutbox()).filter((op) => namesRow(op, rows));
-  for (const op of new Set([...behind, ...dependents])) {
-    droppedWithCreation.add(op.opId);
-    await removeOutboxOp(op.opId);
-    for (const id of subtaskIdsOf(op)) queuedSubtasks.delete(id);
-  }
+  const rows = await outbox.dropDependents(tempTaskId, made);
   tempIds.together(() => {
     for (const id of rows) tempIds.rejected(id);
   });
@@ -788,7 +677,6 @@ async function dropCreation(tempTaskId: number): Promise<void> {
 
 /** A queued subtask won't be created (its task's creation or itself was turned down): it goes. */
 function dropQueuedSubtask(tempSubtaskId: number): void {
-  queuedSubtasks.delete(tempSubtaskId);
   tempIds.rejected(tempSubtaskId);
   set((s) => {
     const task = [...s.tasks.values()].find((t) => t.subtasks.some((st) => st.id === tempSubtaskId));
@@ -804,7 +692,6 @@ function dropQueuedSubtask(tempSubtaskId: number): void {
 function adoptCreatedSubtasks(tempSubtaskIds: readonly number[], res: SubtaskAnswer): void {
   const created = tempSubtaskIds.map((tempId, place) => ({ tempId, real: res.subtasks[place] }));
   for (const { tempId, real } of created) {
-    queuedSubtasks.delete(tempId);
     if (real) tempIds.settle(tempId, toServerId(real.id));
     else tempIds.rejected(tempId);
   }
@@ -849,12 +736,11 @@ async function addSubtasksTo(taskId: number, titles: string[], single: boolean):
   const body = { ...(single ? { title: titles[0] } : { titles }), clientOpId: opId };
   const queue = async (offline?: boolean) => {
     tempIds.together(() => tempSubIds.forEach((id) => tempIds.queued(id)));
-    for (const id of tempSubIds) queuedSubtasks.add(id);
-    await queueOfflineOp({ method: "POST", path: queuedTaskPath(parentId, "subtasks"), body, tempSubtaskIds: tempSubIds }, opId, offline);
+    await outbox.enqueue({ method: "POST", path: queuedTaskPath(parentId, "subtasks"), body, tempSubtaskIds: tempSubIds }, opId, offline);
     return titles.length;
   };
   // Offline, behind queued ops, or its task's creation is queued: so are the subtasks (behind the creation, sent with the real id).
-  if (behindOutbox() || isTempId(parentId)) return queue();
+  if (outbox.shouldQueue() || isTempId(parentId)) return queue();
   try {
     const res = await api<SubtaskAnswer>("POST", taskPath(sendable(parentId), "subtasks"), body);
     tempIds.together(() => tempSubIds.forEach((id, place) => { const real = res.subtasks[place]; if (real) tempIds.settle(id, toServerId(real.id)); }));
@@ -874,22 +760,17 @@ type SubtaskAnswer = { task: Task; subtasks: Subtask[] };
 /** What the server answers to a queued op. */
 type QueuedAnswer = Task | SubtaskAnswer | ReminderAnswer | PromotionAnswer | ProjectPrefs | { ok: boolean } | void;
 
-/** A queued op on a subtask, or a reminder on a task, whose creation was turned down: nowhere to go (its path still names a temporary id). */
-function orphanedSubtask(op: OutboxOp, path: string): boolean {
-  return (subtaskIdsOf(op).length > 0 && /\/-\d+(?:\/|$)/.test(path)) || /^\/api\/subtasks\/-\d+(?:\/|$)/.test(path) || /^\/api\/tasks\/-\d+\/reminders$/.test(path) || /^\/api\/reminders\/-\d+(?:\/|$)/.test(path);
-}
-
 /** A queued creation (of a task or of a subtask) went through: the server's rows take the place of the ones made here. */
 async function adoptAnswer(op: OutboxOp, res: QueuedAnswer): Promise<void> {
   if (op.tempTaskId !== undefined && res && typeof res === "object" && "id" in res) await adoptCreatedTask(op.tempTaskId, normalizeTask(res));
   if (subtaskIdsOf(op).length > 0 && isSubtaskAnswer(res)) {
     adoptCreatedSubtasks(subtaskIdsOf(op), res);
-    await rewriteQueuedPaths();
+    await outbox.rewritePaths();
   }
   if (isReminderAnswer(res)) {
     if (op.tempReminderId !== undefined) tempIds.settle(op.tempReminderId, toServerId(res.reminder.id));
     adoptReminders(normalizeTask(res.task));
-    await rewriteQueuedPaths();
+    await outbox.rewritePaths();
   }
   if (isPromotionAnswer(res)) showPromotion(res);
 }
@@ -934,7 +815,7 @@ async function queueReminder(taskId: number, targetId: ServerId | TempId, input:
   const opId = newOpId();
   tempIds.queued(tempReminderId);
   if (task) showReminders(taskId, (rs) => [...rs, guessedReminder(task, tempReminderId, input)]);
-  await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "reminders"), body: { ...input, clientOpId: opId }, tempReminderId }, opId);
+  await outbox.enqueue({ method: "POST", path: queuedTaskPath(targetId, "reminders"), body: { ...input, clientOpId: opId }, tempReminderId }, opId);
 }
 type PromotionAnswer = { parentTask: Task; task: Task };
 
@@ -970,69 +851,6 @@ function showPromotion(res: PromotionAnswer): void {
 
 function isSubtaskAnswer(res: unknown): res is SubtaskAnswer {
   return typeof res === "object" && res !== null && "task" in res && "subtasks" in res && Array.isArray(res.subtasks);
-}
-
-/** Something was queued while the outbox was being sent: read it again before stopping. */
-let flushAgain = false;
-
-function takeFlushAgain(): boolean {
-  const again = flushAgain;
-  flushAgain = false;
-  return again;
-}
-
-async function flushOutbox(): Promise<boolean> {
-  if (flushing) flushAgain = true;
-  if (flushing || !navigator.onLine) return false;
-  flushing = true;
-  let flushedAny = false;
-  try {
-    flushAgain = false;
-    do {
-      const sent = await flushQueued();
-      if (sent === null) return false;
-      flushedAny ||= sent;
-    } while (takeFlushAgain());
-    return flushedAny;
-  } finally {
-    flushing = false;
-  }
-}
-
-/** One pass over the outbox, oldest first: whether anything went through, or null if it stopped (offline, signed out). */
-async function flushQueued(): Promise<boolean | null> {
-  let flushedAny = false;
-  droppedWithCreation.clear();
-  const ops = await projectOutbox();
-  for (const op of ops) lastQueuedAt = Math.max(lastQueuedAt, op.createdAt);
-  set({ pendingOps: ops.length });
-  for (const op of ops) {
-    if (droppedWithCreation.has(op.opId)) continue;
-    const path = remapPath(op.path);
-    if (orphanedSubtask(op, path)) {
-      await dropOp(op);
-      continue;
-    }
-    try {
-      const res = await api<QueuedAnswer>(op.method, path, remapBody(op.body));
-      await adoptAnswer(op, res);
-      await removeOutboxOp(op.opId);
-      deletionSent(op.method, path);
-      flushedAny = true;
-    } catch (err) {
-      if (err instanceof UnauthorizedError) return null;
-      if (isNetworkError(err)) {
-        set({ status: "offline" });
-        return null;
-      }
-      // Server rejected with 4xx (e.g. task already deleted): drop bad op so queue doesn't jam.
-      await dropOp(op);
-      if (!alreadyDone(op, err)) fail(err); // say why, as when online (nothing is rolled back: what was shown stays as the server's copy corrects it)
-    }
-    const remaining = (await projectOutbox()).length;
-    set({ pendingOps: remaining });
-  }
-  return flushedAny;
 }
 
 // ---------- sync ----------
@@ -1148,7 +966,7 @@ function connect(): void {
   // Fires on the first connect *and* every reconnect, draining offline ops then resyncing.
   source.onopen = () => {
     set({ status: "live" });
-    void flushOutbox().then(() => loadSnapshot().catch(() => {}));
+    void outbox.flush().then(() => loadSnapshot().catch(() => {}));
     if (hasConnectedStream) {
       // A reconnected SSE stream often means a new deploy just rolled out.
       void checkForPwaUpdate({ force: true });
@@ -1280,7 +1098,6 @@ function signedOut(): void {
   if (location.pathname.startsWith("/settings")) syncRouteUrl({ kind: "default" }, { replace: true });
   tempIds.clear();
   creating.clear();
-  queuedSubtasks.clear();
   subtaskWrites.clear();
   heldForRestore.clear();
   addedWhileCreating.clear();
@@ -1362,7 +1179,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible" || state.phase !== "ready") return;
   if (!navigator.onLine) return set({ status: "offline" });
   if (!events || events.readyState === EventSource.CLOSED) connect();
-  else void flushOutbox().then(() => loadSnapshot().catch(() => {}));
+  else void outbox.flush().then(() => loadSnapshot().catch(() => {}));
 });
 addEventListener("online", () => {
   if (state.phase !== "ready") return;
@@ -1456,8 +1273,8 @@ async function sendTaskEdit({ id, prev, optimistic, patch, write }: TaskUpdate):
   // A task still being created waits for its real id; one queued offline is queued behind its creation.
   const targetId = await tempIds.whenConfirmed(id);
   if (targetId === null) return { result: null, rejected: true };
-  if (behindOutbox() || isTempId(targetId)) {
-    await queueOfflineOp({ method: "PATCH", path: queuedTaskPath(targetId), body: patch });
+  if (outbox.shouldQueue() || isTempId(targetId)) {
+    await outbox.enqueue({ method: "PATCH", path: queuedTaskPath(targetId), body: patch });
     return { result: { task: optimistic }, rejected: false };
   }
   try {
@@ -1479,7 +1296,7 @@ async function sendTaskEdit({ id, prev, optimistic, patch, write }: TaskUpdate):
       // The request may have gone through before the connection dropped, and a later edit of the
       // same fields may have too: send again only what nothing later has changed since.
       const retry = unsupersededPatch(write, targetId, patch);
-      if (retry) await queueOfflineOp({ method: "PATCH", path: queuedTaskPath(targetId), body: retry }, newOpId(), true);
+      if (retry) await outbox.enqueue({ method: "PATCH", path: queuedTaskPath(targetId), body: retry }, newOpId(), true);
       return { result: { task: optimistic }, rejected: false };
     }
     restoreRow(id, prev);
@@ -1493,7 +1310,7 @@ async function sendTaskEdit({ id, prev, optimistic, patch, write }: TaskUpdate):
 
 export const actions = {
   async boot(): Promise<void> {
-    const [cached, queued] = await Promise.all([loadCachedSnapshot(), projectOutbox()]);
+    const [cached, queued] = await Promise.all([loadCachedSnapshot(), outbox.read()]);
     for (const op of queued) rememberQueued(op);
     if (cached) {
       applySnapshot(cached, { syncUrl: false, fromCache: true });
@@ -1504,7 +1321,7 @@ export const actions = {
       return;
     }
     try {
-      await flushOutbox();
+      await outbox.flush();
       await loadSnapshot();
       connect();
     } catch (err) {
@@ -1916,8 +1733,8 @@ export const actions = {
       ...(assignedTo !== null ? { assignedTo } : {}),
       clientOpId: opId,
     };
-    if (behindOutbox()) {
-      await queueOfflineOp({ method: "POST", path: `/api/projects/${projectId}/tasks`, body, tempTaskId: tempId }, opId);
+    if (outbox.shouldQueue()) {
+      await outbox.enqueue({ method: "POST", path: `/api/projects/${projectId}/tasks`, body, tempTaskId: tempId }, opId);
       releaseCreated(optimistic, "queued");
       return true;
     }
@@ -1943,7 +1760,7 @@ export const actions = {
       return true;
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "POST", path: `/api/projects/${projectId}/tasks`, body, tempTaskId: tempId }, opId, true);
+        await outbox.enqueue({ method: "POST", path: `/api/projects/${projectId}/tasks`, body, tempTaskId: tempId }, opId, true);
         releaseCreated(optimistic, "queued");
         return true;
       }
@@ -2093,8 +1910,8 @@ export const actions = {
     if (!sending) return true; // a later edit of the same fields is on its way
     if (holdForRestore(tempIds.resolve(taskId), targetId, sending)) return true; // its task was deleted here meanwhile
     // Offline, behind queued ops, or its task's creation is queued: this is queued too (behind the creation, sent with the real id).
-    if (behindOutbox() || isTempId(targetId)) {
-      await queueOfflineOp({ method: "PATCH", path: queuedSubtaskPath(targetId), body: sending });
+    if (outbox.shouldQueue() || isTempId(targetId)) {
+      await outbox.enqueue({ method: "PATCH", path: queuedSubtaskPath(targetId), body: sending });
       completeQueuedSubtask(taskId, patch);
       return true;
     }
@@ -2109,7 +1926,7 @@ export const actions = {
         // The request may have gone through before the connection dropped, and a later edit of the same
         // fields may have too: send again only what nothing later has changed since.
         const retry = unsupersededSubtaskPatch(write, targetId, sending);
-        if (retry) await queueOfflineOp({ method: "PATCH", path: queuedSubtaskPath(targetId), body: retry }, newOpId(), true);
+        if (retry) await outbox.enqueue({ method: "PATCH", path: queuedSubtaskPath(targetId), body: retry }, newOpId(), true);
         completeQueuedSubtask(taskId, patch);
         return true;
       }
@@ -2128,8 +1945,8 @@ export const actions = {
     }));
     const targetId = await tempIds.whenConfirmed(subtaskId);
     if (targetId === null) return;
-    if (behindOutbox() || isTempId(targetId)) {
-      await queueOfflineOp({ method: "DELETE", path: queuedSubtaskPath(targetId) });
+    if (outbox.shouldQueue() || isTempId(targetId)) {
+      await outbox.enqueue({ method: "DELETE", path: queuedSubtaskPath(targetId) });
       return;
     }
     try {
@@ -2139,7 +1956,7 @@ export const actions = {
     } catch (err) {
       if (isNetworkError(err)) {
         // Sent again when the connection is back (if it had gone through, the server says "not found" and the op is dropped).
-        await queueOfflineOp({ method: "DELETE", path: queuedSubtaskPath(targetId) }, newOpId(), true);
+        await outbox.enqueue({ method: "DELETE", path: queuedSubtaskPath(targetId) }, newOpId(), true);
         return;
       }
       const index = prev.subtasks.findIndex((st) => st.id === subtaskId);
@@ -2158,8 +1975,8 @@ export const actions = {
     const targetId = await tempIds.whenConfirmed(subtaskId);
     if (targetId === null) return;
     // Offline, behind queued ops, or its subtask's creation is queued: so is this (behind the creation, sent with the real id); the task appears when the server answers.
-    if (behindOutbox() || isTempId(targetId)) {
-      await queueOfflineOp({ method: "POST", path: queuedSubtaskPath(targetId, "promote") });
+    if (outbox.shouldQueue() || isTempId(targetId)) {
+      await outbox.enqueue({ method: "POST", path: queuedSubtaskPath(targetId, "promote") });
       return;
     }
     try {
@@ -2175,7 +1992,7 @@ export const actions = {
     const targetId = await tempIds.whenConfirmed(taskId);
     if (targetId === null) return null;
     // Offline, behind queued ops, or its task's creation is queued: so is this (behind the creation, sent with the real id); it shows at once.
-    if (behindOutbox() || isTempId(targetId)) {
+    if (outbox.shouldQueue() || isTempId(targetId)) {
       await queueReminder(taskId, targetId, input);
       return null;
     }
@@ -2195,8 +2012,8 @@ export const actions = {
     if (found) showReminders(found.task.id, (rs) => rs.filter((r) => r.id !== reminderId));
     const targetId = await tempIds.whenConfirmed(reminderId);
     if (targetId === null) return;
-    if (behindOutbox() || isTempId(targetId)) {
-      await queueOfflineOp({ method: "DELETE", path: queuedReminderPath(targetId) });
+    if (outbox.shouldQueue() || isTempId(targetId)) {
+      await outbox.enqueue({ method: "DELETE", path: queuedReminderPath(targetId) });
       return;
     }
     try {
@@ -2204,7 +2021,7 @@ export const actions = {
       applySavedTask(normalizeTask(res.task));
     } catch (err) {
       // Sent again when the connection is back (if it had gone through, the server says "not found" and that is quiet).
-      if (isNetworkError(err)) return queueOfflineOp({ method: "DELETE", path: queuedReminderPath(targetId) }, newOpId(), true);
+      if (isNetworkError(err)) return outbox.enqueue({ method: "DELETE", path: queuedReminderPath(targetId) }, newOpId(), true);
       if (found && !(err instanceof ApiRequestError && err.status === 404)) putBackReminder(found.task.id, found.reminder);
       fail(err);
     }
@@ -2219,10 +2036,10 @@ export const actions = {
     const opId = newOpId();
     const body = { minutes, clientOpId: opId };
     const queue = async (offline?: boolean) => {
-      await queueOfflineOp({ method: "POST", path: queuedReminderPath(targetId, "snooze"), body }, opId, offline);
+      await outbox.enqueue({ method: "POST", path: queuedReminderPath(targetId, "snooze"), body }, opId, offline);
       toast.success(t("reminder.snoozed"));
     };
-    if (behindOutbox() || isTempId(targetId)) return queue();
+    if (outbox.shouldQueue() || isTempId(targetId)) return queue();
     try {
       const res = await api<{ task: Task }>("POST", reminderPath(sendable(targetId), "snooze"), body);
       applySavedTask(normalizeTask(res.task));
@@ -2332,9 +2149,9 @@ export const actions = {
     const targetId = await tempIds.whenConfirmed(id);
     if (targetId === null) return;
     if (!isTempId(targetId)) heldForRestore.set(targetId, []);
-    if (behindOutbox() || isTempId(targetId)) {
+    if (outbox.shouldQueue() || isTempId(targetId)) {
       if (!isTempId(targetId)) deleting.add(targetId);
-      await queueOfflineOp({ method: "DELETE", path: queuedTaskPath(targetId) });
+      await outbox.enqueue({ method: "DELETE", path: queuedTaskPath(targetId) });
       toast("Task deleted", {
         description: prev.title,
         action: { label: "Undo", onAction: () => void actions.restoreTask(id) },
@@ -2358,7 +2175,7 @@ export const actions = {
       });
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "DELETE", path: queuedTaskPath(targetId) }, newOpId(), true);
+        await outbox.enqueue({ method: "DELETE", path: queuedTaskPath(targetId) }, newOpId(), true);
         return;
       }
       deleting.delete(targetId);
@@ -2371,8 +2188,8 @@ export const actions = {
     const targetId = await tempIds.whenConfirmed(id);
     if (targetId === null) return;
     deleting.delete(targetId);
-    if (behindOutbox() || isTempId(targetId)) {
-      await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "restore") });
+    if (outbox.shouldQueue() || isTempId(targetId)) {
+      await outbox.enqueue({ method: "POST", path: queuedTaskPath(targetId, "restore") });
       if (!isTempId(targetId)) await sendHeldEdits(targetId, true);
       return;
     }
@@ -2382,7 +2199,7 @@ export const actions = {
       await sendHeldEdits(targetId, false);
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "POST", path: queuedTaskPath(targetId, "restore") }, newOpId(), true);
+        await outbox.enqueue({ method: "POST", path: queuedTaskPath(targetId, "restore") }, newOpId(), true);
         await sendHeldEdits(targetId, true);
         return;
       }
@@ -2474,8 +2291,8 @@ export const actions = {
     const optimistic: Project = { ...prev, ...patch };
     set((s) => ({ projects: withEntry(s.projects, projectId, optimistic) }));
     const path = `/api/projects/${projectId}`;
-    if (behindOutbox()) {
-      await queueOfflineOp({ method: "PATCH", path, body: patch });
+    if (outbox.shouldQueue()) {
+      await outbox.enqueue({ method: "PATCH", path, body: patch });
       return;
     }
     try {
@@ -2484,7 +2301,7 @@ export const actions = {
       if (state.projects.get(projectId) === optimistic) set((s) => ({ projects: withProject(s.projects, saved) }));
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "PATCH", path, body: patch }, newOpId(), true);
+        await outbox.enqueue({ method: "PATCH", path, body: patch }, newOpId(), true);
         return;
       }
       if (state.projects.get(projectId) === optimistic) set((s) => ({ projects: withEntry(s.projects, projectId, prev) }));
@@ -2496,15 +2313,15 @@ export const actions = {
   async reorderProjects(projectIds: number[]): Promise<void> {
     const prev = state.projects;
     set((s) => ({ projects: reorderProjectMap(s.projects, projectIds) }));
-    if (behindOutbox()) {
-      await queueOfflineOp({ method: "PATCH", path: "/api/projects/order", body: { projectIds } });
+    if (outbox.shouldQueue()) {
+      await outbox.enqueue({ method: "PATCH", path: "/api/projects/order", body: { projectIds } });
       return;
     }
     try {
       await api("PATCH", "/api/projects/order", { projectIds });
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "PATCH", path: "/api/projects/order", body: { projectIds } }, newOpId(), true);
+        await outbox.enqueue({ method: "PATCH", path: "/api/projects/order", body: { projectIds } }, newOpId(), true);
         return;
       }
       set({ projects: prev });
@@ -2538,8 +2355,8 @@ export const actions = {
       ...(merged.push ? { push: true } : {}),
     };
     set((s) => ({ prefs: withEntry(s.prefs, projectId, optimistic) }));
-    if (behindOutbox()) {
-      await queueOfflineOp({ method: "PATCH", path: `/api/projects/${projectId}/prefs`, body: patch });
+    if (outbox.shouldQueue()) {
+      await outbox.enqueue({ method: "PATCH", path: `/api/projects/${projectId}/prefs`, body: patch });
       return;
     }
     try {
@@ -2547,7 +2364,7 @@ export const actions = {
       if (state.prefs.get(projectId) === optimistic) set((s) => ({ prefs: withEntry(s.prefs, projectId, saved) }));
     } catch (err) {
       if (isNetworkError(err)) {
-        await queueOfflineOp({ method: "PATCH", path: `/api/projects/${projectId}/prefs`, body: patch }, newOpId(), true);
+        await outbox.enqueue({ method: "PATCH", path: `/api/projects/${projectId}/prefs`, body: patch }, newOpId(), true);
         return;
       }
       // A newer choice may have been made (and saved) meanwhile; don't clobber it.

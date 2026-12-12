@@ -506,7 +506,7 @@
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 2,
     "typescript(no-non-null-assertion)": 1,
-    "typescript(no-unsafe-type-assertion)": 3,
+    "typescript(no-unsafe-type-assertion)": 2,
     "typescript(prefer-nullish-coalescing)": 1
   },
   "web/src/lib/user-agent.ts": {
