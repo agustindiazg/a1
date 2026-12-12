@@ -30,12 +30,20 @@ import { SmartView } from "@/components/SmartView";
 import { TaskDetailPane } from "@/components/TaskDetailPane";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { useShortcut } from "@ui-sdk/react/shortcuts";
-import { useIsMobile } from "@/lib/media";
+import { useIsAndroidMobile, useIsMobile } from "@/lib/media";
 import { SIDEBAR_SHORTCUT, toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { cn } from "@/lib/utils";
 import { TransferOwnerDialog } from "@/components/TransferOwnerDialog";
 import { actions, getState, prefsOf, useStore, type ProjectDialog } from "@/lib/store";
 import type { Project } from "../../shared/types.ts";
+
+const mobileTabs = [
+  { view: "projects", label: "nav.home", Icon: HomeIcon },
+  { view: "today", label: "nav.today", Icon: CalendarIcon },
+  { view: "notes", label: "nav.notes", Icon: NotebookTextIcon },
+  { view: "links", label: "nav.links", Icon: LinkIcon },
+  { view: "profile", label: "nav.profile", Icon: UserRoundIcon },
+] as const;
 
 function isEditableElement(el: Element | null): boolean {
   if (!el || !(el instanceof HTMLElement)) return false;
@@ -47,6 +55,7 @@ export function App() {
   const { phase, projects, view, currentProjectId, currentNoteId, currentCustomViewId, customViews, joinToken, user, onboardingOpen } = useStore();
   const locale = useLocale();
   const isMobile = useIsMobile();
+  const isAndroidMobile = useIsAndroidMobile();
   const sidebarCollapsed = useSidebarCollapsed();
   const mainRef = useRef<HTMLElement>(null);
 
@@ -111,11 +120,11 @@ export function App() {
   const project = currentProjectId === null ? undefined : projects.get(currentProjectId);
   const customView = view === "custom-view" ? customViews.find((v) => v.id === currentCustomViewId) : undefined;
   const inProjectsStack =
-    view === "projects" || view === "project" || view === "custom-view" || view === "upcoming" || view === "all" || view === "assigned" || view === "search";
+    view === "projects" || view === "project" || view === "custom-view" || view === "upcoming" || view === "all" || view === "assigned" || view === "search" || (isAndroidMobile && view === "links");
   const inProfileStack = view === "admin" || view === "profile" || view === "settings";
   const hasActiveProject = [...projects.values()].some((l) => !prefsOf(l.id).archived);
   const showMobileDock = view !== "note";
-  const mobileActionKind = inProfileStack ? "settings" : view === "notes" ? "note" : view === "links" ? "link" : "task";
+  const mobileActionKind = inProfileStack ? "settings" : isAndroidMobile ? "create" : view === "notes" ? "note" : view === "links" ? "link" : "task";
 
   return (
     <>
@@ -159,7 +168,7 @@ export function App() {
                 ) : view === "profile" ? (
                   <ProfileView />
                 ) : view === "projects" ? (
-                  <ProjectsHomeView />
+                  <ProjectsHomeView key={user?.id} />
                 ) : view === "search" ? (
                   <SearchView />
                 ) : view === "links" ? (
@@ -177,7 +186,7 @@ export function App() {
                 ) : project ? (
                   <ProjectView key={project.id} project={project} onOpenProjects={() => actions.selectView("projects")} />
                 ) : (
-                  <ProjectsHomeView />
+                  <ProjectsHomeView key={user?.id} />
                 )}
               </main>
             </div>
@@ -185,65 +194,34 @@ export function App() {
             <TaskDetailPane />
           </div>
 
-          {/* Mobile: subtle edge veil + Floating Liquid Glass Dock paired with circular main action button */}
+          {/* Shared actions and routes, styled as an iOS dock or an Android navigation bar. */}
           {showMobileDock && (
             <>
               <div aria-hidden="true" className="mobile-glass-dock-backdrop md:hidden" />
               <div className="mobile-glass-dock md:hidden">
                 <nav className="mobile-glass-tabs liquid-glass" aria-label={t("nav.mobile", locale)}>
-                  <button
-                    type="button"
-                    className="mobile-glass-tab"
-                    aria-label={t("nav.projects", locale)}
-                    aria-current={inProjectsStack ? "page" : undefined}
-                    onClick={() => actions.selectView("projects")}
-                  >
-                    <HomeIcon aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="mobile-glass-tab"
-                    aria-label={t("nav.today", locale)}
-                    aria-current={view === "today" ? "page" : undefined}
-                    onClick={() => actions.selectView("today")}
-                  >
-                    <CalendarIcon aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="mobile-glass-tab"
-                    aria-label={t("nav.notes", locale)}
-                    aria-current={view === "notes" ? "page" : undefined}
-                    onClick={() => actions.selectView("notes")}
-                  >
-                    <NotebookTextIcon aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="mobile-glass-tab"
-                    aria-label={t("nav.links", locale)}
-                    aria-current={view === "links" ? "page" : undefined}
-                    onClick={() => actions.selectView("links")}
-                  >
-                    <LinkIcon aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="mobile-glass-tab"
-                    aria-label={t("nav.profile", locale)}
-                    aria-current={inProfileStack ? "page" : undefined}
-                    onClick={() => actions.selectView("profile")}
-                  >
-                    <span className="relative inline-flex">
-                      <UserRoundIcon aria-hidden="true" />
-                      {user?.guest && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute -top-0.5 -right-1 size-2 rounded-full bg-warning"
-                        />
-                      )}
-                    </span>
-                  </button>
+                  {mobileTabs.map(({ view: tab, label, Icon }) => {
+                    if (isAndroidMobile && tab === "links") return null;
+                    const selected = tab === "projects" ? inProjectsStack : tab === "profile" ? inProfileStack : view === tab;
+                    return (
+                      <button
+                        key={tab}
+                        type="button"
+                        className="mobile-glass-tab"
+                        aria-label={t(label, locale)}
+                        aria-current={selected ? "page" : undefined}
+                        onClick={() => actions.selectView(tab)}
+                      >
+                        <span className="mobile-tab-icon relative inline-flex" aria-hidden="true">
+                          <Icon />
+                          {tab === "profile" && user?.guest && (
+                            <span className="absolute -top-0.5 -right-1 size-2 rounded-full bg-warning" />
+                          )}
+                        </span>
+                        <span className="mobile-tab-label" aria-hidden="true">{t(label, locale)}</span>
+                      </button>
+                    );
+                  })}
                 </nav>
                 <button
                   type="button"
@@ -251,8 +229,8 @@ export function App() {
                   aria-label={
                     mobileActionKind === "settings"
                       ? t("settings.title", locale)
-                      : mobileActionKind === "note"
-                        ? t("notes.new", locale)
+                      : mobileActionKind === "create" ? t("capture.create", locale)
+                        : mobileActionKind === "note" ? t("notes.new", locale)
                         : mobileActionKind === "link" ? t("links.new", locale) : t("task.new", locale)
                   }
                   onClick={() =>
@@ -262,7 +240,8 @@ export function App() {
                         ? void actions.createNote(null)
                         : mobileActionKind === "link" ? actions.openLinkComposer() : actions.setCaptureOpen(true)
                   }
-                  className="mobile-glass-fab liquid-glass"
+                  className={cn("mobile-glass-fab liquid-glass", view === "settings" && "app-action-current")}
+                  data-action-kind={mobileActionKind}
                 >
                   {mobileActionKind === "settings" ? (
                     <SettingsIcon aria-hidden="true" />
@@ -270,6 +249,11 @@ export function App() {
                     <SquarePenIcon aria-hidden="true" />
                   ) : (
                     <PlusIcon aria-hidden="true" />
+                  )}
+                  {mobileActionKind !== "settings" && (
+                    <span className="android-only" aria-hidden="true">
+                      {t(mobileActionKind === "create" ? "capture.create" : mobileActionKind === "note" ? "notes.new" : mobileActionKind === "link" ? "links.new" : "task.new", locale)}
+                    </span>
                   )}
                 </button>
               </div>

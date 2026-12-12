@@ -1,6 +1,8 @@
+import { CaptureLinkFields, CaptureNoteFields, CaptureProjectPicker } from "@/components/CaptureFields";
 import { DraftTags } from "@/components/TagField";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
+import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import {
   BellIcon,
   CalendarIcon,
@@ -17,27 +19,47 @@ import {
 } from "lucide-react";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { UserAvatar } from "@/components/ui/user-avatar";
+import { toast } from "@/components/ui/toaster";
+import { api } from "@/lib/api";
 import { addDaysIso, formatDueDate, localTimezone, todayIso } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
+import { useIsAndroidMobile } from "@/lib/media";
 import { projectColorVar } from "@/lib/project-style";
 import { ensurePushSubscription } from "@/lib/push";
 import { storageGet, storageSet } from "@/lib/storage";
 import { actions, displayName, prefsOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { parseQuickInput, type QuickTokenKind } from "../../../shared/quick-parse.ts";
-import type { RecurrenceRule, TaskPriority } from "../../../shared/types.ts";
+import { NOTE_BODY_MAX_BYTES, type RecurrenceRule, type TaskPriority } from "../../../shared/types.ts";
 
 type CaptureStep = "form" | "project" | "assignee";
+const captureKinds = { task: "capture.kindTask", note: "capture.kindNote", link: "capture.kindLink" } as const;
+type CaptureKind = keyof typeof captureKinds;
+const captureOrder: readonly CaptureKind[] = ["task", "note", "link"];
+type ExtraDraft = { title: string; text: string; projectId: number | null; tags: string[] };
 
-/**
- * Global native Apple Reminders-style New Task bottom drawer, opened from the top-right `+` button.
- * Uses in-sheet drill-down for Project & Assignee selection (never broken native <select> popups).
- * Mounted per account (`key={user.id}`) so drafts never cross account boundaries.
- */
+function emptyExtraDraft(projectId: number | null = null): ExtraDraft {
+  return { title: "", text: "", projectId, tags: [] };
+}
+
+function normalizeCaptureLink(text: string): string | null {
+  const raw = text.trim();
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw.includes("://") ? raw : `https://${raw}`);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && !parsed.username && !parsed.password && parsed.href.length <= 4096
+      ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Existing mobile task editor, with a three-way capture picker in the Android presentation. */
 export function MobileCapture({ userId }: { userId: number }) {
-  const { projects, currentProjectId, view, captureOpen, smartCapture, customViews, currentCustomViewId } = useStore();
+  const { projects, currentProjectId, view, captureOpen, captureDueDate, smartCapture, customViews, currentCustomViewId } = useStore();
   const locale = useLocale();
   const es = locale === "es";
+  const unified = useIsAndroidMobile();
   const key = `capture:${userId}`;
   const [title, setTitle] = useState(() => storageGet(key) ?? "");
   const [projectId, setProjectId] = useState<number | null>(null);
@@ -54,14 +76,19 @@ export function MobileCapture({ userId }: { userId: number }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [tags, setTags] = useState<string[]>([]);
+  const [captureKind, setCaptureKind] = useState<CaptureKind>("task");
+  const [note, setNote] = useState(emptyExtraDraft);
+  const [link, setLink] = useState(emptyExtraDraft);
+  const kind = unified ? captureKind : "task";
   const sending = useRef(false);
 
   const available = [...projects.values()].filter((l) => !prefsOf(l.id).archived);
   // In a custom view, its first project (the one listed first when it was set up).
   const viewProjectIds = view === "custom-view" ? (customViews.find((v) => v.id === currentCustomViewId)?.projectIds ?? []) : [];
-  const defaultProject =
+  const projectOnScreen =
     (view === "project" && currentProjectId !== null ? available.find((l) => l.id === currentProjectId) : undefined) ??
-    viewProjectIds.map((id) => available.find((l) => l.id === id)).find((l) => l !== undefined) ??
+    viewProjectIds.map((id) => available.find((l) => l.id === id)).find((l) => l !== undefined);
+  const defaultProject = projectOnScreen ??
     available.find((l) => l.id === currentProjectId) ??
     available[0];
   const selected = (projectId !== null ? available.find((l) => l.id === projectId) : undefined) ?? defaultProject;
@@ -90,7 +117,7 @@ export function MobileCapture({ userId }: { userId: number }) {
     if (!captureOpen) return;
     // Always start on the currently viewed project instead of a stale previous selection.
     setProjectId(defaultProject?.id ?? null);
-    setDate(view === "today" ? todayIso() : "");
+    setDate(captureDueDate ?? (view === "today" ? todayIso() : ""));
     setShowCustomDate(false);
     setMoreOpen(false);
     setTime("");
@@ -102,6 +129,10 @@ export function MobileCapture({ userId }: { userId: number }) {
     setStep("form");
     setError("");
     setTags([]);
+    setCaptureKind(view === "notes" ? "note" : view === "links" ? "link" : "task");
+    // In Inbox-style screens, notes and links stay private unless a destination is picked explicitly.
+    setNote(emptyExtraDraft(projectOnScreen?.id));
+    setLink(emptyExtraDraft(projectOnScreen?.id));
   }, [captureOpen]); // intentionally only when the sheet opens, not when `defaultProject` or `view` change under it
 
   function changeOpen(next: boolean) {
@@ -117,33 +148,80 @@ export function MobileCapture({ userId }: { userId: number }) {
     return null;
   }
 
+  const extra = kind === "note" ? note : link;
+  const updateExtra = kind === "note" ? setNote : setLink;
+  const canSubmit = !pending && (kind === "task"
+    ? Boolean(selected && parsedTitle.title)
+    : (extra.projectId === null || available.some((p) => p.id === extra.projectId))
+      && Boolean(kind === "note" ? extra.title.trim() || extra.text.trim() : extra.text.trim()));
+  const drawerTitle = t(unified ? "capture.create" : "task.new", locale);
+
+  async function saveTask(): Promise<boolean> {
+    if (!selected || !parsedTitle.title) return false;
+    const effectiveDate = date || parsedTitle.dueDate || null;
+    const effectiveTime = effectiveDate ? (time || parsedTitle.dueTime || null) : null;
+    const effectiveRecurrence = buildMobileRecurrence() ?? parsedTitle.recurrence;
+    const effectivePriority: TaskPriority = priority || parsedTitle.priority || 0;
+    const effectiveRemOffset = reminderOffset ?? parsedTitle.reminderOffsetMinutes ?? (effectiveTime ? 0 : null);
+    const effectiveTz = effectiveDate && (effectiveTime || effectiveRemOffset !== null) ? localTimezone() : null;
+    const reminders = effectiveDate && effectiveRemOffset !== null ? [{ offsetMinutes: effectiveRemOffset }] : undefined;
+    if (reminders) void ensurePushSubscription().catch(() => {});
+
+    return actions.addTask(selected.id, parsedTitle.title, {
+      dueDate: effectiveDate,
+      dueTime: effectiveTime,
+      dueTz: effectiveTz,
+      priority: effectivePriority,
+      recurrence: effectiveRecurrence,
+      reminders,
+      tags,
+      assignedTo: effectiveAssignee ?? parsedTitle.assignee?.id ?? null,
+    });
+  }
+
+  async function saveExtra(kind: "note" | "link"): Promise<boolean> {
+    if (kind === "note") {
+      const body = extra.text.trim();
+      if (new TextEncoder().encode(body).length > NOTE_BODY_MAX_BYTES) {
+        setError(t("capture.noteTooLong", locale));
+        return false;
+      }
+      const saved = await actions.createNote(extra.projectId, extra.title.trim() || t("notes.untitled", locale), {
+        body, tags: extra.tags, open: false,
+      });
+      if (!saved) {
+        setError(t("capture.errSave", locale));
+        return false;
+      }
+      toast.success(t("capture.noteSaved", locale), { action: {
+        label: t("notes.open", locale), onAction: () => actions.openNote(saved.id),
+      } });
+    } else {
+      const url = normalizeCaptureLink(extra.text);
+      if (!url) {
+        setError(t("capture.urlInvalid", locale));
+        return false;
+      }
+      await api("POST", "/api/links", { url, title: extra.title.trim(), projectId: extra.projectId, tags: extra.tags });
+      actions.invalidateLinks();
+      toast.success(t("capture.linkSaved", locale));
+    }
+    updateExtra(emptyExtraDraft());
+    return true;
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (sending.current || !selected || !parsedTitle.title) return;
+    if (sending.current || !canSubmit) return;
     sending.current = true;
     setPending(true);
     setError("");
     try {
-      const effectiveDate = date || parsedTitle.dueDate || null;
-      const effectiveTime = effectiveDate ? (time || parsedTitle.dueTime || null) : null;
-      const effectiveRecurrence = buildMobileRecurrence() ?? parsedTitle.recurrence;
-      const effectivePriority: TaskPriority = priority || parsedTitle.priority || 0;
-      const effectiveRemOffset = reminderOffset ?? parsedTitle.reminderOffsetMinutes ?? (effectiveTime ? 0 : null);
-      const effectiveTz = effectiveDate && (effectiveTime || effectiveRemOffset !== null) ? localTimezone() : null;
-      const reminders = effectiveDate && effectiveRemOffset !== null ? [{ offsetMinutes: effectiveRemOffset }] : undefined;
-      if (reminders) void ensurePushSubscription().catch(() => {});
-
-      const ok = await actions.addTask(selected.id, parsedTitle.title, {
-        dueDate: effectiveDate,
-        dueTime: effectiveTime,
-        dueTz: effectiveTz,
-        priority: effectivePriority,
-        recurrence: effectiveRecurrence,
-        reminders,
-        tags,
-        assignedTo: effectiveAssignee ?? parsedTitle.assignee?.id ?? null,
-      });
-      if (ok) {
+      if (kind !== "task") {
+        if (await saveExtra(kind)) actions.setCaptureOpen(false);
+        return;
+      }
+      if (await saveTask()) {
         setTitle("");
         setAssigneeId(null);
         setDismissedTokens(new Set());
@@ -152,52 +230,90 @@ export function MobileCapture({ userId }: { userId: number }) {
       } else {
         setError(t("capture.errSave", locale));
       }
-    } catch {
-      setError(t("capture.errRetry", locale));
+    } catch (err) {
+      setError(kind !== "task" && err instanceof Error ? err.message : t("capture.errRetry", locale));
     } finally {
       sending.current = false;
       setPending(false);
     }
   }
 
-  const canSubmit = !pending && Boolean(title.trim()) && Boolean(selected);
-
   return (
-    <Drawer side="bottom" open={captureOpen} onOpenChange={changeOpen}>
+    <Drawer side="bottom" open={captureOpen} dismissible={!pending} onOpenChange={changeOpen}>
       <DrawerBackdrop className="bg-black/35" />
       <DrawerContent className="ios-sheet ios-capture-sheet">
         <div className="flex shrink-0 flex-col items-center pt-2.5 pb-1.5">
-          <DrawerHandle aria-label={t("task.new", locale)} />
+          <DrawerHandle aria-label={drawerTitle} />
         </div>
 
         {step === "form" ? (
           <>
             {/* Native iOS Reminders-style sheet header: × close | Title | ✓ confirm */}
-            <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-1 pb-3">
+            <div className="app-capture-header flex shrink-0 items-center justify-between gap-3 px-5 pt-1 pb-3">
               <DrawerClose className="ios-sheet-close" disabled={pending} aria-label={t("common.cancel", locale)}>
                 <XIcon aria-hidden="true" />
               </DrawerClose>
-              <DrawerTitle className="text-[17px] font-semibold tracking-[-0.015em]">{t("task.new", locale)}</DrawerTitle>
+              <DrawerTitle className="text-[17px] font-semibold tracking-[-0.015em]">{drawerTitle}</DrawerTitle>
               <button
                 type="submit"
                 form="mobile-capture-form"
                 disabled={!canSubmit}
-                aria-label={t("capture.add", locale)}
+                aria-label={t(unified ? "common.save" : "capture.add", locale)}
                 className="ios-sheet-confirm"
               >
                 <CheckIcon aria-hidden="true" />
+                <span className="android-only">{t("common.save", locale)}</span>
               </button>
             </div>
 
+            {unified && (
+              <div className="shrink-0 px-5 pb-3">
+                <SegmentedControl
+                  className="app-capture-type"
+                  aria-label={t("capture.kindLabel", locale)}
+                  value={kind}
+                  disabled={pending}
+                  onValueChange={(value) => {
+                    if (value === "task" || value === "note" || value === "link") {
+                      setCaptureKind(value);
+                      setError("");
+                    }
+                  }}
+                >
+                  <SegmentedControlIndicator />
+                  {captureOrder.map((value) => (
+                    <SegmentedControlItem key={value} value={value}>{t(captureKinds[value], locale)}</SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
+              </div>
+            )}
             <form
               id="mobile-capture-form"
               onSubmit={submit}
               className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-5"
             >
+              {kind !== "task" ? (
+                <>
+                  {kind === "note" ? (
+                    <CaptureNoteFields title={extra.title} body={extra.text} disabled={pending}
+                      onTitle={(title) => updateExtra((draft) => ({ ...draft, title }))}
+                      onBody={(text) => updateExtra((draft) => ({ ...draft, text }))} />
+                  ) : (
+                    <CaptureLinkFields title={extra.title} url={extra.text} disabled={pending} shortUrl
+                      onTitle={(title) => updateExtra((draft) => ({ ...draft, title }))}
+                      onUrl={(text) => updateExtra((draft) => ({ ...draft, text }))} />
+                  )}
+                  <CaptureProjectPicker value={extra.projectId} projects={available} disabled={pending}
+                    onChange={(projectId) => updateExtra((draft) => ({ ...draft, projectId }))} />
+                  <div className="flex"><DraftTags tags={extra.tags} projectId={extra.projectId}
+                    onChange={(tags) => updateExtra((draft) => ({ ...draft, tags }))} /></div>
+                </>
+              ) : (
+                <>
               {/* Title card */}
-              <div className="ios-grouped-card flex flex-col">
+              <div className="app-form-field ios-grouped-card flex flex-col">
                 <input
-                  autoFocus
+                  autoFocus={!unified}
                   required
                   maxLength={500}
                   value={title}
@@ -480,6 +596,10 @@ export function MobileCapture({ userId }: { userId: number }) {
                   </>
                 )}
               </div>
+
+                {unified && !selected && <p className="px-1 text-sm text-muted-foreground">{t("capture.needsProject", locale)}</p>}
+                </>
+              )}
 
               {error && (
                 <p role="alert" className="px-1 text-[13px] text-destructive">

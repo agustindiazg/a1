@@ -11,8 +11,6 @@
   "exports web/src/components/TagField.tsx TagFilterMenu",
   "exports web/src/components/TagField.tsx TagLabels",
   "exports web/src/components/TagField.tsx TagPill",
-  "exports web/src/lib/dates.ts parseIsoDate",
-  "exports web/src/lib/dates.ts toIsoDate",
   "exports web/src/lib/env.ts APP_ENV",
   "exports web/src/lib/env.ts IS_DEV_ENV",
   "exports web/src/lib/media.ts useIsWideDesktop",

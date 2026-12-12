@@ -291,7 +291,7 @@ export function SearchView() {
               <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
                 {section.title}
               </h2>
-              <div className="ios-grouped-card md:rounded-none md:bg-transparent">
+              <div className="ios-grouped-card app-connected-list md:rounded-none md:bg-transparent">
                 {section.items.map((item) => {
                   const Icon = item.icon;
                   return (

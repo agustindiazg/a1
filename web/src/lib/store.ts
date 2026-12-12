@@ -132,6 +132,7 @@ export type State = {
   /** The full-page welcome, shown in place of the app once right after a brand-new guest account is created. */
   onboardingOpen: boolean;
   captureOpen: boolean;
+  captureDueDate: string | null;
   theme: Theme;
   density: Density;
   smartCapture: boolean;
@@ -194,6 +195,7 @@ let state: State = {
   shortcutsOpen: false,
   onboardingOpen: false,
   captureOpen: false,
+  captureDueDate: null,
   theme: savedTheme(),
   density: savedDensity(),
   smartCapture: storageGet("smartCapture") !== "0",
@@ -1436,6 +1438,7 @@ function signedOut(): void {
     shortcutsOpen: false,
     onboardingOpen: false,
     captureOpen: false,
+    captureDueDate: null,
     view: "project",
     settingsSection: null,
     currentProjectId: null,
@@ -1768,8 +1771,8 @@ export const actions = {
     set({ onboardingOpen });
   },
 
-  setCaptureOpen(captureOpen: boolean): void {
-    set({ captureOpen });
+  setCaptureOpen(captureOpen: boolean, dueDate: string | null = null): void {
+    set({ captureOpen, captureDueDate: captureOpen ? dueDate : null });
   },
 
   /** Opens Settings, scrolled to `section` if given. */
@@ -2378,12 +2381,16 @@ export const actions = {
     syncRouteUrl({ kind: "note", noteId: id });
   },
 
-  /** Creates a note (private when `projectId` is null) and opens it. */
-  async createNote(projectId: number | null, title = t("notes.untitled")): Promise<Note | null> {
+  /** Creates a note (private when `projectId` is null). Full editors open by default; quick capture can stay put. */
+  async createNote(projectId: number | null, title = t("notes.untitled"), { body, tags, open = true }: {
+    body?: string;
+    tags?: string[];
+    open?: boolean;
+  } = {}): Promise<Note | null> {
     try {
-      const note = await api<Note>("POST", "/api/notes", { projectId, title });
+      const note = await api<Note>("POST", "/api/notes", { projectId, title, body, tags });
       set((s) => ({ notes: withEntry(s.notes, note.id, note) }));
-      actions.openNote(note.id);
+      if (open) actions.openNote(note.id);
       return note;
     } catch (err) {
       fail(err);

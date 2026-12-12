@@ -48,10 +48,11 @@ import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { TaskItem } from "@/components/TaskItem";
+import { UpcomingCalendar, UpcomingModeMenu } from "@/components/UpcomingCalendar";
 import { addDaysIso, formatDayHeading, formatTodaySubtitle, localTimezone, todayIso } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { projectColorVar } from "@/lib/project-style";
-import { useCanSplitDetail } from "@/lib/media";
+import { useCanSplitDetail, useIsMobile } from "@/lib/media";
 import { ensurePushSubscription } from "@/lib/push";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { storageGet, storageSet } from "@/lib/storage";
@@ -141,6 +142,16 @@ export function SmartView({
   }, [allProjects, projects, targetProjectId]);
 
   const today = todayIso();
+  const isMobile = useIsMobile();
+  const calendarKey = "upcomingCalendar";
+  const [calendar, setCalendar] = useState(() => mode === "upcoming" && storageGet(calendarKey) === "1");
+  const [calendarDay, setCalendarDay] = useState(today);
+  const showCalendar = mode === "upcoming" && isMobile && calendar;
+
+  function setUpcomingMode(value: boolean) {
+    setCalendar(value);
+    storageSet(calendarKey, value ? "1" : "");
+  }
   const weekEnd = addDaysIso(7);
   const todaySubtitle = useMemo(() => formatTodaySubtitle(locale), [locale, today]);
 
@@ -243,12 +254,12 @@ export function SmartView({
     if (!ok) setDraft((cur) => (cur === "" ? raw : cur));
   }
 
-  function rescheduleOverdueToToday() {
-    for (const task of overdue) void actions.updateTask(task.id, { dueDate: today });
+  function rescheduleOverdueToToday(items = overdue) {
+    for (const task of items) void actions.updateTask(task.id, { dueDate: today });
     toast.info(
-      overdue.length === 1
+      items.length === 1
         ? t("smart.movedOverdueOne", locale)
-        : tf("smart.movedOverdueMany", { n: overdue.length }, locale),
+        : tf("smart.movedOverdueMany", { n: items.length }, locale),
     );
   }
 
@@ -258,6 +269,16 @@ export function SmartView({
     if (value === "edit") return setEditingTaskId(task.id);
     if (value === "notes") return void actions.openTaskNote(task.id);
     if (value === "delete") return void actions.deleteTask(task.id);
+    if (value === "plan:selected") {
+      if (!showCalendar || task.dueDate === calendarDay) return;
+      const previous = task.dueDate;
+      void actions.updateTask(task.id, { dueDate: calendarDay }).then((ok) => {
+        if (ok) toast.success(tf("plan.scheduled", { date: formatDayHeading(calendarDay, locale) }, locale), {
+          action: { label: t("common.undo", locale), onAction: () => void actions.updateTask(task.id, { dueDate: previous }) },
+        });
+      });
+      return;
+    }
     if (value === "due:today") return void actions.updateTask(task.id, { dueDate: todayIso() });
     if (value === "due:tomorrow") return void actions.updateTask(task.id, { dueDate: addDaysIso(1) });
     if (value === "due:next-week") return void actions.updateTask(task.id, { dueDate: addDaysIso(7) });
@@ -375,7 +396,7 @@ export function SmartView({
               className="ios-glass-pill liquid-glass"
             >
               <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
-              <span>{t("nav.projects", locale)}</span>
+              <span>{t(mode === "upcoming" ? "nav.home" : "nav.projects", locale)}</span>
             </button>
           ) : (
             (status !== "live" || pendingOps > 0) && (
@@ -384,6 +405,7 @@ export function SmartView({
           )}
         </div>
         <div className="flex items-center gap-2">
+          {isMobile && mode === "upcoming" && <UpcomingModeMenu calendar={calendar} onChange={setUpcomingMode} />}
           {sortable && (
             <SortMenu
               value={sortMode}
@@ -625,7 +647,7 @@ export function SmartView({
                   <button
                     type="button"
                     className="text-[13px] font-medium text-[var(--app-tint)] active:opacity-60 md:text-xs md:hover:underline"
-                    onClick={rescheduleOverdueToToday}
+                    onClick={() => rescheduleOverdueToToday()}
                   >
                     {t("smart.moveAllToday", locale)}
                   </button>
@@ -655,6 +677,8 @@ export function SmartView({
             <p className="max-w-xs text-[14px] text-muted-foreground">{t("smart.emptyTodayHint", locale)}</p>
           </div>
         )
+      ) : showCalendar ? (
+        <UpcomingCalendar today={today} selected={calendarDay} onSelect={setCalendarDay} renderTask={row} onMoveOverdue={rescheduleOverdueToToday} />
       ) : hasAnyUpcoming ? (
         <div className="flex flex-col gap-6">
           {overdue.length > 0 && (
@@ -666,7 +690,7 @@ export function SmartView({
                 <button
                   type="button"
                   className="text-[13px] font-medium text-[var(--app-tint)] active:opacity-60 md:text-xs md:hover:underline"
-                  onClick={rescheduleOverdueToToday}
+                  onClick={() => rescheduleOverdueToToday()}
                 >
                   {t("smart.moveAllToday", locale)}
                 </button>
@@ -707,7 +731,7 @@ export function SmartView({
 
       <Menu
         controller={taskMenu}
-        presentation="auto"
+        presentation={showCalendar ? "popover" : "auto"}
         onAction={(value) => runTaskAction(tasks.get(taskMenu.getPayload()?.id ?? -1), value)}
       >
         <MenuContent<Task> align="end" collisionPadding={8}>
@@ -737,6 +761,12 @@ export function SmartView({
                   </MenuItemIcon>
                   {live.noteId !== null ? t("notes.open", locale) : t("notes.createForTask", locale)}
                 </MenuItem>
+                {showCalendar && live.dueDate !== calendarDay && (
+                  <MenuItem value="plan:selected">
+                    <MenuItemIcon><CalendarIcon /></MenuItemIcon>
+                    {tf("plan.scheduleFor", { date: formatDayHeading(calendarDay, locale) }, locale)}
+                  </MenuItem>
+                )}
                 <MenuSub>
                   <MenuSubTrigger className="after:hidden">
                     <MenuItemIcon>

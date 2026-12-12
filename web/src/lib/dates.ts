@@ -1,6 +1,6 @@
 // Local calendar date helpers (YYYY-MM-DD, no timezone drift).
 
-import { getLocale, type Locale } from "./i18n";
+import { getLocale, type Locale } from "./i18n.ts";
 
 function localeTag(locale: Locale): string {
   return locale === "es" ? "es" : "en";

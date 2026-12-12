@@ -1,8 +1,9 @@
+import { CaptureLinkFields, CaptureProjectPicker } from "@/components/CaptureFields";
 import { DraftTags, EntityTags, TagPills, useTagColors } from "@/components/TagField";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { CheckIcon, ChevronRightIcon, EllipsisIcon, ExternalLinkIcon, FolderInputIcon, LinkIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, EllipsisIcon, ExternalLinkIcon, FolderInputIcon, LinkIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { GroupedCreateRow, GroupedEntryContent, groupedEntryTargetClass } from "@/components/GroupedEntry";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -12,35 +13,11 @@ import { toast } from "@/components/ui/toaster";
 import { api } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
-import { useIsMobile } from "@/lib/media";
+import { useIsAndroidMobile, useIsMobile } from "@/lib/media";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { matchesTag } from "../../../shared/tags.ts";
-import type { Project, SavedLink } from "../../../shared/types.ts";
-
-function ContainerPicker({ value, onChange, projects }: {
-  value: number | null;
-  onChange: (value: number | null) => void;
-  projects: ReadonlyMap<number, Project>;
-}) {
-  const locale = useLocale();
-  return (
-    <label className="flex flex-col gap-1.5">
-      <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("links.destination", locale)}</span>
-      <select
-        className="h-11 w-full min-w-0 rounded-xl border border-input bg-[var(--app-surface)] px-3 text-base md:h-9 md:rounded-lg md:text-sm"
-        value={value ?? ""}
-        onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}
-      >
-        <option value="">{t("links.private", locale)}</option>
-        {[...projects.values()].map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-      </select>
-      {value !== null && <span className="text-xs text-muted-foreground">{t("links.shared", locale)}</span>}
-    </label>
-  );
-}
-
-const captureInput = "w-full border-0 bg-transparent px-4 py-3 text-[17px] leading-snug text-foreground outline-none placeholder:text-muted-foreground";
+import type { SavedLink } from "../../../shared/types.ts";
 
 function LinkEditor({ projectId, link, onClose }: { projectId: number | null; link?: SavedLink; onClose: () => void }) {
   const { projects } = useStore();
@@ -81,19 +58,8 @@ function LinkEditor({ projectId, link, onClose }: { projectId: number | null; li
       onSubmit={(event) => void save(event)}
       className={cn("flex min-h-0 flex-col gap-3.5", compactCapture && "flex-1 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-5")}
     >
-      {!link && (
-        <div className="ios-grouped-card flex flex-col md:rounded-lg md:border">
-          <label className="ios-grouped-row">
-            <span className="sr-only">{t("links.url", locale)}</span>
-            <input className={cn(captureInput, "font-medium")} value={url} onChange={(e) => setUrl(e.target.value)} type="url" required maxLength={4096} placeholder="https://…" autoCapitalize="none" autoCorrect="off" />
-          </label>
-          <label className="ios-grouped-row">
-            <span className="sr-only">{t("links.title", locale)}</span>
-            <input className={captureInput} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder={t("links.title", locale)} />
-          </label>
-        </div>
-      )}
-      <ContainerPicker value={destination} onChange={setDestination} projects={projects} />
+      {!link && <CaptureLinkFields url={url} title={title} onUrl={setUrl} onTitle={setTitle} disabled={pending} />}
+      <CaptureProjectPicker value={destination} onChange={setDestination} projects={projects.values()} disabled={pending} />
       {!link && <div className="flex"><DraftTags tags={tags} onChange={setTags} projectId={destination} /></div>}
       {link && destination === null && <p className="text-xs text-muted-foreground">{t("links.movePrivate", locale)}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -109,10 +75,10 @@ function LinkEditor({ projectId, link, onClose }: { projectId: number | null; li
         <DrawerBackdrop className="bg-black/35" />
         <DrawerContent className="ios-sheet ios-capture-sheet">
           <div className="flex shrink-0 flex-col items-center pt-2.5 pb-1.5"><DrawerHandle aria-label={sheetTitle} /></div>
-          <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-1 pb-3">
+          <div className="app-capture-header flex shrink-0 items-center justify-between gap-3 px-5 pt-1 pb-3">
             <DrawerClose className="ios-sheet-close" disabled={pending} aria-label={t("common.cancel", locale)}><XIcon aria-hidden="true" /></DrawerClose>
             <DrawerTitle className="text-[17px] font-semibold tracking-[-0.015em]">{sheetTitle}</DrawerTitle>
-            <button type="submit" form={formId} disabled={pending || !canSave} aria-label={submitLabel} className="ios-sheet-confirm"><CheckIcon aria-hidden="true" /></button>
+            <button type="submit" form={formId} disabled={pending || !canSave} aria-label={submitLabel} className="ios-sheet-confirm"><CheckIcon aria-hidden="true" /><span className="android-only">{t("common.save", locale)}</span></button>
           </div>
           {form}
         </DrawerContent>
@@ -184,10 +150,13 @@ export function LinkComposerDialog() {
   return linkComposer && <LinkEditor key={String(linkComposer.projectId)} projectId={linkComposer.projectId} onClose={() => actions.closeLinkComposer()} />;
 }
 
-function LinkRow({ link }: { link: SavedLink }) {
+function LinkRow({ link, showPlace = false }: { link: SavedLink; showPlace?: boolean }) {
   const locale = useLocale();
   const target = new URL(link.url);
-  const subtitle = link.title === target.hostname ? (target.pathname === "/" ? undefined : target.pathname) : target.hostname;
+  const projects = useStore().projects;
+  const place = link.projectId === null ? t("links.private", locale) : projects.get(link.projectId)?.name;
+  const domain = link.title === target.hostname ? (target.pathname === "/" ? undefined : target.pathname) : target.hostname;
+  const subtitle = showPlace && place ? [place, domain].filter(Boolean).join(" · ") : domain;
   const [sheet, setSheet] = useState<"details" | "move" | null>(null);
   const [deleting, setDeleting] = useState(false);
   const colors = useTagColors(link.projectId);
@@ -246,11 +215,11 @@ function LinkRow({ link }: { link: SavedLink }) {
   );
 }
 
-function LinkList({ links, onCreate }: { links: SavedLink[]; onCreate?: () => void }) {
+export function LinkList({ links, onCreate, showPlace }: { links: SavedLink[]; onCreate?: () => void; showPlace?: boolean }) {
   const locale = useLocale();
   return (
-    <div className="ios-grouped-card">
-      {links.map((link) => <LinkRow key={`${link.id}:${link.projectId}`} link={link} />)}
+    <div className="ios-grouped-card app-connected-list">
+      {links.map((link) => <LinkRow key={`${link.id}:${link.projectId}`} link={link} showPlace={showPlace} />)}
       {onCreate && <GroupedCreateRow label={t("links.new", locale)} onClick={onCreate} />}
     </div>
   );
@@ -289,6 +258,7 @@ function LoadError() {
 export function LinksHomeView() {
   const { links, projects, failed } = useVisibleLinks();
   const locale = useLocale();
+  const isAndroidMobile = useIsAndroidMobile();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLocaleLowerCase();
   const groups = new Map<number | null, SavedLink[]>();
@@ -301,7 +271,14 @@ export function LinksHomeView() {
 
   return (
     <div className="task-view mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-8">
-      <div aria-hidden="true" className="ios-mobile-topbar flex items-center justify-end gap-2 md:hidden" />
+      <div className="ios-mobile-topbar flex items-center gap-2 md:hidden">
+        {isAndroidMobile && (
+          <button type="button" onClick={() => actions.selectView("projects")} className="ios-glass-pill liquid-glass">
+            <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
+            <span>{t("nav.home", locale)}</span>
+          </button>
+        )}
+      </div>
       <header className="flex items-center justify-between gap-2">
         <h1 tabIndex={-1} data-list-heading className="text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]">
           {t("nav.links", locale)}
@@ -312,7 +289,7 @@ export function LinksHomeView() {
       </header>
 
       {Boolean(links?.length) && (
-        <label className="flex h-10 items-center gap-2 rounded-xl bg-[var(--app-surface)] px-3 text-muted-foreground md:h-9 md:rounded-lg md:border md:bg-background">
+        <label className="app-search flex h-10 items-center gap-2 rounded-xl bg-[var(--app-surface)] px-3 text-muted-foreground md:h-9 md:rounded-lg md:border md:bg-background">
           <SearchIcon aria-hidden="true" className="size-4 shrink-0" />
           <input
             type="search" value={query} onChange={(event) => setQuery(event.target.value)}
