@@ -1,77 +1,19 @@
 import { HttpError, json, readJson } from "../http.ts";
 import { requireCan } from "../permissions.ts";
-import { route, type SessionUser } from "../router.ts";
-import type { ServerEvents, TaskPatchResponse } from "../../shared/types.ts";
-import { db, tx, type TaskRow } from "../db.ts";
-import { pickTaskUpdate, type McpTaskUpdateInput } from "../mcp.ts";
+import { route } from "../router.ts";
+import type { ServerEvents } from "../../shared/types.ts";
+import { db, tx } from "../db.ts";
+import { pickTaskUpdate } from "../task-input.ts";
 import { clientOpIdOf, recalledTask, rememberCreatedTask } from "../task-ops.ts";
-import {
-  findLiveTask,
-  getTask,
-  markTaskDeleted,
-  nextTaskPosition,
-  parseAssignee,
-  userTimezone,
-  type NewTask,
-  type TaskEvents,
-} from "../tasks.ts";
-import {
-  parseDueDate,
-  parseDueTime,
-  parseDueTz,
-  parsePriority,
-  parseRecurrence,
-  parseSubtaskInputs,
-  parseReminderInputs,
-  parseTags,
-  rejectTaskNotes,
-  text,
-} from "../validation.ts";
+import type { TaskService } from "../task-service.ts";
+import { parseNewTask } from "../task-writes.ts";
+import { findLiveTask, getTask, markTaskDeleted, type TaskEvents } from "../tasks.ts";
+import { parseRecurrence, parseTags } from "../validation.ts";
 
-type TaskRoutes = TaskEvents & {
-  insertTask(user: SessionUser, projectId: number, item: NewTask, at: { position: number; ts: number }): TaskRow;
-  insertTasks(user: SessionUser, projectId: number, items: NewTask[], now: number): TaskRow[];
-  setTags(id: number, tags: string[]): void;
-  announceNewTasks(actorId: number, projectId: number, rows: TaskRow[]): void;
-  clearCompletedTasks(user: SessionUser, projectId: number): number[];
-  uncheckDoneTasks(user: SessionUser, projectId: number): TaskRow[];
-  update(user: SessionUser, input: McpTaskUpdateInput & { position: unknown }): TaskPatchResponse;
-  trashTask(user: SessionUser, id: number): void;
-  restoreTrashedTask(user: SessionUser, id: number): TaskRow;
+type TaskRoutes = Pick<TaskEvents, "toTask" | "broadcastTaskRow"> & {
+  service: TaskService;
   broadcast(id: number, type: "task-removed", event: ServerEvents["task-removed"]): void;
 };
-
-const blankTask = (title: string): NewTask => ({
-  title,
-  dueDate: null,
-  dueTime: null,
-  dueTz: null,
-  priority: 0,
-  recurrence: null,
-  subtasks: [],
-  reminders: [],
-  assignedTo: null,
-});
-
-function taskDates(body: Record<string, unknown>, userId: number) {
-  const dueDate = body["dueDate"] === undefined ? null : parseDueDate(body["dueDate"]);
-  const dueTime = body["dueTime"] === undefined ? null : parseDueTime(body["dueTime"]);
-  const dueTz = body["dueTz"] === undefined ? (dueTime ? userTimezone(userId) : null) : parseDueTz(body["dueTz"]);
-  if (dueTime && !dueDate) throw new HttpError(400, "dueDate is required when dueTime is set");
-  return { dueDate, dueTime, dueTz };
-}
-
-function parseNewTask(body: Record<string, unknown>, projectId: number, userId: number): NewTask {
-  const title = text(body["title"], "Title");
-  const dates = taskDates(body, userId);
-  const priority = body["priority"] === undefined ? 0 : parsePriority(body["priority"]);
-  const recurrence = body["recurrence"] === undefined ? null : parseRecurrence(body["recurrence"]);
-  const subtasks = body["subtasks"] === undefined ? [] : parseSubtaskInputs(body["subtasks"]);
-  const reminders = body["reminders"] === undefined ? [] : parseReminderInputs(body["reminders"]);
-  const assignedTo = body["assignedTo"] === undefined ? null : parseAssignee(body["assignedTo"], projectId);
-  rejectTaskNotes(body["notes"]);
-  return { title, ...dates, priority, recurrence, subtasks, reminders, assignedTo };
-}
 
 export function registerTaskRoutes(tasks: TaskRoutes): void {
   route(
@@ -91,17 +33,14 @@ export function registerTaskRoutes(tasks: TaskRoutes): void {
           return json(res, 200, tasks.toTask(existing, user.id));
         }
       }
-      const item = parseNewTask(body, projectId, user.id);
-      const now = Date.now();
-      const row = tx(() => {
-        const created = tasks.insertTask(user, projectId, item, { position: nextTaskPosition(projectId), ts: now });
-        if (tags.length) tasks.setTags(created.id, tags);
-        if (clientOpId) rememberCreatedTask(user.id, clientOpId, created.id, now);
-        return tags.length ? getTask(created.id) : created;
+      const item = parseNewTask(body, projectId, user.id, { surface: "rest", tags });
+      const [row] = tasks.service.create(user, projectId, [item], {
+        remember([created], now) {
+          if (clientOpId && created) rememberCreatedTask(user.id, clientOpId, created.id, now);
+        },
       });
-      const task = tasks.toTask(row, user.id);
-      tasks.announceNewTasks(user.id, projectId, [row]);
-      json(res, 201, task);
+      if (!row) throw new Error("Missing created task");
+      json(res, 201, tasks.toTask(row, user.id));
     },
     { scope: "tasks:write" },
   );
@@ -116,9 +55,10 @@ export function registerTaskRoutes(tasks: TaskRoutes): void {
       if (!Array.isArray(body["titles"]) || body["titles"].length === 0)
         throw new HttpError(400, "At least one title is required");
       if (body["titles"].length > 50) throw new HttpError(400, "At most 50 tasks can be added at once");
-      const titles = body["titles"].map((raw) => text(raw, "Title"));
-      const rows = tx(() => tasks.insertTasks(user, projectId, titles.map(blankTask), Date.now()));
-      tasks.broadcastTaskRows(projectId, rows);
+      const items = body["titles"].map((title: unknown) =>
+        parseNewTask({ title }, projectId, user.id, { surface: "rest", tags: [] }),
+      );
+      const rows = tasks.service.create(user, projectId, items, { bulk: true });
       json(res, 201, { tasks: rows.map((row) => tasks.toTask(row)) });
     },
     { scope: "tasks:write" },
@@ -136,7 +76,7 @@ function registerTaskEdits(tasks: TaskRoutes): void {
       const projectId = Number(params["id"]);
       requireCan(user, projectId, "edit-tasks");
       if (query.get("done") !== "1") throw new HttpError(400, "Only done=1 bulk deletion is supported");
-      json(res, 200, { taskIds: tasks.clearCompletedTasks(user, projectId) });
+      json(res, 200, { taskIds: tasks.service.clearCompletedTasks(user, projectId) });
     },
     { scope: "tasks:write" },
   );
@@ -146,8 +86,7 @@ function registerTaskEdits(tasks: TaskRoutes): void {
     "/api/projects/:id/uncheck-all",
     (_req, res, { user, params }) => {
       const projectId = Number(params["id"]);
-      const rows = tasks.uncheckDoneTasks(user, projectId);
-      tasks.broadcastTaskRows(projectId, rows); // each member gets their own reminders with the tasks, as from MCP uncheck_all_tasks
+      const rows = tasks.service.uncheckDoneTasks(user, projectId);
       json(res, 200, { tasks: rows.map((row) => tasks.toTask(row, user.id)) });
     },
     { scope: "tasks:write" },
@@ -159,7 +98,9 @@ function registerTaskEdits(tasks: TaskRoutes): void {
     async (req, res, { user, params }) => {
       const body = await readJson(req);
       const input = { ...pickTaskUpdate(body), taskId: Number(params["id"]), position: body["position"] };
-      json(res, 200, tasks.update(user, input));
+      const { updatedRow, nextRow } = tasks.service.update(user, input, "rest");
+      const task = tasks.toTask(updatedRow, user.id);
+      json(res, 200, nextRow ? { ...task, nextTask: tasks.toTask(nextRow, user.id) } : task);
     },
     { scope: "tasks:write" },
   );
@@ -168,7 +109,7 @@ function registerTaskEdits(tasks: TaskRoutes): void {
     "DELETE",
     "/api/tasks/:id",
     (_req, res, { user, params }) => {
-      tasks.trashTask(user, Number(params["id"]));
+      tasks.service.trashTask(user, Number(params["id"]));
       json(res, 204);
     },
     { scope: "tasks:write" },
@@ -178,7 +119,7 @@ function registerTaskEdits(tasks: TaskRoutes): void {
     "POST",
     "/api/tasks/:id/restore",
     (_req, res, { user, params }) => {
-      json(res, 200, tasks.toTask(tasks.restoreTrashedTask(user, Number(params["id"])), user.id));
+      json(res, 200, tasks.toTask(tasks.service.restoreTrashedTask(user, Number(params["id"])), user.id));
     },
     { scope: "tasks:write" },
   );

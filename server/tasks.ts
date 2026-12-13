@@ -4,6 +4,7 @@ import { HttpError } from "./http.ts";
 
 export type NewTask = {
   title: string;
+  tags: string[];
   dueDate: string | null;
   dueTime: string | null;
   dueTz: string | null;
@@ -21,12 +22,23 @@ export type TaskEvents = {
 };
 
 const q = {
+  taskAny: db.prepare("SELECT * FROM tasks WHERE id = ?"),
+  untrashTask: db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?"),
+
   maxTaskPosition: db.prepare(
     "SELECT COALESCE(MAX(position), 0) AS maxPos FROM tasks WHERE project_id = ? AND deleted_at IS NULL",
   ),
   task: db.prepare("SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL"),
   trashTask: db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ?"),
 };
+
+export function findTaskIncludingDeleted(id: number): TaskRow | undefined {
+  return one<TaskRow>(q.taskAny, id);
+}
+
+export function unmarkTaskDeleted(id: number, now: number): void {
+  q.untrashTask.run(now, id);
+}
 
 export function findLiveTask(id: number): TaskRow | undefined {
   return one<TaskRow>(q.task, id);

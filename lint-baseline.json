@@ -11,19 +11,19 @@
     "typescript(no-unsafe-type-assertion)": 5
   },
   "server/index.ts": {
-    "eslint(complexity)": 24,
+    "eslint(complexity)": 21,
     "eslint(max-depth)": 1,
     "eslint(max-lines)": 1,
-    "eslint(max-lines-per-function)": 2,
-    "eslint(max-params)": 4,
+    "eslint(max-lines-per-function)": 1,
+    "eslint(max-params)": 2,
     "eslint(no-console)": 5,
     "typescript(no-base-to-string)": 2,
     "typescript(no-misused-promises)": 1,
-    "typescript(no-non-null-assertion)": 64,
+    "typescript(no-non-null-assertion)": 61,
     "typescript(no-unnecessary-condition)": 7,
     "typescript(no-unnecessary-type-assertion)": 1,
-    "typescript(no-unsafe-type-assertion)": 24,
-    "typescript(prefer-nullish-coalescing)": 4,
+    "typescript(no-unsafe-type-assertion)": 23,
+    "typescript(prefer-nullish-coalescing)": 2,
     "unicorn(no-useless-spread)": 8
   },
   "server/mcp.ts": {

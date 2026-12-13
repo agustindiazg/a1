@@ -3,6 +3,7 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash } from "node:crypto";
+import { pickTaskUpdate, type NewTaskInput, type TaskUpdateInput } from "./task-input.ts";
 import {
   PROJECT_COLORS,
   PROJECT_DESCRIPTION_MAX_LENGTH,
@@ -176,24 +177,6 @@ export type McpWhoamiResult = {
   };
 };
 
-export type McpTaskUpdateInput = {
-  taskId: number;
-  title?: unknown;
-  done?: unknown;
-  dueDate?: unknown;
-  dueTime?: unknown;
-  dueTz?: unknown;
-  priority?: unknown;
-  recurrence?: unknown;
-  subtasks?: unknown;
-  reminders?: unknown;
-  notes?: unknown;
-  assignedTo?: unknown;
-  projectId?: unknown;
-  addTags?: unknown;
-  removeTags?: unknown;
-};
-
 export type McpService = {
   checkWriteRateLimit: (tokenId: number) => void;
   whoami: (user: McpPrincipal) => McpWhoamiResult;
@@ -236,23 +219,11 @@ export type McpService = {
     input: {
       projectId: number;
       idempotencyKey?: string;
-      tasks: {
-        title: unknown;
-        dueDate?: unknown;
-        dueTime?: unknown;
-        dueTz?: unknown;
-        priority?: unknown;
-        recurrence?: unknown;
-        subtasks?: unknown;
-        reminders?: unknown;
-        notes?: unknown;
-        assignedTo?: unknown;
-        tags?: unknown;
-      }[];
+      tasks: (NewTaskInput & { title: unknown })[];
     },
   ) => { tasks: McpTask[]; deduplicated: boolean };
-  updateTask: (user: McpPrincipal, input: McpTaskUpdateInput) => McpTask;
-  updateTasks: (user: McpPrincipal, updates: McpTaskUpdateInput[]) => McpTask[];
+  updateTask: (user: McpPrincipal, input: TaskUpdateInput) => McpTask;
+  updateTasks: (user: McpPrincipal, updates: TaskUpdateInput[]) => McpTask[];
   deleteTask: (
     user: McpPrincipal,
     taskId: number,
@@ -722,16 +693,7 @@ const TASK_UPDATE_ITEM_SCHEMA = {
   additionalProperties: false,
 };
 
-export /** The fields a task update may carry; anything else in a request body is ignored. */
-function pickTaskUpdate(raw: Record<string, unknown>): Omit<McpTaskUpdateInput, "taskId"> {
-  return {
-    title: raw["title"], done: raw["done"], dueDate: raw["dueDate"], dueTime: raw["dueTime"], dueTz: raw["dueTz"],
-    priority: raw["priority"], recurrence: raw["recurrence"], subtasks: raw["subtasks"], reminders: raw["reminders"],
-    notes: raw["notes"], assignedTo: raw["assignedTo"], projectId: raw["projectId"],
-  };
-}
-
-function parseTaskUpdateItem(raw: unknown, label: string): McpTaskUpdateInput {
+function parseTaskUpdateItem(raw: unknown, label: string): TaskUpdateInput {
   const args = asObject(raw, label);
   const taskId = reqInt(args["taskId"], `${label}.taskId`);
   if (args["done"] !== undefined && typeof args["done"] !== "boolean") {

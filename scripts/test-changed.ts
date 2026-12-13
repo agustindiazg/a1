@@ -31,7 +31,7 @@ const rules: [RegExp, string[]][] = [
     ],
   ],
   [
-    /^server\/routes\/(links|notes|tags|views)\.ts$/,
+    /^server\/(tags|routes\/(links|notes|tags|views))\.ts$/,
     ["validation", "note*", "tags", "links", "views", "mcp*", "tokens", "agent-parity", "api-contract"],
   ],
   [/^server\/(routes\/(tokens|oauth)|tokens)\.ts$/, ["tokens", "scopes", "oauth", "mcp*", "account", "agent-parity"]],
@@ -40,7 +40,7 @@ const rules: [RegExp, string[]][] = [
     ["project-*", "realtime", "scopes", "tokens", "lifecycle*", "mcp*", "agent-parity", "api-contract"],
   ],
   [
-    /^server\/(tasks|task-ops|routes\/(tasks|subtasks))\.ts$/,
+    /^server\/(tasks|task-(input|ops|schedule|service|writes)|routes\/(tasks|subtasks))\.ts$/,
     [
       "task-update",
       "client-op-keys",

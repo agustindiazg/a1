@@ -42,6 +42,11 @@ test("changed tests cover related areas, deduplicate and default to the full sui
     for (const name of [related, "tokens", "realtime", "agent-parity"])
       assert.ok(focused.includes(`test/${name}.test.ts`));
   }
+  for (const module of ["task-input", "task-writes", "task-schedule", "task-service", "projects", "tags"]) {
+    const focused = selectTests([`server/${module}.ts`], suite);
+    assert.ok(focused.length < suite.length);
+    assert.ok(focused.includes("test/mcp-http.test.ts"));
+  }
   for (const path of [
     "server/permissions.ts",
     "server/db.ts",

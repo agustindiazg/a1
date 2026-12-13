@@ -1,19 +1,21 @@
 import type { IncomingMessage } from "node:http";
 import type { InvitePreview, Project, ServerEvents, Task } from "../../shared/types.ts";
-import { db, isProjectMember, one, tx, type TaskRow, type UserRow } from "../db.ts";
+import { db, isProjectMember, one, tx, type TaskRow } from "../db.ts";
 import { HttpError, json, readJson } from "../http.ts";
 import { can, requireCan } from "../permissions.ts";
-import { inviteTokenFor, rotateInviteLink } from "../projects.ts";
+import {
+  addProjectMember,
+  removeMember,
+  transferOwnership,
+  type ProjectService,
+  inviteTokenFor,
+  rotateInviteLink,
+} from "../projects.ts";
 import { publicRoute, route, type SessionUser } from "../router.ts";
-import { text } from "../validation.ts";
 
 type Sharing = {
   currentUser(req: IncomingMessage): SessionUser | null;
-  findUser(idOrName: number | string): UserRow | undefined;
-  shareProjectWith(user: SessionUser, projectId: number, invitee: UserRow): Project;
-  addProjectMember(projectId: number, userId: number): void;
-  transferOwnership(projectId: number, nextOwnerId: number): void;
-  removeMember(projectId: number, userId: number): TaskRow[];
+  projectService: ProjectService;
   getProject(id: number, userId?: number): Project;
   tasksOf(projectId: number): Task[];
   sendTo<K extends "project" | "project-removed">(ids: number[], type: K, data: ServerEvents[K]): void;
@@ -55,21 +57,8 @@ export function registerSharingRoutes(sharing: Sharing): void {
     async (req, res, { user, params }) => {
       const id = Number(params["id"]);
       requireCan(user, id, "invite");
-      // Prefer `userId`: usernames can change, so a name picked from search a moment ago could
-      // belong to someone else by now. `username` stays for typed names and API clients.
       const body = await readJson(req);
-      let invitee: UserRow | undefined;
-      if (body["userId"] !== undefined) {
-        if (typeof body["userId"] !== "number" || !Number.isInteger(body["userId"]))
-          throw new HttpError(400, "userId must be an integer");
-        invitee = sharing.findUser(body["userId"]);
-        if (!invitee) throw new HttpError(404, "That person no longer exists");
-      } else {
-        const username = text(body["username"], "Username", 32);
-        invitee = sharing.findUser(username);
-        if (!invitee) throw new HttpError(404, `No user named "${username}"`);
-      }
-      json(res, 200, sharing.shareProjectWith(user, id, invitee));
+      json(res, 200, sharing.projectService.share(user, id, body, "rest"));
     },
     { scope: "sharing" },
   );
@@ -136,7 +125,7 @@ function registerInviteRoutes(sharing: Sharing): void {
       }
       const row = getInvite(params["token"]);
       const already = isProjectMember(row.project_id, user.id);
-      if (!already) sharing.addProjectMember(row.project_id, user.id);
+      if (!already) addProjectMember(row.project_id, user.id);
       const project = sharing.getProject(row.project_id, user.id);
       if (!already) {
         sharing.broadcast(row.project_id, "project", { project });
@@ -156,7 +145,7 @@ function registerMembershipRoutes(sharing: Sharing): void {
       const id = Number(params["id"]);
       requireCan(user, id, "transfer-ownership");
       const nextOwnerId = newOwner(id, user.id, (await readJson(req))["userId"]);
-      sharing.transferOwnership(id, nextOwnerId);
+      transferOwnership(id, nextOwnerId);
       const project = sharing.getProject(id);
       sharing.broadcast(id, "project", { project });
       json(res, 200, project);
@@ -182,8 +171,8 @@ function registerMembershipRoutes(sharing: Sharing): void {
         requireCan(user, id, "remove-member");
       }
       const clearedTasks = tx(() => {
-        if (successor !== null) sharing.transferOwnership(id, successor);
-        return sharing.removeMember(id, target);
+        if (successor !== null) transferOwnership(id, successor);
+        return removeMember(id, target);
       });
       sharing.sendTo([target], "project-removed", { projectId: id });
       sharing.broadcast(id, "project", { project: sharing.getProject(id) });

@@ -8,18 +8,25 @@ import { randomBytes, scrypt as scryptCb, timingSafeEqual, type BinaryLike } fro
 import { promisify } from "node:util";
 import { HttpError, json, prereadJson, readJson, readRaw } from "./http.ts";
 import { DENIED, can, isProjectAllowed, projectAccess, requireCan } from "./permissions.ts";
-import { COMPLETED_MODES, inviteTokenFor, prefsFrom, projectFieldSets, touchesProjectFields, type ProjectPreferences } from "./projects.ts";
+import {
+  COMPLETED_MODES, ProjectService, createProject, formatPrefs, inviteTokenFor, memberIds, prefsOf,
+  removeMember, starterProject, transferOwnership,
+} from "./projects.ts";
 import { registerProjectRoutes } from "./routes/projects.ts";
 import { registerSharingRoutes } from "./routes/sharing.ts";
 import { registerLinkRoutes, type LinkChange } from "./routes/links.ts";
 import { registerNoteRoutes } from "./routes/notes.ts";
 import { registerOAuthRoutes } from "./routes/oauth.ts";
 import { registerPushRoutes } from "./routes/push.ts";
+import { parseTagChange, retag, setEntityTags, storedTags } from "./tags.ts";
 import { registerTagRoutes, type TagEntity } from "./routes/tags.ts";
 import { registerSubtaskRoutes } from "./routes/subtasks.ts";
 import { registerTaskRoutes } from "./routes/tasks.ts";
 import { clientOpIdOf, recallTaskOp, rememberTaskOp, type TaskOp } from "./task-ops.ts";
-import { getTask, markTaskDeleted, nextTaskPosition, parseAssignee, toSubtask, userTimezone, type NewTask } from "./tasks.ts";
+import { findTaskIncludingDeleted, getTask, markTaskDeleted, nextTaskPosition, toSubtask, unmarkTaskDeleted } from "./tasks.ts";
+import type { TaskUpdateInput } from "./task-input.ts";
+import { applyTaskUpdate, parseNewTask, type TaskUpdateResult } from "./task-writes.ts";
+import { TaskService } from "./task-service.ts";
 import { registerTokenRoutes } from "./routes/tokens.ts";
 import { registerViewRoutes, viewsOf } from "./routes/views.ts";
 import { parseAllowedProjectIds, parseStoredAllowedProjectIds, parseStoredScopes, tokensForUser } from "./tokens.ts";
@@ -27,15 +34,15 @@ import { callRoute, publicRoute, route, routes, sessionRoute, type SessionUser }
 import {
   checkNoteSize, parseNoteEdits, parseNoteMarkdown, parseNoteTitle, parseTag, parseTags,
   text, parseUsername, parsePassword, parseDisplayName, parseEmail, matchesMagic,
-  parseIcon, parseDescription, parseColor,
-  parseDueDate, rejectTaskNotes, parsePriority, parseDueTime, parseDueTz, parseRecurrence, parseSubtaskInputs, parseReminderInputs,
+  parseIcon,
+  parseDueDate, parseDueTz, parseReminderInputs,
 } from "./validation.ts";
 import {
   db, tx, one, all, isProjectMember,
   type NoteRevisionRow, type NoteRow, type ProjectPrefsRow, type ProjectRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow,
 } from "./db.ts";
 import {
-  matchesTag, tagColor, tagKey, TAG_COLOR_LIMIT, TAG_COLORS, TAG_LIMIT, uniqueTags, type TagColor, type TagColors,
+  matchesTag, tagColor, tagKey, TAG_COLOR_LIMIT, TAG_COLORS, uniqueTags, type TagColor, type TagColors,
 } from "../shared/tags.ts";
 import {
   NoteOpError, appendMarkdown, applyEdits, cleanSnippet, excerptOf, ftsQuery, parseLinkLines, parseTaskLines, renderLinkLine, renderTaskLine,
@@ -52,7 +59,6 @@ import {
   type McpPrincipal,
   type McpService,
   type McpTask,
-  type McpTaskUpdateInput,
 } from "./mcp.ts";
 import {
   OAuthError,
@@ -67,20 +73,15 @@ import { isOneOf } from "../shared/decode.ts";
 import { createUatGate } from "./uat.ts";
 import { IS_DEV_DEPLOY, devIndexHtml, devManifest } from "./app-env.ts";
 import { notifyProjectPush, notifyReminderPush } from "./push.ts";
+import { parseStoredRecurrence, resolveReminderAt } from "./task-schedule.ts";
 import {
-  computeNextOccurrence,
-  computeReminderEpochMs,
-  isValidIanaTimezone,
-  validateRecurrenceRule,
-} from "../shared/recurrence.ts";
-import {
-  AVATAR_MAX_BYTES, AVATAR_TYPES, DEFAULT_PROJECT_PREFS, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX,
+  AVATAR_MAX_BYTES, AVATAR_TYPES, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX,
   DEFAULT_COMPLETED_MODE, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES,
 } from "../shared/types.ts";
 import type {
   AccountExport, AdminAction, AdminAuditEntry, AdminBulkResult, AdminUser, CompletedMode, DeletionPreview, Note, NoteMeta, NoteRevision, NoteRevisionInfo,
-  NoteSearchResult, Project, ProjectColor, ProjectPrefs, Me, Profile, SavedLink,
-  RecurrenceRule, ReminderInput, ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Subtask, Task,
+  NoteSearchResult, Project, Me, Profile, SavedLink,
+  ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Subtask, Task,
   TaskPriority, TaskReminder, TokenScope, UserSearchResponse, UserSearchResult,
 } from "../shared/types.ts";
 
@@ -328,13 +329,10 @@ const q = {
     ORDER BY t.position DESC, t.created_at DESC`),
   project: db.prepare("SELECT * FROM projects WHERE id = ?"),
   projectPosition: db.prepare("SELECT position FROM project_members WHERE project_id = ? AND user_id = ?"),
-  maxProjectPosition: db.prepare("SELECT COALESCE(MAX(position), 0) AS maxPos FROM project_members WHERE user_id = ?"),
   members: db.prepare(`
     SELECT ${PROFILE_COLS} FROM project_members m JOIN users u ON u.id = m.user_id LEFT JOIN avatars a ON a.user_id = u.id
     WHERE m.project_id = ? ORDER BY u.username`),
-  memberIds: db.prepare("SELECT user_id FROM project_members WHERE project_id = ?"),
   tasksForProject: db.prepare("SELECT * FROM tasks WHERE project_id = ? AND deleted_at IS NULL ORDER BY position DESC, created_at DESC"),
-  taskAny: db.prepare("SELECT * FROM tasks WHERE id = ?"),
   subtasksForTask: db.prepare("SELECT * FROM subtasks WHERE task_id = ? ORDER BY position ASC, id ASC"),
   subtasksForProject: db.prepare(`
     SELECT s.* FROM subtasks s JOIN tasks t ON t.id = s.task_id
@@ -347,7 +345,6 @@ const q = {
     WHERE m.user_id = ? AND t.deleted_at IS NULL
     ORDER BY s.position ASC, s.id ASC`),
   remindersForTaskUser: db.prepare("SELECT * FROM task_reminders WHERE task_id = ? AND user_id = ? ORDER BY remind_at ASC, id ASC"),
-  remindersForTaskAll: db.prepare("SELECT * FROM task_reminders WHERE task_id = ? ORDER BY remind_at ASC, id ASC"),
   remindersForUser: db.prepare(`
     SELECT r.* FROM task_reminders r
     JOIN tasks t ON t.id = r.task_id
@@ -369,16 +366,8 @@ const q = {
     ORDER BY r.remind_at ASC
     LIMIT 100`),
   userByName: db.prepare("SELECT * FROM users WHERE username = ?"),
-  addMember: db.prepare("INSERT OR IGNORE INTO project_members (project_id, user_id, joined_at, position, last_seen_at) VALUES (?, ?, ?, ?, ?)"),
   mcpOpRecall: db.prepare("SELECT response_json FROM mcp_idempotency_keys WHERE user_id = ? AND op_key = ?"),
   mcpOpRemember: db.prepare("INSERT OR IGNORE INTO mcp_idempotency_keys (op_key, user_id, response_json, created_at) VALUES (?, ?, ?, ?)"),
-  untrashTask: db.prepare("UPDATE tasks SET deleted_at = NULL, updated_at = ? WHERE id = ?"),
-  insertTask: db.prepare(
-    `INSERT INTO tasks
-      (project_id, title, position, due_date, due_time, due_tz, priority, recurrence, assigned_to,
-       created_by, created_via_token_id, created_via_name, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ),
   // "Your people": everyone sharing a project with ?1, most recently connected first
   // (the latest joined_at of either side across the projects you share), minus the members of project ?2
   // (the project being shared, so people who already have access don't use up the 8 slots).
@@ -415,35 +404,12 @@ const q = {
     SELECT p.* FROM project_prefs p
     JOIN project_members m ON m.project_id = p.project_id AND m.user_id = p.user_id
     WHERE p.user_id = ?`),
-  prefs: db.prepare("SELECT * FROM project_prefs WHERE user_id = ? AND project_id = ?"),
   peerIds: db.prepare(`
     SELECT DISTINCT them.user_id
     FROM project_members me
     JOIN project_members them ON them.project_id = me.project_id
     WHERE me.user_id = ? AND them.user_id != ?`),
-  upsertPrefs: db.prepare(`
-    INSERT INTO project_prefs (user_id, project_id, completed, muted, archived, push) VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT (user_id, project_id) DO UPDATE SET
-      completed = excluded.completed,
-      muted = excluded.muted,
-      archived = excluded.archived,
-      push = excluded.push`),
-  deletePrefs: db.prepare("DELETE FROM project_prefs WHERE user_id = ? AND project_id = ?"),
 };
-
-function formatPrefs(row: ProjectPrefsRow): ProjectPrefs {
-  return {
-    ...(row.completed ? { completed: row.completed } : {}),
-    ...(row.muted ? { muted: true } : {}),
-    ...(row.archived ? { archived: true } : {}),
-    ...(row.push ? { push: true } : {}),
-  };
-}
-
-function prefsOf(userId: number, projectId: number): ProjectPrefs {
-  const row = one<ProjectPrefsRow>(q.prefs, userId, projectId);
-  return row ? formatPrefs(row) : { ...DEFAULT_PROJECT_PREFS };
-}
 
 function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, "\\$&");
@@ -471,15 +437,6 @@ function getMe(userId: number): Me {
 /** Everything in Me except the private fields, i.e. what peers may see. */
 function profileOf(me: Me): Profile {
   return { id: me.id, username: me.username, displayName: me.displayName, avatarVersion: me.avatarVersion };
-}
-
-function parseStoredRecurrence(raw: string | null): RecurrenceRule | null {
-  if (!raw) return null;
-  try {
-    return validateRecurrenceRule(JSON.parse(raw));
-  } catch {
-    return null;
-  }
 }
 
 function toReminder(r: TaskReminderRow): TaskReminder {
@@ -560,66 +517,12 @@ function getProject(id: number, forUserId?: number): Project {
   return toProject(l, posRow?.position ?? l.created_at, members);
 }
 
-function nextProjectPosition(userId: number): number {
-  const maxPos = one<{ maxPos: number }>(q.maxProjectPosition, userId)?.maxPos ?? 0;
-  return Math.max(maxPos + 1024, Date.now());
-}
-
 function tasksOf(projectId: number, forUserId?: number): Task[] {
   const rows = all<TaskRow>(q.tasksForProject, projectId);
   if (rows.length === 0) return [];
   const subtasks = groupSubtasks(all<SubtaskRow>(q.subtasksForProject, projectId));
   const reminders = forUserId !== undefined ? groupReminders(all<TaskReminderRow>(q.remindersForProjectUser, projectId, forUserId)) : undefined;
   return rows.map((r) => toTask(r, forUserId, { subtasks, reminders }));
-}
-
-function memberIds(projectId: number): number[] {
-  return all<{ user_id: number }>(q.memberIds, projectId).map((r) => r.user_id);
-}
-
-function addProjectMember(projectId: number, userId: number): void {
-  const now = Date.now();
-  q.addMember.run(projectId, userId, now, nextProjectPosition(userId), now);
-}
-
-/** Makes `nextOwnerId` (already a member) the project's owner. */
-function transferOwnership(projectId: number, nextOwnerId: number): void {
-  db.prepare("UPDATE projects SET owner_id = ? WHERE id = ?").run(nextOwnerId, projectId);
-}
-
-/**
- * Takes `userId` out of a project: unassigns their tasks there and drops their prefs for it (so a
- * re-invite starts from the defaults). Returns the unassigned tasks. Run it inside a transaction.
- */
-function removeMember(projectId: number, userId: number): TaskRow[] {
-  const ids = all<{ id: number }>(
-    db.prepare("SELECT id FROM tasks WHERE project_id = ? AND assigned_to = ? AND deleted_at IS NULL"),
-    projectId,
-    userId,
-  ).map((r) => r.id);
-  if (ids.length > 0) {
-    db.prepare("UPDATE tasks SET assigned_to = NULL, updated_at = ? WHERE project_id = ? AND assigned_to = ? AND deleted_at IS NULL")
-      .run(Date.now(), projectId, userId);
-  }
-  db.prepare("DELETE FROM project_members WHERE project_id = ? AND user_id = ?").run(projectId, userId);
-  q.deletePrefs.run(userId, projectId);
-  return ids.map((tid) => getTask(tid));
-}
-
-type NewProject = { name: string; description: string | null; icon: string | null; color: ProjectColor | null };
-
-const starterProject: NewProject = { name: "My tasks", description: null, icon: null, color: null };
-
-function createProject(userId: number, { name, description, icon, color }: NewProject): number {
-  return tx(() => {
-    const now = Date.now();
-    const { lastInsertRowid } = db
-      .prepare("INSERT INTO projects (name, description, icon, color, owner_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(name, description, icon, color, userId, now);
-    const id = Number(lastInsertRowid);
-    q.addMember.run(id, userId, now, nextProjectPosition(userId), now);
-    return id;
-  });
 }
 
 // ---------- realtime (Server-Sent Events) ----------
@@ -798,145 +701,6 @@ function uniqueWrite<T>(fn: () => T): T {
     if (msg.includes("UNIQUE constraint failed: users.email")) throw new HttpError(409, "Email is already in use");
     throw err;
   }
-}
-
-function localTodayInTz(tz: string | null): string {
-  const safeTz = tz && isValidIanaTimezone(tz) ? tz : "UTC";
-  return new Intl.DateTimeFormat("en-CA", { timeZone: safeTz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-}
-
-function resolveReminderAt(
-  dueDate: string | null,
-  dueTime: string | null,
-  dueTz: string | null,
-  userId: number,
-  input: ReminderInput,
-): { offsetMinutes: number | null; remindAt: number } {
-  if (input.offsetMinutes !== undefined && input.offsetMinutes !== null) {
-    if (!dueDate) throw new HttpError(400, "A due date is required for offset-based reminders");
-    const tz = dueTz ?? userTimezone(userId) ?? "UTC";
-    return {
-      offsetMinutes: input.offsetMinutes,
-      remindAt: computeReminderEpochMs(dueDate, dueTime, tz, input.offsetMinutes),
-    };
-  }
-  if (input.remindAt !== undefined) {
-    return { offsetMinutes: null, remindAt: input.remindAt };
-  }
-  throw new HttpError(400, "Reminder requires offsetMinutes or remindAt");
-}
-
-function replaceSubtasksForTask(taskId: number, items: { title: string; done: boolean }[], now: number): void {
-  db.prepare("DELETE FROM subtasks WHERE task_id = ?").run(taskId);
-  const ins = db.prepare(
-    "INSERT INTO subtasks (task_id, title, done, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  );
-  items.forEach((s, i) => {
-    ins.run(taskId, s.title, s.done ? 1 : 0, (i + 1) * 1024, now, now);
-  });
-}
-
-function replaceRemindersForTask(
-  taskId: number,
-  userId: number,
-  dueDate: string | null,
-  dueTime: string | null,
-  dueTz: string | null,
-  inputs: ReminderInput[],
-  now: number,
-): void {
-  db.prepare("DELETE FROM task_reminders WHERE task_id = ? AND user_id = ?").run(taskId, userId);
-  const ins = db.prepare(
-    "INSERT INTO task_reminders (task_id, user_id, offset_minutes, remind_at, sent_at, created_at) VALUES (?, ?, ?, ?, NULL, ?)",
-  );
-  for (const input of inputs) {
-    const { offsetMinutes, remindAt } = resolveReminderAt(dueDate, dueTime, dueTz, userId, input);
-    ins.run(taskId, userId, offsetMinutes, remindAt, now);
-  }
-}
-
-function recalculateOffsetReminders(taskId: number, dueDate: string | null, dueTime: string | null, dueTz: string | null): void {
-  const rows = all<TaskReminderRow>(q.remindersForTaskAll, taskId);
-  if (rows.length === 0) return;
-  if (!dueDate) {
-    db.prepare("DELETE FROM task_reminders WHERE task_id = ? AND offset_minutes IS NOT NULL").run(taskId);
-    return;
-  }
-  const upd = db.prepare("UPDATE task_reminders SET remind_at = ?, sent_at = NULL WHERE id = ?");
-  for (const r of rows) {
-    if (r.offset_minutes === null) continue;
-    const tz = dueTz ?? userTimezone(r.user_id) ?? "UTC";
-    const nextAt = computeReminderEpochMs(dueDate, dueTime, tz, r.offset_minutes);
-    upd.run(nextAt, r.id);
-  }
-}
-
-function spawnNextRecurrence(
-  completedRow: TaskRow,
-  rule: RecurrenceRule,
-  actorId: number,
-  now: number,
-): TaskRow | null {
-  const tz = completedRow.due_tz ?? userTimezone(actorId) ?? "UTC";
-  const completedIso = localTodayInTz(tz);
-  const next = computeNextOccurrence(rule, completedRow.due_date, completedIso);
-  // Clear recurrence from the completed historical row so it stays cleanly in Completed.
-  db.prepare("UPDATE tasks SET recurrence = NULL, updated_at = ? WHERE id = ?").run(now, completedRow.id);
-  if (!next) return null;
-
-  const nextPos = nextTaskPosition(completedRow.project_id);
-  const { lastInsertRowid } = db
-    .prepare(
-      `INSERT INTO tasks
-        (project_id, title, done, position, due_date, due_time, due_tz, priority, recurrence, assigned_to, note_id,
-         created_by, completed_by, created_via_token_id, created_via_name, created_at, updated_at)
-       VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
-    )
-    .run(
-      completedRow.project_id,
-      completedRow.title,
-      nextPos,
-      next.nextDueDate,
-      completedRow.due_time,
-      completedRow.due_tz,
-      completedRow.priority,
-      JSON.stringify(next.nextRule),
-      completedRow.assigned_to,
-      completedRow.note_id,
-      completedRow.created_by,
-      completedRow.created_via_token_id,
-      completedRow.created_via_name,
-      now,
-      now,
-    );
-  const nextId = Number(lastInsertRowid);
-  // In a note, the next occurrence's line goes right under the one just completed.
-  if (completedRow.note_id !== null) rememberLinePlace(nextId, { noteId: completedRow.note_id, afterTaskId: completedRow.id });
-
-  // Clone checklist subtasks reset to undone.
-  const subs = all<SubtaskRow>(q.subtasksForTask, completedRow.id);
-  if (subs.length > 0) {
-    const insSub = db.prepare(
-      "INSERT INTO subtasks (task_id, title, done, position, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)",
-    );
-    for (const s of subs) insSub.run(nextId, s.title, s.position, now, now);
-  }
-
-  // Clone offset-based personal reminders for the next occurrence's due date.
-  const rems = all<TaskReminderRow>(q.remindersForTaskAll, completedRow.id);
-  if (rems.length > 0) {
-    const insRem = db.prepare(
-      "INSERT INTO task_reminders (task_id, user_id, offset_minutes, remind_at, sent_at, created_at) VALUES (?, ?, ?, ?, NULL, ?)",
-    );
-    for (const r of rems) {
-      if (r.offset_minutes === null) continue;
-      const rTz = completedRow.due_tz ?? userTimezone(r.user_id) ?? "UTC";
-      const nextRemindAt = computeReminderEpochMs(next.nextDueDate, completedRow.due_time, rTz, r.offset_minutes);
-      insRem.run(nextId, r.user_id, r.offset_minutes, nextRemindAt, now);
-    }
-  }
-
-  return getTask(nextId);
 }
 
 type DueReminderRow = TaskReminderRow & {
@@ -1738,111 +1502,21 @@ route("GET", "/api/users", (_req, res, { user, query }) => {
 
 route("GET", "/api/events", (req, res, { user }) => openStream(req, res, user), { scope: "read" });
 
-// Project operations: one implementation each for REST (web, iOS) and MCP (agents).
-type ProjectActor = { id: number; allowedProjectIds: ReadonlySet<number> | null };
-
-/** Creates a project owned by `user` and tells its (one) member. Project-restricted tokens can't. */
-function createProjectFor(user: ProjectActor, raw: { name: unknown; description?: unknown; icon?: unknown; color?: unknown }): Project {
-  if (user.allowedProjectIds !== null) {
-    throw new HttpError(403, "This token is restricted to specific projects and cannot create new projects");
-  }
-  const id = createProject(user.id, {
-    name: text(raw.name, "Name", 100),
-    description: raw.description === undefined ? null : parseDescription(raw.description),
-    icon: raw.icon === undefined ? null : parseIcon(raw.icon),
-    color: raw.color === undefined ? null : parseColor(raw.color),
-  });
-  const project = getProject(id, user.id);
-  broadcast(project.id, "project", { project, tasks: [] });
-  return project;
-}
-
-/** Stores one user's prefs for a project (no row when everything is default) and tells their devices. */
-function writeProjectPrefs(userId: number, projectId: number, p: ProjectPreferences): ProjectPrefs {
-  if (p.completed === null && !p.muted && !p.archived && !p.push) q.deletePrefs.run(userId, projectId);
-  else q.upsertPrefs.run(userId, projectId, p.completed, p.muted ? 1 : 0, p.archived ? 1 : 0, p.push ? 1 : 0);
-  const prefs = prefsFrom(p);
-  sendTo([userId], "prefs", { projectId, prefs });
-  return prefs;
-}
-
-/** Adds `invitee` to the project, refreshes everyone's copy and hands the invitee its tasks. */
-function shareProjectWith(user: ProjectActor, projectId: number, invitee: UserRow): Project {
-  addProjectMember(projectId, invitee.id);
-  const project = getProject(projectId, user.id);
-  broadcast(projectId, "project", { project });
-  // The new member also needs the project's existing tasks.
-  sendTo([invitee.id], "project", { project: getProject(projectId, invitee.id), tasks: tasksOf(projectId) });
-  return project;
-}
-
-registerProjectRoutes({ createProjectFor, getProject, memberIds, broadcast, sendTo, prefsOf, writeProjectPrefs });
-registerSharingRoutes({
-  currentUser, shareProjectWith, addProjectMember, transferOwnership, removeMember,
-  getProject, tasksOf, sendTo, broadcast, broadcastTaskRows,
+const projectService = new ProjectService({
+  getProject, tasksOf, sendTo, broadcast,
   findUser: (key) => one<UserRow>(typeof key === "number" ? q.userById : q.userByName, key),
 });
+registerProjectRoutes({ service: projectService, sendTo });
+registerSharingRoutes({ currentUser, projectService, getProject, tasksOf, sendTo, broadcast, broadcastTaskRows });
 
 publicRoute("GET", "/api/health", (_req, res) => {
   one(db.prepare("SELECT 1"));
   json(res, 200, { ok: true });
 });
 
-type TaskCreator = { id: number; tokenId: number | null; tokenName: string | null };
-
-/** Inserts one task with its subtasks and reminders (call inside tx). */
-function insertTask(creator: TaskCreator, projectId: number, item: NewTask, { position, ts }: { position: number; ts: number }): TaskRow {
-  const { dueDate, dueTime, dueTz } = item;
-  const { lastInsertRowid } = q.insertTask.run(
-    projectId, item.title, position, dueDate, dueTime, dueTz, item.priority,
-    item.recurrence ? JSON.stringify(item.recurrence) : null, item.assignedTo,
-    creator.id, creator.tokenId, creator.tokenName, ts, ts,
-  );
-  const id = Number(lastInsertRowid);
-  if (item.subtasks.length > 0) replaceSubtasksForTask(id, item.subtasks, ts);
-  if (item.reminders.length > 0) replaceRemindersForTask(id, creator.id, dueDate, dueTime, dueTz, item.reminders, ts);
-  return getTask(id);
-}
-
-/**
- * Inserts tasks on top of a project (call inside tx). Lists sort by position DESC, createdAt DESC, so
- * the items get descending positions and timestamps to keep their given top-to-bottom order.
- * One implementation for REST create, REST bulk paste and MCP add_tasks.
- */
-function insertTasks(creator: TaskCreator, projectId: number, items: readonly NewTask[], now: number): TaskRow[] {
-  const basePos = nextTaskPosition(projectId);
-  return items.map((item, i) => {
-    const rank = items.length - 1 - i;
-    return insertTask(creator, projectId, item, { position: basePos + rank * 1024, ts: now + rank });
-  });
-}
-
-/** Live events for new tasks; a single new task also pushes "added to" to the other members. */
-function announceNewTasks(actorId: number, projectId: number, rows: TaskRow[]): void {
-  const [only] = rows;
-  if (rows.length !== 1 || !only) {
-    broadcastTaskRows(projectId, rows);
-    return;
-  }
-  broadcastTaskRow(projectId, only);
-  const projectRow = one<ProjectRow>(q.project, projectId);
-  if (projectRow) notifyProjectPush(projectId, actorId, { action: "added to", projectName: projectRow.name, body: only.title });
-}
-
-const taskEvents = { toTask, broadcastTaskRow, broadcastTaskRows };
-registerTaskRoutes({
-  ...taskEvents, insertTask, insertTasks, announceNewTasks, clearCompletedTasks, uncheckDoneTasks,
-  trashTask, restoreTrashedTask, broadcast,
-  setTags(id, tags) {
-    setEntityTags.tasks.run(JSON.stringify(tags), id);
-  },
-  update(user, input) {
-    const result = tx(() => applyTaskUpdate(user, input, "rest", Date.now()));
-    announceTaskUpdate(user.id, result);
-    return result.nextRow ? { ...result.task, nextTask: toTask(result.nextRow, user.id) } : result.task;
-  },
-});
-registerSubtaskRoutes(taskEvents);
+const taskService = new TaskService({ broadcastTaskRow, broadcastTaskRows, broadcast, sendTo, rememberNextLine });
+registerTaskRoutes({ toTask, broadcastTaskRow, service: taskService, broadcast });
+registerSubtaskRoutes({ toTask, broadcastTaskRow, broadcastTaskRows });
 
 // ---------- personal task reminders ----------
 
@@ -1856,7 +1530,9 @@ route("POST", "/api/tasks/:id/reminders", async (req, res, { user, params }) => 
   const [input] = parseReminderInputs([body]);
   const existingCount = all<TaskReminderRow>(q.remindersForTaskUser, parent.id, user.id).length;
   if (existingCount >= 5) throw new HttpError(400, "At most 5 reminders per task");
-  const { offsetMinutes, remindAt } = resolveReminderAt(parent.due_date, parent.due_time, parent.due_tz, user.id, input!);
+  if (!input) throw new HttpError(400, "Reminder is required");
+  const schedule = { dueDate: parent.due_date, dueTime: parent.due_time, dueTz: parent.due_tz };
+  const { offsetMinutes, remindAt } = resolveReminderAt(schedule, user.id, input);
   const now = Date.now();
   const reminder = tx(() => {
     const { lastInsertRowid } = db
@@ -1915,65 +1591,6 @@ route("POST", "/api/reminders/:id/snooze", async (req, res, { user, params }) =>
   sendTo([user.id], "task", { task });
   json(res, 200, { task, reminder });
 }, { scope: "tasks:write" });
-
-// Task lifecycle: one implementation each for REST (web, iOS) and MCP (agents).
-type TaskActor = { id: number; allowedProjectIds?: ReadonlySet<number> | null };
-
-/** Soft-deletes a task (restorable for 24 hours) and tells the project. */
-function trashTask(user: TaskActor, taskId: number): TaskRow {
-  const existing = getTask(taskId);
-  requireCan(user, existing.project_id, "edit-tasks");
-  const now = Date.now();
-  markTaskDeleted(existing.id, now);
-  broadcast(existing.project_id, "task-removed", { taskId: existing.id, projectId: existing.project_id });
-  return existing;
-}
-
-function restoreTrashedTask(user: TaskActor, taskId: number): TaskRow {
-  const existing = one<TaskRow>(q.taskAny, taskId);
-  if (!existing) throw new HttpError(404, "Task not found");
-  requireCan(user, existing.project_id, "edit-tasks");
-  if (existing.deleted_at === null) throw new HttpError(409, "Task is not deleted");
-  q.untrashTask.run(Date.now(), existing.id);
-  const row = getTask(existing.id);
-  broadcastTaskRow(row.project_id, row);
-  return row;
-}
-
-/** Soft-deletes a project's completed tasks (note-linked ones stay: their note owns them). */
-function clearCompletedTasks(user: TaskActor, projectId: number): number[] {
-  requireCan(user, projectId, "edit-tasks");
-  const now = Date.now();
-  const taskIds = tx(() => {
-    const rows = all<{ id: number }>(
-      db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL"),
-      projectId,
-    );
-    if (rows.length > 0) {
-      db.prepare("UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL AND note_id IS NULL")
-        .run(now, now, projectId);
-    }
-    return rows.map((r) => r.id);
-  });
-  if (taskIds.length > 0) broadcast(projectId, "tasks-removed", { projectId, taskIds });
-  return taskIds;
-}
-
-/** Unchecks every done task in a project; the caller sends the rows (REST and MCP shape them differently). */
-function uncheckDoneTasks(user: TaskActor, projectId: number): TaskRow[] {
-  requireCan(user, projectId, "edit-tasks");
-  const now = Date.now();
-  return tx(() => {
-    const ids = all<{ id: number }>(
-      db.prepare("SELECT id FROM tasks WHERE project_id = ? AND done = 1 AND deleted_at IS NULL"),
-      projectId,
-    ).map((r) => r.id);
-    if (ids.length === 0) return [];
-    db.prepare("UPDATE tasks SET done = 0, completed_by = NULL, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL")
-      .run(now, projectId);
-    return ids.map((id) => getTask(id));
-  });
-}
 
 // ---------- notes: Markdown pages in a project, or private (see shared/types.ts) ----------
 
@@ -2180,9 +1797,8 @@ function requireNoteTaskWrite(actor: NoteActor, projectId: number): void {
   }
 }
 
-type NoteTaskUpdate = TaskUpdateResult;
 /** Task changes made while saving a note, to announce once the transaction committed. */
-type NoteTaskChanges = { projectId: number; created: TaskRow[]; updated: NoteTaskUpdate[]; deletedIds: number[] };
+type NoteTaskChanges = { projectId: number; created: TaskRow[]; updated: TaskUpdateResult[]; deletedIds: number[] };
 
 function sameTaskTitle(a: string, b: string): boolean {
   return a.trim().replace(/\s+/g, " ").toLowerCase() === b.trim().replace(/\s+/g, " ").toLowerCase();
@@ -2213,7 +1829,7 @@ function reconcileNoteTasks(actor: NoteActor, noteId: number, taskProjectId: num
       // A loose task of the same project written back into the note (say, restored on its own) is
       // linked again; one of this note's tasks still in the trash (its line went away for a moment:
       // an open code fence, a merge) comes back with its subtasks, reminders and repeat.
-      const other = one<TaskRow>(q.taskAny, line.id);
+      const other = findTaskIncludingDeleted(line.id);
       // A loose one must also match the title: an id purged and handed out again belongs to someone else.
       const loose = other?.deleted_at === null && other.note_id === null && sameTaskTitle(other.title, lineTitle(line));
       const ours = other?.deleted_at != null && other.note_id === noteId;
@@ -2251,9 +1867,9 @@ function reconcileNoteTasks(actor: NoteActor, noteId: number, taskProjectId: num
   const lineEdits = new Map<number, string>();
 
   for (const [taskId, line] of claimed) {
-    const task = byId.get(taskId) ?? one<TaskRow>(q.taskAny, taskId)!;
+    const task = byId.get(taskId) ?? findTaskIncludingDeleted(taskId)!;
     const title = lineTitle(line);
-    const input: McpTaskUpdateInput = { taskId };
+    const input: TaskUpdateInput = { taskId };
     if (title !== task.title) input.title = title;
     if (line.done !== (task.done === 1)) input.done = line.done;
     if (line.dueDate !== task.due_date) input.dueDate = line.dueDate;
@@ -2263,7 +1879,7 @@ function reconcileNoteTasks(actor: NoteActor, noteId: number, taskProjectId: num
       allow();
       if (title.length > 500) throw new HttpError(400, `Task title is too long: "${title.slice(0, 40)}…"`);
       if (relink) qNotes.linkTask.run(noteId, taskId);
-      if (restore) q.untrashTask.run(now, taskId);
+      if (restore) unmarkTaskDeleted(taskId, now);
       changes.updated.push(applyTaskUpdate(actor, input, "mcp", now));
     }
     if (line.id !== taskId) lineEdits.set(line.index, renderTaskLine({ ...line, title, id: taskId }));
@@ -2301,6 +1917,7 @@ function reconcileNoteTasks(actor: NoteActor, noteId: number, taskProjectId: num
 function announceNoteTaskChanges(changes: NoteTaskChanges | null, actorId: number): void {
   if (!changes) return;
   const { projectId } = changes;
+  for (const update of changes.updated) rememberNextLine(update);
   const rows = [...changes.created, ...changes.updated.flatMap((u) => (u.nextRow ? [u.updatedRow, u.nextRow] : [u.updatedRow]))];
   if (rows.length > 0) broadcastTaskRows(projectId, rows);
   if (changes.deletedIds.length > 0) broadcast(projectId, "tasks-removed", { projectId, taskIds: changes.deletedIds });
@@ -2310,12 +1927,12 @@ function announceNoteTaskChanges(changes: NoteTaskChanges | null, actorId: numbe
     notifyProjectPush(projectId, actorId, { action: "added to", projectName: project.name, body: changes.created[0]!.title });
   }
   for (const u of changes.updated) {
-    if (!u.existing.done && u.task.done) notifyProjectPush(projectId, actorId, { action: "completed in", projectName: project.name, body: u.task.title });
+    if (!u.existing.done && u.updatedRow.done) notifyProjectPush(projectId, actorId, { action: "completed in", projectName: project.name, body: u.updatedRow.title });
   }
 }
 
 /** Moves a note's tasks with it (inside the move's transaction); returns them for announcing. */
-function moveNoteTasks(actor: NoteActor, noteId: number, toProjectId: number, now: number): NoteTaskUpdate[] {
+function moveNoteTasks(actor: NoteActor, noteId: number, toProjectId: number, now: number): TaskUpdateResult[] {
   const tasks = all<TaskRow>(qNotes.liveTasks, noteId).filter((t) => t.project_id !== toProjectId);
   if (tasks.length === 0) return [];
   requireNoteTaskWrite(actor, tasks[0]!.project_id);
@@ -2323,14 +1940,14 @@ function moveNoteTasks(actor: NoteActor, noteId: number, toProjectId: number, no
   return tasks.map((t) => applyTaskUpdate(actor, { taskId: t.id, projectId: toProjectId }, "mcp", now));
 }
 
-function announceMovedTasks(moved: NoteTaskUpdate[]): void {
+function announceMovedTasks(moved: TaskUpdateResult[]): void {
   if (moved.length === 0) return;
   const from = moved[0]!.movedFrom!;
-  const to = moved[0]!.task.projectId;
+  const to = moved[0]!.updatedRow.project_id;
   const newMembers = memberIds(to);
   const stays = new Set(newMembers);
   const removedFor = memberIds(from).filter((uid) => !stays.has(uid));
-  if (removedFor.length > 0) sendTo(removedFor, "tasks-removed", { projectId: from, taskIds: moved.map((m) => m.task.id) });
+  if (removedFor.length > 0) sendTo(removedFor, "tasks-removed", { projectId: from, taskIds: moved.map((m) => m.updatedRow.id) });
   broadcastTaskRows(to, moved.map((m) => m.updatedRow), newMembers);
 }
 
@@ -2340,6 +1957,13 @@ function announceMovedTasks(moved: NoteTaskUpdate[]): void {
  */
 type LinePlace = { noteId: number; afterTaskId?: number; afterLine?: string | null };
 const linePlaces = new Map<number, LinePlace>();
+
+/** A rollback must not leave a placement hint for a task id that SQLite may reuse. */
+function rememberNextLine({ existing, nextRow }: TaskUpdateResult): void {
+  if (nextRow && existing.note_id !== null) {
+    rememberLinePlace(nextRow.id, { noteId: existing.note_id, afterTaskId: existing.id });
+  }
+}
 
 function rememberLinePlace(taskId: number, place: LinePlace): void {
   linePlaces.delete(taskId);
@@ -2514,7 +2138,7 @@ function updateNote(actor: NoteActor, existing: NoteRow, change: NoteChange, opt
   if (unchanged) return existing;
 
   let taskChanges: NoteTaskChanges | null = null;
-  let moved: NoteTaskUpdate[] = [];
+  let moved: TaskUpdateResult[] = [];
   let linksChanged = false;
   const row = tx(() => {
     const now = Date.now();
@@ -2577,7 +2201,7 @@ function restoreNote(actor: NoteActor, id: number): NoteRow {
     if (links.length > 0) requireLinkContainer(actor, existing.project_id);
     const now = Date.now();
     qNotes.restore.run(now, existing.id);
-    for (const t of tasks) q.untrashTask.run(now, t.id);
+    for (const t of tasks) unmarkTaskDeleted(t.id, now);
     for (const l of links) qLinks.untrash.run(l.id);
   });
   const row = one<NoteRow>(qNotes.any, existing.id)!;
@@ -2931,10 +2555,6 @@ registerLinkRoutes({
 
 registerViewRoutes((userId, views) => sendTo([userId], "views", { views }));
 
-function storedTags(raw: string): string[] {
-  return raw === "[]" ? [] : JSON.parse(raw) as string[];
-}
-
 function tagFields(raw: string): { tags?: string[] } {
   const tags = storedTags(raw);
   return tags.length ? { tags } : {};
@@ -2985,12 +2605,6 @@ function setTagColor(actor: NoteActor, projectId: number | null, tag: unknown, c
   return colors;
 }
 
-const setEntityTags = {
-  tasks: db.prepare("UPDATE tasks SET tags = ? WHERE id = ?"),
-  notes: db.prepare("UPDATE notes SET tags = ? WHERE id = ?"),
-  links: db.prepare("UPDATE links SET tags = ? WHERE id = ?"),
-};
-
 const privateTagSources = db.prepare(`
   SELECT tags FROM notes WHERE owner_id = ?1 AND deleted_at IS NULL AND tags != '[]'
   UNION ALL SELECT tags FROM links WHERE owner_id = ?1 AND deleted_at IS NULL AND tags != '[]'`);
@@ -3040,21 +2654,6 @@ function changeTags(actor: NoteActor, entity: TagEntity, id: number, change: { a
     announce();
   }
   return tags ?? storedTags(raw);
-}
-
-/** The stored tags with these added and removed, or null when nothing changes. */
-function retag(raw: string, change: { add: string[]; remove: ReadonlySet<string> }): string[] | null {
-  const tags = uniqueTags([...storedTags(raw).filter((tag) => !change.remove.has(tagKey(tag))), ...change.add]);
-  if (tags.length > TAG_LIMIT) throw new HttpError(400, `At most ${TAG_LIMIT} tags`);
-  return JSON.stringify(tags) === raw ? null : tags;
-}
-
-/** Parses an { add, remove } pair of tag lists (either may be missing). */
-function parseTagChange(change: { add?: unknown; remove?: unknown }): { add: string[]; remove: ReadonlySet<string> } {
-  return {
-    add: change.add === undefined ? [] : parseTags(change.add),
-    remove: new Set((change.remove === undefined ? [] : parseTags(change.remove)).map(tagKey)),
-  };
 }
 
 /** The tags in use in one place (a project, or null: the actor's private notes and links) with their colors, A→Z. */
@@ -3236,8 +2835,8 @@ function explainNoteConflict<T>(fn: () => T): T {
   }
 }
 
-function buildMcpProjectSummary(userId: number, projectId: number): McpProjectSummary {
-  const project = getProject(projectId, userId);
+function buildMcpProjectSummary(userId: number, project: Project): McpProjectSummary {
+  const projectId = project.id;
   const access = projectAccess(userId, projectId);
   const pref = prefsOf(userId, projectId);
   const counts = one<{ open_count: number; completed_count: number }>(
@@ -3262,23 +2861,6 @@ function buildMcpProjectSummary(userId: number, projectId: number): McpProjectSu
   };
 }
 
-function parseMcpAssignee(value: unknown, projectId: number): number | null {
-  if (value === null || value === "") return null;
-  if (typeof value === "number") return parseAssignee(value, projectId);
-  if (typeof value === "string") {
-    const cleaned = value.trim().replace(/^@/, "");
-    if (!cleaned) return null;
-    if (/^\d+$/.test(cleaned)) {
-      const asNum = Number(cleaned);
-      if (isProjectMember(projectId, asNum)) return asNum;
-    }
-    const found = one<UserRow>(q.userByName, cleaned);
-    if (found && isProjectMember(projectId, found.id)) return found.id;
-    throw new HttpError(400, "Assignee must be a member of this project");
-  }
-  throw new HttpError(400, "assignedTo must be a member user id, username, or null");
-}
-
 function resolveAssignedToFilter(
   user: McpPrincipal,
   value: number | string,
@@ -3295,145 +2877,6 @@ function resolveAssignedToFilter(
   const found = one<UserRow>(q.userByName, cleaned);
   if (!found) return { kind: "none" };
   return { kind: "user", userId: found.id };
-}
-
-/**
- * Where an update comes from. REST (web, iOS) and MCP (agents, note sync) share one implementation and
- * differ only here: MCP also takes usernames as assignees, and rejects projectId < 1 itself.
- */
-type UpdateSurface = "rest" | "mcp";
-
-function parseTargetProject(surface: UpdateSurface, raw: unknown): number {
-  const id = Number(raw);
-  switch (surface) {
-    case "rest":
-      if (!Number.isInteger(id)) throw new HttpError(400, "Invalid projectId");
-      return id;
-    case "mcp":
-      if (!Number.isInteger(id) || id < 1) throw new HttpError(400, "Invalid projectId");
-      return id;
-  }
-}
-
-function parseAssigneeFrom(surface: UpdateSurface, raw: unknown, projectId: number): number | null {
-  switch (surface) {
-    case "rest":
-      return parseAssignee(raw, projectId);
-    case "mcp":
-      return parseMcpAssignee(raw, projectId);
-  }
-}
-
-type TaskUpdateResult = { existing: TaskRow; updatedRow: TaskRow; nextRow: TaskRow | null; task: Task; movedFrom: number | null };
-
-/** Applies one task update; call inside tx. `position` is REST-only (MCP never sends it). */
-function applyTaskUpdate(
-  user: { id: number; allowedProjectIds?: ReadonlySet<number> | null },
-  input: McpTaskUpdateInput & { position?: unknown },
-  surface: UpdateSurface,
-  now: number,
-): TaskUpdateResult {
-  const existing = getTask(input.taskId);
-  requireCan(user, existing.project_id, "edit-tasks");
-  const title = input.title === undefined ? existing.title : text(input.title, "Title");
-  const done = input.done === undefined ? existing.done === 1 : input.done === true;
-  const completedBy = done ? (existing.done ? existing.completed_by : user.id) : null;
-  const dueDate = input.dueDate === undefined ? existing.due_date : parseDueDate(input.dueDate);
-  let dueTime = input.dueTime === undefined ? (existing.due_time ?? null) : parseDueTime(input.dueTime);
-  if (dueDate === null) dueTime = null;
-  let dueTz = input.dueTz === undefined ? (existing.due_tz ?? null) : parseDueTz(input.dueTz);
-  if (dueTime && !dueTz) dueTz = userTimezone(user.id);
-  const priority = input.priority === undefined ? parsePriority(existing.priority) : parsePriority(input.priority);
-  const recurrence =
-    input.recurrence === undefined ? parseStoredRecurrence(existing.recurrence ?? null) : parseRecurrence(input.recurrence);
-  const subtasksInput = input.subtasks === undefined ? undefined : parseSubtaskInputs(input.subtasks);
-  const remindersInput = input.reminders === undefined ? undefined : parseReminderInputs(input.reminders);
-  rejectTaskNotes(input.notes);
-  const tagChange = input.addTags === undefined && input.removeTags === undefined ? null : parseTagChange({ add: input.addTags, remove: input.removeTags });
-  let nextProjectId = existing.project_id;
-  if (input.projectId !== undefined) {
-    nextProjectId = parseTargetProject(surface, input.projectId);
-    requireCan(user, nextProjectId, "edit-tasks");
-  }
-  let assignedTo: number | null;
-  if (input.assignedTo !== undefined) {
-    assignedTo = parseAssigneeFrom(surface, input.assignedTo, nextProjectId);
-  } else if (nextProjectId !== existing.project_id && existing.assigned_to !== null && !isProjectMember(nextProjectId, existing.assigned_to)) {
-    assignedTo = null;
-  } else {
-    assignedTo = existing.assigned_to;
-  }
-  let position = existing.position;
-  if (input.position !== undefined) {
-    if (typeof input.position !== "number" || !Number.isFinite(input.position)) throw new HttpError(400, "position must be a finite number");
-    position = input.position;
-  } else if (nextProjectId !== existing.project_id) {
-    position = nextTaskPosition(nextProjectId);
-  }
-  const dueChanged = dueDate !== existing.due_date || dueTime !== (existing.due_time ?? null) || dueTz !== (existing.due_tz ?? null);
-
-  db.prepare(
-    `UPDATE tasks SET project_id = ?, title = ?, done = ?, position = ?, due_date = ?, due_time = ?, due_tz = ?,
-       priority = ?, recurrence = ?, assigned_to = ?, completed_by = ?, updated_at = ?
-     WHERE id = ?`,
-  ).run(
-    nextProjectId,
-    title,
-    done ? 1 : 0,
-    position,
-    dueDate,
-    dueTime,
-    dueTz,
-    priority,
-    recurrence ? JSON.stringify(recurrence) : null,
-    assignedTo,
-    completedBy,
-    now,
-    existing.id,
-  );
-  if (subtasksInput !== undefined) replaceSubtasksForTask(existing.id, subtasksInput, now);
-  const tags = tagChange ? retag(existing.tags, tagChange) : null;
-  if (tags) setEntityTags.tasks.run(JSON.stringify(tags), existing.id);
-  if (remindersInput !== undefined) {
-    replaceRemindersForTask(existing.id, user.id, dueDate, dueTime, dueTz, remindersInput, now);
-  } else if (dueChanged) {
-    recalculateOffsetReminders(existing.id, dueDate, dueTime, dueTz);
-  }
-
-  let nextRow: TaskRow | null = null;
-  if (!existing.done && done && recurrence) {
-    nextRow = spawnNextRecurrence(getTask(existing.id), recurrence, user.id, now);
-  }
-  const updatedRow = getTask(existing.id);
-  return {
-    existing,
-    updatedRow,
-    nextRow,
-    task: toTask(updatedRow, user.id),
-    movedFrom: nextProjectId !== existing.project_id ? existing.project_id : null,
-  };
-}
-
-/** Live events for one applied update; a moved task also leaves members who lost access to it. */
-function sendTaskUpdate({ updatedRow, nextRow, task, movedFrom }: TaskUpdateResult): void {
-  const recipients = memberIds(task.projectId);
-  if (movedFrom !== null) {
-    const stillIn = new Set(recipients);
-    const removedFor = memberIds(movedFrom).filter((uid) => !stillIn.has(uid));
-    if (removedFor.length > 0) sendTo(removedFor, "task-removed", { taskId: task.id, projectId: movedFrom });
-  }
-  if (nextRow) broadcastTaskRows(task.projectId, [updatedRow, nextRow], recipients);
-  else broadcastTaskRow(task.projectId, updatedRow, recipients);
-}
-
-/** sendTaskUpdate plus the "completed in" push when the update checked the task off. */
-function announceTaskUpdate(actorId: number, result: TaskUpdateResult): void {
-  sendTaskUpdate(result);
-  const { existing, task } = result;
-  const projectRow = one<ProjectRow>(q.project, task.projectId);
-  if (!existing.done && task.done && projectRow) {
-    notifyProjectPush(task.projectId, actorId, { action: "completed in", projectName: projectRow.name, body: task.title });
-  }
 }
 
 // ---------- MCP-only plumbing ----------
@@ -3644,77 +3087,34 @@ const mcpService: McpService = {
     const seen = idempotencyKey ? recallMcpOp(user.id, idempotencyKey) : null;
     // The stored value is the exact add_tasks response this server wrote for the key.
     if (seen) return { tasks: seen.value as McpTask[], deduplicated: true };
-    const parsed = rawTasks.map((item) => {
-      const dueDate = item.dueDate === undefined ? null : parseDueDate(item.dueDate);
-      const dueTime = item.dueTime === undefined ? null : parseDueTime(item.dueTime);
-      if (dueTime && !dueDate) throw new HttpError(400, "dueDate is required when dueTime is set");
-      const dueTz = item.dueTz === undefined ? (dueTime ? userTimezone(user.id) : null) : parseDueTz(item.dueTz);
-      rejectTaskNotes(item.notes);
-      return {
-        title: text(item.title, "Title"),
-        dueDate,
-        dueTime,
-        dueTz,
-        priority: item.priority === undefined ? 0 : parsePriority(item.priority),
-        recurrence: item.recurrence === undefined ? null : parseRecurrence(item.recurrence),
-        subtasks: item.subtasks === undefined ? [] : parseSubtaskInputs(item.subtasks),
-        reminders: item.reminders === undefined ? [] : parseReminderInputs(item.reminders),
-        assignedTo: item.assignedTo === undefined ? null : parseMcpAssignee(item.assignedTo, projectId),
-        tags: parseTags(item.tags),
-      };
+    const parsed = rawTasks.map((item) => parseNewTask(item, projectId, user.id, { surface: "mcp" }));
+    const names = new Map([[projectId, one<ProjectRow>(q.project, projectId)?.name ?? ""]]);
+    const createdRows = taskService.create(user, projectId, parsed, {
+      remember(rows, now) {
+        if (idempotencyKey) rememberMcpOp(user.id, idempotencyKey, toMcpTasks(rows, names, user.id), now);
+      },
     });
-    const base = Date.now();
-    const projectRow = one<ProjectRow>(q.project, projectId);
-    const createdRows = tx(() => {
-      const rows = insertTasks(user, projectId, parsed, base).map((row, i) => {
-        const tags = parsed[i]?.tags ?? [];
-        if (tags.length === 0) return row;
-        setEntityTags.tasks.run(JSON.stringify(tags), row.id);
-        return getTask(row.id);
-      });
-      if (idempotencyKey) {
-        const mcpResult = toMcpTasks(rows, new Map([[projectId, projectRow?.name ?? ""]]), user.id);
-        rememberMcpOp(user.id, idempotencyKey, mcpResult, base);
-      }
-      return rows;
-    });
-    announceNewTasks(user.id, projectId, createdRows);
-    return { tasks: toMcpTasks(createdRows, new Map([[projectId, projectRow?.name ?? ""]]), user.id), deduplicated: false };
+    return { tasks: toMcpTasks(createdRows, names, user.id), deduplicated: false };
   },
 
   updateTask(user, input) {
-    const result = tx(() => applyTaskUpdate(user, input, "mcp", Date.now()));
-    announceTaskUpdate(user.id, result);
-    const projectName = one<ProjectRow>(q.project, result.task.projectId)?.name ?? "";
-    return toMcpTasks([result.updatedRow], new Map([[result.task.projectId, projectName]]), user.id)[0]!;
+    const { updatedRow } = taskService.update(user, input, "mcp");
+    const projectId = updatedRow.project_id;
+    const projectName = one<ProjectRow>(q.project, projectId)?.name ?? "";
+    return toMcpTasks([updatedRow], new Map([[projectId, projectName]]), user.id)[0]!;
   },
 
   updateTasks(user, updates) {
-    const now = Date.now();
-    const applied = tx(() => updates.map((u, i) => applyTaskUpdate(user, u, "mcp", now + i)));
+    const rows = taskService.updateMany(user, updates);
     const projectNames = new Map<number, string>();
-    const byProject = new Map<number, TaskRow[]>();
-    for (const item of applied) {
-      if (!projectNames.has(item.task.projectId)) {
-        projectNames.set(item.task.projectId, one<ProjectRow>(q.project, item.task.projectId)?.name ?? "");
-      }
-      if (item.movedFrom !== null) {
-        sendTaskUpdate(item);
-        continue;
-      }
-      const arr = byProject.get(item.task.projectId) ?? [];
-      arr.push(item.updatedRow, ...(item.nextRow ? [item.nextRow] : []));
-      byProject.set(item.task.projectId, arr);
+    for (const { project_id: id } of rows) {
+      if (!projectNames.has(id)) projectNames.set(id, one<ProjectRow>(q.project, id)?.name ?? "");
     }
-    for (const [lid, projectRows] of byProject) {
-      if (projectRows.length === 1) broadcastTaskRow(lid, projectRows[0]!);
-      else broadcastTaskRows(lid, projectRows);
-    }
-    return toMcpTasks(applied.map((a) => a.updatedRow), projectNames, user.id);
+    return toMcpTasks(rows, projectNames, user.id);
   },
 
   deleteTask(user, taskId) {
-    const existing = trashTask(user, taskId);
+    const existing = taskService.trashTask(user, taskId);
     return {
       deleted: true,
       taskId: existing.id,
@@ -3726,23 +3126,7 @@ const mcpService: McpService = {
   },
 
   deleteTasks(user, taskIds) {
-    const now = Date.now();
-    const byProject = tx(() => {
-      const grouped = new Map<number, number[]>();
-      for (const id of taskIds) {
-        const existing = getTask(id);
-        requireCan(user, existing.project_id, "edit-tasks");
-        markTaskDeleted(existing.id, now);
-        const arr = grouped.get(existing.project_id) ?? [];
-        arr.push(existing.id);
-        grouped.set(existing.project_id, arr);
-      }
-      return grouped;
-    });
-    for (const [projectId, ids] of byProject) {
-      if (ids.length === 1) broadcast(projectId, "task-removed", { taskId: ids[0]!, projectId });
-      else broadcast(projectId, "tasks-removed", { projectId, taskIds: ids });
-    }
+    taskService.trashMany(user, taskIds);
     return {
       deleted: true,
       count: taskIds.length,
@@ -3752,21 +3136,20 @@ const mcpService: McpService = {
   },
 
   restoreTask(user, taskId) {
-    const restoredRow = restoreTrashedTask(user, taskId);
+    const restoredRow = taskService.restoreTrashedTask(user, taskId);
     const projectRow = one<ProjectRow>(q.project, restoredRow.project_id);
     return toMcpTasks([restoredRow], new Map([[restoredRow.project_id, projectRow?.name ?? ""]]), user.id)[0]!;
   },
 
   uncheckAllTasks(user, projectId) {
-    const rows = uncheckDoneTasks(user, projectId);
-    if (rows.length > 0) broadcastTaskRows(projectId, rows);
+    const rows = taskService.uncheckDoneTasks(user, projectId);
     const projectRow = one<ProjectRow>(q.project, projectId);
     const mcpTasks = toMcpTasks(rows, new Map([[projectId, projectRow?.name ?? ""]]), user.id);
     return { projectId, count: mcpTasks.length, tasks: mcpTasks };
   },
 
   clearCompleted(user, projectId) {
-    const taskIds = clearCompletedTasks(user, projectId);
+    const taskIds = taskService.clearCompletedTasks(user, projectId);
     return {
       projectId,
       count: taskIds.length,
@@ -3779,34 +3162,23 @@ const mcpService: McpService = {
   },
 
   createProject(user, input) {
-    return buildMcpProjectSummary(user.id, createProjectFor(user, input).id);
+    return buildMcpProjectSummary(user.id, projectService.create(user, input));
   },
 
   renameProject(user, { projectId, name: rawName }) {
-    requireCan(user, projectId, "edit-settings");
-    const name = text(rawName, "Name", 100);
-    db.prepare("UPDATE projects SET name = ? WHERE id = ?").run(name, projectId);
-    broadcast(projectId, "project", { project: getProject(projectId) });
-    return buildMcpProjectSummary(user.id, projectId);
+    // Treat a missing name as invalid for rename_project, which requires it.
+    const project = projectService.update(user, projectId, { name: rawName ?? null });
+    return buildMcpProjectSummary(user.id, project);
   },
 
   updateProject(user, input) {
     // MCP edits name, description, icon and color (never cover or invitePolicy).
     const fields = { name: input.name, description: input.description, icon: input.icon, color: input.color };
-    requireCan(user, input.projectId, touchesProjectFields(fields) ? "edit-settings" : "view");
-    const { sets, values } = projectFieldSets(fields);
-    if (sets.length > 0) {
-      db.prepare(`UPDATE projects SET ${sets.join(", ")} WHERE id = ?`).run(...values, input.projectId);
-      broadcast(input.projectId, "project", { project: getProject(input.projectId) });
-    }
+    const project = projectService.update(user, input.projectId, fields);
     if (input.archived !== undefined || input.muted !== undefined) {
-      const current = prefsOf(user.id, input.projectId);
-      const completed: CompletedMode | null = current.completed ?? null;
-      const muted = input.muted !== undefined ? input.muted : Boolean(current.muted);
-      const archived = input.archived !== undefined ? input.archived : Boolean(current.archived);
-      writeProjectPrefs(user.id, input.projectId, { completed, muted, archived, push: Boolean(current.push) });
+      projectService.updatePreferences(user, input.projectId, { archived: input.archived, muted: input.muted });
     }
-    return buildMcpProjectSummary(user.id, input.projectId);
+    return buildMcpProjectSummary(user.id, project);
   },
 
   listPeople(user, { excludeProjectId }) {
@@ -3820,19 +3192,8 @@ const mcpService: McpService = {
   },
 
   shareProject(user, input) {
-    requireCan(user, input.projectId, "invite");
-    let invitee: UserRow | undefined;
-    if (input.userId !== undefined) {
-      invitee = one<UserRow>(q.userById, input.userId);
-      if (!invitee) throw new HttpError(404, "That person no longer exists");
-    } else {
-      const cleaned = text(input.username, "Username", 33).replace(/^@/, "");
-      if (!cleaned) throw new HttpError(400, "Username is required");
-      invitee = one<UserRow>(q.userByName, cleaned);
-      if (!invitee) throw new HttpError(404, `No user named "${cleaned}"`);
-    }
-    shareProjectWith(user, input.projectId, invitee);
-    return buildMcpProjectSummary(user.id, input.projectId);
+    const project = projectService.share(user, input.projectId, input, "mcp");
+    return buildMcpProjectSummary(user.id, project);
   },
 
   getInviteLink(user, projectId, origin) {
