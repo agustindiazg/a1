@@ -79,7 +79,7 @@ final class Nav {
 
   enum DetailFocusField: Hashable { case title }
 
-  enum ProfileRoute: Hashable { case saveAccount, editProfile, password, settings, devices, aiAssistants, apiTokens, shortcuts }
+  enum ProfileRoute: Hashable { case saveAccount, editProfile, password, settings, devices, aiAssistants, apiTokens, shortcuts, calendar }
 
   enum Route: Hashable {
     case project(ProjectID)
@@ -230,10 +230,29 @@ final class Nav {
   var toast: Toast?
   /// The project on screen, so "+" (new task) starts there, like the web's capture sheet.
   var currentProjectId: ProjectID?
+  /// Shared by each project's list, calendar and creation sheets. Keep the tag's original spelling.
+  var projectTagFilters: [ProjectID: String] = [:]
+
+  func creationTags(in projectId: ProjectID?) -> [String] {
+    guard let projectId, let tag = projectTagFilters[projectId] else { return [] }
+    return [tag]
+  }
+
+  /// Changing the destination drops the filter default, keeping tags added by hand.
+  func removeInheritedTag(from projectId: ProjectID?, tags: inout [String]) {
+    guard let projectId, let tag = projectTagFilters[projectId] else { return }
+    tags.removeAll { Tags.key($0) == Tags.key(tag) }
+  }
 
   func openCapture(_ prefill: QuickCaptureDraft? = nil) {
     capturePrefill = prefill
-    sheet = .capture
+    guard !split, selectedTaskId != nil else { sheet = .capture; return }
+    // A task's sheet is open (iPhone; say, from a widget): it has to close before another sheet can show.
+    selectTask(nil)
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(500))
+      sheet = .capture
+    }
   }
 
   func open(_ project: ProjectID) { go(.project(project)) }
@@ -519,6 +538,7 @@ final class Nav {
     selectedTaskId = nil; detailFocusField = nil
     sheet = nil
     capturePrefill = nil
+    projectTagFilters = [:]
     guestOnboarding = false
     admin = false
   }

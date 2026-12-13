@@ -21,9 +21,15 @@ One droplet (Ubuntu 24.04, NYC3) runs the app container behind Caddy. Everything
 
 ## Deploying
 
-Every push to `main` runs `.github/workflows/deploy.yml`: tests, builds the image on GitHub, streams it to the
-droplet over SSH (`docker save | docker load`), copies `deploy/*`, snapshots the database
-(`backups/pre-deploy-<sha>.db.gz`), runs `docker compose up -d`, reloads Caddy, then checks `/api/health`. It needs three repository secrets:
+Both deployment workflows skip automatic runs for pushes containing only Markdown files
+or files under `docs/`. Manual runs remain available. A push containing documentation
+and deployable code still runs the workflow.
+
+The [production workflow](../.github/workflows/deploy.yml) watches `main` and also ignores
+`ios/**` and `.github/workflows/testflight.yml`. It runs the tests, builds the image on GitHub,
+streams it to the droplet over SSH (`docker save | docker load`), copies the deployment files, snapshots
+the database (`backups/pre-deploy-<sha>.db.gz`), runs `docker compose up -d`, reloads Caddy and checks
+`/api/health`. It uses three repository secrets.
 
 | Secret | Value |
 |---|---|
@@ -38,9 +44,9 @@ for rehearsing migrations on real data before they reach prod. It is its own com
 files from `deploy/dev/`, data in `/srv/a1/dev/data/`), served by prod's Caddy over the shared `a1-edge`
 network, with `A1_ENV=development`: yellow dev theme, `[DEV]` title, and its own PWA name and icon.
 
-- **Deploy:** push any commit to `env/development` (`git push -f origin HEAD:env/development`), or run
+- **Deploy:** push a code change to `env/development` (`git push -f origin HEAD:env/development`), or run
   *Deploy dev* from the Actions tab on any branch. Tests run first, as for prod.
-- **Data:** dev keeps its own data between deploys. A commit with `[refresh-db]` in its message, or the
+- **Data:** dev keeps its own data between deploys. A push that triggers deployment with `[refresh-db]` in a commit message, or the
   *refresh_data* checkbox, replaces it with a fresh copy of prod (the previous dev database goes to
   `/srv/a1/dev/backups/`, last 3). The copy has no push subscriptions (dev would notify your phones too),
   no VAPID keys and no API/OAuth tokens; accounts, passwords and sessions are kept.
@@ -75,3 +81,39 @@ docker compose stop app
 gunzip -c backups/todo-YYYY-MM-DD.db.gz > data/todo.db && rm -f data/todo.db-wal data/todo.db-shm
 docker compose start app
 ```
+
+## Running the Docker image
+
+Build from the repository root. This example binds the app to loopback and keeps the SQLite
+database in a named volume across restarts.
+
+```sh
+docker build -t a1-todo .
+docker run -p 127.0.0.1:3000:3000 -v a1data:/data a1-todo
+```
+
+Use HTTPS for the deployed app. The PWA and service worker need a secure context.
+The [Dockerfile](../Dockerfile) sets the following defaults.
+
+| Variable | Image default | Notes |
+| --- | --- | --- |
+| `PORT` | `3000` | HTTP port inside the container |
+| `DATABASE_PATH` | `/data/todo.db` | Mount persistent storage at `/data`. Outside Docker, Node defaults to `data/todo.db`. |
+| `NODE_ENV` | `production` | Cookies use `Secure` by default. Behind a trusted proxy the server checks `X-Forwarded-Proto`. |
+| `TRUST_PROXY` | Unset | Leave unset for direct connections. Proxy settings affect per-IP rate limits. |
+
+Use `TRUST_PROXY=1` behind a single trusted proxy that appends the client IP to
+`X-Forwarded-For`. Use `TRUST_PROXY=cloudflare` only when all requests reach the origin
+through Cloudflare, which sets `CF-Connecting-IP`.
+
+### Scaling beyond one instance
+
+Live events are fanned out in memory, so run **a single instance** for now.
+To scale out, move to Postgres and replace `sendTo()` in `server/index.ts` with Postgres `LISTEN/NOTIFY` (or Redis pub/sub). The client doesn't change.
+
+## Temporary Links test environment
+
+The [Render blueprint](../render.yaml) targets the `poc/links` branch. It is separate from the shared dev environment.
+
+[Deploy the Links branch to Render](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fagustindiazg%2Fa1%2Ftree%2Fpoc%2Flinks).
+Create a new Free service and set `A1_UAT_KEY` to a unique access key of at least 16 printable ASCII characters (no spaces). On the assigned HTTPS URL, enter username `uat` and that key, then use A1's guest mode. The separate SQLite database contains no production data and is lost when Render replaces the free instance. Do not reuse production passwords or import real data.

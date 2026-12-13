@@ -119,6 +119,7 @@ function browserGlobals(hooks: PageHooks, events: EventTarget, docEvents: EventT
     removeEventListener: events.removeEventListener.bind(events),
     dispatchEvent: events.dispatchEvent.bind(events),
     queueMicrotask,
+    AbortController,
     structuredClone,
     URL,
     URLSearchParams,

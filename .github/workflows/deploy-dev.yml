@@ -1,4 +1,4 @@
-# Dev environment: every push to env/development (or a manual run, from any branch) tests, builds the image
+# Dev environment: non-documentation pushes to env/development (or a manual run, from any branch) tests, builds the image
 # here and deploys it next to prod on the droplet, served on A1_DEV_DOMAIN. See deploy/dev/deploy-dev.sh.
 # Dev keeps its own data, unless a pushed commit has `[refresh-db]` in its message or the manual run checks
 # "refresh_data": then it starts from a fresh, scrubbed copy of prod, and a migration that loses rows fails the run.
@@ -7,6 +7,9 @@ name: Deploy dev
 on:
   push:
     branches: [env/development]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
   workflow_dispatch:
     inputs:
       refresh_data:

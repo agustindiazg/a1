@@ -46,6 +46,7 @@ function pwaBuildMetaPlugin(buildId: string): Plugin {
 }
 
 export default defineConfig(({ command }) => {
+  const api = `http://127.0.0.1:${Number(process.env["PORT"] ?? 3000)}`;
   const buildId = computeBuildId(command === "build");
   return {
     root: "web",
@@ -61,12 +62,12 @@ export default defineConfig(({ command }) => {
       // The API (and its live event stream), MCP, and OAuth endpoints run on the Node server.
       // Note: GET /oauth/authorize is served by the SPA (Vite in dev, index.html in prod).
       proxy: {
-        "/api": "http://localhost:3000",
-        "/mcp": "http://localhost:3000",
-        "/.well-known": "http://localhost:3000",
-        "/oauth/register": "http://localhost:3000",
-        "/oauth/token": "http://localhost:3000",
-        "/oauth/revoke": "http://localhost:3000",
+        "/api": api,
+        "/mcp": api,
+        "/.well-known": api,
+        "/oauth/register": api,
+        "/oauth/token": api,
+        "/oauth/revoke": api,
       },
     },
   };

@@ -482,6 +482,28 @@ public final class AppStore {
     update(id, TaskPatch(projectId: projectId)) { $0.projectId = projectId }
   }
 
+  /// Manual order: puts task `id` at `index` of `ordered` (a project's tasks as shown, highest position first)
+  /// once it's taken out of it. Only its own position changes, like a drag on the web.
+  public func reorderTask(_ id: TaskID, to index: Int, in ordered: [TaskItem]) {
+    guard let position = Self.position(inserting: id, at: index, into: ordered), tasks[id]?.position != position else { return }
+    update(id, TaskPatch(position: position)) { $0.position = position }
+  }
+
+  /// `List.onMove` on a project's tasks (offsets before the move).
+  public func moveTasks(_ ordered: [TaskItem], from source: IndexSet, to destination: Int) {
+    guard source.count == 1, let from = source.first, ordered.indices.contains(from) else { return }
+    reorderTask(ordered[from].id, to: from < destination ? destination - 1 : destination, in: ordered)
+  }
+
+  /// The position that puts `id` at `index` of `ordered` without it (web: positionForInsert).
+  nonisolated static func position(inserting id: TaskID, at index: Int, into ordered: [TaskItem]) -> Double? {
+    let rest = ordered.filter { $0.id != id }
+    guard !rest.isEmpty, rest.count < ordered.count else { return nil }
+    if index <= 0 { return rest[0].position + 1024 }
+    if index >= rest.count { return rest[rest.count - 1].position - 1024 }
+    return (rest[index - 1].position + rest[index].position) / 2
+  }
+
   /// Deletes now; returns a closure that undoes it (the server keeps deleted tasks restorable).
   @discardableResult
   public func delete(_ id: TaskID) -> (@MainActor () -> Void)? {

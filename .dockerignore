@@ -5,5 +5,10 @@ node_modules
 .github
 deploy
 design
-.env
+**/.env
+**/.env.*
+test-results
+playwright-report
+reports
+.stryker-tmp
 ios/

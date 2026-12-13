@@ -320,6 +320,7 @@ struct LinkFormSections: View {
 
 /// "Nuevo link" (web: LinkEditor), from Links and a project's Links section.
 struct NewLinkSheet: View {
+  @Environment(Nav.self) private var nav
   @Environment(AppStore.self) private var store
   @Environment(\.dismiss) private var dismiss
   let initialProjectId: ProjectID?
@@ -361,8 +362,10 @@ struct NewLinkSheet: View {
         guard !ready else { return }
         ready = true
         projectId = initialProjectId.flatMap { store.projects[$0] }?.id
+        tags = nav.creationTags(in: projectId)
         urlFocused = true
       }
+      .onChange(of: projectId) { old, _ in nav.removeInheritedTag(from: old, tags: &tags) }
     }
     .presentationDetents([.medium, .large])
   }
@@ -492,16 +495,14 @@ struct ProjectLinksSection: View {
     if !links.isEmpty {
       Section {
         ProjectSectionHeader("Links · \(links.count)", collapsed: $collapsed) {
-          if tagFilter == nil {
-            Button { nav.sheet = .newLink(projectId) } label: {
-              Image(systemName: "plus")
-                .font(.subheadline.weight(.semibold))
-                .frame(width: 28, height: 24, alignment: .trailing)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Nuevo link")
+          Button { nav.sheet = .newLink(projectId) } label: {
+            Image(systemName: "plus")
+              .font(.subheadline.weight(.semibold))
+              .frame(width: 28, height: 24, alignment: .trailing)
+              .contentShape(Rectangle())
           }
+          .buttonStyle(.borderless)
+          .accessibilityLabel("Nuevo link")
         }
         .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 4, trailing: 20))
         .listRowSeparator(.hidden)
@@ -533,18 +534,16 @@ struct ProjectLinksStack: View {
     if !links.isEmpty {
       VStack(alignment: .leading, spacing: 6) {
         ProjectSectionHeader("Links · \(links.count)", collapsed: $collapsed) {
-          if tagFilter == nil {
-            Button { nav.sheet = .newLink(projectId) } label: {
-              Image(systemName: "plus")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 22, height: 20)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Nuevo link")
-            .accessibilityLabel("Nuevo link")
+          Button { nav.sheet = .newLink(projectId) } label: {
+            Image(systemName: "plus")
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(.secondary)
+              .frame(width: 22, height: 20)
+              .contentShape(Rectangle())
           }
+          .buttonStyle(.plain)
+          .help("Nuevo link")
+          .accessibilityLabel("Nuevo link")
         }
         .padding(.horizontal, 4)
 

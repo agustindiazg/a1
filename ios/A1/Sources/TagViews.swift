@@ -404,61 +404,62 @@ struct TagsChip: View {
   }
 }
 
-/// "Filtrar por tag" inside a filter menu (web: TagFilterItems): ✓ on the active tag, then "Quitar filtro".
-struct TagFilterMenuItems: View {
-  @Environment(AppStore.self) private var store
-  let tags: [String]
-  /// The selected tag's key (`Tags.key`), or nil.
-  @Binding var active: String?
-  /// Where the tags live (a project), for their colors; nil: default colors.
-  var projectId: ProjectID?
-  /// Shows "Colores de tags…" when set.
-  var onEditColors: (() -> Void)?
-
-  var body: some View {
-    let colors = projectId.flatMap { store.tagColors(projectId: $0) }
-    Section("Filtrar por tag") {
-      ForEach(tags, id: \.self) { tag in
-        let key = Tags.key(tag)
-        Button {
-          active = active == key ? nil : key
-        } label: {
-          if active == key {
-            Label(tag, systemImage: "checkmark")
-          } else {
-            Label { Text(tag) } icon: { tagDot(Tags.color(tag, in: colors)) }
-          }
-        }
-      }
-      if active != nil {
-        Button("Quitar filtro", systemImage: "xmark") { active = nil }
-      }
-      if let onEditColors {
-        Button("Colores de tags…", systemImage: "paintpalette", action: onEditColors)
-      }
-    }
-  }
-}
-
-/// The toolbar's filter button, for screens whose only filter is the tag (filled while one is on).
+/// The project title's tag menu. Selection uses the normalized key, display keeps the original spelling.
 struct TagFilterMenu: View {
+  @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
   let tags: [String]
-  @Binding var active: String?
-  /// The project the tags live in: colors them and offers "Colores de tags…". nil (Inicio): default colors.
-  var projectId: ProjectID?
-  @State private var coloring = false
+  let projectId: ProjectID
+  let onEditColors: () -> Void
 
   var body: some View {
-    Menu {
-      TagFilterMenuItems(tags: tags, active: $active, projectId: projectId, onEditColors: projectId == nil ? nil : { coloring = true })
-    } label: {
-      Image(systemName: active == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+    if !tags.isEmpty {
+      let colors = store.tagColors(projectId: projectId)
+      let active = nav.projectTagFilters[projectId].map(Tags.key)
+      Menu {
+        Section("Filtrar por tag") {
+          ForEach(tags, id: \.self) { tag in
+            let key = Tags.key(tag)
+            Button {
+              nav.projectTagFilters[projectId] = active == key ? nil : tag
+            } label: {
+              if active == key {
+                Label(tag, systemImage: "checkmark")
+              } else {
+                Label { Text(tag) } icon: { tagDot(Tags.color(tag, in: colors)) }
+              }
+            }
+          }
+          if active != nil {
+            Button("Quitar filtro", systemImage: "xmark") { nav.projectTagFilters[projectId] = nil }
+          }
+          Button("Colores de tags…", systemImage: "paintpalette", action: onEditColors)
+        }
+      } label: {
+        HStack(spacing: 5) {
+          Image(systemName: "line.3.horizontal.decrease")
+          Text("Tags")
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(active == nil ? Color.accentColor : .white)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Color.accentColor.opacity(active == nil ? 0.1 : 1), in: Capsule())
+        #if os(iOS)
+        .frame(minHeight: 44)
+        #endif
+        .contentShape(Rectangle())
+      }
+      #if os(macOS)
+      .menuStyle(.button)
+      #endif
+      .buttonStyle(.plain)
+      .menuIndicator(.hidden)
+      .fixedSize()
+      .help("Filtrar por tag")
+      .accessibilityLabel("Filtrar por tag")
+      .accessibilityIdentifier("tags.filter")
     }
-    .menuIndicator(.hidden)
-    .help("Filtrar por tag")
-    .accessibilityLabel("Filtrar por tag")
-    .accessibilityIdentifier("tags.filter")
-    .sheet(isPresented: $coloring) { TagColorsSheet(projectId: projectId, tags: tags) }
   }
 }
 

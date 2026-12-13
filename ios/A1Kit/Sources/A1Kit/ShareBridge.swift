@@ -100,6 +100,20 @@ public struct ShareBridge: Sendable {
 
   public func clearContext() { delete("context") }
 
+  // MARK: session
+
+  /// The Session as its widget and control draw it (the Live Activity's state); nil when there's none
+  /// running.
+  public func loadSession() -> SessionActivityState? {
+    read("session").flatMap { try? JSONDecoder().decode(SessionActivityState.self, from: $0) }
+  }
+
+  /// Writes only when it changed. Nil (no session, or a finished one) clears it.
+  public func saveSession(_ state: SessionActivityState?) {
+    guard loadSession() != state else { return }
+    if let state, let data = try? JSONEncoder().encode(state) { write("session", data) } else { delete("session") }
+  }
+
   // MARK: pending links
 
   public func pendingLinks() -> [PendingLink] {

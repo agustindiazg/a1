@@ -11,10 +11,13 @@ struct TaskRow: View {
   let showProject: Bool
   var hideTodayDue = false
   var grouped = false
+  /// iOS: the task's time in a column before the checkbox (Plan's day "por hora", next to the events' times).
+  /// The time then isn't repeated in the row's details.
+  var leadingTime: String? = nil
   @State private var expanded = false
 
   var body: some View {
-    TaskRowContent(task: task, showProject: showProject, hideTodayDue: hideTodayDue, grouped: grouped, expanded: $expanded)
+    TaskRowContent(task: task, showProject: showProject, hideTodayDue: hideTodayDue, grouped: grouped, leadingTime: leadingTime, expanded: $expanded)
     #if os(iOS)
     if expanded {
       ForEach(task.subtasks) { sub in
@@ -33,6 +36,7 @@ private struct TaskRowContent: View {
   let showProject: Bool
   var hideTodayDue = false
   var grouped = false
+  var leadingTime: String? = nil
   @Binding var expanded: Bool
   #if os(macOS)
   @State private var subtasksHeight: CGFloat = 0
@@ -151,6 +155,16 @@ private struct TaskRowContent: View {
     let hPad: CGFloat = grouped ? 16 : 20
 
     HStack(alignment: .top, spacing: 0) {
+      if let leadingTime {
+        Text(leadingTime)
+          .font(.subheadline.weight(.semibold))
+          .monospacedDigit()
+          .frame(width: 48, alignment: .leading)
+          .padding(.leading, hPad)
+          .padding(.vertical, vPad)
+          .padding(.top, 2)
+          .accessibilityHidden(true)
+      }
       // Checkbox: its own wide, full-height tap target (the whole leading gutter), so completing
       // never needs precision and never opens the detail by accident.
       // A task with subtasks has a chevron there instead: it opens its subtasks in place, and the
@@ -166,7 +180,7 @@ private struct TaskRowContent: View {
         Group {
           if hasSubtasks { chevronGlyph } else { checkboxGlyph(accent: accent) }
         }
-        .padding(.leading, hPad)
+        .padding(.leading, leadingTime == nil ? hPad : 12)
         .padding(.trailing, 12)
         .padding(.vertical, vPad)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -270,7 +284,7 @@ private struct TaskRowContent: View {
   @ViewBuilder private var meta: some View {
     let project = showProject ? store.projects[task.projectId] : nil
     let doneBy = task.done ? store.profile(task.completedBy).flatMap { $0.id == store.me?.id ? nil : $0 } : nil
-    let showDue = !task.done && (task.dueDate.map { !(hideTodayDue && DueDates.isToday($0) && task.dueTime == nil && !task.hasPendingReminder && task.recurrence == nil) } == true)
+    let showDue = leadingTime == nil && !task.done && (task.dueDate.map { !(hideTodayDue && DueDates.isToday($0) && task.dueTime == nil && !task.hasPendingReminder && task.recurrence == nil) } == true)
     let showPriority = !task.done && task.priority != .none
     let subTotal = task.subtasks.count
     let subDone = task.subtasks.filter(\.done).count

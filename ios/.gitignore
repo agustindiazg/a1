@@ -2,6 +2,7 @@
 A1.xcodeproj/
 A1/Info.plist
 A1Share/Info.plist
+A1Widgets/Info.plist
 # SwiftPM
 A1Kit/.build/
 A1Kit/.swiftpm/

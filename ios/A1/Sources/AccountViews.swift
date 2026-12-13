@@ -105,6 +105,12 @@ struct ProfileView: View {
         case .aiAssistants: AiAssistantsSettingsView()
         case .apiTokens: ApiTokensSettingsView()
         case .shortcuts: KeyboardShortcutsView()
+        case .calendar:
+          #if os(iOS)
+          CalendarSettingsView()
+          #else
+          EmptyView()
+          #endif
         }
       }
     }
@@ -630,6 +636,22 @@ struct SettingsView: View {
           Text("Tareas completadas y Abrir al iniciar se sincronizan en todos tus dispositivos. Tema, Densidad, Notas en proyectos e Inicio son locales de este dispositivo.")
           #endif
         }
+
+        #if os(iOS)
+        // MARK: Calendario (the device's calendars in Plan)
+        Section {
+          NavigationLink(value: Nav.ProfileRoute.calendar) {
+            LabeledContent {
+              Text(CalendarAgenda.shared.isOn ? "Activado" : "Desactivado")
+            } label: {
+              Label { Text("Calendario").foregroundStyle(.primary) } icon: { Image(systemName: "calendar") }
+            }
+          }
+          .accessibilityIdentifier("settings.calendar")
+        } footer: {
+          Text("Tus eventos de Google, iCloud u otras cuentas del iPhone, en el calendario de Próximos.")
+        }
+        #endif
 
         // MARK: Seguridad y acceso
         Section("Seguridad y acceso") {
