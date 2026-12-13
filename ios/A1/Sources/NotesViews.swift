@@ -446,7 +446,7 @@ struct ProjectNotesCardStrip: View {
         }
 
         Button {
-          Task { if let note = await store.createNote(in: projectId) { nav.openNote(note.id) } }
+          Task { if let note = await store.createNote(in: projectId, tags: nav.creationTags(in: projectId)) { nav.openNote(note.id) } }
         } label: {
           VStack(spacing: 6) {
             Image(systemName: "plus")
@@ -488,7 +488,7 @@ struct ProjectNotesSection: View {
       Section {
         ProjectSectionHeader("Notas · \(notes.count)", collapsed: $collapsed) {
           Button {
-            Task { if let note = await store.createNote(in: projectId) { nav.openNote(note.id) } }
+            Task { if let note = await store.createNote(in: projectId, tags: nav.creationTags(in: projectId)) { nav.openNote(note.id) } }
           } label: {
             Image(systemName: "plus")
               .font(.subheadline.weight(.semibold))
@@ -540,7 +540,7 @@ struct ProjectNotesStack: View {
       VStack(alignment: .leading, spacing: 6) {
         ProjectSectionHeader("Notas · \(notes.count)", collapsed: $collapsed) {
           Button {
-            Task { if let note = await store.createNote(in: projectId) { nav.openNote(note.id) } }
+            Task { if let note = await store.createNote(in: projectId, tags: nav.creationTags(in: projectId)) { nav.openNote(note.id) } }
           } label: {
             Image(systemName: "plus")
               .font(.caption.weight(.semibold))

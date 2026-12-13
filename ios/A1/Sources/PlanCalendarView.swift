@@ -15,6 +15,7 @@ struct PlanCalendarView: View {
   var projectId: ProjectID? = nil
   /// A further filter on the tasks shown (a project's member and tag filters).
   var include: (TaskItem) -> Bool = { _ in true }
+  var tagMenu: TagFilterMenu?
   @State private var selected = DueDates.today()
   /// The week on screen, in weeks from this one.
   @State private var weekOffset = 0
@@ -210,13 +211,16 @@ struct PlanCalendarView: View {
     VStack(spacing: 6) {
       // A project's name, big like its list view's title (the bar has no room beside its actions).
       if let projectId, let project = store.projects[projectId] {
-        Text(project.displayName)
-          .font(.largeTitle.bold())
-          .lineLimit(2)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, 20)
-          .padding(.bottom, 4)
-          .accessibilityAddTraits(.isHeader)
+        HStack(spacing: 8) {
+          Text(project.displayName)
+            .font(.largeTitle.bold())
+            .lineLimit(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+          tagMenu
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 4)
       }
       // The month's name and arrows only show with the month open; the week strip starts on today.
       if monthOpen {
@@ -422,7 +426,7 @@ struct PlanCalendarView: View {
   private func add() {
     let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !title.isEmpty, let projectId = projectId ?? store.inboxProjectId else { return }
-    store.addTask(title: title, to: projectId, dueDate: selected)
+    store.addTask(title: title, to: projectId, dueDate: selected, tags: nav.creationTags(in: self.projectId))
     draft = ""
     addFocused = true
   }

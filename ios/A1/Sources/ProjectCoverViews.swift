@@ -128,6 +128,7 @@ struct CoverPicker: View {
 /// bottom edge, and the project name as a big title you can edit in place — like a Notion page.
 struct ProjectCoverHeader: View {
   let project: TaskProject
+  let tagMenu: TagFilterMenu
   /// Visible cover height below the top bar; the cover itself is drawn behind the list so it extends
   /// behind the status bar and navigation buttons.
   var coverHeight: CGFloat = 116
@@ -156,8 +157,12 @@ struct ProjectCoverHeader: View {
             .padding(.top, project.cover != nil ? -38 : 8)
             .accessibilityHidden(true)
         }
-        ProjectTitleField(project: project, font: .largeTitle.weight(.bold))
-          .padding(.top, project.icon == nil ? (project.cover == nil ? 4 : 16) : 0)
+        HStack(spacing: 8) {
+          ProjectTitleField(project: project, font: .largeTitle.weight(.bold))
+            .frame(maxWidth: .infinity, alignment: .leading)
+          tagMenu
+        }
+        .padding(.top, project.icon == nil ? (project.cover == nil ? 4 : 16) : 0)
         if project.description != nil {
           ProjectDescriptionField(project: project)
             .padding(.top, 2)

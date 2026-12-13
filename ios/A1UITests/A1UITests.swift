@@ -703,6 +703,73 @@ final class A1UITests: XCTestCase {
     shot("agenda-06-off")
   }
 
+  /// The title offers tags once there are any. A task added with "+" stays in the filtered list.
+  func testProjectTagFilter() throws {
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    if pad { XCUIDevice.shared.orientation = .landscapeLeft }
+    signInAsGuest()
+    row("My tasks").tap()
+    waitFor(row("Check me off ✓"))
+    let filter = app.buttons["tags.filter"]
+    XCTAssertFalse(filter.exists)
+
+    row("Check me off ✓").tap()
+    waitFor(app.buttons["detail.close"])
+    app.buttons["tags.menu"].tap()
+    app.buttons["Nuevo tag…"].tap()
+    waitFor(app.navigationBars["Nuevo tag"])
+    app.typeText("Supermercado")
+    app.buttons["Crear"].tap()
+    waitFor(app.buttons["detail.close"])
+    app.buttons["detail.close"].tap()
+
+    waitFor(filter)
+    let title = app.descendants(matching: .any)["project.title"].firstMatch
+    XCTAssertEqual(filter.frame.midY, title.frame.midY, accuracy: 6)
+    XCTAssertGreaterThan(filter.frame.midX, title.frame.midX)
+    shot("tags-title")
+    filter.tap()
+    app.buttons["Supermercado"].tap()
+    waitFor(app.buttons["Quitar"])
+    let add = pad ? app.buttons["action.newTask"] : tabBarButton("Nueva tarea")
+    add.tap()
+    waitFor(app.navigationBars["Nueva tarea"])
+    let tags = app.buttons["tags.menu"]
+    XCTAssertEqual(tags.label, "Tags: Supermercado")
+
+    // Moving the note out of the project drops its default and leaves the task draft alone.
+    app.buttons["Nota"].tap()
+    waitFor(app.navigationBars["Nueva nota"])
+    XCTAssertEqual(tags.label, "Tags: Supermercado")
+    app.buttons["capture.noteProject"].tap()
+    app.buttons["Sin proyecto (privada)"].tap()
+    waitFor(app.navigationBars["Nueva nota"])
+    XCTAssertEqual(tags.label, "Tags")
+    app.buttons["Tarea"].tap()
+    waitFor(app.navigationBars["Nueva tarea"])
+    app.typeText("Sardinas")
+    app.buttons["Agregar"].tap()
+    waitFor(row("Sardinas"))
+    waitFor(app.buttons["Quitar"])
+    shot("tags-filtered")
+
+    showAsCalendar()
+    waitFor(filter)
+    app.textFields["calendar.add"].tap()
+    app.typeText("Atún\n")
+    waitFor(row("Atún"))
+    XCTAssertFalse(row("Share a project").exists)
+    app.buttons["action.viewMode"].tap()
+    app.buttons["Lista"].tap()
+    waitFor(app.buttons["Quitar"])
+    waitFor(row("Atún"))
+    app.buttons["Quitar"].tap()
+    waitFor(row("Share a project"))
+    add.tap()
+    waitFor(app.navigationBars["Nueva tarea"])
+    XCTAssertEqual(app.buttons["tags.menu"].label, "Tags")
+  }
+
   /// "Nuevo tag…" from a task's sheet opens once and applies the tag. It used to drop and come back when
   /// the on-screen keyboard pushed the Tags row out of the task's form (its sheet hung from that row).
   /// The simulator here types with the Mac's keyboard, so this guards the flow rather than that exact case.

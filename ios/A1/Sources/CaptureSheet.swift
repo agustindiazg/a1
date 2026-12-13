@@ -228,11 +228,18 @@ struct CaptureSheet: View {
           }
         } else {
           projectId = here ?? store.inboxProjectId
+          let initialTags = nav.creationTags(in: here)
+          tags = initialTags
+          noteTags = initialTags
+          linkTags = initialTags
           date = nav.onToday ? today : nil
           title = UserDefaults.standard.string(forKey: draftKey) ?? ""
         }
         titleFocused = true
       }
+      .onChange(of: projectId) { old, _ in nav.removeInheritedTag(from: old, tags: &tags) }
+      .onChange(of: noteProjectId) { old, _ in nav.removeInheritedTag(from: old, tags: &noteTags) }
+      .onChange(of: linkProjectId) { old, _ in nav.removeInheritedTag(from: old, tags: &linkTags) }
       .onChange(of: nav.capturePrefill) { _, prefill in
         guard let prefill else { return }
         nav.capturePrefill = nil
