@@ -30,7 +30,25 @@ test("changed tests cover related areas, deduplicate and default to the full sui
   assert.ok(selected.includes("test/api-contract.test.ts"));
   assert.equal(selected.filter((file) => file === "test/notes.test.ts").length, 1);
   assert.ok(selected.length < suite.length);
+  for (const domain of ["links", "notes", "tags", "views", "tokens", "oauth", "push"]) {
+    const focused = selectTests([`server/routes/${domain}.ts`], suite);
+    assert.ok(focused.length < suite.length);
+    for (const name of [domain, "tokens", "agent-parity"]) assert.ok(focused.includes(`test/${name}.test.ts`));
+  }
+  for (const domain of ["projects", "sharing", "tasks", "subtasks"]) {
+    const focused = selectTests([`server/routes/${domain}.ts`], suite);
+    const related = domain.endsWith("tasks") ? "client-op-keys" : "project-settings";
+    assert.ok(focused.length < suite.length);
+    for (const name of [related, "tokens", "realtime", "agent-parity"])
+      assert.ok(focused.includes(`test/${name}.test.ts`));
+  }
+  for (const module of ["task-input", "task-writes", "task-schedule", "task-service", "projects", "tags"]) {
+    const focused = selectTests([`server/${module}.ts`], suite);
+    assert.ok(focused.length < suite.length);
+    assert.ok(focused.includes("test/mcp-http.test.ts"));
+  }
   for (const path of [
+    "server/permissions.ts",
     "server/db.ts",
     "server/index.ts",
     "shared/types.ts",

@@ -1,5 +1,6 @@
 // The world one model-test run happens in: a virtual clock, the fake server, the network between
 // them (requests can be held, served out of order, or cut), the device's disk, and the open page.
+import type { ServerEventName, ServerEvents } from "../../shared/types.ts";
 import { runInContext } from "node:vm";
 import { Clock, drain } from "./clock.ts";
 import { FakeServer, type LiveEvent, type Reply } from "./fake-server.ts";
@@ -137,6 +138,19 @@ export class World {
     }
     source.readyState = FakeEventSource.OPEN;
     source.onopen?.();
+  }
+
+  /** A change from another device, independent of this page's HTTP responses. */
+  emit<K extends ServerEventName>(name: K, payload: ServerEvents[K]): void {
+    for (const { source } of this.streams) source.emit(name, payload);
+  }
+
+  /** A permanent stream error. Unlike going offline, EventSource will not retry it itself. */
+  closeStream(): void {
+    const source = this.streams.at(-1)?.source;
+    if (!source || source.readyState !== FakeEventSource.OPEN) throw new Error("No live connection");
+    source.close();
+    source.onerror?.();
   }
 
   private broadcast(events: LiveEvent[]): void {

@@ -66,3 +66,20 @@ test("a snooze sent again with the same client key answers the first snooze; wit
   const plain = await alice.c<ReminderAnswer>("POST", `/api/reminders/${id}/snooze`, { minutes: 15 });
   assert.ok(plain.body.reminder.remindAt > first.body.reminder.remindAt, "without a key it snoozes again");
 });
+
+test("a retried task creation respects the current project's visibility after a move", async () => {
+  const owner = await newAccount(srv.base, "opkey_owner");
+  const author = await newAccount(srv.base, "opkey_author");
+  const shared = await owner.c<{ id: number }>("POST", "/api/projects", { name: "Shared" });
+  const project = `/api/projects/${shared.body.id}`;
+  assert.equal((await owner.c("POST", `${project}/members`, { userId: author.id })).status, 200);
+  const input = { title: "Travel", clientOpId: "trip" };
+  const created = await author.c<Task>("POST", `${project}/tasks`, input);
+  assert.equal(created.status, 201);
+  const replay = await author.c<Task>("POST", `${project}/tasks`, input);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.id, created.body.id);
+  const moved = await owner.c("PATCH", `/api/tasks/${created.body.id}`, { projectId: owner.projectId });
+  assert.equal(moved.status, 200);
+  assert.equal((await author.c("POST", `${project}/tasks`, input)).status, 404);
+});
