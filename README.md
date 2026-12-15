@@ -51,3 +51,8 @@ npm run build && npm start  # serve the built app and API together on port 3000
 - [Product behavior and API notes](docs/features.md) cover accounts, permissions, notes, links, tags and live sync.
 - [Apple setup and tests](ios/README.md) cover XcodeGen, SwiftPM, simulators and TestFlight.
 - [Deployment](deploy/README.md) covers production, the shared dev environment and [Docker settings](deploy/README.md#running-the-docker-image).
+
+## Contributing and security
+
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before you start.
+Please report security problems privately as [SECURITY.md](SECURITY.md) describes.
