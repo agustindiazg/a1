@@ -9,3 +9,8 @@ test-results/
 playwright-report/
 reports/
 .stryker-tmp/
+# Apple signing material and API keys never belong in the repository
+*.p8
+*.p12
+*.mobileprovision
+*.provisionprofile

@@ -22,6 +22,9 @@ on:
           - macos
           - both
 
+permissions:
+  contents: read
+
 concurrency:
   group: testflight
   cancel-in-progress: false
