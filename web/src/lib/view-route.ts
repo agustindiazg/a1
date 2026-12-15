@@ -102,3 +102,16 @@ export function snapshotView(route: RouteTarget, current: ActiveView, o: Snapsho
   if (o.undoCachedStart) return o.fallback;
   return ROUTE_VIEWS[route.kind](o) ?? (KEPT_ON_SNAPSHOT.has(current) ? current : o.fallback);
 }
+
+/** What a signed-out visitor sees: the landing page, the sign-in form or the sign-up form. */
+export type SignedOutScreenKind = "landing" | "login" | "signup";
+
+/**
+ * The landing page shows only in a browser tab at "/". The installed app and invite links go
+ * straight to the form, and so does every other path (a signed-out deep link signs in first).
+ */
+export function signedOutScreenFor(pathname: string, standalone: boolean, hasInvite: boolean): SignedOutScreenKind {
+  if (pathname === "/signup" || pathname === "/signup/") return "signup";
+  if (pathname === "/" && !standalone && !hasInvite) return "landing";
+  return "login";
+}
