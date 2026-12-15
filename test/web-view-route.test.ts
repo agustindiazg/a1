@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { routeTargetOf, snapshotView, type ActiveView } from "../web/src/lib/view-route.ts";
+import { routeTargetOf, signedOutScreenFor, snapshotView, type ActiveView } from "../web/src/lib/view-route.ts";
 import type { RouteTarget } from "../web/src/lib/router.ts";
 import { START_VIEWS } from "../shared/types.ts";
 
@@ -65,4 +65,15 @@ test("snapshotView gives the old answer for every route, start view, flag and cu
   );
   assert.equal(got.length, 10880);
   assert.equal(got.join(""), golden.snapshotViews);
+});
+
+test("signed-out visitors see the landing page only at / in a browser tab without an invite", () => {
+  assert.equal(signedOutScreenFor("/", false, false), "landing");
+  assert.equal(signedOutScreenFor("/", true, false), "login", "the installed app opens on the form");
+  assert.equal(signedOutScreenFor("/", false, true), "login", "an invite link goes straight to the form");
+  assert.equal(signedOutScreenFor("/login", false, false), "login");
+  assert.equal(signedOutScreenFor("/signup", false, false), "signup");
+  assert.equal(signedOutScreenFor("/signup/", true, true), "signup");
+  assert.equal(signedOutScreenFor("/projects/4", false, false), "login", "a deep link signs in first");
+  assert.equal(signedOutScreenFor("/join/abc", false, false), "login");
 });

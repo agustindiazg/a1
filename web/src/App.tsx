@@ -3,7 +3,7 @@ import { t, useLocale } from "@/lib/i18n";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm";
 import { Toaster } from "@/components/ui/toaster";
-import { AuthScreen } from "@/components/AuthScreen";
+import { SignedOutScreen } from "@/components/SignedOutScreen";
 import { CommandPalette } from "@/components/CommandPalette";
 import { JoinScreen } from "@/components/JoinScreen";
 import { ProjectsHomeView } from "@/components/ProjectsHomeView";
@@ -122,7 +122,7 @@ export function App() {
       {phase === "loading" ? (
         <LoadingView />
       ) : phase === "signed-out" ? (
-        <AuthScreen />
+        <SignedOutScreen />
       ) : onboardingOpen ? (
         <GuestOnboarding />
       ) : view === "admin" && user?.superAdmin ? (
