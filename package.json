@@ -2,6 +2,7 @@
   "name": "a1-todo",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Multi-user todo PWA with live sync across devices",
   "engines": {

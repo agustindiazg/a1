@@ -56,3 +56,7 @@ npm run build && npm start  # serve the built app and API together on port 3000
 
 Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before you start.
 Please report security problems privately as [SECURITY.md](SECURITY.md) describes.
+
+## License
+
+A1 is released under the [MIT License](LICENSE).
