@@ -54,7 +54,7 @@ function LandingHeader() {
   return (
     <header className="sticky top-0 z-10 border-b border-[var(--app-pane-border)] bg-[var(--app-canvas)]/85 pt-[env(safe-area-inset-top)] backdrop-blur">
       <nav aria-label={t("landing.nav", locale)} className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:px-6">
-        <a href="/" className="mr-auto flex items-center gap-2 font-semibold tracking-tight">
+        <a href="/" className="mr-auto flex items-center gap-2 font-semibold tracking-tight no-underline">
           <img src={APP_ICON_URL} alt="" className="size-7" />
           A1 Todo
         </a>
@@ -62,7 +62,7 @@ function LandingHeader() {
           <LanguagesIcon aria-hidden="true" />
           <span className="hidden sm:inline">{t("landing.switchLanguage", locale)}</span>
         </Button>
-        <a href={REPO_URL} className={buttonVariants({ variant: "ghost", size: "sm", className: "hidden sm:inline-flex" })}>
+        <a href={REPO_URL} className={buttonVariants({ variant: "ghost", size: "sm", className: "hidden items-center justify-center gap-2 whitespace-nowrap no-underline sm:inline-flex" })}>
           GitHub
         </a>
         <Button variant="outline" size="sm" onClick={() => goToSignedOut("/login")}>
@@ -125,7 +125,7 @@ function Hero() {
         <p className="max-w-xl text-lg text-pretty text-muted-foreground">{t("landing.subtitle", locale)}</p>
         <div className="flex flex-wrap items-start gap-3">
           <GuestButton />
-          <a href={REPO_URL} className={buttonVariants({ variant: "outline", size: "lg", className: "h-11 rounded-xl" })}>
+          <a href={REPO_URL} className={buttonVariants({ variant: "outline", size: "lg", className: "h-11 rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap no-underline" })}>
             {t("landing.github", locale)}
             <ArrowUpRightIcon aria-hidden="true" />
           </a>
@@ -292,7 +292,7 @@ function OpenSource() {
         <div className="flex flex-col items-start gap-4">
           <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">{t("landing.oss.title", locale)}</h2>
           <p className="text-pretty text-muted-foreground">{t("landing.oss.body", locale)}</p>
-          <a href={REPO_URL} className={buttonVariants({ variant: "outline", size: "lg", className: "rounded-xl" })}>
+          <a href={REPO_URL} className={buttonVariants({ variant: "outline", size: "lg", className: "rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap no-underline" })}>
             {t("landing.oss.star", locale)}
             <ArrowUpRightIcon aria-hidden="true" />
           </a>
@@ -332,9 +332,9 @@ function LandingFooter() {
     <footer className="border-t border-[var(--app-pane-border)] pb-[env(safe-area-inset-bottom)]">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-8 text-sm text-muted-foreground sm:px-6">
         <span className="mr-auto">A1 Todo</span>
-        <a href={REPO_URL} className="hover:text-foreground">GitHub</a>
-        <a href={LICENSE_URL} className="hover:text-foreground">{t("landing.footer.license", locale)}</a>
-        <a href={`mailto:${CONTACT_EMAIL}`} className="hover:text-foreground">{t("landing.footer.contact", locale)}</a>
+        <a href={REPO_URL} className="no-underline hover:text-foreground">GitHub</a>
+        <a href={LICENSE_URL} className="no-underline hover:text-foreground">{t("landing.footer.license", locale)}</a>
+        <a href={`mailto:${CONTACT_EMAIL}`} className="no-underline hover:text-foreground">{t("landing.footer.contact", locale)}</a>
       </div>
     </footer>
   );
