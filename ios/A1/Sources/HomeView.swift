@@ -345,19 +345,12 @@ struct HomeProjectRow: View {
     .contextMenu { ProjectMenuItems(projectId: project.id) }
     // Explicit, like task rows: with the default background the swiped row turns gray.
     .listRowBackground(Color.a1CardBackground)
-    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-      // Not role: .destructive — that animates the row out before the confirmation is answered.
-      if store.isOwner(project.id) {
-        Button { nav.confirm = .deleteProject(project.id) } label: {
-          Label("Eliminar", systemImage: "trash").labelStyle(.iconOnly)
-        }
-        .tint(.red)
-      } else {
-        Button { nav.confirm = .leaveProject(project.id) } label: {
-          Label("Salir", systemImage: "rectangle.portrait.and.arrow.right").labelStyle(.iconOnly)
-        }
-        .tint(.red)
-      }
+    .swipeToDelete(
+      store.isOwner(project.id) ? "Eliminar" : "Salir",
+      systemImage: store.isOwner(project.id) ? "trash" : "rectangle.portrait.and.arrow.right",
+      confirms: true
+    ) {
+      nav.confirm = store.isOwner(project.id) ? .deleteProject(project.id) : .leaveProject(project.id)
     }
   }
 }

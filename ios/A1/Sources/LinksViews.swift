@@ -199,12 +199,7 @@ struct LinkRow: View {
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier("link.\(link.id)")
-    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-      Button(role: .destructive) { store.deleteLink(link.id) } label: {
-        Label("Eliminar", systemImage: "trash")
-      }
-      .tint(.red)
-    }
+    .swipeToDelete { deleteLinkWithUndo(link.id) }
     .contextMenu {
       if let url = URL(string: link.url) {
         Button("Abrir link", systemImage: "safari") { openURL(url) }
@@ -213,7 +208,7 @@ struct LinkRow: View {
       Button("Copiar URL", systemImage: "doc.on.doc") { Pasteboard.copy(link.url) }
       LinkMoveMenu(link: link)
       Divider()
-      Button("Eliminar link", systemImage: "trash", role: .destructive) { store.deleteLink(link.id) }
+      Button("Eliminar link", systemImage: "trash", role: .destructive) { deleteLinkWithUndo(link.id) }
     }
   }
 }
@@ -559,5 +554,13 @@ struct ProjectLinksStack: View {
         }
       }
     }
+  }
+}
+
+extension LinkRow {
+  /// Like tasks and notes: deleted at once, with "Deshacer" in the toast.
+  fileprivate func deleteLinkWithUndo(_ id: LinkID) {
+    let undo = store.deleteLink(id)
+    nav.show("Link eliminado", actionTitle: "Deshacer", action: undo)
   }
 }

@@ -235,11 +235,9 @@ struct ShareSheet: View {
                 Spacer()
                 if m.id == project.ownerId { Text("Dueño").font(.caption).foregroundStyle(.secondary) }
               }
-              .swipeActions {
-                if isOwner && m.id != store.me?.id {
-                  Button("Quitar", role: .destructive) { Task { await store.removeMember(m.id, from: projectId) } }
-                }
-              }
+              .swipeToDelete("Quitar", systemImage: "person.badge.minus", perform: isOwner && m.id != store.me?.id ? {
+                Task { await store.removeMember(m.id, from: projectId) }
+              } : nil)
             }
           }
 
