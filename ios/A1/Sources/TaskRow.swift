@@ -2,8 +2,8 @@ import A1Kit
 import SwiftUI
 
 /// One task, plus its subtasks when opened. On iOS: tapping the checkbox (a wide, full-height
-/// target) completes it, tapping anywhere else opens the task detail, swiping left deletes, and
-/// long-press opens the task menu. A task with subtasks has a chevron instead of the checkbox: it
+/// target) completes it, tapping anywhere else opens the task detail, swiping left deletes, swiping
+/// right has quick actions (Hoy, Fecha…, Asignarme), and long-press opens the task menu. A task with subtasks has a chevron instead of the checkbox: it
 /// lists them as rows of their own right under the task (List animates inserting rows smoothly,
 /// which it doesn't do for a row that grows), each checkable there.
 struct TaskRow: View {
@@ -14,10 +14,12 @@ struct TaskRow: View {
   /// iOS: the task's time in a column before the checkbox (Plan's day "por hora", next to the events' times).
   /// The time then isn't repeated in the row's details.
   var leadingTime: String? = nil
+  /// iOS: swiping right has Hoy, Fecha… and Asignarme. Off where the screen puts its own actions there (Plan).
+  var quickActions = true
   @State private var expanded = false
 
   var body: some View {
-    TaskRowContent(task: task, showProject: showProject, hideTodayDue: hideTodayDue, grouped: grouped, leadingTime: leadingTime, expanded: $expanded)
+    TaskRowContent(task: task, showProject: showProject, hideTodayDue: hideTodayDue, grouped: grouped, leadingTime: leadingTime, quickActions: quickActions, expanded: $expanded)
     #if os(iOS)
     if expanded {
       ForEach(task.subtasks) { sub in
@@ -37,6 +39,7 @@ private struct TaskRowContent: View {
   var hideTodayDue = false
   var grouped = false
   var leadingTime: String? = nil
+  var quickActions = true
   @Binding var expanded: Bool
   #if os(macOS)
   @State private var subtasksHeight: CGFloat = 0
@@ -254,6 +257,27 @@ private struct TaskRowContent: View {
         Label("Eliminar", systemImage: "trash")
       }
       .tint(.red)
+    }
+    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+      if quickActions && !task.done {
+        // First is what a full swipe does.
+        Button { store.setDueDate(task.id, DueDates.today()) } label: {
+          Label("Hoy", systemImage: "sun.max").labelStyle(.iconOnly)
+        }
+        .tint(.orange)
+        Button { nav.sheet = .dueDate(task.id) } label: {
+          Label("Fecha…", systemImage: "calendar").labelStyle(.iconOnly)
+        }
+        .tint(.blue)
+        if let me = store.me?.id, (store.projects[task.projectId]?.members.count ?? 0) > 1 {
+          let mine = task.assignedTo == me
+          Button { store.setAssignee(task.id, mine ? nil : me) } label: {
+            Label(mine ? "Quitarme" : "Asignarme", systemImage: mine ? "person.crop.circle.badge.xmark" : "person.crop.circle.badge.checkmark")
+              .labelStyle(.iconOnly)
+          }
+          .tint(.purple)
+        }
+      }
     }
     .contextMenu { TaskMenuItems(task: task) }
   }
