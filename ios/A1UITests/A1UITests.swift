@@ -228,8 +228,12 @@ final class A1UITests: XCTestCase {
     shot("09-share")
     app.buttons["Listo"].tap()
 
-    // "Hoy" tab.
-    app.tabBars.buttons["Hoy"].tap()
+    // Hoy: its tile on Inicio (the dock has no Hoy tab). Tapping Inicio twice pops My tasks to the root.
+    tabBarButton("Inicio").tap()
+    tabBarButton("Inicio").tap()
+    let todayTile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Hoy,")).firstMatch
+    waitFor(todayTile)
+    todayTile.tap()
     waitFor(row("Comprar leche"))
     shot("10-today")
 
