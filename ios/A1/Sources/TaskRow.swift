@@ -567,7 +567,7 @@ struct TaskMenuItems: View {
       #if os(iOS)
       if nav.projectOnScreen == task.projectId && !task.done {
         Button { nav.startSelectingTasks(in: task.projectId, with: task.id) } label: {
-          Label("Seleccionar", systemImage: "checkmark.circle")
+          Label("Seleccionar", systemImage: "checklist")
         }
       }
       #endif

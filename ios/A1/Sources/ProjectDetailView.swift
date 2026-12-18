@@ -162,7 +162,7 @@ struct ProjectDetailView: View {
           if !asCalendar && !rows.isEmpty && nav.selectingTasksIn != projectId {
             Section {
               Button { nav.startSelectingTasks(in: projectId) } label: {
-                Label("Seleccionar tareas", systemImage: "checkmark.circle")
+                Label("Seleccionar tareas", systemImage: "checklist")
               }
             }
           }
