@@ -334,6 +334,50 @@ final class A1UITests: XCTestCase {
     XCTAssertEqual(order(), after)
   }
 
+  /// Selection mode: pick two tasks, drag one of them and the other comes along; then the bar's Orden.
+  func testReorderSeveralTasks() throws {
+    try skipOnPad()
+    signInAsGuest()
+    row("My tasks").tap()
+    let titles = ["Check me off ✓", "Right-click (or long-press)", "Share a project"]
+    for t in titles { waitFor(row(t)) }
+    func order() -> [String] { titles.sorted { row($0).frame.minY < row($1).frame.minY } }
+    let before = order()
+
+    app.buttons["Opciones del proyecto"].tap()
+    app.buttons["Seleccionar tareas"].tap()
+    waitFor(app.buttons["selection.done"])
+    row(before[1]).tap()
+    row(before[2]).tap()
+    waitFor(app.staticTexts["2 seleccionadas"])
+    shot("multi-01-picked")
+
+    // Drag the last picked one onto the top of the list: both picked ones end up there, in their order.
+    // By its ≡ handle at the trailing edge (in selection mode `row` finds the circle, whose label is the title).
+    let origin = app.coordinate(withNormalizedOffset: .zero)
+    func handle(_ title: String, dy: CGFloat = 0) -> XCUICoordinate {
+      origin.withOffset(CGVector(dx: app.frame.maxX - 28, dy: row(title).frame.midY + dy))
+    }
+    shot("multi-01b-handles")
+    handle(before[2]).press(
+      forDuration: 0.5, thenDragTo: handle(before[0], dy: -row(before[0]).frame.height * 0.3),
+      withVelocity: .slow, thenHoldForDuration: 0.5
+    )
+    Thread.sleep(forTimeInterval: 1.5)
+    shot("multi-02-dragged")
+    XCTAssertEqual(order(), [before[1], before[2], before[0]])
+
+    // Orden ▸ Al final puts them back at the bottom, still picked.
+    app.buttons["Orden"].tap()
+    app.buttons["Al final"].tap()
+    Thread.sleep(forTimeInterval: 1)
+    XCTAssertEqual(order(), before)
+    XCTAssertTrue(app.staticTexts["2 seleccionadas"].exists)
+
+    app.buttons["selection.done"].tap()
+    XCTAssertTrue(tabBarButton("Inicio").waitForExistence(timeout: 5))
+  }
+
   func testSwipeDeleteProjectFromHome() throws {
     try skipOnPad()
     signInAsGuest()
