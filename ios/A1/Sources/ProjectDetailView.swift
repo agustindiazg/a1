@@ -158,6 +158,15 @@ struct ProjectDetailView: View {
           .accessibilityLabel("Ajustes del proyecto")
           .accessibilityIdentifier("project.settings")
         Menu {
+          #if os(iOS)
+          if !asCalendar && !rows.isEmpty && nav.selectingTasksIn != projectId {
+            Section {
+              Button { nav.startSelectingTasks(in: projectId) } label: {
+                Label("Seleccionar tareas", systemImage: "checkmark.circle")
+              }
+            }
+          }
+          #endif
           if compactBar {
             Section {
               Button { nav.sheet = .agent(.project(projectId)) } label: {
@@ -196,8 +205,12 @@ struct ProjectDetailView: View {
     }
     .onDisappear {
       if nav.currentProjectId == projectId { nav.currentProjectId = nil }
+      if nav.selectingTasksIn == projectId { nav.stopSelectingTasks() }
       if nav.projectOnScreen != projectId { nav.projectTagFilters[projectId] = nil }
       store.markSeen(projectId)
+    }
+    .onChange(of: asCalendar) { _, _ in
+      if nav.selectingTasksIn == projectId { nav.stopSelectingTasks() }
     }
     .onChange(of: completedOpen) { _, open in
       UserDefaults.standard.set(open, forKey: "a1.completedOpen.\(projectId)")
@@ -575,8 +588,12 @@ struct ProjectDetailView: View {
                 .listRowBackground(Color.a1SurfaceBackground)
             }
             // Long-press and drag a task to reorder it (with the subtasks closed: open ones are rows of their own).
+            // In selection mode, dragging a picked task brings the other picked ones along.
             ForEach(rows) { TaskRow(task: $0, showProject: false) }
-              .onMove(perform: canReorder ? { store.moveTasks(rows, from: $0, to: $1) } : nil)
+              .onMove(perform: canReorder ? { from, to in
+                let together = nav.selectingTasksIn == projectId ? nav.selectedTasks : []
+                store.moveTasks(rows, from: from, to: to, together: together)
+              } : nil)
           }
         }
       }
@@ -646,6 +663,15 @@ struct ProjectDetailView: View {
       let threshold: CGFloat = project.cover == nil ? 56 : visibleCoverHeight + 48
       headerScrolledAway = metrics.offset > threshold
     }
+    // Selection mode: its actions take the tab bar's place.
+    .safeAreaInset(edge: .bottom) {
+      if nav.selectingTasksIn == projectId {
+        TaskSelectionBar(project: project, rows: rows, canReorder: canReorder)
+          .transition(.move(edge: .bottom).combined(with: .opacity))
+      }
+    }
+    .toolbar(nav.selectingTasksIn == projectId ? .hidden : .automatic, for: .tabBar)
+    .animation(.smooth(duration: 0.25), value: nav.selectingTasksIn)
   }
   #endif
 }

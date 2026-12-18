@@ -153,6 +153,9 @@ private struct TaskRowContent: View {
     let accent = store.projects[task.projectId]?.color?.color ?? Color.accentColor
     let vPad: CGFloat = compact ? 8 : 11
     let hPad: CGFloat = grouped ? 16 : 20
+    // "Seleccionar" in its project: a tap anywhere picks the task, and swipes and the menu are off.
+    let selecting = nav.selectingTasksIn == task.projectId
+    let picked = selecting && nav.selectedTasks.contains(task.id)
 
     HStack(alignment: .top, spacing: 0) {
       if let leadingTime {
@@ -171,14 +174,22 @@ private struct TaskRowContent: View {
       // task completes itself when the last one is checked (see `AppStore.toggleSubtask`).
       let hasSubtasks = !task.subtasks.isEmpty
       Button {
-        if hasSubtasks {
+        if selecting {
+          nav.toggleSelected(task.id)
+        } else if hasSubtasks {
           withAnimation(.smooth(duration: 0.3)) { expanded.toggle() }
         } else {
           store.toggle(task.id)
         }
       } label: {
         Group {
-          if hasSubtasks { chevronGlyph } else { checkboxGlyph(accent: accent) }
+          if selecting {
+            selectionGlyph(picked)
+          } else if hasSubtasks {
+            chevronGlyph
+          } else {
+            checkboxGlyph(accent: accent)
+          }
         }
         .padding(.leading, leadingTime == nil ? hPad : 12)
         .padding(.trailing, 12)
@@ -188,10 +199,13 @@ private struct TaskRowContent: View {
       }
       .buttonStyle(.borderless)
       .accessibilityLabel(
-        hasSubtasks
+        selecting
+          ? task.title
+          : hasSubtasks
           ? (expanded ? "Ocultar subtareas de \(task.title)" : "Mostrar subtareas de \(task.title)")
           : (task.done ? "Reabrir \(task.title)" : "Completar \(task.title)")
       )
+      .accessibilityAddTraits(picked ? .isSelected : [])
 
       // The rest of the row opens the task detail.
       HStack(alignment: .top, spacing: 8) {
@@ -216,11 +230,13 @@ private struct TaskRowContent: View {
       .padding(.vertical, vPad)
       .padding(.trailing, hPad)
       .contentShape(Rectangle())
-      .onTapGesture { nav.selectTask(task.id) }
+      .onTapGesture {
+        if selecting { nav.toggleSelected(task.id) } else { nav.selectTask(task.id) }
+      }
       .accessibilityElement(children: nav.split ? .contain : .combine)
-      .accessibilityAddTraits(.isButton)
+      .accessibilityAddTraits(picked ? [.isButton, .isSelected] : .isButton)
       .accessibilityValue(task.done ? "Completada" : "Pendiente")
-      .accessibilityHint("Abrir detalles")
+      .accessibilityHint(selecting ? "Seleccionar" : "Abrir detalles")
     }
     .fixedSize(horizontal: false, vertical: true)
     .opacity(task.id < 0 ? 0.6 : 1) // not confirmed by the server yet
@@ -228,7 +244,9 @@ private struct TaskRowContent: View {
     .listRowInsets(EdgeInsets())
     .listRowBackground(
       Group {
-        if highlighted {
+        if picked {
+          Color.accentColor.opacity(0.10)
+        } else if highlighted {
           Color.accentColor.opacity(0.12)
         } else if selected {
           ZStack(alignment: .trailing) {
@@ -246,16 +264,28 @@ private struct TaskRowContent: View {
     )
     .sensoryFeedback(.success, trigger: task.done) { _, done in done }
     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-      Button(role: .destructive) {
-        if let undo = store.delete(task.id) {
-          nav.show("Tarea eliminada", actionTitle: "Deshacer", action: undo)
+      if !selecting {
+        Button(role: .destructive) {
+          if let undo = store.delete(task.id) {
+            nav.show("Tarea eliminada", actionTitle: "Deshacer", action: undo)
+          }
+        } label: {
+          Label("Eliminar", systemImage: "trash")
         }
-      } label: {
-        Label("Eliminar", systemImage: "trash")
+        .tint(.red)
       }
-      .tint(.red)
     }
-    .contextMenu { TaskMenuItems(task: task) }
+    .contextMenu {
+      if !selecting { TaskMenuItems(task: task) }
+    }
+  }
+
+  private func selectionGlyph(_ picked: Bool) -> some View {
+    Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+      .font(.system(size: 22, weight: .regular))
+      .foregroundStyle(picked ? Color.accentColor : Color(.tertiaryLabel))
+      .contentTransition(.symbolEffect(.replace))
+      .frame(width: 24, height: 24)
   }
 
   private var chevronGlyph: some View {
@@ -509,6 +539,13 @@ struct TaskMenuItems: View {
         Label(task.done ? "Reabrir" : "Completar", systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle")
       }
       Button { nav.selectTask(task.id, focus: .title) } label: { Label("Editar", systemImage: "pencil") }
+      #if os(iOS)
+      if nav.projectOnScreen == task.projectId && !task.done {
+        Button { nav.startSelectingTasks(in: task.projectId, with: task.id) } label: {
+          Label("Seleccionar", systemImage: "checkmark.circle")
+        }
+      }
+      #endif
     }
     Section {
       Menu {
