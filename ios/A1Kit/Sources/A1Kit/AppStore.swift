@@ -1043,14 +1043,28 @@ public final class AppStore {
     }
   }
 
-  /// Deletes a link for everyone who can see it.
-  public func deleteLink(_ id: LinkID) {
+  /// Deletes a link for everyone who can see it. Returns what "Deshacer" runs: brings the link back.
+  @discardableResult
+  public func deleteLink(_ id: LinkID) -> @MainActor @Sendable () -> Void {
     let before = links
     links?.removeAll { $0.id == id }
-    Task {
+    let deleted = Task {
       do { try await api.deleteLink(id: id) } catch {
         links = before
         fail(error)
+      }
+    }
+    return { [weak self] in
+      Task { @MainActor in
+        await deleted.value
+        guard let self else { return }
+        do {
+          let link = try await self.api.restoreLink(id: id)
+          // Back in its place: newest first, like the server's list (a `links-changed` reload may beat this).
+          self.links = ((self.links ?? []).filter { $0.id != id } + [link]).sorted { $0.createdAt > $1.createdAt }
+        } catch {
+          self.fail(error)
+        }
       }
     }
   }

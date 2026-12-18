@@ -195,14 +195,7 @@ struct NoteRowLink: View {
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier("note.\(note.id)")
-    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-      Button(role: .destructive) {
-        deleteNoteWithUndo(note.id, store: store, nav: nav)
-      } label: {
-        Label("Eliminar", systemImage: "trash")
-      }
-      .tint(.red)
-    }
+    .swipeToDelete { deleteNoteWithUndo(note.id, store: store, nav: nav) }
     .contextMenu { NoteContextMenuItems(note: note) }
   }
 }

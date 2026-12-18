@@ -72,13 +72,9 @@ struct DevicesSettingsView: View {
               }
             }
             .padding(.vertical, 2)
-            .swipeActions(edge: .trailing) {
-              if !session.current {
-                Button("Cerrar sesión", role: .destructive) {
-                  Task { await revoke(session) }
-                }
-              }
-            }
+            .swipeToDelete("Cerrar sesión", systemImage: "rectangle.portrait.and.arrow.right", perform: session.current ? nil : {
+              Task { await revoke(session) }
+            })
           }
         } header: {
           Text("Sesiones activas")
@@ -348,11 +344,7 @@ struct AiAssistantsSettingsView: View {
               .accessibilityLabel("Desconectar \(app.clientName)")
             }
             .padding(.vertical, 2)
-            .swipeActions(edge: .trailing) {
-              Button("Desconectar", role: .destructive) {
-                pendingDisconnect = app
-              }
-            }
+            .swipeToDelete("Desconectar", confirms: true) { pendingDisconnect = app }
           }
         }
       }
@@ -664,11 +656,7 @@ struct ApiTokensSettingsView: View {
               .accessibilityLabel("Revocar \(tok.name)")
             }
             .padding(.vertical, 2)
-            .swipeActions(edge: .trailing) {
-              Button("Revocar", role: .destructive) {
-                pendingRevoke = tok
-              }
-            }
+            .swipeToDelete("Revocar", confirms: true) { pendingRevoke = tok }
           }
         }
       }

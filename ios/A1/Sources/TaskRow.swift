@@ -245,15 +245,10 @@ private struct TaskRowContent: View {
       }
     )
     .sensoryFeedback(.success, trigger: task.done) { _, done in done }
-    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-      Button(role: .destructive) {
-        if let undo = store.delete(task.id) {
-          nav.show("Tarea eliminada", actionTitle: "Deshacer", action: undo)
-        }
-      } label: {
-        Label("Eliminar", systemImage: "trash")
+    .swipeToDelete {
+      if let undo = store.delete(task.id) {
+        nav.show("Tarea eliminada", actionTitle: "Deshacer", action: undo)
       }
-      .tint(.red)
     }
     .contextMenu { TaskMenuItems(task: task) }
   }
@@ -485,12 +480,7 @@ private struct SubtaskRow: View {
     .listRowSeparator(isLast ? .automatic : .hidden, edges: .bottom)
     .listRowInsets(EdgeInsets())
     .listRowBackground(grouped ? Color.a1CardBackground : Color.a1SurfaceBackground)
-    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-      Button(role: .destructive) { store.deleteSubtask(subtask.id, from: task.id) } label: {
-        Label("Eliminar", systemImage: "trash")
-      }
-      .tint(.red)
-    }
+    .swipeToDelete { store.deleteSubtask(subtask.id, from: task.id) }
   }
 }
 #endif
