@@ -495,7 +495,7 @@ private struct SubtaskRow: View {
 }
 #endif
 
-/// The task menu (web: the ⋯ on each task): Editar, Nota, Fecha ▸, Asignar a ▸, Mover a ▸, Eliminar.
+/// The task menu (web: the ⋯ on each task): Editar, Nota, Fecha ▸, Prioridad ▸, Tags ▸, Asignar a ▸, Mover a ▸, Eliminar.
 struct TaskMenuItems: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -538,6 +538,12 @@ struct TaskMenuItems: View {
         }
       } label: {
         Label("Prioridad", systemImage: "flag")
+      }
+      // "Nuevo tag…" and "Colores de tags…" open from the screen's tag sheet host once the menu closes.
+      TagsMenu(tags: task.tags, projectId: task.projectId) { tag, add in
+        store.setTag(.task(task.id), tag, add: add)
+      } label: {
+        Label("Tags", systemImage: "tag")
       }
       if let project, project.members.count > 1 {
         Menu {
