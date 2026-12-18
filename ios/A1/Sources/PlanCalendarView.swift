@@ -150,7 +150,7 @@ struct PlanCalendarView: View {
         Section {
           if undatedOpen {
             ForEach(plan.undated) { task in
-              TaskRow(task: task, showProject: projectId == nil, grouped: true)
+              TaskRow(task: task, showProject: projectId == nil, grouped: true, quickActions: false)
                 .draggable(String(task.id))
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
                   Button { schedule(task.id, on: day) } label: {
@@ -368,7 +368,7 @@ struct PlanCalendarView: View {
   // MARK: rows
 
   private func row(_ task: TaskItem, postpone: Bool, time: String? = nil) -> some View {
-    TaskRow(task: task, showProject: projectId == nil, hideTodayDue: true, grouped: true, leadingTime: time)
+    TaskRow(task: task, showProject: projectId == nil, hideTodayDue: true, grouped: true, leadingTime: time, quickActions: false)
       .draggable(String(task.id))
       .swipeActions(edge: .leading, allowsFullSwipe: true) {
         if postpone, let due = task.dueDate {

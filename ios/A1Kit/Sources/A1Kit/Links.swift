@@ -56,4 +56,8 @@ extension APIClient {
   public func deleteLink(id: LinkID) async throws {
     try await sendIgnoringBody("DELETE", "/api/links/\(id)")
   }
+
+  public func restoreLink(id: LinkID) async throws -> SavedLink {
+    try await send("POST", "/api/links/\(id)/restore")
+  }
 }

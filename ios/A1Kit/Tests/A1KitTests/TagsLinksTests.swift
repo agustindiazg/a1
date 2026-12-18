@@ -96,8 +96,12 @@ import Testing
     try await eventually("link tag reaches phone") { phone.link(link.id)?.tags == ["Leer", "Después"] }
     phone.moveLink(link.id, to: inbox)
     try await eventually("move reaches laptop") { laptop.links(in: inbox).contains { $0.id == link.id } }
-    laptop.deleteLink(link.id)
+    let undo = laptop.deleteLink(link.id)
     try await eventually("delete reaches phone") { phone.link(link.id) == nil }
+    undo()
+    try await eventually("undo brings it back") { laptop.link(link.id) != nil && phone.link(link.id)?.tags == ["Leer", "Después"] }
+    laptop.deleteLink(link.id)
+    try await eventually("second delete reaches phone") { phone.link(link.id) == nil }
 
     await #expect(throws: APIError.self) { try await phone.createLink(url: "ftp://nope", title: nil, projectId: nil) }
     await phone.logout()

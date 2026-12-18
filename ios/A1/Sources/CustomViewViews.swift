@@ -68,12 +68,7 @@ struct HomeCustomViewRow: View {
     .accessibilityIdentifier("view.\(view.id)")
     .listRowBackground(Color.a1CardBackground)
     .contextMenu { CustomViewMenuItems(view: view) }
-    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-      Button { nav.confirm = .deleteView(view.id) } label: {
-        Label("Eliminar", systemImage: "trash").labelStyle(.iconOnly)
-      }
-      .tint(.red)
-    }
+    .swipeToDelete(confirms: true) { nav.confirm = .deleteView(view.id) }
   }
 }
 

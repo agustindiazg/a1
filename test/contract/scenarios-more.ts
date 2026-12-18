@@ -40,6 +40,7 @@ export async function linkScenarios(ctx: Ctx, a: Account, projectId: number): Pr
   await rec.call(a.c, "GET /api/links");
   await rec.call(a.c, `PATCH /api/links/${link.id}`, { projectId: null });
   bodyOf(await rec.call(a.c, `DELETE /api/links/${link.id}`), "delete link");
+  bodyOf(await rec.call(a.c, `POST /api/links/${link.id}/restore`), "restore link");
 }
 
 /** Tags on a task, a note and a link, suggestions, and tag colors in a project and on private items (Tags.swift). */

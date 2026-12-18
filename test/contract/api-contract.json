@@ -1390,6 +1390,21 @@
         }
       }
     ],
+    "POST /api/links/:id/restore": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "createdAt": "number",
+          "id": "number",
+          "noteId": "null",
+          "ownerId": "number",
+          "projectId": "null",
+          "title": "string",
+          "url": "string"
+        }
+      }
+    ],
     "POST /api/login": [
       {
         "status": 200,
