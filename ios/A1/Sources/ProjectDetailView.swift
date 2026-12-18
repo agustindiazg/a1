@@ -663,7 +663,9 @@ struct ProjectDetailView: View {
       let threshold: CGFloat = project.cover == nil ? 56 : visibleCoverHeight + 48
       headerScrolledAway = metrics.offset > threshold
     }
-    // Selection mode: its actions take the tab bar's place.
+    // Selection mode: the list's edit mode gives each task a ≡ handle to drag (a long press only drags through the
+    // task menu, which is off while picking), and its actions take the tab bar's place.
+    .environment(\.editMode, .constant(nav.selectingTasksIn == projectId ? .active : .inactive))
     .safeAreaInset(edge: .bottom) {
       if nav.selectingTasksIn == projectId {
         TaskSelectionBar(project: project, rows: rows, canReorder: canReorder)

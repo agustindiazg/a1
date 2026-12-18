@@ -275,9 +275,7 @@ private struct TaskRowContent: View {
         .tint(.red)
       }
     }
-    .contextMenu {
-      if !selecting { TaskMenuItems(task: task) }
-    }
+    .modifier(TaskContextMenu(task: task, enabled: !selecting))
   }
 
   private func selectionGlyph(_ picked: Bool) -> some View {
@@ -524,6 +522,21 @@ private struct SubtaskRow: View {
   }
 }
 #endif
+
+/// The task's long-press menu, left off entirely while picking tasks: an empty `.contextMenu` still takes the
+/// long press, and the list's drag to reorder never starts.
+private struct TaskContextMenu: ViewModifier {
+  let task: TaskItem
+  let enabled: Bool
+
+  func body(content: Content) -> some View {
+    if enabled {
+      content.contextMenu { TaskMenuItems(task: task) }
+    } else {
+      content
+    }
+  }
+}
 
 /// The task menu (web: the ⋯ on each task): Editar, Nota, Fecha ▸, Asignar a ▸, Mover a ▸, Eliminar.
 struct TaskMenuItems: View {
