@@ -3,7 +3,7 @@ import SwiftUI
 
 #if os(iOS)
 /// A project's task list in selection mode ("Seleccionar"): how many are picked, Todas / Listo, and what to do
-/// with all of them at once. Shown at the bottom in place of the tab bar. Order, dates and the assignee keep
+/// with all of them at once. Shown at the bottom in place of the tab bar. Order, dates, tags and the assignee keep
 /// the selection (to do more with it); completing, deleting or moving to another project end it.
 struct TaskSelectionBar: View {
   @Environment(AppStore.self) private var store
@@ -46,6 +46,14 @@ struct TaskSelectionBar: View {
         } label: {
           action("Fecha", "calendar")
         }
+
+        let tags = Tags.shared(picked.map(\.tags))
+        TagsMenu(tags: tags.all, partial: tags.some, projectId: project.id) { tag, add in
+          for id in ids { store.setTag(.task(id), tag, add: add) }
+        } label: {
+          action("Tags", "tag")
+        }
+        .accessibilityIdentifier("selection.tags")
 
         if project.members.count > 1 {
           Menu {
@@ -95,8 +103,8 @@ struct TaskSelectionBar: View {
 
   private func action(_ title: String, _ systemImage: String, tint: Color = .accentColor) -> some View {
     VStack(spacing: 3) {
-      Image(systemName: systemImage).font(.system(size: 19))
-      Text(title).font(.caption2)
+      Image(systemName: systemImage).font(.system(size: 19)).frame(height: 24)
+      Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.75)
     }
     .foregroundStyle(tint)
     .frame(maxWidth: .infinity, minHeight: 44)
