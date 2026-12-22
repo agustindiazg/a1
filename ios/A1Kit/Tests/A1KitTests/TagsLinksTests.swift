@@ -109,6 +109,21 @@ import Testing
   }
 }
 
+@Suite struct SharedTagsTests {
+  @Test func splitsTagsInAllFromTagsInSome() {
+    let shared = Tags.shared([["Casa", "Urgente"], ["casa"], ["Leer", "CASA"]])
+    #expect(shared.all == ["Casa"])
+    #expect(shared.some == ["Urgente", "Leer"])
+  }
+
+  @Test func untaggedItemLeavesNothingInAll() {
+    let shared = Tags.shared([["Casa"], []])
+    #expect(shared.all.isEmpty)
+    #expect(shared.some == ["Casa"])
+    #expect(Tags.shared([]).all.isEmpty)
+  }
+}
+
 @Suite struct TagColorTests {
   /// Same values as test/tags.test.ts: the web and the apps must agree on a tag's default color.
   @Test func defaultColorsMatchTheWeb() {

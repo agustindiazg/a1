@@ -382,6 +382,49 @@ final class A1UITests: XCTestCase {
     XCTAssertTrue(tabBarButton("Inicio").waitForExistence(timeout: 5))
   }
 
+  /// Selection mode's Tags: a new tag lands on every picked task; one only some have is offered to the rest.
+  func testTagSeveralTasks() throws {
+    try skipOnPad()
+    signInAsGuest()
+    row("My tasks").tap()
+    let titles = ["Check me off ✓", "Right-click (or long-press)", "Share a project"]
+    for t in titles { waitFor(row(t)) }
+
+    app.buttons["Opciones del proyecto"].tap()
+    app.buttons["Seleccionar tareas"].tap()
+    waitFor(app.buttons["selection.done"])
+    row(titles[0]).tap()
+    row(titles[1]).tap()
+    let tags = app.buttons["selection.tags"]
+    tags.tap()
+    app.buttons["Nuevo tag…"].tap()
+    waitFor(app.navigationBars["Nuevo tag"])
+    app.typeText("Casa")
+    app.buttons["Crear"].tap()
+    waitFor(app.staticTexts["2 seleccionadas"])
+    tags.tap()
+    waitFor(app.buttons["Quitar tag Casa"])
+    shot("multitag-01-all")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+
+    // With a third task picked the tag is only on some: tapping it adds it there too.
+    row(titles[2]).tap()
+    waitFor(app.staticTexts["3 seleccionadas"])
+    tags.tap()
+    waitFor(app.buttons["Agregar tag Casa a todas"])
+    shot("multitag-02-some")
+    app.buttons["Agregar tag Casa a todas"].tap()
+    tags.tap()
+    waitFor(app.buttons["Quitar tag Casa"])
+    app.buttons["Quitar tag Casa"].tap()
+    XCTAssertTrue(app.staticTexts["3 seleccionadas"].exists)
+    tags.tap()
+    waitFor(app.buttons["Nuevo tag…"])
+    XCTAssertFalse(app.buttons["Quitar tag Casa"].exists)
+    XCTAssertFalse(app.buttons["Agregar tag Casa a todas"].exists)
+    shot("multitag-03-removed")
+  }
+
   func testSwipeDeleteProjectFromHome() throws {
     try skipOnPad()
     signInAsGuest()
