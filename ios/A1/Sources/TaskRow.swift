@@ -2,8 +2,8 @@ import A1Kit
 import SwiftUI
 
 /// One task, plus its subtasks when opened. On iOS: tapping the checkbox (a wide, full-height
-/// target) completes it, tapping anywhere else opens the task detail, swiping left deletes, and
-/// long-press opens the task menu. A task with subtasks has a chevron instead of the checkbox: it
+/// target) completes it, tapping anywhere else opens the task detail, swiping left deletes, swiping
+/// right has quick actions (Hoy, Fecha…, Asignarme), and long-press opens the task menu. A task with subtasks has a chevron instead of the checkbox: it
 /// lists them as rows of their own right under the task (List animates inserting rows smoothly,
 /// which it doesn't do for a row that grows), each checkable there.
 struct TaskRow: View {
@@ -14,10 +14,12 @@ struct TaskRow: View {
   /// iOS: the task's time in a column before the checkbox (Plan's day "por hora", next to the events' times).
   /// The time then isn't repeated in the row's details.
   var leadingTime: String? = nil
+  /// iOS: swiping right has Hoy, Fecha… and Asignarme. Off where the screen puts its own actions there (Plan).
+  var quickActions = true
   @State private var expanded = false
 
   var body: some View {
-    TaskRowContent(task: task, showProject: showProject, hideTodayDue: hideTodayDue, grouped: grouped, leadingTime: leadingTime, expanded: $expanded)
+    TaskRowContent(task: task, showProject: showProject, hideTodayDue: hideTodayDue, grouped: grouped, leadingTime: leadingTime, quickActions: quickActions, expanded: $expanded)
     #if os(iOS)
     if expanded {
       ForEach(task.subtasks) { sub in
@@ -37,6 +39,7 @@ private struct TaskRowContent: View {
   var hideTodayDue = false
   var grouped = false
   var leadingTime: String? = nil
+  var quickActions = true
   @Binding var expanded: Bool
   #if os(macOS)
   @State private var subtasksHeight: CGFloat = 0
@@ -153,6 +156,9 @@ private struct TaskRowContent: View {
     let accent = store.projects[task.projectId]?.color?.color ?? Color.accentColor
     let vPad: CGFloat = compact ? 8 : 11
     let hPad: CGFloat = grouped ? 16 : 20
+    // "Seleccionar" in its project: a tap anywhere picks the task, and swipes and the menu are off.
+    let selecting = nav.selectingTasksIn == task.projectId
+    let picked = selecting && nav.selectedTasks.contains(task.id)
 
     HStack(alignment: .top, spacing: 0) {
       if let leadingTime {
@@ -171,14 +177,22 @@ private struct TaskRowContent: View {
       // task completes itself when the last one is checked (see `AppStore.toggleSubtask`).
       let hasSubtasks = !task.subtasks.isEmpty
       Button {
-        if hasSubtasks {
+        if selecting {
+          nav.toggleSelected(task.id)
+        } else if hasSubtasks {
           withAnimation(.smooth(duration: 0.3)) { expanded.toggle() }
         } else {
           store.toggle(task.id)
         }
       } label: {
         Group {
-          if hasSubtasks { chevronGlyph } else { checkboxGlyph(accent: accent) }
+          if selecting {
+            selectionGlyph(picked)
+          } else if hasSubtasks {
+            chevronGlyph
+          } else {
+            checkboxGlyph(accent: accent)
+          }
         }
         .padding(.leading, leadingTime == nil ? hPad : 12)
         .padding(.trailing, 12)
@@ -188,10 +202,13 @@ private struct TaskRowContent: View {
       }
       .buttonStyle(.borderless)
       .accessibilityLabel(
-        hasSubtasks
+        selecting
+          ? task.title
+          : hasSubtasks
           ? (expanded ? "Ocultar subtareas de \(task.title)" : "Mostrar subtareas de \(task.title)")
           : (task.done ? "Reabrir \(task.title)" : "Completar \(task.title)")
       )
+      .accessibilityAddTraits(picked ? .isSelected : [])
 
       // The rest of the row opens the task detail.
       HStack(alignment: .top, spacing: 8) {
@@ -216,11 +233,13 @@ private struct TaskRowContent: View {
       .padding(.vertical, vPad)
       .padding(.trailing, hPad)
       .contentShape(Rectangle())
-      .onTapGesture { nav.selectTask(task.id) }
+      .onTapGesture {
+        if selecting { nav.toggleSelected(task.id) } else { nav.selectTask(task.id) }
+      }
       .accessibilityElement(children: nav.split ? .contain : .combine)
-      .accessibilityAddTraits(.isButton)
+      .accessibilityAddTraits(picked ? [.isButton, .isSelected] : .isButton)
       .accessibilityValue(task.done ? "Completada" : "Pendiente")
-      .accessibilityHint("Abrir detalles")
+      .accessibilityHint(selecting ? "Seleccionar" : "Abrir detalles")
     }
     .fixedSize(horizontal: false, vertical: true)
     .opacity(task.id < 0 ? 0.6 : 1) // not confirmed by the server yet
@@ -228,7 +247,9 @@ private struct TaskRowContent: View {
     .listRowInsets(EdgeInsets())
     .listRowBackground(
       Group {
-        if highlighted {
+        if picked {
+          Color.accentColor.opacity(0.10)
+        } else if highlighted {
           Color.accentColor.opacity(0.12)
         } else if selected {
           ZStack(alignment: .trailing) {
@@ -245,17 +266,41 @@ private struct TaskRowContent: View {
       }
     )
     .sensoryFeedback(.success, trigger: task.done) { _, done in done }
-    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-      Button(role: .destructive) {
-        if let undo = store.delete(task.id) {
-          nav.show("Tarea eliminada", actionTitle: "Deshacer", action: undo)
-        }
-      } label: {
-        Label("Eliminar", systemImage: "trash")
+    .swipeToDelete(perform: selecting ? nil : {
+      if let undo = store.delete(task.id) {
+        nav.show("Tarea eliminada", actionTitle: "Deshacer", action: undo)
       }
-      .tint(.red)
+    })
+    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+      if quickActions && !task.done && !selecting {
+        // First is what a full swipe does.
+        Button { store.setDueDate(task.id, DueDates.today()) } label: {
+          Label("Hoy", systemImage: "sun.max").labelStyle(.iconOnly)
+        }
+        .tint(.orange)
+        Button { nav.sheet = .dueDate(task.id) } label: {
+          Label("Fecha…", systemImage: "calendar").labelStyle(.iconOnly)
+        }
+        .tint(.blue)
+        if let me = store.me?.id, (store.projects[task.projectId]?.members.count ?? 0) > 1 {
+          let mine = task.assignedTo == me
+          Button { store.setAssignee(task.id, mine ? nil : me) } label: {
+            Label(mine ? "Quitarme" : "Asignarme", systemImage: mine ? "person.crop.circle.badge.xmark" : "person.crop.circle.badge.checkmark")
+              .labelStyle(.iconOnly)
+          }
+          .tint(.purple)
+        }
+      }
     }
-    .contextMenu { TaskMenuItems(task: task) }
+    .modifier(TaskContextMenu(task: task, enabled: !selecting))
+  }
+
+  private func selectionGlyph(_ picked: Bool) -> some View {
+    Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+      .font(.system(size: 22, weight: .regular))
+      .foregroundStyle(picked ? Color.accentColor : Color(.tertiaryLabel))
+      .contentTransition(.symbolEffect(.replace))
+      .frame(width: 24, height: 24)
   }
 
   private var chevronGlyph: some View {
@@ -485,17 +530,27 @@ private struct SubtaskRow: View {
     .listRowSeparator(isLast ? .automatic : .hidden, edges: .bottom)
     .listRowInsets(EdgeInsets())
     .listRowBackground(grouped ? Color.a1CardBackground : Color.a1SurfaceBackground)
-    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-      Button(role: .destructive) { store.deleteSubtask(subtask.id, from: task.id) } label: {
-        Label("Eliminar", systemImage: "trash")
-      }
-      .tint(.red)
-    }
+    .swipeToDelete { store.deleteSubtask(subtask.id, from: task.id) }
   }
 }
 #endif
 
-/// The task menu (web: the ⋯ on each task): Editar, Nota, Fecha ▸, Asignar a ▸, Mover a ▸, Eliminar.
+/// The task's long-press menu, left off entirely while picking tasks: an empty `.contextMenu` still takes the
+/// long press, and the list's drag to reorder never starts.
+private struct TaskContextMenu: ViewModifier {
+  let task: TaskItem
+  let enabled: Bool
+
+  func body(content: Content) -> some View {
+    if enabled {
+      content.contextMenu { TaskMenuItems(task: task) }
+    } else {
+      content
+    }
+  }
+}
+
+/// The task menu (web: the ⋯ on each task): Editar, Nota, Fecha ▸, Prioridad ▸, Tags ▸, Asignar a ▸, Mover a ▸, Eliminar.
 struct TaskMenuItems: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -509,6 +564,13 @@ struct TaskMenuItems: View {
         Label(task.done ? "Reabrir" : "Completar", systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle")
       }
       Button { nav.selectTask(task.id, focus: .title) } label: { Label("Editar", systemImage: "pencil") }
+      #if os(iOS)
+      if nav.projectOnScreen == task.projectId && !task.done {
+        Button { nav.startSelectingTasks(in: task.projectId, with: task.id) } label: {
+          Label("Seleccionar", systemImage: "checklist")
+        }
+      }
+      #endif
     }
     Section {
       Menu {
@@ -538,6 +600,12 @@ struct TaskMenuItems: View {
         }
       } label: {
         Label("Prioridad", systemImage: "flag")
+      }
+      // "Nuevo tag…" and "Colores de tags…" open from the screen's tag sheet host once the menu closes.
+      TagsMenu(tags: task.tags, projectId: task.projectId) { tag, add in
+        store.setTag(.task(task.id), tag, add: add)
+      } label: {
+        Label("Tags", systemImage: "tag")
       }
       if let project, project.members.count > 1 {
         Menu {

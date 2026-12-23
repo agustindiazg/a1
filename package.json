@@ -2,6 +2,7 @@
   "name": "a1-todo",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Multi-user todo PWA with live sync across devices",
   "engines": {
@@ -36,7 +37,7 @@
     "@lezer/highlight": "^1.2.5",
     "@lezer/markdown": "^1.8.3",
     "@ui-sdk/core": "^0.1.0-beta.24",
-    "@ui-sdk/react": "^0.1.0-beta.24",
+    "@ui-sdk/react": "^0.1.0-beta.25",
     "clsx": "^2.1.1",
     "lucide-react": "^1.89.0",
     "react": "^19.3.1",

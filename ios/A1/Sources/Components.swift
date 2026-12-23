@@ -377,3 +377,24 @@ struct MacPageEmpty<Actions: View>: View {
   }
 }
 #endif
+
+extension View {
+  /// The one swipe for removing a row, the same in every list: a red icon on the trailing edge, and a full
+  /// swipe does it. `confirms`: the action asks first (an alert), so the button isn't `.destructive`, which
+  /// would animate the row out before the answer. `action` nil: the row has nothing to remove.
+  func swipeToDelete(
+    _ title: String = "Eliminar",
+    systemImage: String = "trash",
+    confirms: Bool = false,
+    perform action: (() -> Void)?
+  ) -> some View {
+    swipeActions(edge: .trailing, allowsFullSwipe: true) {
+      if let action {
+        Button(role: confirms ? nil : .destructive, action: action) {
+          Label(title, systemImage: systemImage).labelStyle(.iconOnly)
+        }
+        .tint(.red)
+      }
+    }
+  }
+}
