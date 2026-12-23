@@ -228,8 +228,12 @@ final class A1UITests: XCTestCase {
     shot("09-share")
     app.buttons["Listo"].tap()
 
-    // "Hoy" tab.
-    app.tabBars.buttons["Hoy"].tap()
+    // Hoy: its tile on Inicio (the dock has no Hoy tab). Tapping Inicio twice pops My tasks to the root.
+    tabBarButton("Inicio").tap()
+    tabBarButton("Inicio").tap()
+    let todayTile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Hoy,")).firstMatch
+    waitFor(todayTile)
+    todayTile.tap()
     waitFor(row("Comprar leche"))
     shot("10-today")
 
@@ -332,6 +336,93 @@ final class A1UITests: XCTestCase {
     for t in titles { waitFor(row(t)) }
     Thread.sleep(forTimeInterval: 1)
     XCTAssertEqual(order(), after)
+  }
+
+  /// Selection mode: pick two tasks, drag one of them and the other comes along; then the bar's Orden.
+  func testReorderSeveralTasks() throws {
+    try skipOnPad()
+    signInAsGuest()
+    row("My tasks").tap()
+    let titles = ["Check me off ✓", "Right-click (or long-press)", "Share a project"]
+    for t in titles { waitFor(row(t)) }
+    func order() -> [String] { titles.sorted { row($0).frame.minY < row($1).frame.minY } }
+    let before = order()
+
+    app.buttons["Opciones del proyecto"].tap()
+    app.buttons["Seleccionar tareas"].tap()
+    waitFor(app.buttons["selection.done"])
+    row(before[1]).tap()
+    row(before[2]).tap()
+    waitFor(app.staticTexts["2 seleccionadas"])
+    shot("multi-01-picked")
+
+    // Drag the last picked one onto the top of the list: both picked ones end up there, in their order.
+    // By its ≡ handle at the trailing edge (in selection mode `row` finds the circle, whose label is the title).
+    let origin = app.coordinate(withNormalizedOffset: .zero)
+    func handle(_ title: String, dy: CGFloat = 0) -> XCUICoordinate {
+      origin.withOffset(CGVector(dx: app.frame.maxX - 28, dy: row(title).frame.midY + dy))
+    }
+    shot("multi-01b-handles")
+    handle(before[2]).press(
+      forDuration: 0.5, thenDragTo: handle(before[0], dy: -row(before[0]).frame.height * 0.3),
+      withVelocity: .slow, thenHoldForDuration: 0.5
+    )
+    Thread.sleep(forTimeInterval: 1.5)
+    shot("multi-02-dragged")
+    XCTAssertEqual(order(), [before[1], before[2], before[0]])
+
+    // Orden ▸ Al final puts them back at the bottom, still picked.
+    app.buttons["Orden"].tap()
+    app.buttons["Al final"].tap()
+    Thread.sleep(forTimeInterval: 1)
+    XCTAssertEqual(order(), before)
+    XCTAssertTrue(app.staticTexts["2 seleccionadas"].exists)
+
+    app.buttons["selection.done"].tap()
+    XCTAssertTrue(tabBarButton("Inicio").waitForExistence(timeout: 5))
+  }
+
+  /// Selection mode's Tags: a new tag lands on every picked task; one only some have is offered to the rest.
+  func testTagSeveralTasks() throws {
+    try skipOnPad()
+    signInAsGuest()
+    row("My tasks").tap()
+    let titles = ["Check me off ✓", "Right-click (or long-press)", "Share a project"]
+    for t in titles { waitFor(row(t)) }
+
+    app.buttons["Opciones del proyecto"].tap()
+    app.buttons["Seleccionar tareas"].tap()
+    waitFor(app.buttons["selection.done"])
+    row(titles[0]).tap()
+    row(titles[1]).tap()
+    let tags = app.buttons["selection.tags"]
+    tags.tap()
+    app.buttons["Nuevo tag…"].tap()
+    waitFor(app.navigationBars["Nuevo tag"])
+    app.typeText("Casa")
+    app.buttons["Crear"].tap()
+    waitFor(app.staticTexts["2 seleccionadas"])
+    tags.tap()
+    waitFor(app.buttons["Quitar tag Casa"])
+    shot("multitag-01-all")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+
+    // With a third task picked the tag is only on some: tapping it adds it there too.
+    row(titles[2]).tap()
+    waitFor(app.staticTexts["3 seleccionadas"])
+    tags.tap()
+    waitFor(app.buttons["Agregar tag Casa a todas"])
+    shot("multitag-02-some")
+    app.buttons["Agregar tag Casa a todas"].tap()
+    tags.tap()
+    waitFor(app.buttons["Quitar tag Casa"])
+    app.buttons["Quitar tag Casa"].tap()
+    XCTAssertTrue(app.staticTexts["3 seleccionadas"].exists)
+    tags.tap()
+    waitFor(app.buttons["Nuevo tag…"])
+    XCTAssertFalse(app.buttons["Quitar tag Casa"].exists)
+    XCTAssertFalse(app.buttons["Agregar tag Casa a todas"].exists)
+    shot("multitag-03-removed")
   }
 
   func testSwipeDeleteProjectFromHome() throws {

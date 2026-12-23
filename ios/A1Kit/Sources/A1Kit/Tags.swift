@@ -28,6 +28,16 @@ public enum Tags {
     return tags?.contains { Self.key($0) == key } ?? false
   }
 
+  /// Several items' tags, for editing them together: the ones every item has, and the ones only some do.
+  public static func shared(_ items: [[String]]) -> (all: [String], some: [String]) {
+    let keys = items.map { Set($0.map(key)) }
+    let every = unique(items.joined())
+    return (
+      all: every.filter { tag in keys.allSatisfy { $0.contains(key(tag)) } },
+      some: every.filter { tag in !keys.allSatisfy { $0.contains(key(tag)) } }
+    )
+  }
+
   /// Alphabetical, the way people expect a list of names.
   public static func sorted(_ values: [String]) -> [String] {
     values.sorted { $0.localizedStandardCompare($1) == .orderedAscending }

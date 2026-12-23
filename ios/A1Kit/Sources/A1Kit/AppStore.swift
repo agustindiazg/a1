@@ -489,10 +489,37 @@ public final class AppStore {
     update(id, TaskPatch(position: position)) { $0.position = position }
   }
 
-  /// `List.onMove` on a project's tasks (offsets before the move).
-  public func moveTasks(_ ordered: [TaskItem], from source: IndexSet, to destination: Int) {
+  /// `List.onMove` on a project's tasks (offsets before the move). Dragging one of `together` (the tasks
+  /// picked in selection mode) brings the others along.
+  public func moveTasks(_ ordered: [TaskItem], from source: IndexSet, to destination: Int, together: Set<TaskID> = []) {
     guard source.count == 1, let from = source.first, ordered.indices.contains(from) else { return }
-    reorderTask(ordered[from].id, to: from < destination ? destination - 1 : destination, in: ordered)
+    let id = ordered[from].id
+    let ids = together.contains(id) ? together.union([id]) : [id]
+    let index = ordered.prefix(max(0, min(destination, ordered.count))).filter { !ids.contains($0.id) }.count
+    reorderTasks(ids, to: index, in: ordered)
+  }
+
+  /// Manual order for several tasks: puts them together, in the order shown, at `index` of `ordered` once
+  /// they're taken out of it. Each one's position is sent on its own, like a single move.
+  public func reorderTasks(_ ids: Set<TaskID>, to index: Int, in ordered: [TaskItem]) {
+    guard let positions = Self.positions(moving: ids, at: index, into: ordered) else { return }
+    for (id, position) in positions where tasks[id]?.position != position {
+      update(id, TaskPatch(position: position)) { $0.position = position }
+    }
+  }
+
+  /// The positions that put `ids` (in the order shown) at `index` of `ordered` without them, evenly between
+  /// their new neighbors. One task gets what `position(inserting:at:into:)` gives it.
+  nonisolated static func positions(moving ids: Set<TaskID>, at index: Int, into ordered: [TaskItem]) -> [(TaskID, Double)]? {
+    let moving = ordered.filter { ids.contains($0.id) }
+    let rest = ordered.filter { !ids.contains($0.id) }
+    guard !moving.isEmpty, !rest.isEmpty else { return nil }
+    let at = min(max(index, 0), rest.count)
+    let gaps = Double(moving.count + 1)
+    let upper = at > 0 ? rest[at - 1].position : rest[0].position + 1024 * gaps
+    let lower = at < rest.count ? rest[at].position : rest[rest.count - 1].position - 1024 * gaps
+    let step = (upper - lower) / gaps
+    return moving.enumerated().map { n, task in (task.id, upper - step * Double(n + 1)) }
   }
 
   /// The position that puts `id` at `index` of `ordered` without it (web: positionForInsert).
@@ -1043,14 +1070,28 @@ public final class AppStore {
     }
   }
 
-  /// Deletes a link for everyone who can see it.
-  public func deleteLink(_ id: LinkID) {
+  /// Deletes a link for everyone who can see it. Returns what "Deshacer" runs: brings the link back.
+  @discardableResult
+  public func deleteLink(_ id: LinkID) -> @MainActor @Sendable () -> Void {
     let before = links
     links?.removeAll { $0.id == id }
-    Task {
+    let deleted = Task {
       do { try await api.deleteLink(id: id) } catch {
         links = before
         fail(error)
+      }
+    }
+    return { [weak self] in
+      Task { @MainActor in
+        await deleted.value
+        guard let self else { return }
+        do {
+          let link = try await self.api.restoreLink(id: id)
+          // Back in its place: newest first, like the server's list (a `links-changed` reload may beat this).
+          self.links = ((self.links ?? []).filter { $0.id != id } + [link]).sorted { $0.createdAt > $1.createdAt }
+        } catch {
+          self.fail(error)
+        }
       }
     }
   }

@@ -96,12 +96,31 @@ import Testing
     try await eventually("link tag reaches phone") { phone.link(link.id)?.tags == ["Leer", "Después"] }
     phone.moveLink(link.id, to: inbox)
     try await eventually("move reaches laptop") { laptop.links(in: inbox).contains { $0.id == link.id } }
-    laptop.deleteLink(link.id)
+    let undo = laptop.deleteLink(link.id)
     try await eventually("delete reaches phone") { phone.link(link.id) == nil }
+    undo()
+    try await eventually("undo brings it back") { laptop.link(link.id) != nil && phone.link(link.id)?.tags == ["Leer", "Después"] }
+    laptop.deleteLink(link.id)
+    try await eventually("second delete reaches phone") { phone.link(link.id) == nil }
 
     await #expect(throws: APIError.self) { try await phone.createLink(url: "ftp://nope", title: nil, projectId: nil) }
     await phone.logout()
     await laptop.logout()
+  }
+}
+
+@Suite struct SharedTagsTests {
+  @Test func splitsTagsInAllFromTagsInSome() {
+    let shared = Tags.shared([["Casa", "Urgente"], ["casa"], ["Leer", "CASA"]])
+    #expect(shared.all == ["Casa"])
+    #expect(shared.some == ["Urgente", "Leer"])
+  }
+
+  @Test func untaggedItemLeavesNothingInAll() {
+    let shared = Tags.shared([["Casa"], []])
+    #expect(shared.all.isEmpty)
+    #expect(shared.some == ["Casa"])
+    #expect(Tags.shared([]).all.isEmpty)
   }
 }
 

@@ -428,13 +428,7 @@ struct TaskDetailView: View {
                 Label("Eliminar", systemImage: "trash")
               }
             }
-            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-              Button(role: .destructive) {
-                store.deleteSubtask(sub.id, from: task.id)
-              } label: {
-                Label("Eliminar", systemImage: "trash")
-              }
-            }
+            .swipeToDelete { store.deleteSubtask(sub.id, from: task.id) }
           }
         }
 

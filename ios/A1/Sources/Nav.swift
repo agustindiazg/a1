@@ -232,6 +232,23 @@ final class Nav {
   var currentProjectId: ProjectID?
   /// Shared by each project's list, calendar and creation sheets. Keep the tag's original spelling.
   var projectTagFilters: [ProjectID: String] = [:]
+  /// iOS: the project whose task list is picking tasks ("Seleccionar"), and the ones picked.
+  var selectingTasksIn: ProjectID?
+  var selectedTasks: Set<TaskID> = []
+
+  func startSelectingTasks(in projectId: ProjectID, with taskId: TaskID? = nil) {
+    selectingTasksIn = projectId
+    selectedTasks = taskId.map { [$0] } ?? []
+  }
+
+  func stopSelectingTasks() {
+    selectingTasksIn = nil
+    selectedTasks = []
+  }
+
+  func toggleSelected(_ taskId: TaskID) {
+    if selectedTasks.contains(taskId) { selectedTasks.remove(taskId) } else { selectedTasks.insert(taskId) }
+  }
 
   func creationTags(in projectId: ProjectID?) -> [String] {
     guard let projectId, let tag = projectTagFilters[projectId] else { return [] }
