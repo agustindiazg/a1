@@ -609,6 +609,15 @@ if (!hasColumn("links", "pinned_note_id")) {
   db.exec("ALTER TABLE links ADD COLUMN pinned_note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL");
 }
 db.exec("CREATE INDEX IF NOT EXISTS links_pinned_note ON links(pinned_note_id) WHERE pinned_note_id IS NOT NULL");
+// A live link is a note's line only where the note lives. Before December 2026 a link restored while its
+// note was in the trash and then moved kept pointing at the note (another member's private link listed
+// in it, or a private note's title in a member's links). Cheap and idempotent, so it runs on every start.
+db.exec(`
+  UPDATE links SET note_id = NULL
+  WHERE note_id IS NOT NULL AND deleted_at IS NULL AND EXISTS (
+    SELECT 1 FROM notes n WHERE n.id = links.note_id AND (n.project_id IS NOT links.project_id OR n.owner_id IS NOT links.owner_id)
+  )
+`);
 
 // tasks.notes → notes (December 2026): tasks lost their descriptions. Each description becomes a note
 // in the task's project (same author and dates; in the trash too if the task is), with the task as

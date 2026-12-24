@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, randomBytes, scryptSync } from "node:crypto";
 import { TOKEN_SCOPES, type AdminSummary, type ApiToken, type Me, type Note, type SessionInfo, type Snapshot } from "../shared/types.ts";
-import { client, startServer } from "./helpers.ts";
+import { client, newAccount, startServer } from "./helpers.ts";
 
 // The schema as it was before the account work (what existing deployments have on disk).
 const OLD_SCHEMA = `
@@ -267,6 +267,42 @@ test("migrates lists to projects and task descriptions to notes, keeping every r
     assert.equal(trashed.deleted_at, now, "a trashed task's description is a trashed note");
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
     db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("on start, a live link moved away from its note's place stops being the note's line", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "a1-strays-"));
+  const file = join(dir, "strays.db");
+  try {
+    let srv = await startServer(file);
+    let ids: { stray: number; kept: number; noteId: number; memberId: number };
+    try {
+      const owner = await newAccount(srv.base, "stray_owner");
+      const member = await newAccount(srv.base, "stray_member");
+      const project = (await owner.c<{ id: number }>("POST", "/api/projects", { name: "Shared" })).body;
+      await owner.c("POST", `/api/projects/${project.id}/members`, { userId: member.id });
+      const note = (await owner.c<Note>("POST", "/api/notes", { projectId: project.id, title: "Shared" })).body;
+      await owner.c("PATCH", `/api/notes/${note.id}`, { append: "- 🔗 https://example.test/a\n- 🔗 https://example.test/b" });
+      const links = (await owner.c<{ id: number; url: string }[]>("GET", "/api/links")).body;
+      const id = (url: string) => links.find((l) => l.url === url)?.id ?? 0;
+      ids = { stray: id("https://example.test/a"), kept: id("https://example.test/b"), noteId: note.id, memberId: member.id };
+    } finally {
+      await srv.stop();
+    }
+    // What the old bug left behind: a member's private link still pointing at the shared note.
+    const db = new DatabaseSync(file);
+    db.prepare("UPDATE links SET project_id = NULL, owner_id = ? WHERE id = ?").run(ids.memberId, ids.stray);
+    db.close();
+
+    srv = await startServer(file);
+    await srv.stop();
+    const after = new DatabaseSync(file);
+    const noteOf = (id: number) => after.prepare("SELECT note_id FROM links WHERE id = ?").get(id)?.["note_id"] ?? null;
+    assert.equal(noteOf(ids.stray), null);
+    assert.equal(noteOf(ids.kept), ids.noteId, "a link in the note's place stays its line");
+    after.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
