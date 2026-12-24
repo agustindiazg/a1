@@ -260,6 +260,7 @@
             "id": "number",
             "noteId": "null",
             "ownerId": "null | number",
+            "pinnedNoteId": "null",
             "projectId": "null | number",
             "title": "string",
             "url": "string"
@@ -720,6 +721,7 @@
           "id": "number",
           "noteId": "null",
           "ownerId": "number",
+          "pinnedNoteId": "null",
           "projectId": "null",
           "title": "string",
           "url": "string"
@@ -1347,6 +1349,7 @@
           "id": "number",
           "noteId": "null",
           "ownerId": "null",
+          "pinnedNoteId": "null",
           "projectId": "number",
           "title": "string",
           "url": "string"
@@ -1362,6 +1365,7 @@
           "id": "number",
           "noteId": "null",
           "ownerId": "number",
+          "pinnedNoteId": "null",
           "projectId": "null",
           "title": "string",
           "url": "string"
@@ -1381,6 +1385,7 @@
           "id": "number",
           "noteId": "null",
           "ownerId": "null",
+          "pinnedNoteId": "null",
           "projectId": "number",
           "tags": [
             "string"
@@ -1399,6 +1404,7 @@
           "id": "number",
           "noteId": "null",
           "ownerId": "number",
+          "pinnedNoteId": "null",
           "projectId": "null",
           "title": "string",
           "url": "string"

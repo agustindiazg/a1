@@ -149,3 +149,113 @@ test("API tokens: 🔗 lines need notes:write like the note itself; tokens limit
   assert.equal(privateLink.status, 403);
   await privateLink.body?.cancel();
 });
+
+// ---------- links pinned to a note (its links panel): saved with it, no line in its text ----------
+
+const pin = (c: Client, noteId: number, url: string, extra: Record<string, unknown> = {}) =>
+  c<SavedLink>("POST", "/api/links", { url, noteId, ...extra });
+
+async function linkWhere(c: Client, match: (l: SavedLink) => boolean): Promise<SavedLink> {
+  const link = (await links(c)).find(match);
+  assert.ok(link, "no such link");
+  return link;
+}
+
+test("a link pinned to a note is saved where the note lives and leaves its text alone; the same URL isn't pinned twice", async (t) => {
+  const { owner, member, projectId } = await shared("np_pin");
+  const created = (await owner.c<Note>("POST", "/api/notes", { projectId, title: "Release", body: "Plan\n- 🔗 [Board](https://example.test/board)" })).body;
+  const stream = await subscribe(srv.base, member.c.cookie);
+  t.after(() => stream.close());
+
+  const pinned = await pin(member.c, created.id, "https://example.test/sheet", { title: "Sheet" });
+  assert.equal(pinned.status, 201);
+  assert.equal(pinned.body.projectId, projectId);
+  assert.equal(pinned.body.ownerId, null);
+  assert.equal(pinned.body.pinnedNoteId, created.id);
+  assert.equal(pinned.body.noteId, null);
+  await stream.next("links-changed");
+  const after = await note(owner.c, created.id);
+  assert.equal(after.body, created.body);
+  assert.equal(after.revision, created.revision);
+  assert.ok((await links(owner.c)).some((l) => l.id === pinned.body.id), "it's in Links too");
+
+  // Pinned again, or already a 🔗 line of the note: what's there comes back.
+  assert.equal((await pin(owner.c, created.id, "https://example.test/sheet")).body.id, pinned.body.id);
+  const board = await linkWhere(owner.c, (l) => l.title === "Board");
+  assert.equal((await pin(owner.c, created.id, "https://example.test/board")).body.id, board.id);
+  assert.equal((await links(owner.c)).length, 2);
+});
+
+test("pinning needs the right to edit the note, and the note decides the place", async () => {
+  const { owner, projectId } = await shared("np_access");
+  const outsider = await signup("np_access_out");
+  const other = (await owner.c<Project>("POST", "/api/projects", { name: "Other" })).body;
+  const projectNote = (await owner.c<Note>("POST", "/api/notes", { projectId, title: "Shared" })).body;
+  const privateNote = (await owner.c<Note>("POST", "/api/notes", { title: "Mine" })).body;
+
+  assert.equal((await pin(outsider.c, projectNote.id, "https://example.test/x")).status, 404);
+  assert.equal((await pin(outsider.c, privateNote.id, "https://example.test/x")).status, 404);
+  assert.equal((await pin(owner.c, projectNote.id, "https://example.test/x", { projectId: other.id })).status, 400);
+  assert.equal((await pin(owner.c, projectNote.id, "https://example.test/x", { projectId })).status, 201);
+  const mine = await pin(owner.c, privateNote.id, "https://example.test/mine");
+  assert.equal(mine.status, 201);
+  assert.equal(mine.body.projectId, null);
+  assert.equal(mine.body.ownerId, owner.id);
+
+  const token = async (scopes: string[], allowedProjectIds?: number[]) => (await owner.c<{ secret: string }>("POST", "/api/tokens", {
+    name: "Agent", scopes, ...(allowedProjectIds ? { allowedProjectIds } : {}),
+  })).body.secret;
+  const post = async (secret: string, body: unknown) => {
+    const res = await fetch(srv.base + "/api/links", {
+      method: "POST", headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    await res.body?.cancel();
+    return res.status;
+  };
+  assert.equal(await post(await token(["read"]), { url: "https://example.test/ro", noteId: projectNote.id }), 403);
+  assert.equal(await post(await token(["read", "notes:write"], [other.id]), { url: "https://example.test/elsewhere", noteId: projectNote.id }), 404);
+  assert.equal(await post(await token(["read", "notes:write"], [projectId]), { url: "https://example.test/scoped", noteId: projectNote.id }), 201);
+});
+
+test("pinned links go to the trash and come back with their note, and move along with it", async () => {
+  const { owner, member, projectId } = await shared("np_life");
+  const created = (await owner.c<Note>("POST", "/api/notes", { title: "Draft" })).body;
+  const link = (await pin(owner.c, created.id, "https://example.test/ref")).body;
+  const earlier = (await pin(owner.c, created.id, "https://example.test/gone")).body;
+  assert.equal((await owner.c("DELETE", `/api/links/${earlier.id}`)).status, 200);
+  await new Promise((resolve) => setTimeout(resolve, 5)); // what goes with the note shares its timestamp
+
+  assert.equal((await owner.c("DELETE", `/api/notes/${created.id}`)).status, 204);
+  assert.deepEqual(await links(owner.c), []);
+  assert.equal((await owner.c("POST", `/api/notes/${created.id}/restore`)).status, 200);
+  assert.deepEqual((await links(owner.c)).map((l) => l.id), [link.id], "only what went with the note comes back");
+
+  assert.equal((await owner.c("PATCH", `/api/notes/${created.id}`, { projectId })).status, 200);
+  const moved = await linkWhere(member.c, (l) => l.id === link.id);
+  assert.equal(moved.projectId, projectId);
+  assert.equal(moved.pinnedNoteId, created.id);
+
+  // Moved out of the note's place in Links: it stays saved, no longer pinned.
+  const out = (await owner.c<SavedLink>("PATCH", `/api/links/${link.id}`, { projectId: null })).body;
+  assert.equal(out.pinnedNoteId, null);
+  assert.equal(out.projectId, null);
+});
+
+test("a 🔗 line with a pinned URL becomes that link; another note's line never takes it", async () => {
+  const { owner, projectId } = await shared("np_line");
+  const first = (await owner.c<Note>("POST", "/api/notes", { projectId, title: "First" })).body;
+  const second = (await owner.c<Note>("POST", "/api/notes", { projectId, title: "Second" })).body;
+  const pinned = (await pin(owner.c, first.id, "https://example.test/doc", { title: "Doc" })).body;
+
+  await owner.c("PATCH", `/api/notes/${second.id}`, { append: "- 🔗 https://example.test/doc" });
+  assert.equal((await links(owner.c)).length, 2);
+  assert.equal((await linkWhere(owner.c, (l) => l.id === pinned.id)).pinnedNoteId, first.id);
+  assert.equal((await linkWhere(owner.c, (l) => l.id !== pinned.id)).noteId, second.id);
+
+  const written = (await owner.c<Note>("PATCH", `/api/notes/${first.id}`, { append: "- 🔗 https://example.test/doc" })).body;
+  assert.match(written.body, new RegExp(`^- 🔗 \\[Doc\\]\\(https://example\\.test/doc\\) \\^l${pinned.id}$`, "m"));
+  const promoted = await linkWhere(owner.c, (l) => l.id === pinned.id);
+  assert.equal(promoted.noteId, first.id);
+  assert.equal(promoted.pinnedNoteId, null);
+  assert.equal((await links(owner.c)).length, 2);
+});

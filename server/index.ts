@@ -2148,12 +2148,18 @@ function updateNote(actor: NoteActor, existing: NoteRow, change: NoteChange, opt
     if (moving) {
       qNotes.detachChildren.run(existing.id);
       if (taskProject !== null) moved = moveNoteTasks(actor, existing.id, taskProject, now);
+      if (one(qLinks.pinnedTo, existing.id)) {
+        requireLinkContainer(actor, existing.project_id);
+        requireLinkContainer(actor, projectId);
+        qLinks.movePinned.run(projectId, ownerId, existing.id);
+        linksChanged = true;
+      }
     }
     if (body !== existing.body || moving) {
       const reconciled = reconcileNoteTasks(actor, existing.id, taskProject, body, now);
       taskChanges = reconciled.changes;
       const withLinks = reconcileNoteLinks(actor, existing.id, container, reconciled.body, now);
-      linksChanged = withLinks.changed;
+      linksChanged ||= withLinks.changed;
       body = checkNoteSize(withLinks.body);
     }
     qNotes.update.run(projectId, ownerId, parentId, title, icon, body, existing.revision + 1, actor.id, actor.tokenId, actor.tokenName, now, existing.id);
@@ -2168,12 +2174,12 @@ function updateNote(actor: NoteActor, existing: NoteRow, change: NoteChange, opt
   return row;
 }
 
-/** Trashes a note with the tasks and links in it, all with the same timestamp so restoring brings back exactly those. */
+/** Trashes a note with the tasks and links in it (and pinned to it), all with the same timestamp so restoring brings back exactly those. */
 function deleteNote(actor: NoteActor, id: number): NoteRow {
   const row = requireNote(actor, id, "edit");
   const now = Date.now();
   const tasks = all<TaskRow>(qNotes.liveTasks, row.id);
-  const links = all<LinkRow>(qLinks.ofNote, row.id);
+  const links = [...all<LinkRow>(qLinks.ofNote, row.id), ...all<LinkRow>(qLinks.pinnedTo, row.id)];
   tx(() => {
     if (tasks.length > 0) requireNoteTaskWrite(actor, tasks[0]!.project_id);
     if (links.length > 0) requireLinkContainer(actor, row.project_id);
@@ -2195,7 +2201,10 @@ function restoreNote(actor: NoteActor, id: number): NoteRow {
   if (noteAccess(actor, existing) !== "edit") throw new HttpError(403, "You can't edit this note");
   if (existing.deleted_at === null) throw new HttpError(409, "Note is not deleted");
   const tasks = all<TaskRow>(qNotes.tasksTrashedWith, existing.id, existing.deleted_at);
-  const links = all<LinkRow>(qLinks.trashedWith, existing.id, existing.deleted_at);
+  const links = [
+    ...all<LinkRow>(qLinks.trashedWith, existing.id, existing.deleted_at),
+    ...all<LinkRow>(qLinks.pinnedTrashedWith, existing.id, existing.deleted_at),
+  ];
   tx(() => {
     if (tasks.length > 0) requireNoteTaskWrite(actor, tasks[0]!.project_id);
     if (links.length > 0) requireLinkContainer(actor, existing.project_id);
@@ -2265,7 +2274,7 @@ function revertNote(actor: NoteActor, id: number, revision: number): NoteRow {
 
 type LinkRow = {
   id: number; project_id: number | null; owner_id: number | null; url: string; title: string;
-  note_id: number | null; created_at: number; deleted_at: number | null; tags: string;
+  note_id: number | null; pinned_note_id: number | null; created_at: number; deleted_at: number | null; tags: string;
 };
 
 const LINK_TITLE_MAX = 200;
@@ -2277,24 +2286,32 @@ const qLinks = {
     ORDER BY l.created_at DESC, l.id DESC`),
   any: db.prepare("SELECT * FROM links WHERE id = ?"),
   live: db.prepare("SELECT * FROM links WHERE id = ? AND deleted_at IS NULL"),
-  /** A live link to this URL in this place, preferring one that isn't a line of some note. */
+  /** A live link to this URL in this place, preferring one that isn't a line of some note or pinned to one. */
   sameUrl: db.prepare(`
     SELECT * FROM links WHERE url = ? AND project_id IS ? AND owner_id IS ? AND deleted_at IS NULL
-    ORDER BY note_id IS NOT NULL, id LIMIT 1`),
-  insert: db.prepare("INSERT INTO links (project_id, owner_id, url, title, note_id, created_at, tags) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *"),
-  update: db.prepare("UPDATE links SET project_id = ?, owner_id = ?, url = ?, title = ?, note_id = ? WHERE id = ? RETURNING *"),
+    ORDER BY note_id IS NOT NULL OR pinned_note_id IS NOT NULL, id LIMIT 1`),
+  insert: db.prepare(`
+    INSERT INTO links (project_id, owner_id, url, title, note_id, pinned_note_id, created_at, tags)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`),
+  update: db.prepare("UPDATE links SET project_id = ?, owner_id = ?, url = ?, title = ?, note_id = ?, pinned_note_id = ? WHERE id = ? RETURNING *"),
   trash: db.prepare("UPDATE links SET deleted_at = ? WHERE id = ?"),
   untrash: db.prepare("UPDATE links SET deleted_at = NULL WHERE id = ?"),
   unlink: db.prepare("UPDATE links SET note_id = NULL WHERE id = ?"),
   ofNote: db.prepare("SELECT * FROM links WHERE note_id = ? AND deleted_at IS NULL ORDER BY id"),
   allOfNote: db.prepare("SELECT * FROM links WHERE note_id = ? ORDER BY id"),
   trashedWith: db.prepare("SELECT * FROM links WHERE note_id = ? AND deleted_at = ? ORDER BY id"),
+  pinnedTo: db.prepare("SELECT * FROM links WHERE pinned_note_id = ? AND deleted_at IS NULL ORDER BY id"),
+  pinnedTrashedWith: db.prepare("SELECT * FROM links WHERE pinned_note_id = ? AND deleted_at = ? ORDER BY id"),
+  /** A live link to this URL in the note: one of its 🔗 lines, or pinned to it. */
+  inNote: db.prepare("SELECT * FROM links WHERE (note_id = ?1 OR pinned_note_id = ?1) AND url = ?2 AND deleted_at IS NULL ORDER BY id LIMIT 1"),
+  pin: db.prepare("UPDATE links SET pinned_note_id = ? WHERE id = ? RETURNING *"),
+  movePinned: db.prepare("UPDATE links SET project_id = ?, owner_id = ? WHERE pinned_note_id = ? AND deleted_at IS NULL"),
 };
 
 function toSavedLink(link: LinkRow): SavedLink {
   return {
     id: link.id, projectId: link.project_id, ownerId: link.owner_id, url: link.url, title: link.title,
-    noteId: link.note_id, createdAt: link.created_at, ...tagFields(link.tags),
+    noteId: link.note_id, pinnedNoteId: link.pinned_note_id, createdAt: link.created_at, ...tagFields(link.tags),
   };
 }
 
@@ -2337,6 +2354,31 @@ function linksVisibleTo(actor: Pick<NoteActor, "id" | "allowedProjectIds">): Lin
   return all<LinkRow>(qLinks.visibleTo, actor.id).filter((l) => linkAccess(actor, l) !== null);
 }
 
+type LinkPlace = Pick<LinkRow, "project_id" | "owner_id">;
+
+/** The note a link stays pinned to once it's in `place`: none when it leaves the note's place. */
+function pinIn(link: LinkRow, place: LinkPlace): number | null {
+  return link.project_id === place.project_id && link.owner_id === place.owner_id ? link.pinned_note_id : null;
+}
+
+/** Neither a line of a note nor pinned to one (other than `noteId`). */
+function unclaimedLink(link: LinkRow, noteId: number | null): boolean {
+  return link.note_id === null && (link.pinned_note_id === null || link.pinned_note_id === noteId);
+}
+
+/** The note a link belongs to: the one it's a 🔗 line of, or pinned to. */
+function linkNoteId(link: LinkRow): number | null {
+  return link.note_id ?? link.pinned_note_id;
+}
+
+type NewLink = { url: string; title: string; noteId?: number; pinnedNoteId?: number; createdAt: number; tags?: string[] | undefined };
+
+function insertLink(place: LinkPlace, l: NewLink): LinkRow {
+  const row = one<LinkRow>(qLinks.insert, place.project_id, place.owner_id, l.url, l.title, l.noteId ?? null, l.pinnedNoteId ?? null, l.createdAt, JSON.stringify(l.tags ?? []));
+  if (!row) throw new Error("links insert returned no row");
+  return row;
+}
+
 /** The URL as stored (normalized by the URL parser), or null if it isn't an HTTP(S) URL without credentials. */
 function canonicalUrl(value: string): string | null {
   let url: URL;
@@ -2371,11 +2413,15 @@ function announceLinkChange(before: LinkRow | null, after: LinkRow | null): void
   for (const noteId of notes) syncNoteLinks(noteId);
 }
 
+type LinkSaveInput = { url: unknown; title?: unknown; projectId: number | null; noteId?: number | null; tags?: string[] };
+
 /**
  * Saves a URL privately (projectId null) or in a project. With `reuse`, a live link to the same URL
  * in the same place is returned instead of saving it twice (agents retry; the app doesn't ask).
+ * With `noteId` it's pinned to that note's links (see pinNoteLink).
  */
-function saveLink(actor: NoteActor, input: { url: unknown; title?: unknown; projectId: number | null; tags?: string[] }, opts: { reuse?: boolean } = {}): { link: LinkRow; existed: boolean } {
+function saveLink(actor: NoteActor, input: LinkSaveInput, opts: { reuse?: boolean } = {}): { link: LinkRow; existed: boolean } {
+  if (input.noteId != null) return pinNoteLink(actor, input.noteId, input, opts);
   requireLinkContainer(actor, input.projectId);
   const url = parseSavedUrl(input.url);
   const ownerId = input.projectId === null ? actor.id : null;
@@ -2383,14 +2429,41 @@ function saveLink(actor: NoteActor, input: { url: unknown; title?: unknown; proj
     const existing = one<LinkRow>(qLinks.sameUrl, url, input.projectId, ownerId);
     if (existing) return { link: existing, existed: true };
   }
-  const link = one<LinkRow>(qLinks.insert, input.projectId, ownerId, url, linkTitle(input.title, url), null, Date.now(), JSON.stringify(input.tags ?? []))!;
+  const link = insertLink({ project_id: input.projectId, owner_id: ownerId }, { url, title: linkTitle(input.title, url), createdAt: Date.now(), tags: input.tags });
+  announceLinkChange(null, link);
+  return { link, existed: false };
+}
+
+/**
+ * Saves a URL in a note's links without writing a line in its text: it lives where the note does
+ * and needs the right to edit the note. A URL the note already has (a 🔗 line or pinned) is returned
+ * as it is. With `reuse`, a saved link to the URL in the note's place that no note claims is pinned
+ * instead of saving it twice.
+ */
+function pinNoteLink(actor: NoteActor, noteId: number, input: LinkSaveInput, opts: { reuse?: boolean }): { link: LinkRow; existed: boolean } {
+  const note = requireNote(actor, noteId, "edit");
+  if (input.projectId !== null && input.projectId !== note.project_id) {
+    throw new HttpError(400, "A note's links live where the note does: leave projectId out");
+  }
+  requireLinkContainer(actor, note.project_id);
+  const url = parseSavedUrl(input.url);
+  const existing = one<LinkRow>(qLinks.inNote, note.id, url);
+  if (existing) return { link: existing, existed: true };
+  const loose = opts.reuse ? one<LinkRow>(qLinks.sameUrl, url, note.project_id, note.owner_id) : undefined;
+  if (loose && unclaimedLink(loose, null)) {
+    qLinks.pin.run(note.id, loose.id);
+    const pinned = { ...loose, pinned_note_id: note.id };
+    announceLinkChange(loose, pinned);
+    return { link: pinned, existed: true };
+  }
+  const link = insertLink(note, { url, title: linkTitle(input.title, url), pinnedNoteId: note.id, createdAt: Date.now(), tags: input.tags });
   announceLinkChange(null, link);
   return { link, existed: false };
 }
 
 /**
  * Renames, re-points or moves a link (projectId null: private to the actor). A link that's a line of a
- * note keeps its line in step; moved out of the note's place, it leaves the note.
+ * note keeps its line in step; moved out of the note's place, it leaves the note (a pinned one too).
  */
 function changeLink(actor: NoteActor, id: number, change: LinkChange): LinkRow {
   const before = requireLink(actor, id, "edit");
@@ -2404,7 +2477,7 @@ function changeLink(actor: NoteActor, id: number, change: LinkChange): LinkRow {
   const url = change.url !== undefined ? parseSavedUrl(change.url) : before.url;
   const title = change.title !== undefined ? linkTitle(change.title, url) : before.title;
   if (projectId === before.project_id && ownerId === before.owner_id && url === before.url && title === before.title) return before;
-  const after = one<LinkRow>(qLinks.update, projectId, ownerId, url, title, before.note_id, before.id)!;
+  const after = one<LinkRow>(qLinks.update, projectId, ownerId, url, title, before.note_id, pinIn(before, { project_id: projectId, owner_id: ownerId }), before.id)!;
   announceLinkChange(before, after);
   return after;
 }
@@ -2424,9 +2497,25 @@ function restoreLink(actor: NoteActor, id: number): LinkRow {
   if (access !== "edit") throw new HttpError(403, DENIED["edit-links"]);
   if (existing.deleted_at === null) throw new HttpError(409, "Link is not deleted");
   qLinks.untrash.run(existing.id);
+  unpinIfAway(existing);
   const row = one<LinkRow>(qLinks.any, existing.id)!;
   announceLinkChange(null, row);
   return row;
+}
+
+/** A link pinned to a note that has moved elsewhere since (or is gone) comes back as a plain saved link. */
+function unpinIfAway(link: LinkRow): void {
+  if (link.pinned_note_id === null) return;
+  const note = one<NoteRow>(qNotes.any, link.pinned_note_id);
+  if (!note || pinIn(link, note) === null) qLinks.pin.run(null, link.id);
+}
+
+/** The saved link a new 🔗 line takes: its URL pinned to this note, else a saved one in the place that no note claims. */
+function adoptableLink(noteId: number, url: string, place: LinkPlace): LinkRow | undefined {
+  const pinned = one<LinkRow>(qLinks.inNote, noteId, url);
+  if (pinned?.pinned_note_id === noteId) return pinned;
+  const loose = one<LinkRow>(qLinks.sameUrl, url, place.project_id, place.owner_id);
+  return loose && unclaimedLink(loose, null) ? loose : undefined;
 }
 
 // ----- 🔗 lines in notes (see shared/note-lines.ts) -----
@@ -2455,7 +2544,7 @@ function reconcileNoteLinks(actor: NoteActor, noteId: number, place: Pick<LinkRo
       // A saved link written in by its id (say, from list_links), or one of this note's links still in
       // the trash (its line went away for a moment), is taken back: same URL, same place only.
       const other = one<LinkRow>(qLinks.any, line.id);
-      const loose = other?.deleted_at === null && other.note_id === null;
+      const loose = other?.deleted_at === null && unclaimedLink(other, noteId);
       const ours = other?.deleted_at != null && other.note_id === noteId;
       if (other && inPlace(other) && other.url === line.url && (loose || ours)) link = other;
     }
@@ -2490,22 +2579,23 @@ function reconcileNoteLinks(actor: NoteActor, noteId: number, place: Pick<LinkRo
   for (const [linkId, line] of claimed) {
     const link = byId.get(linkId) ?? one<LinkRow>(qLinks.any, linkId)!;
     const title = line.title === null ? link.title : linkTitle(line.title, line.url);
+    // A pinned link taken by its line has no note_id yet, so it's always written here (and loses the pin).
     if (link.url !== line.url || link.title !== title || link.note_id !== noteId || link.deleted_at !== null || !inPlace(link)) {
       allow();
       if (!inPlace(link)) requireLinkContainer(actor, link.project_id); // the note moved and takes it along
-      qLinks.update.run(place.project_id, place.owner_id, line.url, title, noteId, linkId);
+      qLinks.update.run(place.project_id, place.owner_id, line.url, title, noteId, null, linkId);
       if (link.deleted_at !== null) qLinks.untrash.run(linkId);
     }
     if (line.id !== linkId || line.title === null) lineEdits.set(line.index, renderLinkLine({ ...line, title, id: linkId }));
   }
   for (const line of fresh) {
     allow();
-    const adopted = one<LinkRow>(qLinks.sameUrl, line.url, place.project_id, place.owner_id);
+    const adopted = adoptableLink(noteId, line.url, place);
     let link: LinkRow;
-    if (adopted && adopted.note_id === null) {
-      link = one<LinkRow>(qLinks.update, place.project_id, place.owner_id, adopted.url, line.title === null ? adopted.title : linkTitle(line.title, line.url), noteId, adopted.id)!;
+    if (adopted) {
+      link = one<LinkRow>(qLinks.update, place.project_id, place.owner_id, adopted.url, line.title === null ? adopted.title : linkTitle(line.title, line.url), noteId, null, adopted.id)!;
     } else {
-      link = one<LinkRow>(qLinks.insert, place.project_id, place.owner_id, line.url, linkTitle(line.title, line.url), noteId, now, "[]")!;
+      link = insertLink(place, { url: line.url, title: linkTitle(line.title, line.url), noteId, createdAt: now });
     }
     lineEdits.set(line.index, renderLinkLine({ ...line, title: link.title, id: link.id }));
   }
@@ -2783,7 +2873,9 @@ function toMcpNote(row: NoteRow, opts: { withLineNumbers?: boolean; withTasks?: 
   const tasks = opts.withTasks === false
     ? []
     : all<TaskRow>(qNotes.liveTasks, row.id).map((t) => ({ id: t.id, title: t.title, done: t.done === 1, dueDate: t.due_date }));
-  const links = opts.withTasks === false ? [] : all<LinkRow>(qLinks.ofNote, row.id).map((l) => ({ id: l.id, title: l.title, url: l.url }));
+  const noteLink = (l: LinkRow) => ({ id: l.id, title: l.title, url: l.url });
+  const links = opts.withTasks === false ? [] : all<LinkRow>(qLinks.ofNote, row.id).map(noteLink);
+  const pinnedLinks = opts.withTasks === false ? [] : all<LinkRow>(qLinks.pinnedTo, row.id).map(noteLink);
   const width = String(row.body.split("\n").length).length;
   return {
     ...summary,
@@ -2794,6 +2886,7 @@ function toMcpNote(row: NoteRow, opts: { withLineNumbers?: boolean; withTasks?: 
     createdBy,
     tasks,
     links,
+    pinnedLinks,
   };
 }
 
@@ -2802,7 +2895,8 @@ function toMcpLinks(rows: LinkRow[]): McpLink[] {
   const noteTitles = new Map<number, string | null>();
   for (const r of rows) {
     if (r.project_id !== null && !projectNames.has(r.project_id)) projectNames.set(r.project_id, one<ProjectRow>(q.project, r.project_id)?.name ?? "");
-    if (r.note_id !== null && !noteTitles.has(r.note_id)) noteTitles.set(r.note_id, one<NoteRow>(qNotes.live, r.note_id)?.title ?? null);
+    const noteId = linkNoteId(r);
+    if (noteId !== null && !noteTitles.has(noteId)) noteTitles.set(noteId, one<NoteRow>(qNotes.live, noteId)?.title ?? null);
   }
   return rows.map((r) => ({
     id: r.id,
@@ -2811,7 +2905,8 @@ function toMcpLinks(rows: LinkRow[]): McpLink[] {
     projectId: r.project_id,
     projectName: r.project_id !== null ? projectNames.get(r.project_id) ?? null : null,
     noteId: r.note_id,
-    noteTitle: r.note_id !== null ? noteTitles.get(r.note_id) ?? null : null,
+    pinnedNoteId: r.pinned_note_id,
+    noteTitle: noteTitles.get(linkNoteId(r) ?? 0) ?? null,
     tags: storedTags(r.tags),
     createdAt: new Date(r.created_at).toISOString(),
   }));
@@ -3295,12 +3390,14 @@ const mcpService: McpService = {
     return toMcpNote(revertNote(user, noteId, revision));
   },
 
-  listLinks(user, { projectId, private: onlyPrivate, query, tag: rawTag, limit, offset }) {
+  listLinks(user, { projectId, noteId, private: onlyPrivate, query, tag: rawTag, limit, offset }) {
     if (projectId !== undefined) requireCan(user, projectId, "view");
+    if (noteId !== undefined) requireNote(user, noteId, "view");
     const tag = rawTag === undefined ? null : tagKey(parseTag(rawTag));
     const words = query === undefined ? [] : foldForSearch(query).split(/\s+/).filter(Boolean);
     const rows = linksVisibleTo(user).filter((l) => {
       if (projectId !== undefined && l.project_id !== projectId) return false;
+      if (noteId !== undefined && l.note_id !== noteId && l.pinned_note_id !== noteId) return false;
       if (onlyPrivate !== undefined && (l.project_id === null) !== onlyPrivate) return false;
       if (!matchesTag({ tags: storedTags(l.tags) }, tag)) return false;
       const haystack = foldForSearch(`${l.title} ${l.url}`);
@@ -3310,10 +3407,10 @@ const mcpService: McpService = {
     return { links: toMcpLinks(page), ...paging };
   },
 
-  saveLinks(user, { projectId, links }) {
+  saveLinks(user, { projectId, noteId, links }) {
     const saved = tx(() => links.map((l) => {
       const tags = parseTags(l.tags);
-      const result = saveLink(user, { url: l.url, title: l.title, projectId, tags }, { reuse: true });
+      const result = saveLink(user, { url: l.url, title: l.title, projectId, noteId, tags }, { reuse: true });
       if (!result.existed || tags.length === 0) return result;
       changeTags(user, "links", result.link.id, { add: tags });
       return { ...result, link: one<LinkRow>(qLinks.any, result.link.id)! };

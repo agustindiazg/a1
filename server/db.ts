@@ -602,6 +602,13 @@ if (!hasColumn("links", "deleted_at")) {
   db.exec("ALTER TABLE links ADD COLUMN deleted_at INTEGER");
 }
 db.exec("CREATE INDEX IF NOT EXISTS links_note ON links(note_id) WHERE note_id IS NOT NULL");
+// links.pinned_note_id: the note whose links panel lists this link without a line in its text (added
+// in the panel, or by an agent with save_links noteId), or NULL. A link is a note's 🔗 line (note_id)
+// or pinned to a note, never both. Pinned links are trashed, restored and moved along with their note.
+if (!hasColumn("links", "pinned_note_id")) {
+  db.exec("ALTER TABLE links ADD COLUMN pinned_note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL");
+}
+db.exec("CREATE INDEX IF NOT EXISTS links_pinned_note ON links(pinned_note_id) WHERE pinned_note_id IS NOT NULL");
 
 // tasks.notes → notes (December 2026): tasks lost their descriptions. Each description becomes a note
 // in the task's project (same author and dates; in the trash too if the task is), with the task as

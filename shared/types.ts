@@ -439,7 +439,7 @@ export type UserSearchResponse = { users: UserSearchResult[] };
  *
  * REST (writes need the `notes:write` scope on API tokens; agents use the MCP tools *_link(s)):
  *   GET    /api/links              → SavedLink[]
- *   POST   /api/links              { url, title?, projectId? } → SavedLink
+ *   POST   /api/links              { url, title?, projectId?, noteId? } → SavedLink (noteId: pinned to that note, in its place)
  *   PATCH  /api/links/:id          { projectId?, title?, url? } → SavedLink
  *   DELETE /api/links/:id          soft delete, restorable for 24 hours
  *   POST   /api/links/:id/restore  → SavedLink
@@ -453,6 +453,11 @@ export type SavedLink = {
   title: string;
   /** The note this link is a 🔗 line of, or null. */
   noteId: number | null;
+  /**
+   * The note whose links list this one without a line in its text (saved from the note's links
+   * panel), or null. Never set together with noteId. Older servers leave it out.
+   */
+  pinnedNoteId?: number | null;
   createdAt: number;
 };
 
@@ -537,7 +542,7 @@ export type ApiError = { error: string };
  * moves tasks whose line is gone to the trash. Changing such a task anywhere else rewrites its line.
  * `@username` at the end of a new line assigns the task (and is dropped from the line).
  * Likewise a `- 🔗 [Title](https://…) ^l45` line is saved link 45 (see SavedLink).
- * Deleting a note deletes its tasks and links; restoring it brings them back.
+ * Deleting a note deletes its tasks and links (those pinned to it too); restoring it brings them back.
  * `revision` grows on every write and guards whole-body replaces (optimistic concurrency).
  *
  * REST (writes need the `notes:write` scope on API tokens):

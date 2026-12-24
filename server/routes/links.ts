@@ -7,7 +7,10 @@ export type LinkChange = { projectId?: number | null; title?: unknown; url?: unk
 
 type LinkRoutes = {
   list(user: SessionUser): SavedLink[];
-  save(user: SessionUser, input: { url: unknown; title: unknown; projectId: number | null; tags: string[] }): SavedLink;
+  save(
+    user: SessionUser,
+    input: { url: unknown; title: unknown; projectId: number | null; noteId: number | null; tags: string[] },
+  ): SavedLink;
   change(user: SessionUser, id: number, change: LinkChange): SavedLink;
   trash(user: SessionUser, id: number): void;
   restore(user: SessionUser, id: number): SavedLink;
@@ -32,6 +35,7 @@ export function registerLinkRoutes(links: LinkRoutes): void {
         url: body["url"],
         title: body["title"],
         projectId: parseOptionalId(body["projectId"], "projectId"),
+        noteId: parseOptionalId(body["noteId"], "noteId"),
         tags: parseTags(body["tags"]),
       });
       json(res, 201, link);
