@@ -151,6 +151,55 @@ export function renderLinkLine(l: { indent: string; bullet: string; title: strin
   return `${l.indent}${l.bullet} 🔗 [${title}](${url}) ^l${l.id}`;
 }
 
+// ---------- other web addresses in the text ----------
+
+/** A web address written in a note's text (not on a 🔗 line), with the words it was linked from, if any. */
+export type TextUrl = { url: string; title: string | null };
+
+const INLINE_LINK = /(!?)\[([^\]\n]*)\]\((?:<(https?:\/\/[^\s>]+)>|(https?:\/\/[^\s)]+))(?:[ \t]+"[^"\n]*")?\)/gi;
+const AUTOLINK = /<(https?:\/\/[^\s>]+)>/gi;
+const BARE_URL = /https?:\/\/[^\s<>"'`]+/gi;
+const CODE_SPAN = /`[^`\n]*`/g;
+
+/** A bare URL ends before the punctuation around it ("see https://a.dev/x." or "(https://a.dev)"). */
+function trimBareUrl(url: string): string {
+  let out = url.replace(/[.,;:!?'"*_~]+$/, "");
+  while (out.endsWith(")") && out.split("(").length < out.split(")").length) out = out.slice(0, -1).replace(/[.,;:!?]+$/, "");
+  return out;
+}
+
+/**
+ * The http(s) addresses in a note's text outside its 🔗 lines and code: Markdown links
+ * (`[words](https://…)`, not images), `<https://…>` and bare URLs. Each address once, in order of first appearance.
+ */
+export function parseTextUrls(body: string): TextUrl[] {
+  const linkLines = new Set(parseLinkLines(body).map((l) => l.index));
+  const found = new Map<string, TextUrl>();
+  const add = (url: string, title: string | null) => {
+    const seen = found.get(url);
+    if (!seen) found.set(url, { url, title });
+    else if (!seen.title && title) seen.title = title;
+  };
+  scanLines(body).forEach(({ line, inFence }, index) => {
+    if (inFence || linkLines.has(index)) return;
+    const rest = line
+      .replace(CODE_SPAN, " ")
+      .replace(INLINE_LINK, (_m, ...[image, title, bracketed, plain]: (string | undefined)[]) => {
+        if (!image) add((bracketed ?? plain ?? "").trim(), unescapeTitle(title ?? "").trim() || null);
+        return " ";
+      })
+      .replace(AUTOLINK, (_m, url: string) => {
+        add(url, null);
+        return " ";
+      });
+    for (const m of rest.matchAll(BARE_URL)) {
+      const url = trimBareUrl(m[0]);
+      if (HTTP_URL.test(url) && url.length > "https://".length) add(url, null);
+    }
+  });
+  return [...found.values()];
+}
+
 // ---------- ids kept out of sight while editing ----------
 
 /** The hidden id at the end of a task line (`t123`) or a link line (`l45`), without its caret. */
