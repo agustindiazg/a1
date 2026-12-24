@@ -145,5 +145,9 @@ test("quotes and emphasis around a bare address inside parentheses stay out of i
     parseTextUrls(`https://d.dev/${")".repeat(100_000)}`).map((u) => u.url),
     ["https://d.dev/"],
   );
-  assert.ok(Date.now() - started < 1000, "trimming is linear");
+  assert.deepEqual(
+    parseTextUrls("<https://a".repeat(20_000)).map((u) => u.url),
+    ["https://a/"],
+  );
+  assert.ok(Date.now() - started < 1000, "parsing is linear");
 });

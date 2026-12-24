@@ -73,7 +73,8 @@ struct NoteLinksPanel: View {
   }
 
   private func add() {
-    let url = normalizedLinkURL(draft)
+    let submitted = draft
+    let url = normalizedLinkURL(submitted)
     guard !url.isEmpty, !pending else { return }
     pending = true
     error = nil
@@ -81,7 +82,7 @@ struct NoteLinksPanel: View {
       defer { pending = false }
       do {
         try await store.pinLink(url, to: noteId)
-        draft = ""
+        if draft == submitted { draft = "" } // a link pasted meanwhile stays
       } catch {
         self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
       }

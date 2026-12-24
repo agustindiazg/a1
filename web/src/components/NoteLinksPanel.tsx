@@ -128,13 +128,15 @@ function AddLinkForm({ noteId }: { noteId: number }) {
 
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const url = normalizeLinkInput(draft);
+    const submitted = draft;
+    const url = normalizeLinkInput(submitted);
     if (!url || pending) return;
     setPending(true);
     setError("");
     try {
       await api("POST", "/api/links", { url, noteId });
-      setDraft("");
+      setDraft((current) => (current === submitted ? "" : current)); // a link pasted meanwhile stays
+
       actions.invalidateLinks();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("links.actionError", locale));

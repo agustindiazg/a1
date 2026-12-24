@@ -245,6 +245,7 @@ import Testing
     #expect(NoteLines.parseTextURLs(body).map(\.url) == ["https://a.dev/x", "https://b.dev/", "https://c.dev/x"])
     let started = Date()
     #expect(NoteLines.parseTextURLs("https://d.dev/" + String(repeating: ")", count: 20_000)).map(\.url) == ["https://d.dev/"])
+    #expect(NoteLines.parseTextURLs(String(repeating: "<https://a", count: 4_000)).map(\.url) == ["https://a/"])
     #expect(Date().timeIntervalSince(started) < 2)
   }
 
@@ -254,6 +255,7 @@ import Testing
     #expect(NoteLines.openableURL("https://a.dev/a|b%20c#x y")?.absoluteString == "https://a.dev/a%7Cb%20c#x%20y")
     #expect(NoteLines.openableURL("https://[::1]:8080/x?q=1")?.absoluteString == "https://[::1]:8080/x?q=1")
     #expect(NoteLines.openableURL("https://example.com/mi%20a%C3%B1o")?.absoluteString == "https://example.com/mi%20a%C3%B1o")
+    #expect(NoteLines.openableURL("https://a.dev/?q=50%&name=John%20Doe")?.absoluteString == "https://a.dev/?q=50%25&name=John%20Doe")
   }
 
   @Test func decodesPinnedNoteIdAndOlderServersWithoutIt() throws {

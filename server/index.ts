@@ -2442,7 +2442,7 @@ function pinNoteLink(actor: NoteActor, noteId: number, input: LinkSaveInput, opt
   requireLinkContainer(actor, note.project_id);
   const url = parseSavedUrl(input.url);
   const existing = one<LinkRow>(qLinks.inNote, note.id, url);
-  if (existing) return { link: existing, existed: true };
+  if (existing && existing.project_id === note.project_id && existing.owner_id === note.owner_id) return { link: existing, existed: true };
   const loose = opts.reuse ? one<LinkRow>(qLinks.sameUrl, url, note.project_id, note.owner_id) : undefined;
   if (loose && unclaimedLink(loose, null)) {
     qLinks.pin.run(note.id, loose.id);
@@ -2642,8 +2642,9 @@ function reconcileNoteLinks(actor: NoteActor, noteId: number, place: Pick<LinkRo
  * line; one brought back from the trash gets its line again at the end. A note already in step isn't written.
  */
 function syncNoteLinks(noteId: number): void {
-  const note = one<NoteRow>(qNotes.live, noteId);
-  if (!note) return; // a trashed note keeps its lines for when it's restored
+  const note = one<NoteRow>(qNotes.any, noteId);
+  if (!note) return;
+  if (note.deleted_at !== null) return unlinkStrays(note); // it keeps its lines for when it's restored
   const lineOf = new Map<number, LinkLine>();
   for (const l of parseLinkLines(note.body)) if (l.id !== null && !lineOf.has(l.id)) lineOf.set(l.id, l);
   const changes = new Map<number, string | null>();
@@ -2663,6 +2664,13 @@ function syncNoteLinks(noteId: number): void {
   }
   if (changes.size === 0 && append.length === 0) return;
   saveSyncedNoteBody(note, rewriteLines(note.body, changes, new Map(), append));
+}
+
+/** A trashed note lets go of links that went elsewhere meanwhile (restored, then moved), like a live one does. */
+function unlinkStrays(note: NoteRow): void {
+  for (const link of all<LinkRow>(qLinks.allOfNote, note.id)) {
+    if (link.deleted_at === null && (link.project_id !== note.project_id || link.owner_id !== note.owner_id)) qLinks.unlink.run(link.id);
+  }
 }
 
 registerLinkRoutes({

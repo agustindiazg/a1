@@ -188,8 +188,8 @@ public enum NoteLines {
 
   // A link's address may hold one level of parentheses: [Foo](https://en.wikipedia.org/wiki/Foo_(bar)).
   nonisolated(unsafe) static let inlineLink = try! NSRegularExpression(
-    pattern: #"(!?)\[([^\[\]\n]*)\]\((?:<(https?://[^\s>]+)>|(https?://(?:[^\s()]|\([^\s()]*\))+))(?:[ \t]+"[^"\n]*")?\)"#, options: .caseInsensitive)
-  nonisolated(unsafe) static let autolink = try! NSRegularExpression(pattern: #"<(https?://[^\s>]+)>"#, options: .caseInsensitive)
+    pattern: #"(!?)\[([^\[\]\n]*)\]\((?:<(https?://[^\s<>]+)>|(https?://(?:[^\s()]|\([^\s()]*\))+))(?:[ \t]+"[^"\n]*")?\)"#, options: .caseInsensitive)
+  nonisolated(unsafe) static let autolink = try! NSRegularExpression(pattern: #"<(https?://[^\s<>]+)>"#, options: .caseInsensitive)
   nonisolated(unsafe) static let bareURL = try! NSRegularExpression(pattern: #"https?://[^\s<>"`]+"#, options: .caseInsensitive)
   nonisolated(unsafe) static let codeSpan = try! NSRegularExpression(pattern: #"`[^`\n]*`"#)
 
@@ -235,10 +235,18 @@ public enum NoteLines {
 
   static let uriAllowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@/?%".utf8)
 
+  /// Keeps each "%XX" escape; a "%" without two hex digits after it is a plain percent sign ("50%" → "50%25").
   static func uriEscaped(_ s: String) -> String {
+    let bytes = Array(s.utf8)
+    func isHex(_ i: Int) -> Bool { i < bytes.count && (Character(Unicode.Scalar(bytes[i])).isHexDigit) }
     var out = ""
-    for byte in s.utf8 {
-      if uriAllowed.contains(byte) { out.unicodeScalars.append(Unicode.Scalar(byte)) } else { out += String(format: "%%%02X", byte) }
+    for (i, byte) in bytes.enumerated() {
+      let escape = byte == UInt8(ascii: "%") && isHex(i + 1) && isHex(i + 2)
+      if uriAllowed.contains(byte), byte != UInt8(ascii: "%") || escape {
+        out.unicodeScalars.append(Unicode.Scalar(byte))
+      } else {
+        out += String(format: "%%%02X", byte)
+      }
     }
     return out
   }

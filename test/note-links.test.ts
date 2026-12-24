@@ -365,3 +365,31 @@ test("a line's link that no longer belongs to its note leaves the note's pins al
   assert.equal(moved.body.noteId, null);
   assert.equal((await linkWhere(owner.c, (l) => l.id === kept.id)).pinnedNoteId, created.id);
 });
+
+test("a link brought back while its note is in the trash and moved elsewhere isn't the note's anymore", async () => {
+  const { owner, member, projectId } = await shared("np_trashed");
+
+  // Its line deleted, the note made private and trashed, then the link restored by a member.
+  const first = (await owner.c<Note>("POST", "/api/notes", { projectId, title: "Private soon" })).body;
+  await owner.c("PATCH", `/api/notes/${first.id}`, { append: "- 🔗 https://example.test/old" });
+  const old = await linkWhere(owner.c, (l) => l.url === "https://example.test/old");
+  await owner.c("DELETE", `/api/links/${old.id}`);
+  assert.equal((await owner.c("PATCH", `/api/notes/${first.id}`, { projectId: null })).status, 200);
+  assert.equal((await owner.c("DELETE", `/api/notes/${first.id}`)).status, 204);
+  const back = await member.c<SavedLink>("POST", `/api/links/${old.id}/restore`);
+  assert.equal(back.status, 200);
+  assert.equal(back.body.noteId, null, "a project link, not the private note's line");
+
+  // A trashed shared note's line restored by a member and moved to their private links.
+  const second = (await owner.c<Note>("POST", "/api/notes", { projectId, title: "Shared" })).body;
+  await owner.c("PATCH", `/api/notes/${second.id}`, { append: "- 🔗 https://example.test/line" });
+  const line = await linkWhere(owner.c, (l) => l.url === "https://example.test/line");
+  assert.equal((await owner.c("DELETE", `/api/notes/${second.id}`)).status, 204);
+  assert.equal((await member.c("POST", `/api/links/${line.id}/restore`)).status, 200);
+  const mine = await member.c<SavedLink>("PATCH", `/api/links/${line.id}`, { projectId: null, url: "https://example.test/mine" });
+  assert.equal(mine.body.noteId, null);
+  assert.equal((await owner.c("POST", `/api/notes/${second.id}/restore`)).status, 200);
+  const pinned = await pin(owner.c, second.id, "https://example.test/mine");
+  assert.notEqual(pinned.body.id, line.id, "the member's private link isn't handed to the note");
+  assert.equal(pinned.body.projectId, projectId);
+});
