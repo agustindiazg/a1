@@ -582,10 +582,31 @@ struct NoteDetailView: View {
   @State private var editor = NoteEditorModel()
   @State private var exportDoc: MarkdownExportDocument?
   @State private var showExporter = false
+  /// The text as of the last pause in typing: the links panel lists the addresses in it.
+  @State private var bodyText = ""
+  @State private var bodyRefresh: Task<Void, Never>?
+  /// iPad and Mac remember whether the links inspector was open; on an iPhone it's a sheet opened on demand.
+  @AppStorage("noteLinksPanel") private var linksDocked = false
+  @State private var linksSheet = false
+  #if os(iOS)
+  @Environment(\.horizontalSizeClass) private var sizeClass
+  #endif
   @FocusState private var titleFocused: Bool
+
+  /// On an iPhone (compact width) the inspector is a sheet.
+  private var linksSheetMode: Bool {
+    #if os(iOS)
+    return sizeClass == .compact
+    #else
+    return false
+    #endif
+  }
+
+  private var linksShown: Binding<Bool> { linksSheetMode ? $linksSheet : $linksDocked }
 
   var body: some View {
     let meta = store.notes[noteId] ?? loaded?.meta
+    let groups = store.noteLinks(noteId, body: bodyText) // once per update: the toolbar count and the panel
     Group {
       if missing {
         ContentUnavailableView("Esta nota ya no está disponible", systemImage: "note.text")
@@ -607,7 +628,15 @@ struct NoteDetailView: View {
               store.setTag(.note(noteId), tag, add: add)
             }
           }
-          NoteEditor(model: editor, initialBody: loaded.body, onChange: { sync?.edited() })
+          NoteEditor(model: editor, initialBody: loaded.body, onChange: {
+            sync?.edited()
+            bodyRefresh?.cancel()
+            bodyRefresh = Task {
+              try? await Task.sleep(for: .milliseconds(400))
+              guard !Task.isCancelled else { return }
+              bodyText = editor.body() ?? bodyText
+            }
+          })
             .frame(maxHeight: .infinity)
             .accessibilityIdentifier("note.editor")
         }
@@ -624,29 +653,46 @@ struct NoteDetailView: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbarVisibility(.hidden, for: .tabBar)
     #endif
-    // Every action in sight (three fit next to Back on an iPhone): download, move, delete.
+    // Three fit next to Back on an iPhone: links, the rest in ⋯, and delete.
     .toolbar {
       ToolbarItemGroup(placement: .a1Trailing) {
-        Button {
-          exportDoc = MarkdownExportDocument(markdown: markdownForExport())
-          showExporter = true
-        } label: {
-          Image(systemName: "square.and.arrow.down")
+        let linkCount = groups.count
+        Button { linksShown.wrappedValue.toggle() } label: {
+          HStack(spacing: 3) {
+            Image(systemName: "link")
+            if linkCount > 0 { Text("\(linkCount)").font(.footnote.monospacedDigit()) }
+          }
         }
         .disabled(loaded == nil)
-        .help("Descargar como Markdown")
-        .accessibilityLabel("Descargar como Markdown")
+        .help("Links")
+        .accessibilityLabel(linkCount > 0 ? "Links (\(linkCount))" : "Links")
+        .accessibilityIdentifier("note.links")
 
-        Menu { moveItems(meta) } label: { Image(systemName: "folder") }
-          .menuIndicator(.hidden)
-          .help("Mover a")
-          .accessibilityLabel("Mover a")
+        Menu {
+          Menu { moveItems(meta) } label: { Label("Mover a", systemImage: "folder") }
+          Button("Descargar como Markdown", systemImage: "square.and.arrow.down") {
+            exportDoc = MarkdownExportDocument(markdown: markdownForExport())
+            showExporter = true
+          }
+          .disabled(loaded == nil)
+        } label: {
+          Image(systemName: "ellipsis")
+        }
+        .menuIndicator(.hidden)
+        .help("Más acciones")
+        .accessibilityLabel("Más acciones")
 
         // No confirmation: deleting shows "Deshacer".
         Button { delete() } label: { Image(systemName: "trash") }
           .help("Eliminar nota")
           .accessibilityLabel("Eliminar nota")
       }
+    }
+    .inspector(isPresented: linksShown) {
+      NoteLinksPanel(noteId: noteId, groups: groups, asSheet: linksSheetMode)
+        .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
     .fileExporter(
       isPresented: $showExporter,
@@ -674,6 +720,7 @@ struct NoteDetailView: View {
       if gone && loaded != nil { nav.close(note: noteId) }
     }
     .onDisappear {
+      bodyRefresh?.cancel()
       let sync = self.sync
       Task { await sync?.flush(); sync?.close() }
     }
@@ -742,12 +789,16 @@ struct NoteDetailView: View {
       store.noteSaved(note)
       let sync = NoteSync(api: store.api, note: note, io: .init(
         read: { [editor] in editor.body() ?? note.body },
-        load: { [editor] body in editor.load(body) },
+        load: { [editor] body in
+          editor.load(body)
+          bodyText = body
+        },
         saved: { [store] saved in store.noteSaved(saved) },
         status: { status = $0 },
         conflict: { [nav] in nav.show("Alguien editó las mismas líneas. Se guardó tu versión; la otra queda en el historial.") }
       ))
       self.sync = sync
+      bodyText = note.body
       loaded = note
     } catch {
       missing = true

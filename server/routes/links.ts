@@ -7,9 +7,12 @@ export type LinkChange = { projectId?: number | null; title?: unknown; url?: unk
 
 type LinkRoutes = {
   list(user: SessionUser): SavedLink[];
-  save(user: SessionUser, input: { url: unknown; title: unknown; projectId: number | null; tags: string[] }): SavedLink;
+  save(
+    user: SessionUser,
+    input: { url: unknown; title: unknown; projectId: number | null; noteId: number | null; tags: string[] },
+  ): SavedLink;
   change(user: SessionUser, id: number, change: LinkChange): SavedLink;
-  trash(user: SessionUser, id: number): void;
+  trash(user: SessionUser, id: number, pinnedTo: number | null): void;
   restore(user: SessionUser, id: number): SavedLink;
 };
 
@@ -32,6 +35,7 @@ export function registerLinkRoutes(links: LinkRoutes): void {
         url: body["url"],
         title: body["title"],
         projectId: parseOptionalId(body["projectId"], "projectId"),
+        noteId: parseOptionalId(body["noteId"], "noteId"),
         tags: parseTags(body["tags"]),
       });
       json(res, 201, link);
@@ -57,8 +61,9 @@ export function registerLinkRoutes(links: LinkRoutes): void {
   route(
     "DELETE",
     "/api/links/:id",
-    (_req, res, { user, params }) => {
-      links.trash(user, Number(params["id"]));
+    (_req, res, { user, params, query }) => {
+      const pinnedTo = parseOptionalId(query.has("pinnedTo") ? Number(query.get("pinnedTo")) : null, "pinnedTo");
+      links.trash(user, Number(params["id"]), pinnedTo);
       json(res, 200, { ok: true });
     },
     { scope: "notes:write" },

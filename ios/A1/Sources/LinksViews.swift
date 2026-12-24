@@ -201,7 +201,7 @@ struct LinkRow: View {
     .accessibilityIdentifier("link.\(link.id)")
     .swipeToDelete { deleteLinkWithUndo(link.id) }
     .contextMenu {
-      if let url = URL(string: link.url) {
+      if let url = NoteLines.openableURL(link.url) {
         Button("Abrir link", systemImage: "safari") { openURL(url) }
         ShareLink(item: url) { Label("Compartir", systemImage: "square.and.arrow.up") }
       }
@@ -252,7 +252,10 @@ struct LinkGlyph: View {
 /// What people type in the URL field: "example.com" becomes "https://example.com" (the server takes http(s) only).
 func normalizedLinkURL(_ text: String) -> String {
   let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-  if !trimmed.isEmpty, !trimmed.contains("://") { return "https://\(trimmed)" }
+  // "localhost:3000/x?next=http://b" has no scheme of its own: only a leading "name://" counts.
+  if !trimmed.isEmpty, trimmed.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*://"#, options: .regularExpression) == nil {
+    return "https://\(trimmed)"
+  }
   return trimmed
 }
 
@@ -432,7 +435,7 @@ struct LinkDetailSheet: View {
           }
         }
         .padding(.vertical, 2)
-        if let url = URL(string: link.url) {
+        if let url = NoteLines.openableURL(link.url) {
           Button("Abrir link", systemImage: "safari") { openURL(url) }
           ShareLink(item: url) { Label("Compartir", systemImage: "square.and.arrow.up") }
         }

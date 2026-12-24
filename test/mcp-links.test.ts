@@ -126,6 +126,53 @@ test("the server tells agents that URLs go to Links, not into task titles", asyn
   const tools = (await claude.rpc("tools/list")).result as { tools: { name: string; description: string }[] };
   const describe = (name: string) => tools.tools.find((t) => t.name === name)!.description;
   assert.match(describe("save_links"), /never put a URL in a task title/i);
+  assert.match(describe("save_links"), /noteId/);
   assert.match(describe("create_note"), /🔗/);
   assert.match(describe("get_note"), /\^l45/);
+});
+
+test("an agent pins reference links to a note: saved where it lives, text untouched, listed with get_note and list_links", async () => {
+  const alice = await signup("ml_pin");
+  const bob = await signup("ml_pin_bob");
+  const project = (await alice.c<Project>("POST", "/api/projects", { name: "F1" })).body;
+  const other = (await alice.c<Project>("POST", "/api/projects", { name: "Other" })).body;
+  await alice.c("POST", `/api/projects/${project.id}/members`, { userId: bob.id });
+  const loose = (await alice.c<SavedLink>("POST", "/api/links", { url: "https://example.test/known", title: "Known", projectId: project.id })).body;
+  const claude = await agent(alice.c, TOKEN_SCOPE_PRESETS.full);
+  const note = (await claude.call<{ note: McpNote }>("create_note", { projectId: project.id, title: "Release", markdown: "Plan" })).data.note;
+
+  const pinned = await claude.call<{ links: McpLink[]; alreadySavedIds: number[] }>("save_links", {
+    noteId: note.id, links: [{ url: "https://example.test/sheet", title: "Sheet" }, { url: "https://example.test/known" }],
+  });
+  assert.equal(pinned.isError, false, pinned.error);
+  assert.deepEqual(pinned.data.links.map((l) => [l.title, l.projectId, l.pinnedNoteId, l.noteId, l.noteTitle]), [
+    ["Sheet", project.id, note.id, null, "Release"],
+    ["Known", project.id, note.id, null, "Release"],
+  ]);
+  assert.deepEqual(pinned.data.alreadySavedIds, [loose.id], "a saved link no note claims is pinned, not copied");
+  // A retry pins nothing twice.
+  const retry = await claude.call<{ alreadySavedIds: number[] }>("save_links", { noteId: note.id, links: [{ url: "https://example.test/sheet" }] });
+  assert.deepEqual(retry.data.alreadySavedIds, pinned.data.links.filter((l) => l.title === "Sheet").map((l) => l.id));
+
+  const read = (await claude.call<{ note: McpNote }>("get_note", { noteId: note.id })).data.note;
+  assert.equal(read.markdown, "Plan");
+  assert.equal(read.revision, note.revision);
+  assert.deepEqual(read.pinnedLinks.map((l) => l.title), ["Known", "Sheet"]);
+  assert.deepEqual(read.links, []);
+  assert.equal((await claude.call<{ total: number }>("list_links", { noteId: note.id })).data.total, 2);
+  assert.equal((await bob.c<SavedLink[]>("GET", "/api/links")).body.filter((l) => l.pinnedNoteId === note.id).length, 2);
+
+  const elsewhere = await claude.call("save_links", { noteId: note.id, projectId: other.id, links: [{ url: "https://example.test/z" }] });
+  assert.equal(elsewhere.isError, true);
+  assert.match(elsewhere.error, /leave projectId out/);
+});
+
+test("agents limited to other projects can't see or pin to a note", async () => {
+  const alice = await signup("ml_pin_scope");
+  const project = (await alice.c<Project>("POST", "/api/projects", { name: "Work" })).body;
+  const other = (await alice.c<Project>("POST", "/api/projects", { name: "Home" })).body;
+  const note = (await alice.c<{ id: number }>("POST", "/api/notes", { projectId: project.id, title: "Secret" })).body;
+  const limited = await agent(alice.c, TOKEN_SCOPE_PRESETS.full, [other.id]);
+  assert.equal((await limited.call("save_links", { noteId: note.id, links: [{ url: "https://example.test/x" }] })).isError, true);
+  assert.equal((await limited.call("list_links", { noteId: note.id })).isError, true);
 });

@@ -81,6 +81,17 @@ public struct LinkLine: Equatable, Sendable {
   public var id: LinkID?
 }
 
+/// A web address written in a note's text (not on a 🔗 line), with the words it was linked from, if any.
+public struct TextURL: Equatable, Sendable {
+  public var url: String
+  public var title: String?
+
+  public init(url: String, title: String?) {
+    self.url = url
+    self.title = title
+  }
+}
+
 public enum NoteLines {
   nonisolated(unsafe) static let linkLine = try! NSRegularExpression(pattern: #"^(\s*)([-*+])[ \t]+🔗\x{FE0F}?[ \t]*(.*)$"#)
   nonisolated(unsafe) static let trailingLinkId = try! NSRegularExpression(pattern: #"[ \t]*\^l(\d+)[ \t]*$"#)
@@ -171,6 +182,172 @@ public enum NoteLines {
       if url.hasPrefix("<"), url.hasSuffix(">") { url = String(url.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces) }
       guard httpURL.firstMatch(in: url, range: NSRange(location: 0, length: (url as NSString).length)) != nil else { continue }
       found.append(LinkLine(index: index, title: title, url: url, id: id))
+    }
+    return found
+  }
+
+  // A link's address may hold one level of parentheses: [Foo](https://en.wikipedia.org/wiki/Foo_(bar)).
+  nonisolated(unsafe) static let inlineLink = try! NSRegularExpression(
+    pattern: #"(!?)\[([^\[\]\n]*)\]\((?:<(https?://[^\s<>]+)>|(https?://(?:[^\s()]|\([^\s()]*\))+))(?:[ \t]+"[^"\n]*")?\)"#, options: .caseInsensitive)
+  nonisolated(unsafe) static let autolink = try! NSRegularExpression(pattern: #"<(https?://[^\s<>]+)>"#, options: .caseInsensitive)
+  nonisolated(unsafe) static let bareURL = try! NSRegularExpression(pattern: #"https?://[^\s<>"`]+"#, options: .caseInsensitive)
+  nonisolated(unsafe) static let codeSpan = try! NSRegularExpression(pattern: #"`[^`\n]*`"#)
+
+  /// A URL as saved links store it (the server's `new URL(x).href`, shared/note-lines.ts canonicalUrl:
+  /// "HTTPS://Example.com:443/a/../b" → "https://example.com/b"), or nil if it isn't an http(s) URL
+  /// without credentials. Compare addresses by this. Written by hand after the URL standard, because
+  /// Foundation re-encodes what it doesn't like ("%20" → "%2520", "[" → "%5B"). Not done: IDN hosts.
+  public static func canonicalURL(_ value: String) -> String? {
+    let raw = value.trimmingCharacters(in: .whitespaces)
+    let ns = raw as NSString
+    guard let m = urlParts.firstMatch(in: raw, range: NSRange(location: 0, length: ns.length)) else { return nil }
+    func part(_ i: Int) -> String? { m.range(at: i).location == NSNotFound ? nil : ns.substring(with: m.range(at: i)) }
+    let scheme = (part(1) ?? "").lowercased()
+    let authority = part(2) ?? ""
+    guard !authority.contains("@"),
+          let hm = hostPort.firstMatch(in: authority, range: NSRange(location: 0, length: (authority as NSString).length)) else { return nil }
+    let host = (authority as NSString).substring(with: hm.range(at: 1)).lowercased()
+    guard !host.isEmpty, !host.contains(where: { " %/\\".contains($0) }) else { return nil }
+    var port = ""
+    if hm.range(at: 2).location != NSNotFound, hm.range(at: 2).length > 0 {
+      guard let n = Int((authority as NSString).substring(with: hm.range(at: 2))), n <= 65535 else { return nil }
+      if !(scheme == "https" && n == 443) && !(scheme == "http" && n == 80) { port = ":\(n)" }
+    }
+    let path = (part(3) ?? "").replacingOccurrences(of: "\\", with: "/") // http(s) URLs read "\" as "/"
+    var out = "\(scheme)://\(host)\(port)\(percentEncoded(resolvingDots(path), pathSet))"
+    if let query = part(4) { out += "?" + percentEncoded(String(query.dropFirst()), querySet) }
+    if let fragment = part(5) { out += "#" + percentEncoded(String(fragment.dropFirst()), fragmentSet) }
+    return out.count <= 4096 ? out : nil
+  }
+
+  /// A stored address (see canonicalURL) to open or share. Foundation's `URL(string:)` would re-encode
+  /// the escapes already in it ("?q[a]=b%20c" → "q%5Ba%5D=b%2520c"); this escapes only what it can't take.
+  public static func openableURL(_ stored: String) -> URL? {
+    let ns = stored as NSString
+    guard let m = urlParts.firstMatch(in: stored, range: NSRange(location: 0, length: ns.length)) else { return URL(string: stored) }
+    let authority = "\(ns.substring(with: m.range(at: 1)))://\(ns.substring(with: m.range(at: 2)))"
+    let rest = ns.substring(from: m.range(at: 2).location + m.range(at: 2).length)
+    let fragmentAt = rest.firstIndex(of: "#")
+    var out = authority + uriEscaped(String(rest[..<(fragmentAt ?? rest.endIndex)]))
+    if let fragmentAt { out += "#" + uriEscaped(String(rest[rest.index(after: fragmentAt)...])) }
+    return URL(string: out, encodingInvalidCharacters: false) ?? URL(string: stored)
+  }
+
+  static let uriAllowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@/?%".utf8)
+
+  /// Keeps each "%XX" escape; a "%" without two hex digits after it is a plain percent sign ("50%" → "50%25").
+  static func uriEscaped(_ s: String) -> String {
+    let bytes = Array(s.utf8)
+    func isHex(_ i: Int) -> Bool { i < bytes.count && (Character(Unicode.Scalar(bytes[i])).isHexDigit) }
+    var out = ""
+    for (i, byte) in bytes.enumerated() {
+      let escape = byte == UInt8(ascii: "%") && isHex(i + 1) && isHex(i + 2)
+      if uriAllowed.contains(byte), byte != UInt8(ascii: "%") || escape {
+        out.unicodeScalars.append(Unicode.Scalar(byte))
+      } else {
+        out += String(format: "%%%02X", byte)
+      }
+    }
+    return out
+  }
+
+  nonisolated(unsafe) static let urlParts = try! NSRegularExpression(pattern: #"^(https?)://([^/\\?#]*)([^?#]*)(\?[^#]*)?(#.*)?$"#, options: .caseInsensitive)
+  nonisolated(unsafe) static let hostPort = try! NSRegularExpression(pattern: #"^(\[[^\]]*\]|[^:\[\]]*)(?::(\d*))?$"#)
+  // What the URL standard percent-encodes (besides controls, space and non-ASCII) in each part.
+  static let pathSet = Set("\"#<>?`{}".utf8)
+  static let querySet = Set("\"#<>'".utf8)
+  static let fragmentSet = Set("\"<>`".utf8)
+
+  static func percentEncoded(_ s: String, _ set: Set<UInt8>) -> String {
+    var out = ""
+    for byte in s.utf8 {
+      if byte <= 0x20 || byte >= 0x7F || set.contains(byte) {
+        out += String(format: "%%%02X", byte)
+      } else {
+        out.unicodeScalars.append(Unicode.Scalar(byte))
+      }
+    }
+    return out
+  }
+
+  /// "/a/./b/../c" → "/a/c" (also "%2e"), an empty path → "/".
+  static func resolvingDots(_ path: String) -> String {
+    let segments = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
+    var kept: [Substring] = []
+    for (i, segment) in segments.enumerated() {
+      let last = i == segments.count - 1
+      switch segment.lowercased().replacingOccurrences(of: "%2e", with: ".") {
+      case "..":
+        if !kept.isEmpty { kept.removeLast() }
+        if last { kept.append("") }
+      case ".":
+        if last { kept.append("") }
+      default:
+        kept.append(segment)
+      }
+    }
+    return "/" + kept.joined(separator: "/")
+  }
+
+  /// A bare URL ends before the punctuation around it ("see https://a.dev/x." or "(https://a.dev)").
+  static func trimBareURL(_ url: String) -> String {
+    let chars = Array(url)
+    var end = chars.count
+    func trim() { while end > 0, ".,;:!?'\"*_~".contains(chars[end - 1]) { end -= 1 } }
+    trim()
+    let open = chars[..<end].filter { $0 == "(" }.count
+    var close = chars[..<end].filter { $0 == ")" }.count
+    // One pass from the end: an unmatched ")" closes the text around the URL.
+    while end > 0, chars[end - 1] == ")", open < close {
+      end -= 1
+      close -= 1
+      trim()
+    }
+    return String(chars[..<end])
+  }
+
+  /// Blanks out every match of `regex` in `line` (same length, so positions hold), handing each to `found` first.
+  static func takeMatches(_ regex: NSRegularExpression, in line: String, _ found: (NSTextCheckingResult, NSString) -> Void) -> String {
+    let ns = line as NSString
+    let matches = regex.matches(in: line, range: NSRange(location: 0, length: ns.length))
+    for m in matches { found(m, ns) }
+    let out = NSMutableString(string: line)
+    for m in matches.reversed() { out.replaceCharacters(in: m.range, with: String(repeating: " ", count: m.range.length)) }
+    return out as String
+  }
+
+  /// The addresses in one line, by position (web: lineUrls).
+  static func lineURLs(_ line: String) -> [(at: Int, url: String, title: String?)] {
+    var found: [(at: Int, url: String, title: String?)] = []
+    var rest = takeMatches(codeSpan, in: line) { _, _ in }
+    rest = takeMatches(inlineLink, in: rest) { m, ns in
+      guard m.range(at: 1).length == 0 else { return }
+      let urlRange = m.range(at: 3).location != NSNotFound ? m.range(at: 3) : m.range(at: 4)
+      let title = ns.substring(with: m.range(at: 2))
+        .replacingOccurrences(of: #"\\([\\\[\]])"#, with: "$1", options: .regularExpression)
+        .trimmingCharacters(in: .whitespaces)
+      found.append((m.range.location, ns.substring(with: urlRange), title.isEmpty ? nil : title))
+    }
+    rest = takeMatches(autolink, in: rest) { m, ns in found.append((m.range.location, ns.substring(with: m.range(at: 1)), nil)) }
+    _ = takeMatches(bareURL, in: rest) { m, ns in found.append((m.range.location, trimBareURL(ns.substring(with: m.range)), nil)) }
+    return found.sorted { $0.at < $1.at }
+  }
+
+  /// The http(s) addresses in a note's text outside its 🔗 lines and code (shared/note-lines.ts
+  /// parseTextUrls): Markdown links (not images), `<https://…>` and bare URLs. Each once (as `canonicalURL`
+  /// gives it), first appearance first.
+  public static func parseTextURLs(_ body: String) -> [TextURL] {
+    let linkLines = Set(parseLinks(body).map(\.index))
+    var found: [TextURL] = []
+    for (index, entry) in scan(body).enumerated() where !entry.inFence && !linkLines.contains(index) {
+      for (_, raw, title) in lineURLs(entry.line) {
+        guard let url = canonicalURL(raw) else { continue }
+        if let i = found.firstIndex(where: { $0.url == url }) {
+          if found[i].title == nil, let title { found[i].title = title }
+        } else {
+          found.append(TextURL(url: url, title: title))
+        }
+      }
     }
     return found
   }

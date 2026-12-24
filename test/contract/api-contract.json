@@ -7,6 +7,13 @@
         "response": {
           "ok": "boolean"
         }
+      },
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "ok": "boolean"
+        }
       }
     ],
     "DELETE /api/me": [
@@ -260,6 +267,7 @@
             "id": "number",
             "noteId": "null",
             "ownerId": "null | number",
+            "pinnedNoteId": "null | number",
             "projectId": "null | number",
             "title": "string",
             "url": "string"
@@ -720,6 +728,7 @@
           "id": "number",
           "noteId": "null",
           "ownerId": "number",
+          "pinnedNoteId": "null",
           "projectId": "null",
           "title": "string",
           "url": "string"
@@ -1347,6 +1356,7 @@
           "id": "number",
           "noteId": "null",
           "ownerId": "null",
+          "pinnedNoteId": "null",
           "projectId": "number",
           "title": "string",
           "url": "string"
@@ -1362,7 +1372,25 @@
           "id": "number",
           "noteId": "null",
           "ownerId": "number",
+          "pinnedNoteId": "null",
           "projectId": "null",
+          "title": "string",
+          "url": "string"
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "noteId": "number",
+          "url": "string"
+        },
+        "response": {
+          "createdAt": "number",
+          "id": "number",
+          "noteId": "null",
+          "ownerId": "null",
+          "pinnedNoteId": "number",
+          "projectId": "number",
           "title": "string",
           "url": "string"
         }
@@ -1381,6 +1409,7 @@
           "id": "number",
           "noteId": "null",
           "ownerId": "null",
+          "pinnedNoteId": "null",
           "projectId": "number",
           "tags": [
             "string"
@@ -1398,7 +1427,22 @@
           "createdAt": "number",
           "id": "number",
           "noteId": "null",
+          "ownerId": "null",
+          "pinnedNoteId": "number",
+          "projectId": "number",
+          "title": "string",
+          "url": "string"
+        }
+      },
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "createdAt": "number",
+          "id": "number",
+          "noteId": "null",
           "ownerId": "number",
+          "pinnedNoteId": "null",
           "projectId": "null",
           "title": "string",
           "url": "string"
@@ -1504,6 +1548,31 @@
           "parentId": "null",
           "position": "number",
           "projectId": "null",
+          "revision": "number",
+          "title": "string",
+          "updatedAt": "number",
+          "updatedBy": "number",
+          "updatedVia": "null"
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "body": "string",
+          "projectId": "number",
+          "title": "string"
+        },
+        "response": {
+          "body": "string",
+          "createdAt": "number",
+          "createdBy": "number",
+          "excerpt": "string",
+          "icon": "null",
+          "id": "number",
+          "ownerId": "null",
+          "parentId": "null",
+          "position": "number",
+          "projectId": "number",
           "revision": "number",
           "title": "string",
           "updatedAt": "number",

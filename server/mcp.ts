@@ -111,6 +111,9 @@ export type McpLink = {
   projectName: string | null;
   /** The note this link is a 🔗 line of, or null. */
   noteId: number | null;
+  /** The note this link is pinned to (listed with the note, no line in its text), or null. */
+  pinnedNoteId: number | null;
+  /** Title of the note in noteId or pinnedNoteId. */
   noteTitle: string | null;
   tags: string[];
   createdAt: string;
@@ -146,6 +149,8 @@ export type McpNote = McpNoteSummary & {
   tasks: McpNoteTask[];
   /** Saved links behind the 🔗 lines (current revision only). */
   links: McpNoteLink[];
+  /** Links pinned to the note: kept with it without a line in its text. */
+  pinnedLinks: McpNoteLink[];
 };
 
 export type McpNoteRevision = { revision: number; title: string; author: McpPerson | null; via: string | null; savedAt: string; size: number };
@@ -294,11 +299,11 @@ export type McpService = {
   revertNote: (user: McpPrincipal, noteId: number, revision: number) => McpNote;
   listLinks: (
     user: McpPrincipal,
-    opts: { projectId?: number; private?: boolean; query?: string; tag?: string; limit: number; offset: number },
+    opts: { projectId?: number; noteId?: number; private?: boolean; query?: string; tag?: string; limit: number; offset: number },
   ) => { links: McpLink[]; total: number; offset: number; nextOffset: number | null };
   saveLinks: (
     user: McpPrincipal,
-    input: { projectId: number | null; links: { url: unknown; title?: unknown; tags?: unknown }[] },
+    input: { projectId: number | null; noteId: number | null; links: { url: unknown; title?: unknown; tags?: unknown }[] },
   ) => { links: McpLink[]; alreadySavedIds: number[] };
   updateLink: (
     user: McpPrincipal,
@@ -609,6 +614,12 @@ const NOTE_SUMMARY_REQUIRED = [
 
 const NOTE_SUMMARY_SCHEMA = { type: "object", properties: NOTE_SUMMARY_PROPERTIES, required: NOTE_SUMMARY_REQUIRED };
 
+const NOTE_LINK_SCHEMA = {
+  type: "object",
+  properties: { id: { type: "integer" }, title: { type: "string" }, url: { type: "string" } },
+  required: ["id", "title", "url"],
+};
+
 const NOTE_SCHEMA = {
   type: "object",
   properties: {
@@ -627,14 +638,15 @@ const NOTE_SCHEMA = {
     links: {
       type: "array",
       description: "Saved links behind the note's 🔗 lines.",
-      items: {
-        type: "object",
-        properties: { id: { type: "integer" }, title: { type: "string" }, url: { type: "string" } },
-        required: ["id", "title", "url"],
-      },
+      items: NOTE_LINK_SCHEMA,
+    },
+    pinnedLinks: {
+      type: "array",
+      description: "Links pinned to the note (its links panel in the app), with no line in its text. Pin more with save_links noteId.",
+      items: NOTE_LINK_SCHEMA,
     },
   },
-  required: [...NOTE_SUMMARY_REQUIRED, "markdown", "createdBy", "tasks", "links"],
+  required: [...NOTE_SUMMARY_REQUIRED, "markdown", "createdBy", "tasks", "links", "pinnedLinks"],
 };
 
 const LINK_SCHEMA = {
@@ -646,11 +658,12 @@ const LINK_SCHEMA = {
     projectId: { type: ["integer", "null"], description: "null = private link." },
     projectName: { type: ["string", "null"] },
     noteId: { type: ["integer", "null"], description: "The note this link is a 🔗 line of (read it with get_note)." },
-    noteTitle: { type: ["string", "null"] },
+    pinnedNoteId: { type: ["integer", "null"], description: "The note this link is pinned to: kept with the note, no line in its text." },
+    noteTitle: { type: ["string", "null"], description: "Title of the note in noteId or pinnedNoteId." },
     tags: TAGS_SCHEMA,
     createdAt: { type: "string" },
   },
-  required: ["id", "url", "title", "projectId", "projectName", "noteId", "noteTitle", "tags", "createdAt"],
+  required: ["id", "url", "title", "projectId", "projectName", "noteId", "pinnedNoteId", "noteTitle", "tags", "createdAt"],
 };
 
 const TASK_UPDATE_ITEM_SCHEMA = {
@@ -1726,7 +1739,7 @@ const TOOLS: readonly ToolDef[] = [
     name: "delete_note",
     title: "Delete a note",
     scope: "notes:write",
-    description: "Move a note, and the tasks and links of its checkbox and 🔗 lines, to the trash. restore_note brings them all back within 24 hours.",
+    description: "Move a note, and the tasks and links of its checkbox and 🔗 lines (and the links pinned to it), to the trash. restore_note brings them all back within 24 hours.",
     annotations: DELETE_ANNOTATIONS,
     inputSchema: {
       type: "object",
@@ -1829,12 +1842,13 @@ const TOOLS: readonly ToolDef[] = [
     title: "List saved links",
     scope: "read",
     description:
-      `List the links saved in A1 (its Links section) that you can see, newest first: URL, title, project (null = private) and the note it's a 🔗 line of, if any. Filter by projectId, private: true, tag, or query (words in the title or URL). ${UNTRUSTED_DATA_NOTE}`,
+      `List the links saved in A1 (its Links section) that you can see, newest first: URL, title, project (null = private) and the note it's a 🔗 line of or pinned to, if any. Filter by projectId, noteId (a note's 🔗 lines and pinned links), private: true, tag, or query (words in the title or URL). ${UNTRUSTED_DATA_NOTE}`,
     annotations: READ_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
         projectId: { type: "integer", minimum: 1, description: "Only links in this project." },
+        noteId: { type: "integer", minimum: 1, description: "Only this note's links: its 🔗 lines and the links pinned to it." },
         private: { type: "boolean", description: "Only your private links (true) or only project links (false)." },
         query: { type: "string", minLength: 1, maxLength: 200, description: "Only links whose title or URL contains every word (accents and case ignored)." },
         tag: TAG_FILTER_INPUT,
@@ -1857,6 +1871,7 @@ const TOOLS: readonly ToolDef[] = [
       if (args["query"] !== undefined && (typeof args["query"] !== "string" || !args["query"].trim())) throw new McpValidationError("query must be a non-empty string");
       return svc.listLinks(user, {
         ...(args["projectId"] !== undefined ? { projectId: reqInt(args["projectId"], "projectId") } : {}),
+        ...(args["noteId"] !== undefined ? { noteId: reqInt(args["noteId"], "noteId") } : {}),
         ...privateFilter(args),
         ...(args["query"] !== undefined ? { query: args["query"] } : {}),
         ...optTagFilter(args["tag"]),
@@ -1870,12 +1885,13 @@ const TOOLS: readonly ToolDef[] = [
     title: "Save links",
     scope: "notes:write",
     description:
-      "Save one or more URLs to A1's Links, privately (projectId null or omitted) or in a project (every member sees them). Use this whenever the user wants to keep, bookmark or share a URL: never put a URL in a task title. A URL already saved in the same place isn't saved twice (its id is in alreadySavedIds), so retries are safe. To keep links together with context, write them as 🔗 lines in a note instead (see create_note).",
+      "Save one or more URLs to A1's Links, privately (projectId null or omitted) or in a project (every member sees them). Use this whenever the user wants to keep, bookmark or share a URL: never put a URL in a task title. With noteId they're pinned to that note instead: kept with it (its links panel in the app) and saved where the note lives, without touching its text; use this for a note's reference links. A URL already saved in the same place (or in that note) isn't saved twice (its id is in alreadySavedIds), so retries are safe. To put a link at a specific spot in a note's text, write a 🔗 line there instead (see create_note).",
     annotations: CREATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
         projectId: { type: ["integer", "null"], minimum: 1, description: "Project to save them in; null or omitted for private links." },
+        noteId: { type: "integer", minimum: 1, description: "Pin them to this note (needs the right to edit it). They're saved where the note lives: leave projectId out." },
         links: {
           type: "array",
           minItems: 1,
@@ -1909,6 +1925,7 @@ const TOOLS: readonly ToolDef[] = [
       });
       return svc.saveLinks(user, {
         projectId: args["projectId"] === undefined || args["projectId"] === null ? null : reqInt(args["projectId"], "projectId"),
+        noteId: args["noteId"] === undefined ? null : reqInt(args["noteId"], "noteId"),
         links,
       });
     },
@@ -1918,7 +1935,7 @@ const TOOLS: readonly ToolDef[] = [
     title: "Edit, move or tag a link",
     scope: "notes:write",
     description:
-      "Change a saved link's title, URL or tags (addTags/removeTags), or move it to another project (projectId) or make it private (projectId: null, it becomes yours alone). If it's a 🔗 line of a note, the line follows; moved out of the note's project, it leaves the note.",
+      "Change a saved link's title, URL or tags (addTags/removeTags), or move it to another project (projectId) or make it private (projectId: null, it becomes yours alone). If it's a 🔗 line of a note, the line follows; moved out of the note's project, it leaves the note (a pinned link too).",
     annotations: UPDATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
@@ -2433,7 +2450,7 @@ Use this playbook whenever working with the user's A1 Todo projects and tasks.
 
 ## 4. URLs go to Links
 - A1 has a Links section for saved URLs. When the user wants to keep, bookmark or share a URL, save it with \`save_links\` (private, or in a project), never as a task title or a plain line of text.
-- URLs that belong with a note's context (sources of research, references for a plan) go in the note as \`- 🔗 [Title](https://…)\` lines: each one becomes a saved link too. Use \`list_links\` to find what's already saved.
+- URLs that belong with a note (sources of research, references for a plan) are pinned to it: \`save_links\` with its \`noteId\`. The app lists them beside the note, so they don't pile up at the end of its text. Write a \`- 🔗 [Title](https://…)\` line only when the link belongs at a specific spot in the text; it becomes a saved link too. Use \`list_links\` to find what's already saved.
 
 ## 5. Tags group things across kinds
 - Tasks, notes and links can carry tags (free-form labels like "viaje" or "al llegar"). They group related items of different kinds inside a project (or among private notes and links); a tag on a task, a note and a link shows all three together in the app. Projects themselves have no tags.
@@ -2471,11 +2488,15 @@ The Markdown you write is exactly what people see in the app. Tasks stay short; 
 ## 🔗 lines are saved links
 - \`- 🔗 [Docs de Stripe](https://stripe.com/docs) ^l45\` is saved link 45 in A1's Links, in the note's place (its project, or your private links). Keep the \`^l45\` id when you edit or rewrite a line.
 - A new line (\`- 🔗 [Title](https://…)\`, or just \`- 🔗 https://…\`) saves the link; editing the title or URL changes it; removing the line moves the link to the trash.
-- One URL per line, and nothing after it: a 🔗 line with other text is left as plain Markdown. An ordinary \`[text](url)\` link anywhere else stays plain text, so use 🔗 lines for the URLs worth keeping.
+- One URL per line, and nothing after it: a 🔗 line with other text is left as plain Markdown. An ordinary \`[text](url)\` link anywhere else stays plain text.
+
+## Pinned links: a note's references
+- Reference links that don't belong at a spot in the text are pinned to the note: \`save_links\` with \`noteId\`. The app shows them in the note's links panel, beside the text, and \`get_note\` returns them in \`pinnedLinks\`. Pinning never changes the note's text or revision.
+- Writing a 🔗 line with a URL pinned to the note turns that link into the line (no copy). Remove a pinned link with \`delete_link\`.
 
 ## Undo
 - \`get_note_history\` lists versions (who, which agent, when); \`get_note(revision)\` reads one; \`revert_note\` puts it back.
-- \`delete_note\` moves the note with its tasks and links to the trash for 24 hours; \`restore_note\` brings them all back.
+- \`delete_note\` moves the note with its tasks and links (pinned ones too) to the trash for 24 hours; \`restore_note\` brings them all back.
 
 ## Markdown
 CommonMark + GitHub-flavored (headings, lists, task lists, tables, links, code blocks) and callouts like \`> [!NOTE]\`. Link a task with \`[title](a1://tasks/123)\` and a note with \`[title](a1://notes/45)\`. No raw HTML.
@@ -2510,7 +2531,7 @@ ${UNTRUSTED_DATA_NOTE}`,
 2. Write one note with \`create_note\` (and an \`idempotencyKey\`, e.g. \`minutes-<date>-<slug>\`):
    - A short summary and the decisions, in plain Markdown.
    - An \`## Action items\` section with one checkbox line per task: \`- [ ] Verb-first title 📅 YYYY-MM-DD @username\`.
-   - URLs mentioned (docs, tickets, recordings) in a \`## Links\` section, one \`- 🔗 [Title](https://…)\` line each, so they're saved in A1's Links.
+   - URLs mentioned (docs, tickets, recordings) don't go in the text: pin them to the note afterwards with \`save_links\` and its \`noteId\`, so they're saved in A1's Links and listed beside the note.
    - Convert relative deadlines into explicit dates. Add \`@username\` only for members of that project.
    The checkbox lines become real tasks in that project (they show up in Today and Assigned), and the note keeps the context, so tasks don't need long notes.
 3. Adding to minutes that already exist? Use \`append_to_note\` with \`afterHeading: "Action items"\` instead of a new note.

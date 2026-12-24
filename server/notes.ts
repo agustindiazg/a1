@@ -127,7 +127,7 @@ export function ftsQuery(input: string): string | null {
 
 // ---------- task and link lines (parsing shared with the web editor) ----------
 
-export { parseLinkLines, parseTaskLines, renderLinkLine, renderTaskLine, type LinkLine, type TaskLine } from "../shared/note-lines.ts";
+export { canonicalUrl, parseLinkLines, parseTaskLines, renderLinkLine, renderTaskLine, type LinkLine, type TaskLine } from "../shared/note-lines.ts";
 import { LINK_LINE, TASK_LINE } from "../shared/note-lines.ts";
 
 /**

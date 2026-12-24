@@ -104,6 +104,57 @@ final class A1UITests: XCTestCase {
     shot("22-task-from-note")
   }
 
+  /// A note's links: the 🔗 button lists the addresses in its text, and a pasted one is saved with the note
+  /// (a sheet on iPhone, the trailing inspector on iPad).
+  func testNoteLinksPanel() throws {
+    signInAsGuest()
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCUIDevice.shared.orientation = .landscapeLeft
+      app.descendants(matching: .any)["sidebar.notes"].firstMatch.tap()
+      waitFor(app.buttons["Nueva nota"].firstMatch)
+      app.buttons["Nueva nota"].firstMatch.tap()
+    } else {
+      app.tabBars.buttons["Notas"].tap()
+      waitFor(app.tabBars.buttons["Nueva nota"])
+      app.tabBars.buttons["Nueva nota"].tap()
+    }
+    let editor = app.textViews["note.editor"]
+    waitFor(editor)
+    editor.typeText("Leer [el mapa](https://maps.example.com/tokyo) antes de salir")
+    Thread.sleep(forTimeInterval: 1)
+
+    app.buttons["note.links"].tap()
+    let panel = app.descendants(matching: .any)["noteLinks.panel"]
+    waitFor(panel)
+    waitFor(app.staticTexts["En el texto"])
+    waitFor(app.staticTexts["el mapa"])
+
+    let field = app.textFields["noteLinks.field"]
+    field.tap()
+    field.typeText("hotel.example.com/booking\n")
+    waitFor(app.staticTexts["Guardados"])
+    waitFor(app.staticTexts["hotel.example.com/booking"])
+    shot("35-note-links-panel")
+    // Saved with the note, not written into its text.
+    XCTAssertFalse((editor.value as? String ?? "").contains("hotel.example.com"))
+
+    // Taken out with a swipe; "Deshacer" shows over the panel (on iPhone, inside its sheet) and brings it back.
+    let saved = app.staticTexts["hotel.example.com/booking"]
+    for _ in 0..<3 {
+      saved.swipeLeft()
+      if app.buttons["Quitar"].waitForExistence(timeout: 2) { break }
+    }
+    app.buttons["Quitar"].tap()
+    // The app's own toast is there too, under the sheet on an iPhone: one of them must be reachable.
+    let undos = app.buttons.matching(NSPredicate(format: "label == %@", "Deshacer"))
+    waitFor(undos.firstMatch)
+    shot("36-note-links-removed")
+    let undo = (0..<undos.count).map { undos.element(boundBy: $0) }.first { $0.isHittable }
+    XCTAssertNotNil(undo, "Deshacer can be tapped over the panel")
+    undo?.tap()
+    waitFor(app.staticTexts["hotel.example.com/booking"])
+  }
+
   /// "+" → "Nota": a quick note in the project on screen, then "Privada" when there's no project on screen.
   func testNoteFromPlus() throws {
     try skipOnPad()

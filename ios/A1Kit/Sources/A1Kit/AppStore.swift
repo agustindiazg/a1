@@ -1034,6 +1034,24 @@ public final class AppStore {
     }
   }
 
+  /// Saves a URL with a note (its links panel). Throws so the field can show why (an invalid URL, say).
+  @discardableResult
+  public func pinLink(_ url: String, to noteId: NoteID) async throws -> SavedLink {
+    do {
+      let link = try await api.pinLink(url: url, noteId: noteId)
+      links = [link] + (links ?? []).filter { $0.id != link.id }
+      return link
+    } catch {
+      if case APIError.unauthorized = error { signedOutLocally() }
+      throw error
+    }
+  }
+
+  /// One note's links panel: its saved links and the other addresses in `body`.
+  public func noteLinks(_ noteId: NoteID, body: String) -> NoteLinkGroups {
+    NoteLinkGroups(noteId: noteId, links: visibleLinks, body: body)
+  }
+
   /// Sends links the Share extension couldn't (it was offline). One whose project is gone is saved
   /// privately instead; one the server refuses outright is dropped. Returns those still waiting on the network.
   public func sendPendingLinks(_ pending: [PendingLink]) async -> [PendingLink] {
@@ -1071,20 +1089,33 @@ public final class AppStore {
   }
 
   /// Deletes a link for everyone who can see it. Returns what "Deshacer" runs: brings the link back.
+  /// From a note's links panel (`pinnedTo`), only while the link is still pinned to that note; when it
+  /// isn't, `refused` gets the reason (a sheet hides the app's alert), else it goes to `lastError`.
   @discardableResult
-  public func deleteLink(_ id: LinkID) -> @MainActor @Sendable () -> Void {
+  public func deleteLink(
+    _ id: LinkID, pinnedTo noteId: NoteID? = nil, refused: (@MainActor (String) -> Void)? = nil
+  ) -> @MainActor @Sendable () -> Void {
     let before = links
     links?.removeAll { $0.id == id }
-    let deleted = Task {
-      do { try await api.deleteLink(id: id) } catch {
+    let deleted = Task { () -> Bool in
+      do {
+        try await api.deleteLink(id: id, pinnedTo: noteId)
+        return true
+      } catch APIError.http(409, _) where noteId != nil {
+        links = before
+        reloadLinks()
+        let reason = "Ese link cambió: puede que ahora esté en el texto de la nota o en otro lugar."
+        if let refused { refused(reason) } else { lastError = reason }
+        return false
+      } catch {
         links = before
         fail(error)
+        return false
       }
     }
     return { [weak self] in
       Task { @MainActor in
-        await deleted.value
-        guard let self else { return }
+        guard await deleted.value, let self else { return }
         do {
           let link = try await self.api.restoreLink(id: id)
           // Back in its place: newest first, like the server's list (a `links-changed` reload may beat this).
