@@ -1,5 +1,5 @@
 import { DraftTags, EntityTags, TagPills, useTagColors } from "@/components/TagField";
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { CheckIcon, ChevronRightIcon, EllipsisIcon, ExternalLinkIcon, FolderInputIcon, LinkIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
@@ -271,7 +271,9 @@ export function useVisibleLinks() {
     return () => controller.abort();
   }, [linkRevision, status, membership]);
 
-  return { links: links?.filter((link) => link.projectId === null || projects.has(link.projectId)) ?? null, projects, failed };
+  // Same array until the links or projects change, so callers can memoize on it.
+  const visible = useMemo(() => links?.filter((link) => link.projectId === null || projects.has(link.projectId)) ?? null, [links, projects]);
+  return { links: visible, projects, failed };
 }
 
 const groupHeading = "flex items-center gap-1.5 px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0";

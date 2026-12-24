@@ -441,7 +441,8 @@ export type UserSearchResponse = { users: UserSearchResult[] };
  *   GET    /api/links              → SavedLink[]
  *   POST   /api/links              { url, title?, projectId?, noteId? } → SavedLink (noteId: pinned to that note, in its place)
  *   PATCH  /api/links/:id          { projectId?, title?, url? } → SavedLink
- *   DELETE /api/links/:id          soft delete, restorable for 24 hours
+ *   DELETE /api/links/:id          soft delete, restorable for 24 hours (?pinnedTo=<noteId>: a note's
+ *                                  links panel; 409 unless the link is still pinned to that note)
  *   POST   /api/links/:id/restore  → SavedLink
  */
 export type SavedLink = {

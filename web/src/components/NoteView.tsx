@@ -40,7 +40,7 @@ import { t, tf, useLocale } from "@/lib/i18n";
 import { createNoteEditor, loadNoteBody, serializeNote, type NoteLinkTarget } from "@/lib/note-editor";
 import { noteLinkGroups } from "@/lib/note-links";
 import { NoteSync, type NoteSyncStatus } from "@/lib/note-sync";
-import { useIsMobile } from "@/lib/media";
+import { useCanSplitDetail } from "@/lib/media";
 import { storageGet, storageSet } from "@/lib/storage";
 import { actions, displayNameOf, getState, prefsOf, useStore } from "@/lib/store";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
@@ -92,18 +92,19 @@ export function NoteView({ noteId }: { noteId: number }) {
   const editorHost = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const syncRef = useRef<NoteSync | null>(null);
-  const isMobile = useIsMobile();
-  const { links } = useVisibleLinks();
+  const { links, failed: linksFailed } = useVisibleLinks();
   // The text as of the last pause in typing: the links panel lists the addresses in it.
   const [body, setBody] = useState("");
   const bodyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Desktop remembers whether the panel was open; on a phone it's a drawer opened on demand.
-  const [linksOpen, setLinksOpen] = useState(() => !isMobile && storageGet(LINKS_PANEL_KEY) === "open");
+  // Only where it docks beside the text: restored as an overlay, it would cover every note opened.
+  const canDock = useCanSplitDetail(sidebarCollapsed);
+  const [linksOpen, setLinksOpen] = useState(() => canDock && storageGet(LINKS_PANEL_KEY) === "open");
   const linkGroups = useMemo(() => noteLinkGroups(noteId, links ?? [], body), [noteId, links, body]);
 
   function showLinks(open: boolean) {
     setLinksOpen(open);
-    if (!isMobile) storageSet(LINKS_PANEL_KEY, open ? "open" : "");
+    if (canDock) storageSet(LINKS_PANEL_KEY, open ? "open" : "");
   }
 
   useEffect(() => {
@@ -372,7 +373,7 @@ export function NoteView({ noteId }: { noteId: number }) {
 
         <div ref={editorHost} className={cn("note-editor min-h-[40vh]", !loaded && "animate-pulse rounded-lg bg-muted/40")} />
       </div>
-      <NoteLinksPanel noteId={noteId} groups={linkGroups} open={linksOpen} onOpenChange={showLinks} />
+      <NoteLinksPanel noteId={noteId} groups={linkGroups} failed={linksFailed} open={linksOpen} onOpenChange={showLinks} />
     </div>
   );
 }

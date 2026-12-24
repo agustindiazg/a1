@@ -163,8 +163,32 @@ import Testing
       TextURL(url: "https://a.dev/x", title: "named"),
       TextURL(url: "https://b.dev/wiki/Foo_(bar)", title: nil),
       TextURL(url: "https://c.dev/spec", title: "the spec"),
-      TextURL(url: "https://d.dev", title: nil),
+      TextURL(url: "https://d.dev/", title: nil),
     ])
+  }
+
+  @Test func addressesComeAsStoredInWrittenOrderWithParentheses() {
+    let body = [
+      "<https://z.dev/1> then [Foo](https://en.wikipedia.org/wiki/Foo_(bar)) then https://a.dev/2",
+      "HTTPS://Example.COM/Path and https://example.com/Path, https://github.com and https://es.wikipedia.org/wiki/España",
+      "localhost https://a.dev:443/3",
+    ].joined(separator: "\n")
+    #expect(NoteLines.parseTextURLs(body).map(\.url) == [
+      "https://z.dev/1",
+      "https://en.wikipedia.org/wiki/Foo_(bar)",
+      "https://a.dev/2",
+      "https://example.com/Path",
+      "https://github.com/",
+      "https://es.wikipedia.org/wiki/Espa%C3%B1a",
+      "https://a.dev/3",
+    ])
+  }
+
+  @Test func aSavedLinkIsNotListedAgainForTheSameAddressWrittenDifferently() {
+    let saved = [SavedLink(id: 1, projectId: nil, ownerId: 1, url: "https://github.com/", title: "github.com", noteId: nil, pinnedNoteId: 7, createdAt: 0)]
+    let groups = NoteLinkGroups(noteId: 7, links: saved, body: "See https://GitHub.com and https://github.com")
+    #expect(groups.inText.isEmpty)
+    #expect(groups.count == 1)
   }
 
   @Test func panelListsTheNotesSavedLinksThenAddressesOnlyInItsText() {
@@ -172,14 +196,14 @@ import Testing
       SavedLink(id: id, projectId: nil, ownerId: 1, url: url, title: url, noteId: noteId, pinnedNoteId: pinnedNoteId, createdAt: 0)
     }
     let links = [
-      link(1, "https://pinned.dev", pinnedNoteId: 7),
-      link(2, "https://line.dev", noteId: 7),
-      link(3, "https://other-note.dev", pinnedNoteId: 8),
-      link(4, "https://loose.dev"),
+      link(1, "https://pinned.dev/", pinnedNoteId: 7),
+      link(2, "https://line.dev/", noteId: 7),
+      link(3, "https://other-note.dev/", pinnedNoteId: 8),
+      link(4, "https://loose.dev/"),
     ]
     let groups = NoteLinkGroups(noteId: 7, links: links, body: "https://line.dev and https://pinned.dev, https://loose.dev, https://fresh.dev")
     #expect(groups.saved.map(\.id) == [1, 2])
-    #expect(groups.inText.map(\.url) == ["https://loose.dev", "https://fresh.dev"])
+    #expect(groups.inText.map(\.url) == ["https://loose.dev/", "https://fresh.dev/"])
     #expect(groups.count == 4)
   }
 

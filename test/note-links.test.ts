@@ -259,3 +259,56 @@ test("a 🔗 line with a pinned URL becomes that link; another note's line never
   assert.equal(promoted.pinnedNoteId, null);
   assert.equal((await links(owner.c)).length, 2);
 });
+
+test("a note keeps one link per URL: undo after re-adding or writing the line, a line brought back, a URL edited onto another", async () => {
+  const { owner, projectId } = await shared("np_once");
+  const created = (await owner.c<Note>("POST", "/api/notes", { projectId, title: "Refs" })).body;
+  const inNote = async (url: string) => (await links(owner.c)).filter((l) => l.url === url && (l.noteId === created.id || l.pinnedNoteId === created.id));
+
+  // Removed, pasted again, then the first removal undone: the restored copy is no longer pinned.
+  const first = (await pin(owner.c, created.id, "https://example.test/a")).body;
+  await owner.c("DELETE", `/api/links/${first.id}`);
+  await pin(owner.c, created.id, "https://example.test/a");
+  assert.equal((await owner.c<SavedLink>("POST", `/api/links/${first.id}/restore`)).body.pinnedNoteId, null);
+  assert.equal((await inNote("https://example.test/a")).length, 1);
+
+  // Removed, written as a line, then undone: the line keeps the URL.
+  const second = (await pin(owner.c, created.id, "https://example.test/b")).body;
+  await owner.c("DELETE", `/api/links/${second.id}`);
+  await owner.c("PATCH", `/api/notes/${created.id}`, { append: "- 🔗 https://example.test/b" });
+  await owner.c("POST", `/api/links/${second.id}/restore`);
+  assert.equal((await inNote("https://example.test/b")).length, 1);
+
+  // A line deleted, its URL pinned, then the line written again: the pin becomes the line, not the trashed copy.
+  await owner.c("PATCH", `/api/notes/${created.id}`, { append: "- 🔗 https://example.test/c" });
+  const line = await linkWhere(owner.c, (l) => l.url === "https://example.test/c");
+  const current = await note(owner.c, created.id);
+  await owner.c("PATCH", `/api/notes/${created.id}`, { body: current.body.replace(/^- 🔗 .*example\.test\/c.*$\n?/m, ""), baseRevision: current.revision });
+  const pinnedC = (await pin(owner.c, created.id, "https://example.test/c", { title: "Pinned C" })).body;
+  await owner.c("PATCH", `/api/notes/${created.id}`, { append: "- 🔗 https://example.test/c" });
+  const [c, ...extra] = await inNote("https://example.test/c");
+  assert.ok(c);
+  assert.equal(extra.length, 0);
+  assert.equal(c.id, pinnedC.id);
+  assert.notEqual(c.id, line.id);
+  assert.equal(c.title, "Pinned C");
+
+  // A pinned link re-pointed at a URL the note already has stops being pinned.
+  const other = (await pin(owner.c, created.id, "https://example.test/d")).body;
+  assert.equal((await owner.c<SavedLink>("PATCH", `/api/links/${other.id}`, { url: "https://example.test/a" })).body.pinnedNoteId, null);
+});
+
+test("the links panel takes out only a link still pinned to the note, never a line written meanwhile", async () => {
+  const { owner, member, projectId } = await shared("np_stale");
+  const created = (await owner.c<Note>("POST", "/api/notes", { projectId, title: "Shared refs" })).body;
+  const pinned = (await pin(owner.c, created.id, "https://example.test/doc", { title: "Doc" })).body;
+  // The member makes it a line of the text; the owner's panel still shows it as pinned.
+  await member.c("PATCH", `/api/notes/${created.id}`, { append: "- 🔗 https://example.test/doc" });
+  assert.equal((await owner.c("DELETE", `/api/links/${pinned.id}?pinnedTo=${created.id}`)).status, 409);
+  assert.match((await note(owner.c, created.id)).body, /example\.test\/doc/);
+  // A link restored while its note is in the trash comes back unpinned.
+  const loose = (await pin(owner.c, created.id, "https://example.test/later")).body;
+  assert.equal((await owner.c("DELETE", `/api/links/${loose.id}?pinnedTo=${created.id}`)).status, 200);
+  await owner.c("DELETE", `/api/notes/${created.id}`);
+  assert.equal((await owner.c<SavedLink>("POST", `/api/links/${loose.id}/restore`)).body.pinnedNoteId, null);
+});

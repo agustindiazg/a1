@@ -45,7 +45,7 @@ import {
   matchesTag, tagColor, tagKey, TAG_COLOR_LIMIT, TAG_COLORS, uniqueTags, type TagColor, type TagColors,
 } from "../shared/tags.ts";
 import {
-  NoteOpError, appendMarkdown, applyEdits, cleanSnippet, excerptOf, ftsQuery, parseLinkLines, parseTaskLines, renderLinkLine, renderTaskLine,
+  NoteOpError, appendMarkdown, applyEdits, canonicalUrl, cleanSnippet, excerptOf, ftsQuery, parseLinkLines, parseTaskLines, renderLinkLine, renderTaskLine,
   rewriteLines, type LinkLine, type TaskLine, type NoteChange, type NoteCreateInput,
 } from "./notes.ts";
 import {
@@ -2304,6 +2304,10 @@ const qLinks = {
   pinnedTrashedWith: db.prepare("SELECT * FROM links WHERE pinned_note_id = ? AND deleted_at = ? ORDER BY id"),
   /** A live link to this URL in the note: one of its 🔗 lines, or pinned to it. */
   inNote: db.prepare("SELECT * FROM links WHERE (note_id = ?1 OR pinned_note_id = ?1) AND url = ?2 AND deleted_at IS NULL ORDER BY id LIMIT 1"),
+  /** Another live link (not ?3) to this URL in the note. */
+  otherInNote: db.prepare("SELECT 1 FROM links WHERE (note_id = ?1 OR pinned_note_id = ?1) AND url = ?2 AND id <> ?3 AND deleted_at IS NULL LIMIT 1"),
+  /** The live link to this URL pinned to the note. */
+  pinnedUrl: db.prepare("SELECT * FROM links WHERE pinned_note_id = ? AND url = ? AND deleted_at IS NULL ORDER BY id LIMIT 1"),
   pin: db.prepare("UPDATE links SET pinned_note_id = ? WHERE id = ? RETURNING *"),
   movePinned: db.prepare("UPDATE links SET project_id = ?, owner_id = ? WHERE pinned_note_id = ? AND deleted_at IS NULL"),
 };
@@ -2377,18 +2381,6 @@ function insertLink(place: LinkPlace, l: NewLink): LinkRow {
   const row = one<LinkRow>(qLinks.insert, place.project_id, place.owner_id, l.url, l.title, l.noteId ?? null, l.pinnedNoteId ?? null, l.createdAt, JSON.stringify(l.tags ?? []));
   if (!row) throw new Error("links insert returned no row");
   return row;
-}
-
-/** The URL as stored (normalized by the URL parser), or null if it isn't an HTTP(S) URL without credentials. */
-function canonicalUrl(value: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(value.trim());
-  } catch {
-    return null;
-  }
-  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) return null;
-  return url.href.length > 4096 ? null : url.href;
 }
 
 function parseSavedUrl(input: unknown): string {
@@ -2477,14 +2469,25 @@ function changeLink(actor: NoteActor, id: number, change: LinkChange): LinkRow {
   const url = change.url !== undefined ? parseSavedUrl(change.url) : before.url;
   const title = change.title !== undefined ? linkTitle(change.title, url) : before.title;
   if (projectId === before.project_id && ownerId === before.owner_id && url === before.url && title === before.title) return before;
-  const after = one<LinkRow>(qLinks.update, projectId, ownerId, url, title, before.note_id, pinIn(before, { project_id: projectId, owner_id: ownerId }), before.id)!;
+  const after = one<LinkRow>(qLinks.update, projectId, ownerId, url, title, before.note_id, pinAfterChange(before, { project_id: projectId, owner_id: ownerId }, url), before.id)!;
   announceLinkChange(before, after);
   return after;
 }
 
-/** Moves a link to the trash for 24 hours (its note line goes away); restoreLink brings it back. */
-function trashLink(actor: NoteActor, id: number): LinkRow {
+/** The note a changed link stays pinned to: none once it's out of the note's place, or its new URL is already the note's. */
+function pinAfterChange(before: LinkRow, place: LinkPlace, url: string): number | null {
+  const pinned = pinIn(before, place);
+  return pinned !== null && !one(qLinks.otherInNote, pinned, url, before.id) ? pinned : null;
+}
+
+/**
+ * Moves a link to the trash for 24 hours (its note line goes away); restoreLink brings it back. With
+ * `pinnedTo` (a note's links panel) only while it's still pinned to that note: by now it may be a line
+ * someone wrote, which the panel never meant to take out of the text.
+ */
+function trashLink(actor: NoteActor, id: number, opts: { pinnedTo?: number | null } = {}): LinkRow {
   const link = requireLink(actor, id, "edit");
+  if (opts.pinnedTo != null && link.pinned_note_id !== opts.pinnedTo) throw new HttpError(409, "That link isn't pinned to this note anymore");
   qLinks.trash.run(Date.now(), link.id);
   announceLinkChange(link, null);
   return link;
@@ -2503,17 +2506,21 @@ function restoreLink(actor: NoteActor, id: number): LinkRow {
   return row;
 }
 
-/** A link pinned to a note that has moved elsewhere since (or is gone) comes back as a plain saved link. */
+/**
+ * A link pinned to a note that has moved elsewhere since, is gone or in the trash, or already has this
+ * URL again (re-added, or written as a line) comes back as a plain saved link.
+ */
 function unpinIfAway(link: LinkRow): void {
   if (link.pinned_note_id === null) return;
   const note = one<NoteRow>(qNotes.any, link.pinned_note_id);
-  if (!note || pinIn(link, note) === null) qLinks.pin.run(null, link.id);
+  const away = !note || note.deleted_at !== null || pinIn(link, note) === null;
+  if (away || one(qLinks.otherInNote, link.pinned_note_id, link.url, link.id)) qLinks.pin.run(null, link.id);
 }
 
 /** The saved link a new 🔗 line takes: its URL pinned to this note, else a saved one in the place that no note claims. */
 function adoptableLink(noteId: number, url: string, place: LinkPlace): LinkRow | undefined {
-  const pinned = one<LinkRow>(qLinks.inNote, noteId, url);
-  if (pinned?.pinned_note_id === noteId) return pinned;
+  const pinned = one<LinkRow>(qLinks.pinnedUrl, noteId, url);
+  if (pinned) return pinned;
   const loose = one<LinkRow>(qLinks.sameUrl, url, place.project_id, place.owner_id);
   return loose && unclaimedLink(loose, null) ? loose : undefined;
 }
@@ -2558,6 +2565,8 @@ function reconcileNoteLinks(actor: NoteActor, noteId: number, place: Pick<LinkRo
     .filter((l) => l.deleted_at !== null && l.deleted_at > now - 10 * 60_000 && inPlace(l) && !claimed.has(l.id))
     .sort((a, b) => b.deleted_at! - a.deleted_at! || b.id - a.id);
   for (const line of [...fresh]) {
+    // The note's pinned link to this URL becomes the line (adoptableLink), not an older copy.
+    if (one(qLinks.pinnedUrl, noteId, line.url)) continue;
     for (const candidates of [removed, trashed]) {
       const i = candidates.findIndex((l) => l.url === line.url);
       if (i < 0) continue;
@@ -2639,7 +2648,7 @@ registerLinkRoutes({
   list: (user) => linksVisibleTo(user).map(toSavedLink),
   save: (user, input) => toSavedLink(saveLink(user, input).link),
   change: (user, id, change) => toSavedLink(changeLink(user, id, change)),
-  trash: trashLink,
+  trash: (user, id, pinnedTo) => trashLink(user, id, { pinnedTo }),
   restore: (user, id) => toSavedLink(restoreLink(user, id)),
 });
 

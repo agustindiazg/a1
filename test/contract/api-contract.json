@@ -7,6 +7,13 @@
         "response": {
           "ok": "boolean"
         }
+      },
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "ok": "boolean"
+        }
       }
     ],
     "DELETE /api/me": [
@@ -1413,6 +1420,20 @@
       }
     ],
     "POST /api/links/:id/restore": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "createdAt": "number",
+          "id": "number",
+          "noteId": "null",
+          "ownerId": "null",
+          "pinnedNoteId": "number",
+          "projectId": "number",
+          "title": "string",
+          "url": "string"
+        }
+      },
       {
         "status": 200,
         "request": null,

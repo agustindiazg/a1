@@ -186,11 +186,27 @@ public enum NoteLines {
     return found
   }
 
+  // A link's address may hold one level of parentheses: [Foo](https://en.wikipedia.org/wiki/Foo_(bar)).
   nonisolated(unsafe) static let inlineLink = try! NSRegularExpression(
-    pattern: #"(!?)\[([^\]\n]*)\]\((?:<(https?://[^\s>]+)>|(https?://[^\s)]+))(?:[ \t]+"[^"\n]*")?\)"#, options: .caseInsensitive)
+    pattern: #"(!?)\[([^\]\n]*)\]\((?:<(https?://[^\s>]+)>|(https?://(?:[^\s()]|\([^\s()]*\))+))(?:[ \t]+"[^"\n]*")?\)"#, options: .caseInsensitive)
   nonisolated(unsafe) static let autolink = try! NSRegularExpression(pattern: #"<(https?://[^\s>]+)>"#, options: .caseInsensitive)
   nonisolated(unsafe) static let bareURL = try! NSRegularExpression(pattern: #"https?://[^\s<>"'`]+"#, options: .caseInsensitive)
   nonisolated(unsafe) static let codeSpan = try! NSRegularExpression(pattern: #"`[^`\n]*`"#)
+
+  /// A URL as saved links store it (shared/note-lines.ts canonicalUrl: "https://Example.com" →
+  /// "https://example.com/"), or nil if it isn't an http(s) URL without credentials. Compare addresses by this.
+  public static func canonicalURL(_ value: String) -> String? {
+    guard let url = URL(string: value.trimmingCharacters(in: .whitespaces)),
+          var c = URLComponents(url: url, resolvingAgainstBaseURL: false),
+          let scheme = c.scheme?.lowercased(), scheme == "http" || scheme == "https",
+          let host = c.host, !host.isEmpty, c.user == nil, c.password == nil else { return nil }
+    c.scheme = scheme
+    c.host = host.lowercased()
+    if (scheme == "https" && c.port == 443) || (scheme == "http" && c.port == 80) { c.port = nil }
+    if c.percentEncodedPath.isEmpty { c.percentEncodedPath = "/" }
+    guard let out = c.string, out.count <= 4096 else { return nil }
+    return out
+  }
 
   /// A bare URL ends before the punctuation around it ("see https://a.dev/x." or "(https://a.dev)").
   static func trimBareURL(_ url: String) -> String {
@@ -201,43 +217,46 @@ public enum NoteLines {
     return out
   }
 
-  /// Blanks out every match of `regex` in `line`, handing each to `found` first (in order).
+  /// Blanks out every match of `regex` in `line` (same length, so positions hold), handing each to `found` first.
   static func takeMatches(_ regex: NSRegularExpression, in line: String, _ found: (NSTextCheckingResult, NSString) -> Void) -> String {
     let ns = line as NSString
     let matches = regex.matches(in: line, range: NSRange(location: 0, length: ns.length))
     for m in matches { found(m, ns) }
     let out = NSMutableString(string: line)
-    for m in matches.reversed() { out.replaceCharacters(in: m.range, with: " ") }
+    for m in matches.reversed() { out.replaceCharacters(in: m.range, with: String(repeating: " ", count: m.range.length)) }
     return out as String
   }
 
+  /// The addresses in one line, by position (web: lineUrls).
+  static func lineURLs(_ line: String) -> [(at: Int, url: String, title: String?)] {
+    var found: [(at: Int, url: String, title: String?)] = []
+    var rest = takeMatches(codeSpan, in: line) { _, _ in }
+    rest = takeMatches(inlineLink, in: rest) { m, ns in
+      guard m.range(at: 1).length == 0 else { return }
+      let urlRange = m.range(at: 3).location != NSNotFound ? m.range(at: 3) : m.range(at: 4)
+      let title = ns.substring(with: m.range(at: 2))
+        .replacingOccurrences(of: #"\\([\\\[\]])"#, with: "$1", options: .regularExpression)
+        .trimmingCharacters(in: .whitespaces)
+      found.append((m.range.location, ns.substring(with: urlRange), title.isEmpty ? nil : title))
+    }
+    rest = takeMatches(autolink, in: rest) { m, ns in found.append((m.range.location, ns.substring(with: m.range(at: 1)), nil)) }
+    _ = takeMatches(bareURL, in: rest) { m, ns in found.append((m.range.location, trimBareURL(ns.substring(with: m.range)), nil)) }
+    return found.sorted { $0.at < $1.at }
+  }
+
   /// The http(s) addresses in a note's text outside its 🔗 lines and code (shared/note-lines.ts
-  /// parseTextUrls): Markdown links (not images), `<https://…>` and bare URLs. Each once, first appearance first.
+  /// parseTextUrls): Markdown links (not images), `<https://…>` and bare URLs. Each once (as `canonicalURL`
+  /// gives it), first appearance first.
   public static func parseTextURLs(_ body: String) -> [TextURL] {
     let linkLines = Set(parseLinks(body).map(\.index))
     var found: [TextURL] = []
-    func add(_ url: String, _ title: String?) {
-      if let i = found.firstIndex(where: { $0.url == url }) {
-        if found[i].title == nil, let title { found[i].title = title }
-      } else {
-        found.append(TextURL(url: url, title: title))
-      }
-    }
     for (index, entry) in scan(body).enumerated() where !entry.inFence && !linkLines.contains(index) {
-      var rest = takeMatches(codeSpan, in: entry.line) { _, _ in }
-      rest = takeMatches(inlineLink, in: rest) { m, ns in
-        guard m.range(at: 1).length == 0 else { return }
-        let urlRange = m.range(at: 3).location != NSNotFound ? m.range(at: 3) : m.range(at: 4)
-        let title = ns.substring(with: m.range(at: 2))
-          .replacingOccurrences(of: #"\\([\\\[\]])"#, with: "$1", options: .regularExpression)
-          .trimmingCharacters(in: .whitespaces)
-        add(ns.substring(with: urlRange).trimmingCharacters(in: .whitespaces), title.isEmpty ? nil : title)
-      }
-      rest = takeMatches(autolink, in: rest) { m, ns in add(ns.substring(with: m.range(at: 1)), nil) }
-      _ = takeMatches(bareURL, in: rest) { m, ns in
-        let url = trimBareURL(ns.substring(with: m.range))
-        if url.count > "https://".count, httpURL.firstMatch(in: url, range: NSRange(location: 0, length: (url as NSString).length)) != nil {
-          add(url, nil)
+      for (_, raw, title) in lineURLs(entry.line) {
+        guard let url = canonicalURL(raw) else { continue }
+        if let i = found.firstIndex(where: { $0.url == url }) {
+          if found[i].title == nil, let title { found[i].title = title }
+        } else {
+          found.append(TextURL(url: url, title: title))
         }
       }
     }

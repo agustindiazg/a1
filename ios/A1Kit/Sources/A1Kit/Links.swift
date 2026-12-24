@@ -63,8 +63,11 @@ extension APIClient {
     return try await send("PATCH", "/api/links/\(id)", body: Body(projectId: projectId))
   }
 
-  public func deleteLink(id: LinkID) async throws {
-    try await sendIgnoringBody("DELETE", "/api/links/\(id)")
+  /// With `pinnedTo` (a note's links panel) the server refuses (409) unless it's still pinned to that note:
+  /// someone may have made it a line of the text meanwhile.
+  public func deleteLink(id: LinkID, pinnedTo noteId: NoteID? = nil) async throws {
+    let suffix = noteId.map { "?pinnedTo=\($0)" } ?? ""
+    try await sendIgnoringBody("DELETE", "/api/links/\(id)\(suffix)")
   }
 
   public func restoreLink(id: LinkID) async throws -> SavedLink {

@@ -3,7 +3,7 @@ import { Drawer, DrawerBackdrop, DrawerContent, DrawerHandle, DrawerTitle } from
 import { LinkIcon, PlusIcon, XIcon } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
-import { api } from "@/lib/api";
+import { api, ApiRequestError } from "@/lib/api";
 import { t, useLocale } from "@/lib/i18n";
 import { useCanSplitDetail, useIsMobile } from "@/lib/media";
 import { normalizeLinkInput, type NoteLinkGroups } from "@/lib/note-links";
@@ -11,7 +11,13 @@ import { useSidebarCollapsed } from "@/lib/sidebar";
 import { actions } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
-type PanelProps = { noteId: number; groups: NoteLinkGroups; open: boolean; onOpenChange: (open: boolean) => void };
+type PanelProps = {
+  noteId: number;
+  groups: NoteLinkGroups;
+  failed: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+};
 
 /** The header button that shows and hides a note's links panel, with how many links it has. */
 export function NoteLinksButton({
@@ -33,6 +39,7 @@ export function NoteLinksButton({
       <button
         type="button"
         aria-label={`${t("noteLinks.title", locale)}${count ? ` (${count})` : ""}`}
+        aria-expanded={open}
         data-note-links-toggle=""
         onClick={onToggle}
         className="ios-glass-icon-btn"
@@ -171,12 +178,13 @@ function AddLinkForm({ noteId }: { noteId: number }) {
   );
 }
 
-function NoteLinksContent({ noteId, groups }: { noteId: number; groups: NoteLinkGroups }) {
+function NoteLinksContent({ noteId, groups, failed }: { noteId: number; groups: NoteLinkGroups; failed: boolean }) {
   const locale = useLocale();
 
   async function remove(id: number) {
     try {
-      await api("DELETE", `/api/links/${id}`);
+      // Only while it's still pinned here: someone may have made it a line of the text meanwhile.
+      await api("DELETE", `/api/links/${id}?pinnedTo=${noteId}`);
       actions.invalidateLinks();
       toast(t("noteLinks.removed", locale), {
         action: {
@@ -188,8 +196,10 @@ function NoteLinksContent({ noteId, groups }: { noteId: number; groups: NoteLink
             ),
         },
       });
-    } catch {
-      toast.error(t("links.actionError", locale));
+    } catch (err) {
+      const moved = err instanceof ApiRequestError && err.status === 409;
+      if (moved) actions.invalidateLinks();
+      toast.error(t(moved ? "noteLinks.notPinned" : "links.actionError", locale));
     }
   }
 
@@ -197,7 +207,16 @@ function NoteLinksContent({ noteId, groups }: { noteId: number; groups: NoteLink
     <div className="flex min-h-0 flex-col gap-4">
       <AddLinkForm noteId={noteId} />
 
-      {groups.count === 0 && (
+      {failed && (
+        <p role="status" className="px-2 text-[13px] leading-snug text-muted-foreground">
+          {t("links.loadError", locale)}{" "}
+          <button type="button" className="underline" onClick={() => actions.invalidateLinks()}>
+            {t("links.retry", locale)}
+          </button>
+        </p>
+      )}
+
+      {groups.count === 0 && !failed && (
         <p className="px-2 text-[13px] leading-snug text-muted-foreground">{t("noteLinks.empty", locale)}</p>
       )}
 
@@ -235,7 +254,7 @@ function NoteLinksContent({ noteId, groups }: { noteId: number; groups: NoteLink
  * A note's links, beside its text: docked at the right when there's room, over the right edge on a
  * tighter desktop, and a bottom drawer on phones.
  */
-export function NoteLinksPanel({ noteId, groups, open, onOpenChange }: PanelProps) {
+export function NoteLinksPanel({ noteId, groups, failed, open, onOpenChange }: PanelProps) {
   const locale = useLocale();
   const isMobile = useIsMobile();
   const canSplit = useCanSplitDetail(useSidebarCollapsed());
@@ -266,7 +285,7 @@ export function NoteLinksPanel({ noteId, groups, open, onOpenChange }: PanelProp
             {t("noteLinks.title", locale)}
           </DrawerTitle>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-3 pb-6">
-            <NoteLinksContent noteId={noteId} groups={groups} />
+            <NoteLinksContent noteId={noteId} groups={groups} failed={failed} />
           </div>
         </DrawerContent>
       </Drawer>
@@ -289,7 +308,7 @@ export function NoteLinksPanel({ noteId, groups, open, onOpenChange }: PanelProp
         </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        <NoteLinksContent noteId={noteId} groups={groups} />
+        <NoteLinksContent noteId={noteId} groups={groups} failed={failed} />
       </div>
     </>
   );

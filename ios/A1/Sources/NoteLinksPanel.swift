@@ -8,6 +8,8 @@ struct NoteLinksPanel: View {
   @Environment(Nav.self) private var nav
   let noteId: NoteID
   let groups: NoteLinkGroups
+  /// Presented as a sheet (iPhone): the app's toast sits under it, so "Deshacer" shows in here.
+  var asSheet = false
 
   @State private var draft = ""
   @State private var pending = false
@@ -40,7 +42,10 @@ struct NoteLinksPanel: View {
       } header: {
         Text("Links").font(.headline).foregroundStyle(.primary).textCase(nil)
       } footer: {
-        if groups.count == 0 {
+        if store.linksFailed {
+          Button("No se pudieron cargar los links. Reintentar") { store.reloadLinks() }
+            .buttonStyle(.borderless)
+        } else if groups.count == 0 {
           Text("Pegá un link para guardarlo con esta nota. Los links que escribas en el texto también aparecen acá.")
         }
       }
@@ -61,6 +66,9 @@ struct NoteLinksPanel: View {
       }
     }
     .a1ListStyle()
+    .overlay(alignment: .bottom) {
+      if asSheet { ToastView().padding(.bottom, 12) }
+    }
     .accessibilityIdentifier("noteLinks.panel")
   }
 
@@ -81,7 +89,7 @@ struct NoteLinksPanel: View {
   }
 
   private func remove(_ id: LinkID) {
-    let undo = store.deleteLink(id)
+    let undo = store.deleteLink(id, pinnedTo: noteId)
     nav.show("Link quitado", actionTitle: "Deshacer", action: undo)
   }
 }

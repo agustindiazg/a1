@@ -39,7 +39,9 @@ export async function linkScenarios(ctx: Ctx, a: Account, projectId: number): Pr
   await rec.call(a.c, "POST /api/links", { url: "https://example.com/b" });
   // The note's links panel pins a link to it (Links.swift pinLink).
   const note = bodyOf(await rec.call<Note>(a.c, "POST /api/notes", { projectId, title: "Links note", body: "" }), "note for links");
-  bodyOf(await rec.call(a.c, "POST /api/links", { url: "https://example.com/pinned", noteId: note.id }), "pinned link");
+  const pinned = bodyOf(await rec.call<SavedLink>(a.c, "POST /api/links", { url: "https://example.com/pinned", noteId: note.id }), "pinned link");
+  bodyOf(await rec.call(a.c, `DELETE /api/links/${pinned.id}?pinnedTo=${note.id}`), "remove from the note's panel");
+  bodyOf(await rec.call(a.c, `POST /api/links/${pinned.id}/restore`), "undo the panel removal");
   await rec.call(a.c, "GET /api/links");
   await rec.call(a.c, `PATCH /api/links/${link.id}`, { projectId: null });
   bodyOf(await rec.call(a.c, `DELETE /api/links/${link.id}`), "delete link");

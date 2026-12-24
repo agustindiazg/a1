@@ -153,10 +153,26 @@ export function renderLinkLine(l: { indent: string; bullet: string; title: strin
 
 // ---------- other web addresses in the text ----------
 
+/**
+ * A URL as saved links store it (the URL parser's form: "https://Example.com" → "https://example.com/"),
+ * or null if it isn't an http(s) URL without credentials. Compare addresses by this, never as typed.
+ */
+export function canonicalUrl(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) return null;
+  return url.href.length > 4096 ? null : url.href;
+}
+
 /** A web address written in a note's text (not on a 🔗 line), with the words it was linked from, if any. */
 export type TextUrl = { url: string; title: string | null };
 
-const INLINE_LINK = /(!?)\[([^\]\n]*)\]\((?:<(https?:\/\/[^\s>]+)>|(https?:\/\/[^\s)]+))(?:[ \t]+"[^"\n]*")?\)/gi;
+// A link's address may hold one level of parentheses: [Foo](https://en.wikipedia.org/wiki/Foo_(bar)).
+const INLINE_LINK = /(!?)\[([^\]\n]*)\]\((?:<(https?:\/\/[^\s>]+)>|(https?:\/\/(?:[^\s()]|\([^\s()]*\))+))(?:[ \t]+"[^"\n]*")?\)/gi;
 const AUTOLINK = /<(https?:\/\/[^\s>]+)>/gi;
 const BARE_URL = /https?:\/\/[^\s<>"'`]+/gi;
 const CODE_SPAN = /`[^`\n]*`/g;
@@ -168,33 +184,42 @@ function trimBareUrl(url: string): string {
   return out;
 }
 
+type Found = { at: number; url: string; title: string | null };
+
+/** The addresses in one line, by position. Each match is blanked out (same length) before the next kind is looked for. */
+function lineUrls(line: string): Found[] {
+  const found: Found[] = [];
+  const blank = (m: string) => " ".repeat(m.length);
+  const rest = line
+    .replace(CODE_SPAN, blank)
+    .replace(INLINE_LINK, (m, ...[image, title, bracketed, plain, at]: (string | number | undefined)[]) => {
+      if (!image) found.push({ at: Number(at), url: String(bracketed ?? plain ?? ""), title: unescapeTitle(String(title ?? "")).trim() || null });
+      return blank(m);
+    })
+    .replace(AUTOLINK, (m, url: string, at: number) => {
+      found.push({ at, url, title: null });
+      return blank(m);
+    });
+  for (const m of rest.matchAll(BARE_URL)) found.push({ at: m.index, url: trimBareUrl(m[0]), title: null });
+  return found.sort((a, b) => a.at - b.at);
+}
+
 /**
  * The http(s) addresses in a note's text outside its 🔗 lines and code: Markdown links
- * (`[words](https://…)`, not images), `<https://…>` and bare URLs. Each address once, in order of first appearance.
+ * (`[words](https://…)`, not images), `<https://…>` and bare URLs. Each address once (as `canonicalUrl`
+ * gives it), in order of first appearance.
  */
 export function parseTextUrls(body: string): TextUrl[] {
   const linkLines = new Set(parseLinkLines(body).map((l) => l.index));
   const found = new Map<string, TextUrl>();
-  const add = (url: string, title: string | null) => {
-    const seen = found.get(url);
-    if (!seen) found.set(url, { url, title });
-    else if (!seen.title && title) seen.title = title;
-  };
   scanLines(body).forEach(({ line, inFence }, index) => {
     if (inFence || linkLines.has(index)) return;
-    const rest = line
-      .replace(CODE_SPAN, " ")
-      .replace(INLINE_LINK, (_m, ...[image, title, bracketed, plain]: (string | undefined)[]) => {
-        if (!image) add((bracketed ?? plain ?? "").trim(), unescapeTitle(title ?? "").trim() || null);
-        return " ";
-      })
-      .replace(AUTOLINK, (_m, url: string) => {
-        add(url, null);
-        return " ";
-      });
-    for (const m of rest.matchAll(BARE_URL)) {
-      const url = trimBareUrl(m[0]);
-      if (HTTP_URL.test(url) && url.length > "https://".length) add(url, null);
+    for (const { url: raw, title } of lineUrls(line)) {
+      const url = canonicalUrl(raw);
+      if (!url) continue;
+      const seen = found.get(url);
+      if (!seen) found.set(url, { url, title });
+      else if (!seen.title && title) seen.title = title;
     }
   });
   return [...found.values()];

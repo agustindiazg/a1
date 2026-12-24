@@ -593,15 +593,20 @@ struct NoteDetailView: View {
   #endif
   @FocusState private var titleFocused: Bool
 
-  private var linksShown: Binding<Bool> {
+  /// On an iPhone (compact width) the inspector is a sheet.
+  private var linksSheetMode: Bool {
     #if os(iOS)
-    if sizeClass == .compact { return $linksSheet }
+    return sizeClass == .compact
+    #else
+    return false
     #endif
-    return $linksDocked
   }
+
+  private var linksShown: Binding<Bool> { linksSheetMode ? $linksSheet : $linksDocked }
 
   var body: some View {
     let meta = store.notes[noteId] ?? loaded?.meta
+    let groups = store.noteLinks(noteId, body: bodyText) // once per update: the toolbar count and the panel
     Group {
       if missing {
         ContentUnavailableView("Esta nota ya no está disponible", systemImage: "note.text")
@@ -651,7 +656,7 @@ struct NoteDetailView: View {
     // Three fit next to Back on an iPhone: links, the rest in ⋯, and delete.
     .toolbar {
       ToolbarItemGroup(placement: .a1Trailing) {
-        let linkCount = store.noteLinks(noteId, body: bodyText).count
+        let linkCount = groups.count
         Button { linksShown.wrappedValue.toggle() } label: {
           HStack(spacing: 3) {
             Image(systemName: "link")
@@ -684,7 +689,7 @@ struct NoteDetailView: View {
       }
     }
     .inspector(isPresented: linksShown) {
-      NoteLinksPanel(noteId: noteId, groups: store.noteLinks(noteId, body: bodyText))
+      NoteLinksPanel(noteId: noteId, groups: groups, asSheet: linksSheetMode)
         .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)

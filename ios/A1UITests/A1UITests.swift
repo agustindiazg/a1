@@ -137,6 +137,22 @@ final class A1UITests: XCTestCase {
     shot("35-note-links-panel")
     // Saved with the note, not written into its text.
     XCTAssertFalse((editor.value as? String ?? "").contains("hotel.example.com"))
+
+    // Taken out with a swipe; "Deshacer" shows over the panel (on iPhone, inside its sheet) and brings it back.
+    let saved = app.staticTexts["hotel.example.com/booking"]
+    for _ in 0..<3 {
+      saved.swipeLeft()
+      if app.buttons["Quitar"].waitForExistence(timeout: 2) { break }
+    }
+    app.buttons["Quitar"].tap()
+    // The app's own toast is there too, under the sheet on an iPhone: one of them must be reachable.
+    let undos = app.buttons.matching(NSPredicate(format: "label == %@", "Deshacer"))
+    waitFor(undos.firstMatch)
+    shot("36-note-links-removed")
+    let undo = (0..<undos.count).map { undos.element(boundBy: $0) }.first { $0.isHittable }
+    XCTAssertNotNil(undo, "Deshacer can be tapped over the panel")
+    undo?.tap()
+    waitFor(app.staticTexts["hotel.example.com/booking"])
   }
 
   /// "+" → "Nota": a quick note in the project on screen, then "Privada" when there's no project on screen.

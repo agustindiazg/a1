@@ -17,9 +17,9 @@ export function noteLinkGroups(noteId: number, links: readonly SavedLink[], body
   return { saved, inText, count: saved.length + inText.length };
 }
 
-/** A pasted address without a scheme ("example.com/x") is meant as https. */
+/** A pasted address without "://" ("example.com/x", "localhost:3000") is meant as https (as in the Apple apps). */
 export function normalizeLinkInput(input: string): string {
   const trimmed = input.trim();
-  if (!trimmed || /^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return trimmed;
+  if (!trimmed || trimmed.includes("://")) return trimmed;
   return `https://${trimmed}`;
 }
