@@ -1034,6 +1034,24 @@ public final class AppStore {
     }
   }
 
+  /// Saves a URL with a note (its links panel). Throws so the field can show why (an invalid URL, say).
+  @discardableResult
+  public func pinLink(_ url: String, to noteId: NoteID) async throws -> SavedLink {
+    do {
+      let link = try await api.pinLink(url: url, noteId: noteId)
+      links = [link] + (links ?? []).filter { $0.id != link.id }
+      return link
+    } catch {
+      if case APIError.unauthorized = error { signedOutLocally() }
+      throw error
+    }
+  }
+
+  /// One note's links panel: its saved links and the other addresses in `body`.
+  public func noteLinks(_ noteId: NoteID, body: String) -> NoteLinkGroups {
+    NoteLinkGroups(noteId: noteId, links: visibleLinks, body: body)
+  }
+
   /// Sends links the Share extension couldn't (it was offline). One whose project is gone is saved
   /// privately instead; one the server refuses outright is dropped. Returns those still waiting on the network.
   public func sendPendingLinks(_ pending: [PendingLink]) async -> [PendingLink] {

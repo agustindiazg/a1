@@ -145,3 +145,48 @@ import Testing
     #expect(legacy.tagColors.isEmpty)
   }
 }
+
+/// Same cases as test/web-note-links.test.ts: the web and the apps list the same links for a note.
+@Suite struct NoteLinksTests {
+  @Test func textYieldsEachAddressOnceWithoutLinkLinesCodeOrImages() {
+    let body = [
+      "See https://a.dev/x. And (https://b.dev/wiki/Foo_(bar)) too.",
+      #"Read [the spec](https://c.dev/spec "Spec") and <https://d.dev>"#,
+      "- 🔗 [Saved](https://e.dev) ^l4",
+      "`https://code.dev` and ![chart](https://img.dev/p.png)",
+      "```",
+      "https://fenced.dev",
+      "```",
+      "again https://a.dev/x, [named](https://a.dev/x) and http:// alone",
+    ].joined(separator: "\n")
+    #expect(NoteLines.parseTextURLs(body) == [
+      TextURL(url: "https://a.dev/x", title: "named"),
+      TextURL(url: "https://b.dev/wiki/Foo_(bar)", title: nil),
+      TextURL(url: "https://c.dev/spec", title: "the spec"),
+      TextURL(url: "https://d.dev", title: nil),
+    ])
+  }
+
+  @Test func panelListsTheNotesSavedLinksThenAddressesOnlyInItsText() {
+    func link(_ id: Int, _ url: String, noteId: Int? = nil, pinnedNoteId: Int? = nil) -> SavedLink {
+      SavedLink(id: id, projectId: nil, ownerId: 1, url: url, title: url, noteId: noteId, pinnedNoteId: pinnedNoteId, createdAt: 0)
+    }
+    let links = [
+      link(1, "https://pinned.dev", pinnedNoteId: 7),
+      link(2, "https://line.dev", noteId: 7),
+      link(3, "https://other-note.dev", pinnedNoteId: 8),
+      link(4, "https://loose.dev"),
+    ]
+    let groups = NoteLinkGroups(noteId: 7, links: links, body: "https://line.dev and https://pinned.dev, https://loose.dev, https://fresh.dev")
+    #expect(groups.saved.map(\.id) == [1, 2])
+    #expect(groups.inText.map(\.url) == ["https://loose.dev", "https://fresh.dev"])
+    #expect(groups.count == 4)
+  }
+
+  @Test func decodesPinnedNoteIdAndOlderServersWithoutIt() throws {
+    let pinned = #"{"id":1,"projectId":null,"ownerId":1,"url":"https://a.dev","title":"a.dev","noteId":null,"pinnedNoteId":7,"createdAt":1}"#
+    #expect(try JSONDecoder().decode(SavedLink.self, from: Data(pinned.utf8)).pinnedNoteId == 7)
+    let older = #"{"id":1,"projectId":null,"ownerId":1,"url":"https://a.dev","title":"a.dev","noteId":null,"createdAt":1}"#
+    #expect(try JSONDecoder().decode(SavedLink.self, from: Data(older.utf8)).pinnedNoteId == nil)
+  }
+}

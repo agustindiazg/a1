@@ -260,7 +260,7 @@
             "id": "number",
             "noteId": "null",
             "ownerId": "null | number",
-            "pinnedNoteId": "null",
+            "pinnedNoteId": "null | number",
             "projectId": "null | number",
             "title": "string",
             "url": "string"
@@ -1374,6 +1374,23 @@
       {
         "status": 201,
         "request": {
+          "noteId": "number",
+          "url": "string"
+        },
+        "response": {
+          "createdAt": "number",
+          "id": "number",
+          "noteId": "null",
+          "ownerId": "null",
+          "pinnedNoteId": "number",
+          "projectId": "number",
+          "title": "string",
+          "url": "string"
+        }
+      },
+      {
+        "status": 201,
+        "request": {
           "projectId": "number",
           "tags": [
             "string"
@@ -1510,6 +1527,31 @@
           "parentId": "null",
           "position": "number",
           "projectId": "null",
+          "revision": "number",
+          "title": "string",
+          "updatedAt": "number",
+          "updatedBy": "number",
+          "updatedVia": "null"
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "body": "string",
+          "projectId": "number",
+          "title": "string"
+        },
+        "response": {
+          "body": "string",
+          "createdAt": "number",
+          "createdBy": "number",
+          "excerpt": "string",
+          "icon": "null",
+          "id": "number",
+          "ownerId": "null",
+          "parentId": "null",
+          "position": "number",
+          "projectId": "number",
           "revision": "number",
           "title": "string",
           "updatedAt": "number",

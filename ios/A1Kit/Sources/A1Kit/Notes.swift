@@ -81,6 +81,17 @@ public struct LinkLine: Equatable, Sendable {
   public var id: LinkID?
 }
 
+/// A web address written in a note's text (not on a 🔗 line), with the words it was linked from, if any.
+public struct TextURL: Equatable, Sendable {
+  public var url: String
+  public var title: String?
+
+  public init(url: String, title: String?) {
+    self.url = url
+    self.title = title
+  }
+}
+
 public enum NoteLines {
   nonisolated(unsafe) static let linkLine = try! NSRegularExpression(pattern: #"^(\s*)([-*+])[ \t]+🔗\x{FE0F}?[ \t]*(.*)$"#)
   nonisolated(unsafe) static let trailingLinkId = try! NSRegularExpression(pattern: #"[ \t]*\^l(\d+)[ \t]*$"#)
@@ -171,6 +182,64 @@ public enum NoteLines {
       if url.hasPrefix("<"), url.hasSuffix(">") { url = String(url.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces) }
       guard httpURL.firstMatch(in: url, range: NSRange(location: 0, length: (url as NSString).length)) != nil else { continue }
       found.append(LinkLine(index: index, title: title, url: url, id: id))
+    }
+    return found
+  }
+
+  nonisolated(unsafe) static let inlineLink = try! NSRegularExpression(
+    pattern: #"(!?)\[([^\]\n]*)\]\((?:<(https?://[^\s>]+)>|(https?://[^\s)]+))(?:[ \t]+"[^"\n]*")?\)"#, options: .caseInsensitive)
+  nonisolated(unsafe) static let autolink = try! NSRegularExpression(pattern: #"<(https?://[^\s>]+)>"#, options: .caseInsensitive)
+  nonisolated(unsafe) static let bareURL = try! NSRegularExpression(pattern: #"https?://[^\s<>"'`]+"#, options: .caseInsensitive)
+  nonisolated(unsafe) static let codeSpan = try! NSRegularExpression(pattern: #"`[^`\n]*`"#)
+
+  /// A bare URL ends before the punctuation around it ("see https://a.dev/x." or "(https://a.dev)").
+  static func trimBareURL(_ url: String) -> String {
+    var out = url.replacingOccurrences(of: #"[.,;:!?'"*_~]+$"#, with: "", options: .regularExpression)
+    while out.hasSuffix(")"), out.filter({ $0 == "(" }).count < out.filter({ $0 == ")" }).count {
+      out = String(out.dropLast()).replacingOccurrences(of: #"[.,;:!?]+$"#, with: "", options: .regularExpression)
+    }
+    return out
+  }
+
+  /// Blanks out every match of `regex` in `line`, handing each to `found` first (in order).
+  static func takeMatches(_ regex: NSRegularExpression, in line: String, _ found: (NSTextCheckingResult, NSString) -> Void) -> String {
+    let ns = line as NSString
+    let matches = regex.matches(in: line, range: NSRange(location: 0, length: ns.length))
+    for m in matches { found(m, ns) }
+    let out = NSMutableString(string: line)
+    for m in matches.reversed() { out.replaceCharacters(in: m.range, with: " ") }
+    return out as String
+  }
+
+  /// The http(s) addresses in a note's text outside its 🔗 lines and code (shared/note-lines.ts
+  /// parseTextUrls): Markdown links (not images), `<https://…>` and bare URLs. Each once, first appearance first.
+  public static func parseTextURLs(_ body: String) -> [TextURL] {
+    let linkLines = Set(parseLinks(body).map(\.index))
+    var found: [TextURL] = []
+    func add(_ url: String, _ title: String?) {
+      if let i = found.firstIndex(where: { $0.url == url }) {
+        if found[i].title == nil, let title { found[i].title = title }
+      } else {
+        found.append(TextURL(url: url, title: title))
+      }
+    }
+    for (index, entry) in scan(body).enumerated() where !entry.inFence && !linkLines.contains(index) {
+      var rest = takeMatches(codeSpan, in: entry.line) { _, _ in }
+      rest = takeMatches(inlineLink, in: rest) { m, ns in
+        guard m.range(at: 1).length == 0 else { return }
+        let urlRange = m.range(at: 3).location != NSNotFound ? m.range(at: 3) : m.range(at: 4)
+        let title = ns.substring(with: m.range(at: 2))
+          .replacingOccurrences(of: #"\\([\\\[\]])"#, with: "$1", options: .regularExpression)
+          .trimmingCharacters(in: .whitespaces)
+        add(ns.substring(with: urlRange).trimmingCharacters(in: .whitespaces), title.isEmpty ? nil : title)
+      }
+      rest = takeMatches(autolink, in: rest) { m, ns in add(ns.substring(with: m.range(at: 1)), nil) }
+      _ = takeMatches(bareURL, in: rest) { m, ns in
+        let url = trimBareURL(ns.substring(with: m.range))
+        if url.count > "https://".count, httpURL.firstMatch(in: url, range: NSRange(location: 0, length: (url as NSString).length)) != nil {
+          add(url, nil)
+        }
+      }
     }
     return found
   }
