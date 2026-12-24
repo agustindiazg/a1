@@ -102,7 +102,7 @@ private struct NoteLinkRow: View {
   let onRemove: (() -> Void)?
 
   private var host: String {
-    guard let parts = URL(string: url), let host = parts.host() else { return url }
+    guard let parts = NoteLines.openableURL(url), let host = parts.host() else { return url }
     let path = parts.path()
     return path.isEmpty || path == "/" ? host : host + path
   }
@@ -110,7 +110,7 @@ private struct NoteLinkRow: View {
   var body: some View {
     HStack(spacing: 10) {
       Button {
-        if let target = URL(string: url) { openURL(target) }
+        if let target = NoteLines.openableURL(url) { openURL(target) }
       } label: {
         HStack(spacing: 10) {
           LinkGlyph()
@@ -142,7 +142,7 @@ private struct NoteLinkRow: View {
       }
     }
     .contextMenu {
-      if let target = URL(string: url) {
+      if let target = NoteLines.openableURL(url) {
         Button("Abrir link", systemImage: "safari") { openURL(target) }
         ShareLink(item: target) { Label("Compartir", systemImage: "square.and.arrow.up") }
       }

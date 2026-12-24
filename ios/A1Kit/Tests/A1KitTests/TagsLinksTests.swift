@@ -227,6 +227,8 @@ import Testing
     ("http://a.dev:80/p", "http://a.dev/p"),
     ("https://[::1]:8080/x", "https://[::1]:8080/x"),
     ("https://a.dev/O'Reilly", "https://a.dev/O'Reilly"),
+      (#"https://a.dev/a\b"#, "https://a.dev/a/b"),
+      (#"https://a.dev\x"#, "https://a.dev/x"),
       ("https://user:pw@a.dev/", nil),
       ("ftp://a.dev/", nil),
     ]
@@ -236,6 +238,22 @@ import Testing
   @Test func anApostropheStaysInABareAddressAndABadgesImageIsNotListed() {
     let body = "Read https://a.dev/O'Reilly' and [![build](https://img.dev/b.svg)](https://ci.dev/run)"
     #expect(NoteLines.parseTextURLs(body).map(\.url) == ["https://a.dev/O'Reilly", "https://ci.dev/run"])
+  }
+
+  @Test func quotesAndEmphasisInsideParenthesesStayOutAndLongRunsParseFast() {
+    let body = "fetch('https://a.dev/x') and ('https://b.dev') and (**https://c.dev/x**)"
+    #expect(NoteLines.parseTextURLs(body).map(\.url) == ["https://a.dev/x", "https://b.dev/", "https://c.dev/x"])
+    let started = Date()
+    #expect(NoteLines.parseTextURLs("https://d.dev/" + String(repeating: ")", count: 20_000)).map(\.url) == ["https://d.dev/"])
+    #expect(Date().timeIntervalSince(started) < 2)
+  }
+
+  /// Opening or sharing keeps the escapes a stored address has; Foundation alone would turn "%20" into "%2520".
+  @Test func aStoredAddressOpensWithItsEscapesKept() {
+    #expect(NoteLines.openableURL("https://a.dev/?filter[name]=John%20Doe")?.absoluteString == "https://a.dev/?filter%5Bname%5D=John%20Doe")
+    #expect(NoteLines.openableURL("https://a.dev/a|b%20c#x y")?.absoluteString == "https://a.dev/a%7Cb%20c#x%20y")
+    #expect(NoteLines.openableURL("https://[::1]:8080/x?q=1")?.absoluteString == "https://[::1]:8080/x?q=1")
+    #expect(NoteLines.openableURL("https://example.com/mi%20a%C3%B1o")?.absoluteString == "https://example.com/mi%20a%C3%B1o")
   }
 
   @Test func decodesPinnedNoteIdAndOlderServersWithoutIt() throws {

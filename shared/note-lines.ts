@@ -179,9 +179,25 @@ const CODE_SPAN = /`[^`\n]*`/g;
 
 /** A bare URL ends before the punctuation around it ("see https://a.dev/x." or "(https://a.dev)"). */
 function trimBareUrl(url: string): string {
-  let out = url.replace(/[.,;:!?'"*_~]+$/, "");
-  while (out.endsWith(")") && out.split("(").length < out.split(")").length) out = out.slice(0, -1).replace(/[.,;:!?]+$/, "");
-  return out;
+  const punctuation = ".,;:!?'\"*_~";
+  let end = url.length;
+  const trim = () => {
+    while (end > 0 && punctuation.includes(url.charAt(end - 1))) end--;
+  };
+  trim();
+  let open = 0;
+  let close = 0;
+  for (let i = 0; i < end; i++) {
+    if (url[i] === "(") open++;
+    else if (url[i] === ")") close++;
+  }
+  // One pass from the end: an unmatched ")" closes the text around the URL.
+  while (end > 0 && url[end - 1] === ")" && open < close) {
+    end--;
+    close--;
+    trim();
+  }
+  return url.slice(0, end);
 }
 
 type Found = { at: number; url: string; title: string | null };

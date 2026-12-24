@@ -339,3 +339,29 @@ test("a 🔗 line that takes a pinned URL leaves one link: edited in the text or
   await owner.c("POST", `/api/links/${line.id}/restore`);
   assert.equal((await inNote("https://example.test/four")).length, 1);
 });
+
+test("a line's link that no longer belongs to its note leaves the note's pins alone", async () => {
+  const { owner, member, projectId } = await shared("np_away");
+  const elsewhere = (await owner.c<Project>("POST", "/api/projects", { name: "Elsewhere" })).body;
+  const created = (await owner.c<Note>("POST", "/api/notes", { projectId, title: "Away" })).body;
+  const url = "https://example.test/away";
+
+  // Deleted while the note was shared, its URL pinned once the note went private, then brought back by a member.
+  await owner.c("PATCH", `/api/notes/${created.id}`, { append: `- 🔗 ${url}` });
+  const line = await linkWhere(owner.c, (l) => l.url === url);
+  assert.equal((await owner.c("DELETE", `/api/links/${line.id}`)).status, 200);
+  assert.equal((await owner.c("PATCH", `/api/notes/${created.id}`, { projectId: null })).status, 200);
+  const privatePin = (await pin(owner.c, created.id, url)).body;
+  const restored = await member.c<SavedLink>("POST", `/api/links/${line.id}/restore`);
+  assert.equal(restored.status, 200);
+  assert.equal(restored.body.noteId, null, "back in the project, no longer the private note's line");
+  assert.equal((await linkWhere(owner.c, (l) => l.id === privatePin.id)).pinnedNoteId, created.id);
+
+  // Moved out of the note's place and re-pointed onto a pinned URL in one change.
+  await owner.c("PATCH", `/api/notes/${created.id}`, { append: "- 🔗 https://example.test/line" });
+  const second = await linkWhere(owner.c, (l) => l.url === "https://example.test/line");
+  const kept = (await pin(owner.c, created.id, "https://example.test/kept")).body;
+  const moved = await owner.c<SavedLink>("PATCH", `/api/links/${second.id}`, { projectId: elsewhere.id, url: "https://example.test/kept" });
+  assert.equal(moved.body.noteId, null);
+  assert.equal((await linkWhere(owner.c, (l) => l.id === kept.id)).pinnedNoteId, created.id);
+});

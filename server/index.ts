@@ -2474,7 +2474,12 @@ function changeLink(actor: NoteActor, id: number, change: LinkChange): LinkRow {
   const after = one<LinkRow>(qLinks.update, projectId, ownerId, url, title, before.note_id, pinAfterChange(before, { project_id: projectId, owner_id: ownerId }, url), before.id)!;
   unpinLineTwins(after);
   announceLinkChange(before, after);
-  return after;
+  return reread(after);
+}
+
+/** A link as its note left it after announceLinkChange (a line moved elsewhere leaves the note). */
+function reread(link: LinkRow): LinkRow {
+  return one<LinkRow>(qLinks.any, link.id) ?? link;
 }
 
 /**
@@ -2482,7 +2487,10 @@ function changeLink(actor: NoteActor, id: number, change: LinkChange): LinkRow {
  * pinned to the same note with it stops being pinned and stays saved as a plain link.
  */
 function unpinLineTwins(link: LinkRow): void {
-  if (link.note_id !== null && link.deleted_at === null) qLinks.unpinUrl.run(link.note_id, link.url, link.id);
+  if (link.note_id === null || link.deleted_at !== null) return;
+  // Only while it stays the note's line: moved out of the note's place, syncNoteLinks takes it out of the note.
+  const note = one<NoteRow>(qNotes.live, link.note_id);
+  if (note && note.project_id === link.project_id && note.owner_id === link.owner_id) qLinks.unpinUrl.run(note.id, link.url, link.id);
 }
 
 /** The note a changed link stays pinned to: none once it's out of the note's place, or its new URL is already the note's. */
@@ -2498,7 +2506,7 @@ function pinAfterChange(before: LinkRow, place: LinkPlace, url: string): number 
  */
 function trashLink(actor: NoteActor, id: number, opts: { pinnedTo?: number | null } = {}): LinkRow {
   const link = requireLink(actor, id, "edit");
-  if (opts.pinnedTo != null && link.pinned_note_id !== opts.pinnedTo) throw new HttpError(409, "That link isn't pinned to this note anymore");
+  if (opts.pinnedTo != null && link.pinned_note_id !== opts.pinnedTo) throw new HttpError(409, "That link isn't saved in this note's links anymore");
   qLinks.trash.run(Date.now(), link.id);
   announceLinkChange(link, null);
   return link;
@@ -2515,7 +2523,7 @@ function restoreLink(actor: NoteActor, id: number): LinkRow {
   const row = one<LinkRow>(qLinks.any, existing.id)!;
   unpinLineTwins(row);
   announceLinkChange(null, row);
-  return row;
+  return reread(row);
 }
 
 /**

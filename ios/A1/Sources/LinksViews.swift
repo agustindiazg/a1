@@ -201,7 +201,7 @@ struct LinkRow: View {
     .accessibilityIdentifier("link.\(link.id)")
     .swipeToDelete { deleteLinkWithUndo(link.id) }
     .contextMenu {
-      if let url = URL(string: link.url) {
+      if let url = NoteLines.openableURL(link.url) {
         Button("Abrir link", systemImage: "safari") { openURL(url) }
         ShareLink(item: url) { Label("Compartir", systemImage: "square.and.arrow.up") }
       }
@@ -435,7 +435,7 @@ struct LinkDetailSheet: View {
           }
         }
         .padding(.vertical, 2)
-        if let url = URL(string: link.url) {
+        if let url = NoteLines.openableURL(link.url) {
           Button("Abrir link", systemImage: "safari") { openURL(url) }
           ShareLink(item: url) { Label("Compartir", systemImage: "square.and.arrow.up") }
         }

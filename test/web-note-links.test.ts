@@ -115,6 +115,8 @@ const CANONICAL: [string, string | null][] = [
   ["http://a.dev:80/p", "http://a.dev/p"],
   ["https://[::1]:8080/x", "https://[::1]:8080/x"],
   ["https://a.dev/O'Reilly", "https://a.dev/O'Reilly"],
+  ["https://a.dev/a\\b", "https://a.dev/a/b"],
+  ["https://a.dev\\x", "https://a.dev/x"],
   ["https://user:pw@a.dev/", null],
   ["ftp://a.dev/", null],
 ];
@@ -130,4 +132,18 @@ test("an apostrophe stays in a bare address, and a badge's image isn't listed as
     ),
     ["https://a.dev/O'Reilly", "https://ci.dev/run"],
   );
+});
+
+test("quotes and emphasis around a bare address inside parentheses stay out of it, and long runs of ) parse fast", () => {
+  const body = "fetch('https://a.dev/x') and ('https://b.dev') and (**https://c.dev/x**)";
+  assert.deepEqual(
+    parseTextUrls(body).map((u) => u.url),
+    ["https://a.dev/x", "https://b.dev/", "https://c.dev/x"],
+  );
+  const started = Date.now();
+  assert.deepEqual(
+    parseTextUrls(`https://d.dev/${")".repeat(100_000)}`).map((u) => u.url),
+    ["https://d.dev/"],
+  );
+  assert.ok(Date.now() - started < 1000, "trimming is linear");
 });

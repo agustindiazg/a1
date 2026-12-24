@@ -213,13 +213,37 @@ public enum NoteLines {
       guard let n = Int((authority as NSString).substring(with: hm.range(at: 2))), n <= 65535 else { return nil }
       if !(scheme == "https" && n == 443) && !(scheme == "http" && n == 80) { port = ":\(n)" }
     }
-    var out = "\(scheme)://\(host)\(port)\(percentEncoded(resolvingDots(part(3) ?? ""), pathSet))"
+    let path = (part(3) ?? "").replacingOccurrences(of: "\\", with: "/") // http(s) URLs read "\" as "/"
+    var out = "\(scheme)://\(host)\(port)\(percentEncoded(resolvingDots(path), pathSet))"
     if let query = part(4) { out += "?" + percentEncoded(String(query.dropFirst()), querySet) }
     if let fragment = part(5) { out += "#" + percentEncoded(String(fragment.dropFirst()), fragmentSet) }
     return out.count <= 4096 ? out : nil
   }
 
-  nonisolated(unsafe) static let urlParts = try! NSRegularExpression(pattern: #"^(https?)://([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$"#, options: .caseInsensitive)
+  /// A stored address (see canonicalURL) to open or share. Foundation's `URL(string:)` would re-encode
+  /// the escapes already in it ("?q[a]=b%20c" → "q%5Ba%5D=b%2520c"); this escapes only what it can't take.
+  public static func openableURL(_ stored: String) -> URL? {
+    let ns = stored as NSString
+    guard let m = urlParts.firstMatch(in: stored, range: NSRange(location: 0, length: ns.length)) else { return URL(string: stored) }
+    let authority = "\(ns.substring(with: m.range(at: 1)))://\(ns.substring(with: m.range(at: 2)))"
+    let rest = ns.substring(from: m.range(at: 2).location + m.range(at: 2).length)
+    let fragmentAt = rest.firstIndex(of: "#")
+    var out = authority + uriEscaped(String(rest[..<(fragmentAt ?? rest.endIndex)]))
+    if let fragmentAt { out += "#" + uriEscaped(String(rest[rest.index(after: fragmentAt)...])) }
+    return URL(string: out, encodingInvalidCharacters: false) ?? URL(string: stored)
+  }
+
+  static let uriAllowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@/?%".utf8)
+
+  static func uriEscaped(_ s: String) -> String {
+    var out = ""
+    for byte in s.utf8 {
+      if uriAllowed.contains(byte) { out.unicodeScalars.append(Unicode.Scalar(byte)) } else { out += String(format: "%%%02X", byte) }
+    }
+    return out
+  }
+
+  nonisolated(unsafe) static let urlParts = try! NSRegularExpression(pattern: #"^(https?)://([^/\\?#]*)([^?#]*)(\?[^#]*)?(#.*)?$"#, options: .caseInsensitive)
   nonisolated(unsafe) static let hostPort = try! NSRegularExpression(pattern: #"^(\[[^\]]*\]|[^:\[\]]*)(?::(\d*))?$"#)
   // What the URL standard percent-encodes (besides controls, space and non-ASCII) in each part.
   static let pathSet = Set("\"#<>?`{}".utf8)
@@ -259,11 +283,19 @@ public enum NoteLines {
 
   /// A bare URL ends before the punctuation around it ("see https://a.dev/x." or "(https://a.dev)").
   static func trimBareURL(_ url: String) -> String {
-    var out = url.replacingOccurrences(of: #"[.,;:!?'"*_~]+$"#, with: "", options: .regularExpression)
-    while out.hasSuffix(")"), out.filter({ $0 == "(" }).count < out.filter({ $0 == ")" }).count {
-      out = String(out.dropLast()).replacingOccurrences(of: #"[.,;:!?]+$"#, with: "", options: .regularExpression)
+    let chars = Array(url)
+    var end = chars.count
+    func trim() { while end > 0, ".,;:!?'\"*_~".contains(chars[end - 1]) { end -= 1 } }
+    trim()
+    let open = chars[..<end].filter { $0 == "(" }.count
+    var close = chars[..<end].filter { $0 == ")" }.count
+    // One pass from the end: an unmatched ")" closes the text around the URL.
+    while end > 0, chars[end - 1] == ")", open < close {
+      end -= 1
+      close -= 1
+      trim()
     }
-    return out
+    return String(chars[..<end])
   }
 
   /// Blanks out every match of `regex` in `line` (same length, so positions hold), handing each to `found` first.

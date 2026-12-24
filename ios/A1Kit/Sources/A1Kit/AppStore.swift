@@ -1104,7 +1104,7 @@ public final class AppStore {
       } catch APIError.http(409, _) where noteId != nil {
         links = before
         reloadLinks()
-        let reason = "Ese link ahora está en el texto de la nota: quitalo desde ahí."
+        let reason = "Ese link cambió: puede que ahora esté en el texto de la nota o en otro lugar."
         if let refused { refused(reason) } else { lastError = reason }
         return false
       } catch {
