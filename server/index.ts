@@ -2309,6 +2309,8 @@ const qLinks = {
   /** The live link to this URL pinned to the note. */
   pinnedUrl: db.prepare("SELECT * FROM links WHERE pinned_note_id = ? AND url = ? AND deleted_at IS NULL ORDER BY id LIMIT 1"),
   pin: db.prepare("UPDATE links SET pinned_note_id = ? WHERE id = ? RETURNING *"),
+  /** Unpins the note's other live links (not ?3) to this URL. */
+  unpinUrl: db.prepare("UPDATE links SET pinned_note_id = NULL WHERE pinned_note_id = ? AND url = ? AND id <> ? AND deleted_at IS NULL"),
   movePinned: db.prepare("UPDATE links SET project_id = ?, owner_id = ? WHERE pinned_note_id = ? AND deleted_at IS NULL"),
 };
 
@@ -2470,8 +2472,17 @@ function changeLink(actor: NoteActor, id: number, change: LinkChange): LinkRow {
   const title = change.title !== undefined ? linkTitle(change.title, url) : before.title;
   if (projectId === before.project_id && ownerId === before.owner_id && url === before.url && title === before.title) return before;
   const after = one<LinkRow>(qLinks.update, projectId, ownerId, url, title, before.note_id, pinAfterChange(before, { project_id: projectId, owner_id: ownerId }, url), before.id)!;
+  unpinLineTwins(after);
   announceLinkChange(before, after);
   return after;
+}
+
+/**
+ * One link per URL in a note: when a 🔗 line's link has a URL (edited, re-pointed, restored), a link
+ * pinned to the same note with it stops being pinned and stays saved as a plain link.
+ */
+function unpinLineTwins(link: LinkRow): void {
+  if (link.note_id !== null && link.deleted_at === null) qLinks.unpinUrl.run(link.note_id, link.url, link.id);
 }
 
 /** The note a changed link stays pinned to: none once it's out of the note's place, or its new URL is already the note's. */
@@ -2502,6 +2513,7 @@ function restoreLink(actor: NoteActor, id: number): LinkRow {
   qLinks.untrash.run(existing.id);
   unpinIfAway(existing);
   const row = one<LinkRow>(qLinks.any, existing.id)!;
+  unpinLineTwins(row);
   announceLinkChange(null, row);
   return row;
 }
@@ -2594,6 +2606,7 @@ function reconcileNoteLinks(actor: NoteActor, noteId: number, place: Pick<LinkRo
       if (!inPlace(link)) requireLinkContainer(actor, link.project_id); // the note moved and takes it along
       qLinks.update.run(place.project_id, place.owner_id, line.url, title, noteId, null, linkId);
       if (link.deleted_at !== null) qLinks.untrash.run(linkId);
+      qLinks.unpinUrl.run(noteId, line.url, linkId); // see unpinLineTwins
     }
     if (line.id !== linkId || line.title === null) lineEdits.set(line.index, renderLinkLine({ ...line, title, id: linkId }));
   }

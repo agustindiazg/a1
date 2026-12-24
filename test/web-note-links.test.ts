@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseTextUrls } from "../shared/note-lines.ts";
+import { canonicalUrl, parseTextUrls } from "../shared/note-lines.ts";
 import { normalizeLinkInput, noteLinkGroups } from "../web/src/lib/note-links.ts";
 import type { SavedLink } from "../shared/types.ts";
 
@@ -93,4 +93,41 @@ test("a pasted address without a scheme is meant as https, ports included", () =
   assert.equal(normalizeLinkInput(" hotel.example.com/booking "), "https://hotel.example.com/booking");
   assert.equal(normalizeLinkInput("localhost:3000/x"), "https://localhost:3000/x");
   assert.equal(normalizeLinkInput("http://a.dev"), "http://a.dev");
+  assert.equal(normalizeLinkInput("a.dev/?next=https://b.dev"), "https://a.dev/?next=https://b.dev");
+});
+
+// The same cases are in ios/A1Kit/Tests/A1KitTests/TagsLinksTests.swift: the Apple apps must store addresses the same way.
+const CANONICAL: [string, string | null][] = [
+  ["https://example.com/?filter[a]=1", "https://example.com/?filter[a]=1"],
+  ["https://example.com/mi%20año", "https://example.com/mi%20a%C3%B1o"],
+  ["https://example.com/a?q=x|y", "https://example.com/a?q=x|y"],
+  ["https://example.com/a/../b", "https://example.com/b"],
+  ["https://example.com/a^b", "https://example.com/a^b"],
+  ["https://example.com/a{b}`c", "https://example.com/a%7Bb%7D%60c"],
+  ["https://example.com/a?q=it's<b>", "https://example.com/a?q=it%27s%3Cb%3E"],
+  ["https://example.com/a#fr ag`x", "https://example.com/a#fr%20ag%60x"],
+  ["HTTPS://Example.COM:443/./x/./y/..", "https://example.com/x/"],
+  ["https://example.com:0443", "https://example.com/"],
+  ["https://example.com/%7e/~x", "https://example.com/%7e/~x"],
+  ["https://example.com/a/%2e%2E/b", "https://example.com/b"],
+  ["https://example.com/x?", "https://example.com/x?"],
+  ["https://example.com/x#", "https://example.com/x#"],
+  ["http://a.dev:80/p", "http://a.dev/p"],
+  ["https://[::1]:8080/x", "https://[::1]:8080/x"],
+  ["https://a.dev/O'Reilly", "https://a.dev/O'Reilly"],
+  ["https://user:pw@a.dev/", null],
+  ["ftp://a.dev/", null],
+];
+
+test("addresses are stored the way the URL standard writes them", () => {
+  for (const [input, stored] of CANONICAL) assert.equal(canonicalUrl(input), stored, input);
+});
+
+test("an apostrophe stays in a bare address, and a badge's image isn't listed as a link", () => {
+  assert.deepEqual(
+    parseTextUrls("Read https://a.dev/O'Reilly' and [![build](https://img.dev/b.svg)](https://ci.dev/run)").map(
+      (u) => u.url,
+    ),
+    ["https://a.dev/O'Reilly", "https://ci.dev/run"],
+  );
 });

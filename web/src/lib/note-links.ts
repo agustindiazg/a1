@@ -20,6 +20,7 @@ export function noteLinkGroups(noteId: number, links: readonly SavedLink[], body
 /** A pasted address without "://" ("example.com/x", "localhost:3000") is meant as https (as in the Apple apps). */
 export function normalizeLinkInput(input: string): string {
   const trimmed = input.trim();
-  if (!trimmed || trimmed.includes("://")) return trimmed;
+  // "a.dev/?next=https://b.dev" has no scheme of its own: only a leading "name://" counts.
+  if (!trimmed || /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return trimmed;
   return `https://${trimmed}`;
 }

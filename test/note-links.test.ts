@@ -312,3 +312,30 @@ test("the links panel takes out only a link still pinned to the note, never a li
   await owner.c("DELETE", `/api/notes/${created.id}`);
   assert.equal((await owner.c<SavedLink>("POST", `/api/links/${loose.id}/restore`)).body.pinnedNoteId, null);
 });
+
+test("a 🔗 line that takes a pinned URL leaves one link: edited in the text or in Links, or brought back", async () => {
+  const { owner, projectId } = await shared("np_twins");
+  const created = (await owner.c<Note>("POST", "/api/notes", { projectId, title: "Twins" })).body;
+  const inNote = async (url: string) => (await links(owner.c)).filter((l) => l.url === url && (l.noteId === created.id || l.pinnedNoteId === created.id));
+
+  // A line edited in the text onto a pinned URL: the pin steps aside, still saved.
+  await owner.c("PATCH", `/api/notes/${created.id}`, { append: "- 🔗 https://example.test/one" });
+  const pinned = (await pin(owner.c, created.id, "https://example.test/two")).body;
+  const current = await note(owner.c, created.id);
+  await owner.c("PATCH", `/api/notes/${created.id}`, { body: current.body.replace("example.test/one", "example.test/two"), baseRevision: current.revision });
+  assert.equal((await inNote("https://example.test/two")).length, 1);
+  assert.equal((await linkWhere(owner.c, (l) => l.id === pinned.id)).pinnedNoteId, null);
+
+  // A line's link re-pointed in Links onto a pinned URL.
+  await owner.c("PATCH", `/api/notes/${created.id}`, { append: "- 🔗 https://example.test/three" });
+  const line = await linkWhere(owner.c, (l) => l.url === "https://example.test/three");
+  await pin(owner.c, created.id, "https://example.test/four");
+  await owner.c("PATCH", `/api/links/${line.id}`, { url: "https://example.test/four" });
+  assert.equal((await inNote("https://example.test/four")).length, 1);
+
+  // A line's link deleted in Links, its URL pinned, then the link restored.
+  await owner.c("DELETE", `/api/links/${line.id}`);
+  await pin(owner.c, created.id, "https://example.test/four");
+  await owner.c("POST", `/api/links/${line.id}/restore`);
+  assert.equal((await inNote("https://example.test/four")).length, 1);
+});

@@ -1089,9 +1089,12 @@ public final class AppStore {
   }
 
   /// Deletes a link for everyone who can see it. Returns what "Deshacer" runs: brings the link back.
+  /// From a note's links panel (`pinnedTo`), only while the link is still pinned to that note; when it
+  /// isn't, `refused` gets the reason (a sheet hides the app's alert), else it goes to `lastError`.
   @discardableResult
-  /// From a note's links panel (`pinnedTo`), only while the link is still pinned to that note.
-  public func deleteLink(_ id: LinkID, pinnedTo noteId: NoteID? = nil) -> @MainActor @Sendable () -> Void {
+  public func deleteLink(
+    _ id: LinkID, pinnedTo noteId: NoteID? = nil, refused: (@MainActor (String) -> Void)? = nil
+  ) -> @MainActor @Sendable () -> Void {
     let before = links
     links?.removeAll { $0.id == id }
     let deleted = Task { () -> Bool in
@@ -1101,7 +1104,8 @@ public final class AppStore {
       } catch APIError.http(409, _) where noteId != nil {
         links = before
         reloadLinks()
-        lastError = "Ese link ahora está en el texto de la nota: quitalo desde ahí."
+        let reason = "Ese link ahora está en el texto de la nota: quitalo desde ahí."
+        if let refused { refused(reason) } else { lastError = reason }
         return false
       } catch {
         links = before

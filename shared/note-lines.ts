@@ -172,9 +172,9 @@ export function canonicalUrl(value: string): string | null {
 export type TextUrl = { url: string; title: string | null };
 
 // A link's address may hold one level of parentheses: [Foo](https://en.wikipedia.org/wiki/Foo_(bar)).
-const INLINE_LINK = /(!?)\[([^\]\n]*)\]\((?:<(https?:\/\/[^\s>]+)>|(https?:\/\/(?:[^\s()]|\([^\s()]*\))+))(?:[ \t]+"[^"\n]*")?\)/gi;
+const INLINE_LINK = /(!?)\[([^[\]\n]*)\]\((?:<(https?:\/\/[^\s>]+)>|(https?:\/\/(?:[^\s()]|\([^\s()]*\))+))(?:[ \t]+"[^"\n]*")?\)/gi;
 const AUTOLINK = /<(https?:\/\/[^\s>]+)>/gi;
-const BARE_URL = /https?:\/\/[^\s<>"'`]+/gi;
+const BARE_URL = /https?:\/\/[^\s<>"`]+/gi;
 const CODE_SPAN = /`[^`\n]*`/g;
 
 /** A bare URL ends before the punctuation around it ("see https://a.dev/x." or "(https://a.dev)"). */

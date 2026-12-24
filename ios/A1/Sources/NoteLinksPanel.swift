@@ -89,7 +89,7 @@ struct NoteLinksPanel: View {
   }
 
   private func remove(_ id: LinkID) {
-    let undo = store.deleteLink(id, pinnedTo: noteId)
+    let undo = store.deleteLink(id, pinnedTo: noteId, refused: { nav.show($0) })
     nav.show("Link quitado", actionTitle: "Deshacer", action: undo)
   }
 }

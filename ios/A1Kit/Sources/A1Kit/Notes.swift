@@ -188,24 +188,73 @@ public enum NoteLines {
 
   // A link's address may hold one level of parentheses: [Foo](https://en.wikipedia.org/wiki/Foo_(bar)).
   nonisolated(unsafe) static let inlineLink = try! NSRegularExpression(
-    pattern: #"(!?)\[([^\]\n]*)\]\((?:<(https?://[^\s>]+)>|(https?://(?:[^\s()]|\([^\s()]*\))+))(?:[ \t]+"[^"\n]*")?\)"#, options: .caseInsensitive)
+    pattern: #"(!?)\[([^\[\]\n]*)\]\((?:<(https?://[^\s>]+)>|(https?://(?:[^\s()]|\([^\s()]*\))+))(?:[ \t]+"[^"\n]*")?\)"#, options: .caseInsensitive)
   nonisolated(unsafe) static let autolink = try! NSRegularExpression(pattern: #"<(https?://[^\s>]+)>"#, options: .caseInsensitive)
-  nonisolated(unsafe) static let bareURL = try! NSRegularExpression(pattern: #"https?://[^\s<>"'`]+"#, options: .caseInsensitive)
+  nonisolated(unsafe) static let bareURL = try! NSRegularExpression(pattern: #"https?://[^\s<>"`]+"#, options: .caseInsensitive)
   nonisolated(unsafe) static let codeSpan = try! NSRegularExpression(pattern: #"`[^`\n]*`"#)
 
-  /// A URL as saved links store it (shared/note-lines.ts canonicalUrl: "https://Example.com" →
-  /// "https://example.com/"), or nil if it isn't an http(s) URL without credentials. Compare addresses by this.
+  /// A URL as saved links store it (the server's `new URL(x).href`, shared/note-lines.ts canonicalUrl:
+  /// "HTTPS://Example.com:443/a/../b" → "https://example.com/b"), or nil if it isn't an http(s) URL
+  /// without credentials. Compare addresses by this. Written by hand after the URL standard, because
+  /// Foundation re-encodes what it doesn't like ("%20" → "%2520", "[" → "%5B"). Not done: IDN hosts.
   public static func canonicalURL(_ value: String) -> String? {
-    guard let url = URL(string: value.trimmingCharacters(in: .whitespaces)),
-          var c = URLComponents(url: url, resolvingAgainstBaseURL: false),
-          let scheme = c.scheme?.lowercased(), scheme == "http" || scheme == "https",
-          let host = c.host, !host.isEmpty, c.user == nil, c.password == nil else { return nil }
-    c.scheme = scheme
-    c.host = host.lowercased()
-    if (scheme == "https" && c.port == 443) || (scheme == "http" && c.port == 80) { c.port = nil }
-    if c.percentEncodedPath.isEmpty { c.percentEncodedPath = "/" }
-    guard let out = c.string, out.count <= 4096 else { return nil }
+    let raw = value.trimmingCharacters(in: .whitespaces)
+    let ns = raw as NSString
+    guard let m = urlParts.firstMatch(in: raw, range: NSRange(location: 0, length: ns.length)) else { return nil }
+    func part(_ i: Int) -> String? { m.range(at: i).location == NSNotFound ? nil : ns.substring(with: m.range(at: i)) }
+    let scheme = (part(1) ?? "").lowercased()
+    let authority = part(2) ?? ""
+    guard !authority.contains("@"),
+          let hm = hostPort.firstMatch(in: authority, range: NSRange(location: 0, length: (authority as NSString).length)) else { return nil }
+    let host = (authority as NSString).substring(with: hm.range(at: 1)).lowercased()
+    guard !host.isEmpty, !host.contains(where: { " %/\\".contains($0) }) else { return nil }
+    var port = ""
+    if hm.range(at: 2).location != NSNotFound, hm.range(at: 2).length > 0 {
+      guard let n = Int((authority as NSString).substring(with: hm.range(at: 2))), n <= 65535 else { return nil }
+      if !(scheme == "https" && n == 443) && !(scheme == "http" && n == 80) { port = ":\(n)" }
+    }
+    var out = "\(scheme)://\(host)\(port)\(percentEncoded(resolvingDots(part(3) ?? ""), pathSet))"
+    if let query = part(4) { out += "?" + percentEncoded(String(query.dropFirst()), querySet) }
+    if let fragment = part(5) { out += "#" + percentEncoded(String(fragment.dropFirst()), fragmentSet) }
+    return out.count <= 4096 ? out : nil
+  }
+
+  nonisolated(unsafe) static let urlParts = try! NSRegularExpression(pattern: #"^(https?)://([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$"#, options: .caseInsensitive)
+  nonisolated(unsafe) static let hostPort = try! NSRegularExpression(pattern: #"^(\[[^\]]*\]|[^:\[\]]*)(?::(\d*))?$"#)
+  // What the URL standard percent-encodes (besides controls, space and non-ASCII) in each part.
+  static let pathSet = Set("\"#<>?`{}".utf8)
+  static let querySet = Set("\"#<>'".utf8)
+  static let fragmentSet = Set("\"<>`".utf8)
+
+  static func percentEncoded(_ s: String, _ set: Set<UInt8>) -> String {
+    var out = ""
+    for byte in s.utf8 {
+      if byte <= 0x20 || byte >= 0x7F || set.contains(byte) {
+        out += String(format: "%%%02X", byte)
+      } else {
+        out.unicodeScalars.append(Unicode.Scalar(byte))
+      }
+    }
     return out
+  }
+
+  /// "/a/./b/../c" → "/a/c" (also "%2e"), an empty path → "/".
+  static func resolvingDots(_ path: String) -> String {
+    let segments = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
+    var kept: [Substring] = []
+    for (i, segment) in segments.enumerated() {
+      let last = i == segments.count - 1
+      switch segment.lowercased().replacingOccurrences(of: "%2e", with: ".") {
+      case "..":
+        if !kept.isEmpty { kept.removeLast() }
+        if last { kept.append("") }
+      case ".":
+        if last { kept.append("") }
+      default:
+        kept.append(segment)
+      }
+    }
+    return "/" + kept.joined(separator: "/")
   }
 
   /// A bare URL ends before the punctuation around it ("see https://a.dev/x." or "(https://a.dev)").

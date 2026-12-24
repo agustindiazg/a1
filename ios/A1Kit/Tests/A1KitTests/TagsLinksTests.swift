@@ -207,6 +207,37 @@ import Testing
     #expect(groups.count == 4)
   }
 
+  /// The same cases as test/web-note-links.test.ts, where Node's URL gives the answers.
+  @Test func addressesAreStoredTheWayTheURLStandardWritesThem() {
+    let cases: [(String, String?)] = [
+    ("https://example.com/?filter[a]=1", "https://example.com/?filter[a]=1"),
+    ("https://example.com/mi%20año", "https://example.com/mi%20a%C3%B1o"),
+    ("https://example.com/a?q=x|y", "https://example.com/a?q=x|y"),
+    ("https://example.com/a/../b", "https://example.com/b"),
+    ("https://example.com/a^b", "https://example.com/a^b"),
+    ("https://example.com/a{b}`c", "https://example.com/a%7Bb%7D%60c"),
+    ("https://example.com/a?q=it's<b>", "https://example.com/a?q=it%27s%3Cb%3E"),
+    ("https://example.com/a#fr ag`x", "https://example.com/a#fr%20ag%60x"),
+    ("HTTPS://Example.COM:443/./x/./y/..", "https://example.com/x/"),
+    ("https://example.com:0443", "https://example.com/"),
+    ("https://example.com/%7e/~x", "https://example.com/%7e/~x"),
+    ("https://example.com/a/%2e%2E/b", "https://example.com/b"),
+    ("https://example.com/x?", "https://example.com/x?"),
+    ("https://example.com/x#", "https://example.com/x#"),
+    ("http://a.dev:80/p", "http://a.dev/p"),
+    ("https://[::1]:8080/x", "https://[::1]:8080/x"),
+    ("https://a.dev/O'Reilly", "https://a.dev/O'Reilly"),
+      ("https://user:pw@a.dev/", nil),
+      ("ftp://a.dev/", nil),
+    ]
+    for (input, stored) in cases { #expect(NoteLines.canonicalURL(input) == stored, "\(input)") }
+  }
+
+  @Test func anApostropheStaysInABareAddressAndABadgesImageIsNotListed() {
+    let body = "Read https://a.dev/O'Reilly' and [![build](https://img.dev/b.svg)](https://ci.dev/run)"
+    #expect(NoteLines.parseTextURLs(body).map(\.url) == ["https://a.dev/O'Reilly", "https://ci.dev/run"])
+  }
+
   @Test func decodesPinnedNoteIdAndOlderServersWithoutIt() throws {
     let pinned = #"{"id":1,"projectId":null,"ownerId":1,"url":"https://a.dev","title":"a.dev","noteId":null,"pinnedNoteId":7,"createdAt":1}"#
     #expect(try JSONDecoder().decode(SavedLink.self, from: Data(pinned.utf8)).pinnedNoteId == 7)
