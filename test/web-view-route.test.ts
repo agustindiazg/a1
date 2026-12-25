@@ -76,4 +76,6 @@ test("signed-out visitors see the landing page only at / in a browser tab withou
   assert.equal(signedOutScreenFor("/signup/", true, true), "signup");
   assert.equal(signedOutScreenFor("/projects/4", false, false), "login", "a deep link signs in first");
   assert.equal(signedOutScreenFor("/join/abc", false, false), "login");
+  assert.equal(signedOutScreenFor("/forgot-password", false, false), "forgot");
+  assert.equal(signedOutScreenFor("/reset-password", true, false), "reset", "the emailed link opens the reset step, also in the installed app");
 });

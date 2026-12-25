@@ -66,3 +66,8 @@ export async function readRaw(req: IncomingMessage, max: number): Promise<Buffer
   }
   return Buffer.concat(chunks);
 }
+
+/** Escapes text for HTML element content and double-quoted attributes. */
+export function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}

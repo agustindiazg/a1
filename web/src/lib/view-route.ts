@@ -103,8 +103,8 @@ export function snapshotView(route: RouteTarget, current: ActiveView, o: Snapsho
   return ROUTE_VIEWS[route.kind](o) ?? (KEPT_ON_SNAPSHOT.has(current) ? current : o.fallback);
 }
 
-/** What a signed-out visitor sees: the landing page, the sign-in form or the sign-up form. */
-export type SignedOutScreenKind = "landing" | "login" | "signup";
+/** What a signed-out visitor sees: the landing page, the sign-in or sign-up form, or a password reset step. */
+export type SignedOutScreenKind = "landing" | "login" | "signup" | "forgot" | "reset";
 
 /**
  * The landing page shows only in a browser tab at "/". The installed app and invite links go
@@ -112,6 +112,9 @@ export type SignedOutScreenKind = "landing" | "login" | "signup";
  */
 export function signedOutScreenFor(pathname: string, standalone: boolean, hasInvite: boolean): SignedOutScreenKind {
   if (pathname === "/signup" || pathname === "/signup/") return "signup";
+  // Asking for a reset link, and the page the emailed link opens.
+  if (pathname === "/forgot-password") return "forgot";
+  if (pathname === "/reset-password") return "reset";
   if (pathname === "/" && !standalone && !hasInvite) return "landing";
   return "login";
 }

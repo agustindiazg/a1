@@ -99,6 +99,15 @@ export function AuthScreen({ initialMode = "login" }: { initialMode?: "login" | 
                 <PasswordInputToggle aria-label={t("password.show", locale)} />
               </PasswordInput>
               {signup && <FieldDescription className="text-muted-foreground">{locale === "es" ? "Al menos 8 caracteres." : "At least 8 characters."}</FieldDescription>}
+              {!signup && (
+                <button
+                  type="button"
+                  className="self-end text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  onClick={() => goToSignedOut("/forgot-password")}
+                >
+                  {t("auth.forgot", locale)}
+                </button>
+              )}
             </Field>
             {error && (
               <p

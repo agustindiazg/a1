@@ -29,6 +29,7 @@ struct AuthView: View {
                 .transition(.opacity)
             }
             primaryButton
+            if mode == .signIn { forgotLink }
           }
           orDivider
           guestButton
@@ -121,6 +122,14 @@ struct AuthView: View {
     .controlSize(.large)
     .keyboardShortcut(.defaultAction)
     .disabled(username.isEmpty || password.isEmpty)
+  }
+
+  /// Opens the web page that emails a reset link; the link itself opens in the browser too.
+  private var forgotLink: some View {
+    Link("¿Olvidaste tu contraseña?", destination: A1App.serverURL.appending(path: "forgot-password"))
+      .font(.footnote)
+      .foregroundStyle(.secondary)
+      .accessibilityIdentifier("auth.forgotPassword")
   }
 
   private var orDivider: some View {
