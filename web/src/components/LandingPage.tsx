@@ -18,14 +18,15 @@ import {
   UserRoundIcon,
   type LucideIcon,
 } from "lucide-react";
+import "@fontsource-variable/nunito/wght.css";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { authErrorMessage } from "@/lib/account-errors";
-import { APP_ICON_URL } from "@/lib/env";
 import { setLocale, t, useLocale, type I18nKey } from "@/lib/i18n";
 import { goToSignedOut } from "@/lib/signed-out-nav";
 import { actions } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { LandingMascot } from "./LandingMascot";
 
 const REPO_URL = "https://github.com/agustindiazg/a1";
 const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`;
@@ -52,20 +53,20 @@ function LandingHeader() {
   const locale = useLocale();
   const other = locale === "es" ? "en" : "es";
   return (
-    <header className="sticky top-0 z-10 border-b border-[var(--app-pane-border)] bg-[var(--app-canvas)]/85 pt-[env(safe-area-inset-top)] backdrop-blur">
+    <header className="sticky top-0 z-20 bg-[#24104f]/85 pt-[env(safe-area-inset-top)] text-white backdrop-blur">
       <nav aria-label={t("landing.nav", locale)} className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:px-6">
-        <a href="/" className="mr-auto flex items-center gap-2 font-semibold tracking-tight no-underline">
-          <img src={APP_ICON_URL} alt="" className="size-7" />
+        <a href="/" className="landing-display mr-auto flex items-center gap-2 text-lg font-black tracking-tight text-white no-underline">
+          <LandingMascot id="nav" className="size-8 drop-shadow-none" />
           A1 Todo
         </a>
-        <Button variant="ghost" size="sm" aria-label={t("landing.switchLanguageLabel", locale)} onClick={() => setLocale(other)}>
+        <Button variant="ghost" size="sm" className="text-white hover:bg-white/10" aria-label={t("landing.switchLanguageLabel", locale)} onClick={() => setLocale(other)}>
           <LanguagesIcon aria-hidden="true" />
           <span className="hidden sm:inline">{t("landing.switchLanguage", locale)}</span>
         </Button>
-        <a href={REPO_URL} className={buttonVariants({ variant: "ghost", size: "sm", className: "hidden items-center justify-center gap-2 whitespace-nowrap no-underline sm:inline-flex" })}>
+        <a href={REPO_URL} className={buttonVariants({ variant: "ghost", size: "sm", className: "hidden items-center justify-center gap-2 whitespace-nowrap text-white no-underline hover:bg-white/10 sm:inline-flex" })}>
           GitHub
         </a>
-        <Button variant="outline" size="sm" onClick={() => goToSignedOut("/login")}>
+        <Button variant="outline" size="sm" className="rounded-full border-white bg-white font-semibold text-[#2a1060] shadow-none hover:bg-white/90" onClick={() => goToSignedOut("/login")}>
           {t("landing.signIn", locale)}
         </Button>
       </nav>
@@ -74,7 +75,7 @@ function LandingHeader() {
 }
 
 /** The guest button: one click creates a guest account and opens the app. */
-function GuestButton({ className }: { className?: string }) {
+function GuestButton({ className, buttonClassName }: { className?: string; buttonClassName?: string }) {
   const locale = useLocale();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -94,7 +95,7 @@ function GuestButton({ className }: { className?: string }) {
     <div className={cn("flex flex-col gap-2", className)}>
       <Button
         size="lg"
-        className="h-11 rounded-xl px-6 text-[0.9375rem]"
+        className={cn("h-11 rounded-xl px-6 text-[0.9375rem]", buttonClassName)}
         pendingAnnouncement={t("landing.tryGuestPending", locale)}
         disabled={pending}
         focusableWhenDisabled
@@ -113,32 +114,55 @@ function GuestButton({ className }: { className?: string }) {
   );
 }
 
+const PILL_BUTTON = "landing-display h-12 rounded-full px-7 text-base font-extrabold";
+const CORAL_BUTTON = `${PILL_BUTTON} border-[#ff8a7a] bg-[#ff8a7a] text-[#2a1060] shadow-[0_5px_0_#c2456b] hover:bg-[#ff9d90]`;
+
 function Hero() {
   const locale = useLocale();
   return (
-    <section className="mx-auto grid max-w-6xl items-center gap-12 px-4 pt-14 pb-16 sm:px-6 md:pt-20 lg:grid-cols-[1.1fr_1fr]">
-      <div className="flex flex-col items-start gap-6">
-        <Badge variant="outline" className="rounded-full px-3 py-1 text-[0.8125rem]">
-          {t("landing.badge", locale)}
-        </Badge>
-        <h1 className="text-4xl leading-[1.1] font-semibold tracking-tight text-balance sm:text-5xl">{t("landing.title", locale)}</h1>
-        <p className="max-w-xl text-lg text-pretty text-muted-foreground">{t("landing.subtitle", locale)}</p>
-        <div className="flex flex-wrap items-start gap-3">
-          <GuestButton />
-          <a href={REPO_URL} className={buttonVariants({ variant: "outline", size: "lg", className: "h-11 rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap no-underline" })}>
-            {t("landing.github", locale)}
-            <ArrowUpRightIcon aria-hidden="true" />
-          </a>
+    <section className="relative overflow-hidden bg-[#3b1fa8] text-white">
+      <HeroGlow />
+      <div className="relative mx-auto grid max-w-6xl items-center gap-16 px-4 pt-14 pb-32 sm:px-6 md:pt-20 lg:grid-cols-[1.15fr_1fr]">
+        <div className="flex flex-col items-start gap-6">
+          <span className="rounded-full bg-white/15 px-3 py-1 text-[0.8125rem] font-semibold ring-1 ring-white/25">{t("landing.badge", locale)}</span>
+          <h1 className="landing-display text-5xl leading-[1.02] font-black tracking-tight text-balance sm:text-6xl lg:text-7xl">{t("landing.title", locale)}</h1>
+          <p className="max-w-xl text-lg text-pretty text-white/85">{t("landing.subtitle", locale)}</p>
+          <div className="flex flex-wrap items-start gap-3">
+            <GuestButton buttonClassName={CORAL_BUTTON} />
+            <a href={REPO_URL} className={buttonVariants({ variant: "outline", size: "lg", className: `${PILL_BUTTON} inline-flex items-center justify-center gap-2 whitespace-nowrap border-white/30 bg-white/10 text-white no-underline shadow-none hover:bg-white/20` })}>
+              {t("landing.github", locale)}
+              <ArrowUpRightIcon aria-hidden="true" />
+            </a>
+          </div>
+          <p className="text-sm text-white/75">
+            {t("landing.guestNote", locale)} {t("landing.haveAccount", locale)}{" "}
+            <button type="button" className="font-semibold text-white underline underline-offset-4" onClick={() => goToSignedOut("/login")}>
+              {t("landing.signIn", locale)}
+            </button>
+          </p>
         </div>
-        <p className="text-sm text-muted-foreground">
-          {t("landing.guestNote", locale)} {t("landing.haveAccount", locale)}{" "}
-          <button type="button" className="font-medium text-foreground underline underline-offset-4" onClick={() => goToSignedOut("/login")}>
-            {t("landing.signIn", locale)}
-          </button>
-        </p>
+        <div className="relative mt-16 lg:mt-6">
+          <LandingMascot id="hero" className="absolute -top-20 right-20 z-10 size-24 rotate-6 sm:right-28" />
+          <div className="rotate-2 text-foreground">
+            <DemoProject />
+          </div>
+        </div>
       </div>
-      <DemoProject />
+      <svg aria-hidden="true" viewBox="0 0 1440 80" preserveAspectRatio="none" className="absolute inset-x-0 bottom-0 h-14 w-full fill-[var(--app-surface)] sm:h-20">
+        <path d="M0 44 C 320 92 640 4 980 30 C 1180 46 1330 64 1440 52 L1440 80 L0 80 Z" />
+      </svg>
     </section>
+  );
+}
+
+/** Soft colour blobs behind the hero. */
+function HeroGlow() {
+  return (
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+      <div className="absolute -top-32 -left-24 size-[30rem] rounded-full bg-[#c86bfa] opacity-60 blur-3xl" />
+      <div className="absolute top-8 -right-24 size-[26rem] rounded-full bg-[#ff7a9a] opacity-50 blur-3xl" />
+      <div className="absolute -bottom-40 left-1/3 size-[32rem] rounded-full bg-[#5b8cff] opacity-50 blur-3xl" />
+    </div>
   );
 }
 
@@ -216,9 +240,9 @@ const FEATURES: { icon: LucideIcon; title: I18nKey; body: I18nKey }[] = [
 function Features() {
   const locale = useLocale();
   return (
-    <section className="border-y border-[var(--app-pane-border)] bg-[var(--app-surface)]">
+    <section className="border-b border-[var(--app-pane-border)] bg-[var(--app-surface)]">
       <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
-        <h2 className="max-w-2xl text-2xl font-semibold tracking-tight text-balance sm:text-3xl">{t("landing.features.title", locale)}</h2>
+        <h2 className="landing-display max-w-2xl text-3xl font-black tracking-tight text-balance sm:text-4xl">{t("landing.features.title", locale)}</h2>
         <ul className="mt-10 grid gap-x-8 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
           {FEATURES.map((feature) => (
             <Point key={feature.title} {...feature} />
@@ -251,20 +275,65 @@ const AGENT_POINTS: { icon: LucideIcon; title: I18nKey; body: I18nKey }[] = [
 function Agents() {
   const locale = useLocale();
   return (
-    <section className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-20 sm:px-6 lg:grid-cols-2">
-      <div className="flex flex-col gap-5">
-        <p className="text-sm font-semibold text-[var(--app-accent-foreground)]">{t("landing.agents.eyebrow", locale)}</p>
-        <h2 className="text-2xl font-semibold tracking-tight text-balance sm:text-3xl">{t("landing.agents.title", locale)}</h2>
-        <p className="text-pretty text-muted-foreground">{t("landing.agents.body", locale)}</p>
-        <ul className="mt-2 flex flex-col gap-6">
-          {AGENT_POINTS.map((point) => (
-            <Point key={point.title} {...point} />
-          ))}
-        </ul>
-        <p className="text-sm text-muted-foreground">{t("landing.agents.clients", locale)}</p>
+    <section className="px-4 py-20 sm:px-6">
+      <div className="relative mx-auto grid max-w-6xl items-center gap-12 overflow-hidden rounded-[2rem] bg-[#1d0f45] px-6 py-12 text-white sm:px-10 sm:py-14 lg:grid-cols-2">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-24 -bottom-28 size-96 rounded-full bg-[#c86bfa] opacity-40 blur-3xl" />
+        <div className="relative flex flex-col gap-5">
+          <p className="text-sm font-bold text-[#ffb3a8]">{t("landing.agents.eyebrow", locale)}</p>
+          <h2 className="landing-display text-3xl leading-tight font-black tracking-tight text-balance sm:text-4xl">{t("landing.agents.title", locale)}</h2>
+          <p className="text-pretty text-white/75">{t("landing.agents.body", locale)}</p>
+          <ul className="mt-2 flex flex-col gap-5">
+            {AGENT_POINTS.map((point) => (
+              <AgentPoint key={point.title} {...point} />
+            ))}
+          </ul>
+          <ClientChips />
+        </div>
+        <div className="relative pt-8 text-foreground lg:pt-0">
+          <LandingMascot id="agents" className="absolute -top-6 -right-2 z-10 size-20 rotate-12 lg:-top-12" />
+          <AgentChat />
+        </div>
       </div>
-      <AgentChat />
     </section>
+  );
+}
+
+function AgentPoint({ icon: Icon, title, body }: { icon: LucideIcon; title: I18nKey; body: I18nKey }) {
+  const locale = useLocale();
+  return (
+    <li className="flex gap-3">
+      <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-[#ffb3a8]">
+        <Icon className="size-[1.125rem]" />
+      </span>
+      <div>
+        <h3 className="font-bold">{t(title, locale)}</h3>
+        <p className="text-sm text-pretty text-white/70">{t(body, locale)}</p>
+      </div>
+    </li>
+  );
+}
+
+const CLIENT_CHIPS = [
+  { name: "Claude", tone: "bg-[#ff8a7a] text-[#2a1060]" },
+  { name: "Claude Code", tone: "bg-[#ffe27a] text-[#2a1060]" },
+  { name: "ChatGPT", tone: "bg-[#8b7bff] text-white" },
+  { name: "Codex", tone: "bg-[#5ee0b4] text-[#10342a]" },
+  { name: "Cursor", tone: "bg-[#c86bfa] text-white" },
+];
+
+function ClientChips() {
+  const locale = useLocale();
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-sm text-white/60">{t("landing.agents.clients", locale)}</p>
+      <ul className="flex flex-wrap gap-2">
+        {CLIENT_CHIPS.map((chip) => (
+          <li key={chip.name} className={cn("landing-display rounded-full px-3 py-1 text-sm font-extrabold", chip.tone)}>
+            {chip.name}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -331,7 +400,7 @@ function LandingFooter() {
   return (
     <footer className="border-t border-[var(--app-pane-border)] pb-[env(safe-area-inset-bottom)]">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-8 text-sm text-muted-foreground sm:px-6">
-        <span className="mr-auto">A1 Todo</span>
+        <span className="mr-auto">A1 Todo · {t("landing.footer.made", locale)}</span>
         <a href={REPO_URL} className="no-underline hover:text-foreground">GitHub</a>
         <a href={LICENSE_URL} className="no-underline hover:text-foreground">{t("landing.footer.license", locale)}</a>
         <a href={`mailto:${CONTACT_EMAIL}`} className="no-underline hover:text-foreground">{t("landing.footer.contact", locale)}</a>

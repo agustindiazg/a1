@@ -1700,3 +1700,8 @@ html[data-nav-transition^="desktop-"]::view-transition-new(page-content) {
     transform: none;
   }
 }
+
+/* Rounded display type for the landing headings and buttons. */
+.landing-display {
+  font-family: "Nunito Variable", var(--font-sans);
+}
