@@ -120,6 +120,8 @@ function LandingFooter() {
         </span>
         <a href={LANDING_REPO_URL} className="text-zinc-500 no-underline hover:text-white">github</a>
         <a href={LICENSE_URL} className="text-zinc-500 no-underline hover:text-white">{t("landing.footer.license", locale)}</a>
+        <a href={`/privacy.html#${locale}`} className="text-zinc-500 no-underline hover:text-white">{t("landing.footer.privacy", locale)}</a>
+        <a href={`/support.html#${locale}`} className="text-zinc-500 no-underline hover:text-white">{t("landing.footer.support", locale)}</a>
         <a href={`mailto:${CONTACT_EMAIL}`} className="text-zinc-500 no-underline hover:text-white">{t("landing.footer.contact", locale)}</a>
       </div>
     </footer>
