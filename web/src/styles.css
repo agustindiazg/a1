@@ -1700,3 +1700,9 @@ html[data-nav-transition^="desktop-"]::view-transition-new(page-content) {
     transform: none;
   }
 }
+
+/* Rounded display type for the landing headings and buttons. */
+
+.landing-mono {
+  font-family: "JetBrains Mono Variable", ui-monospace, monospace;
+}

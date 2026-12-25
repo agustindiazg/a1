@@ -1,5 +1,11 @@
 # A1 product and API notes
 
+## Landing page and sign-in
+
+- Signed-out visitors at `/` in a browser tab see the public landing page (`web/src/components/LandingPage.tsx`). Its guest button signs in as a guest in one click.
+- `/login` and `/signup` open the sign-in and sign-up forms. The installed app, invite links and every other signed-out path go straight to the form, so a deep link still signs in first. `signedOutScreenFor` in `web/src/lib/view-route.ts` decides which screen shows.
+- Signed-in users at `/` go straight to the app, as before. Link previews use the Open Graph tags in `web/index.html` and `web/public/og-image.png`.
+
 ## Guest accounts
 
 - `POST /api/guest` creates a normal user with `is_guest = 1` and no password (`password_hash = ""`), so password login always fails for it. The session cookie is the only way in (30 days).
