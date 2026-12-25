@@ -1,5 +1,5 @@
 import { EntityTags } from "@/components/TagField";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Menu,
   MenuContent,
@@ -31,16 +31,23 @@ import { buttonVariants } from "@/components/ui/button";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { NoteIcon } from "@/components/NoteList";
+import { NoteLinksButton, NoteLinksPanel } from "@/components/NoteLinksPanel";
+import { useVisibleLinks } from "@/components/LinksView";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { api, ApiRequestError } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { createNoteEditor, loadNoteBody, serializeNote, type NoteLinkTarget } from "@/lib/note-editor";
+import { noteLinkGroups } from "@/lib/note-links";
 import { NoteSync, type NoteSyncStatus } from "@/lib/note-sync";
+import { useCanSplitDetail } from "@/lib/media";
+import { storageGet, storageSet } from "@/lib/storage";
 import { actions, displayNameOf, getState, prefsOf, useStore } from "@/lib/store";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { cn } from "@/lib/utils";
 import type { Note, NoteMeta } from "../../../shared/types.ts";
+
+const LINKS_PANEL_KEY = "noteLinksPanel";
 
 const STATUS_KEYS = {
   saved: "notes.saved",
@@ -85,6 +92,20 @@ export function NoteView({ noteId }: { noteId: number }) {
   const editorHost = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const syncRef = useRef<NoteSync | null>(null);
+  const { links, failed: linksFailed } = useVisibleLinks();
+  // The text as of the last pause in typing: the links panel lists the addresses in it.
+  const [body, setBody] = useState("");
+  const bodyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Desktop remembers whether the panel was open; on a phone it's a drawer opened on demand.
+  // Only where it docks beside the text: restored as an overlay, it would cover every note opened.
+  const canDock = useCanSplitDetail(sidebarCollapsed);
+  const [linksOpen, setLinksOpen] = useState(() => canDock && storageGet(LINKS_PANEL_KEY) === "open");
+  const linkGroups = useMemo(() => noteLinkGroups(noteId, links ?? [], body), [noteId, links, body]);
+
+  function showLinks(open: boolean) {
+    setLinksOpen(open);
+    if (canDock) storageSet(LINKS_PANEL_KEY, open ? "open" : "");
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -105,17 +126,25 @@ export function NoteView({ noteId }: { noteId: number }) {
 
   useEffect(() => {
     if (!loaded || !editorHost.current) return;
+    setBody(loaded.body);
     const view = createNoteEditor({
       parent: editorHost.current,
       body: loaded.body,
       placeholder: t("notes.placeholder", locale),
       editable: true,
-      onChange: () => syncRef.current?.edited(),
+      onChange: () => {
+        syncRef.current?.edited();
+        if (bodyTimer.current) clearTimeout(bodyTimer.current);
+        bodyTimer.current = setTimeout(() => setBody(serializeNote(view.state)), 400);
+      },
       onOpenLink: openLink,
     });
     const sync = new NoteSync(loaded, {
       read: () => serializeNote(view.state),
-      load: (body) => loadNoteBody(view, body),
+      load: (next) => {
+        loadNoteBody(view, next);
+        setBody(next);
+      },
       saved: () => {},
       status: setStatus,
       conflict: () => toast.info(t("notes.conflict", locale)),
@@ -132,6 +161,7 @@ export function NoteView({ noteId }: { noteId: number }) {
       window.removeEventListener("pagehide", flush);
       window.removeEventListener("online", flush);
       document.removeEventListener("visibilitychange", onVisibility);
+      if (bodyTimer.current) clearTimeout(bodyTimer.current);
       void sync.flush().finally(() => sync.close());
       view.destroy();
       viewRef.current = null;
@@ -231,8 +261,8 @@ export function NoteView({ noteId }: { noteId: number }) {
 
   function runAction(value: string) {
     const view = viewRef.current;
-    const body = view ? serializeNote(view.state) : loaded?.body ?? "";
-    const plain = body.replace(/ \^t\d+(?=\s*$)/gm, "");
+    const text = view ? serializeNote(view.state) : loaded?.body ?? "";
+    const plain = text.replace(/ \^t\d+(?=\s*$)/gm, "");
     if (value === "copy") {
       void navigator.clipboard.writeText(`# ${shown?.title ?? ""}\n\n${plain}`).then(() => toast.success(t("notes.copied", locale)));
     } else if (value === "download") {
@@ -243,102 +273,107 @@ export function NoteView({ noteId }: { noteId: number }) {
   }
 
   return (
-    <div className="task-view mx-auto flex w-full max-w-[820px] flex-col gap-3 px-4 pt-0 pb-6 md:px-10 md:py-8">
-      <div className="ios-mobile-topbar flex items-center justify-between gap-3 md:hidden">
-        <button type="button" onClick={() => actions.selectView("notes")} className="ios-glass-pill liquid-glass">
-          <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
-          <span>{t("nav.notes", locale)}</span>
-        </button>
-        <div className="ios-glass-cluster liquid-glass">
-          <Menu presentation="auto" onAction={(value) => runAction(String(value))}>
-            <MenuTrigger aria-label={t("notes.options", locale)} className="ios-glass-icon-btn">
-              <EllipsisIcon aria-hidden="true" />
-            </MenuTrigger>
-            <MenuContent align="end" collisionPadding={8}>
-              {menuItems}
-            </MenuContent>
-          </Menu>
-        </div>
-      </div>
-
-      <header className="flex flex-col gap-1.5">
-        <div className="flex items-center gap-2">
-          {sidebarCollapsed && (
-            <Button
-              variant="ghost"
-              size="icon"
-              data-sidebar-toggle="expand"
-              aria-label={t("sidebar.show", locale)}
-              onClick={toggleSidebarKeepingFocus}
-              className="-ml-2 hidden md:inline-flex"
-            >
-              <PanelLeftOpenIcon />
-            </Button>
-          )}
-          <button
-            type="button"
-            onClick={() => (project ? actions.selectProject(project.id) : actions.selectView("notes"))}
-            className="inline-flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground hover:text-foreground"
-          >
-            {project ? (
-              <>
-                {(project.icon || project.color) && <ProjectGlyph project={project} size="sm" fallback={null} />}
-                <span className="truncate">{project.name}</span>
-              </>
-            ) : (
-              <>
-                <LockIcon aria-hidden="true" className="size-3.5" />
-                <span>{t("notes.private", locale)}</span>
-              </>
-            )}
-            <ChevronRightIcon aria-hidden="true" className="size-3.5 opacity-60" />
+    <div className="flex w-full items-start">
+      <div className="task-view mx-auto flex w-full min-w-0 max-w-[820px] flex-col gap-3 px-4 pt-0 pb-6 md:px-10 md:py-8">
+        <div className="ios-mobile-topbar flex items-center justify-between gap-3 md:hidden">
+          <button type="button" onClick={() => actions.selectView("notes")} className="ios-glass-pill liquid-glass">
+            <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
+            <span>{t("nav.notes", locale)}</span>
           </button>
-          <span className="ml-auto hidden text-[12px] text-muted-foreground md:inline" aria-live="polite">
-            {t(STATUS_KEYS[status], locale)}
-          </span>
-          <Menu presentation="auto" onAction={(value) => runAction(String(value))}>
-            <MenuTrigger aria-label={t("notes.options", locale)} className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "hidden md:inline-flex")}>
-              <MoreHorizontalIcon />
-            </MenuTrigger>
-            <MenuContent align="end" collisionPadding={8}>
-              {menuItems}
-            </MenuContent>
-          </Menu>
+          <div className="ios-glass-cluster liquid-glass">
+            <NoteLinksButton glass count={linkGroups.count} open={linksOpen} onToggle={() => showLinks(!linksOpen)} />
+            <Menu presentation="auto" onAction={(value) => runAction(String(value))}>
+              <MenuTrigger aria-label={t("notes.options", locale)} className="ios-glass-icon-btn">
+                <EllipsisIcon aria-hidden="true" />
+              </MenuTrigger>
+              <MenuContent align="end" collisionPadding={8}>
+                {menuItems}
+              </MenuContent>
+            </Menu>
+          </div>
         </div>
 
-        <div className="flex items-start gap-2.5">
-          {shown?.icon && <NoteIcon note={shown} className="pt-1 text-[30px] md:text-[26px]" />}
-          <input
-            id={`note-title-${noteId}`}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            onBlur={commitTitle}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                commitTitle();
-                viewRef.current?.focus();
-              } else if (e.key === "Escape") {
-                setTitle(meta?.title ?? "");
-                e.currentTarget.blur();
-              }
-            }}
-            maxLength={200}
-            placeholder={t("notes.untitled", locale)}
-            aria-label={t("notes.untitled", locale)}
-            className="min-w-0 flex-1 bg-transparent text-[32px] leading-[1.15] font-bold tracking-[-0.03em] outline-none placeholder:text-muted-foreground/50 md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
-          />
-        </div>
-        {shown && (
-          <p className="text-[12.5px] text-muted-foreground">
-            {editedLine}
-            <span className="md:hidden"> · {t(STATUS_KEYS[status], locale)}</span>
-          </p>
-        )}
-        {shown && <div className="flex flex-wrap items-center gap-2"><EntityTags variant="header" entity="notes" id={noteId} tags={shown.tags} projectId={shown.projectId} /></div>}
-      </header>
+        <header className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-2">
+            {sidebarCollapsed && (
+              <Button
+                variant="ghost"
+                size="icon"
+                data-sidebar-toggle="expand"
+                aria-label={t("sidebar.show", locale)}
+                onClick={toggleSidebarKeepingFocus}
+                className="-ml-2 hidden md:inline-flex"
+              >
+                <PanelLeftOpenIcon />
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={() => (project ? actions.selectProject(project.id) : actions.selectView("notes"))}
+              className="inline-flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground hover:text-foreground"
+            >
+              {project ? (
+                <>
+                  {(project.icon || project.color) && <ProjectGlyph project={project} size="sm" fallback={null} />}
+                  <span className="truncate">{project.name}</span>
+                </>
+              ) : (
+                <>
+                  <LockIcon aria-hidden="true" className="size-3.5" />
+                  <span>{t("notes.private", locale)}</span>
+                </>
+              )}
+              <ChevronRightIcon aria-hidden="true" className="size-3.5 opacity-60" />
+            </button>
+            <span className="ml-auto hidden text-[12px] text-muted-foreground md:inline" aria-live="polite">
+              {t(STATUS_KEYS[status], locale)}
+            </span>
+            <NoteLinksButton count={linkGroups.count} open={linksOpen} onToggle={() => showLinks(!linksOpen)} className="hidden md:inline-flex" />
+            <Menu presentation="auto" onAction={(value) => runAction(String(value))}>
+              <MenuTrigger aria-label={t("notes.options", locale)} className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "hidden md:inline-flex")}>
+                <MoreHorizontalIcon />
+              </MenuTrigger>
+              <MenuContent align="end" collisionPadding={8}>
+                {menuItems}
+              </MenuContent>
+            </Menu>
+          </div>
 
-      <div ref={editorHost} className={cn("note-editor min-h-[40vh]", !loaded && "animate-pulse rounded-lg bg-muted/40")} />
+          <div className="flex items-start gap-2.5">
+            {shown?.icon && <NoteIcon note={shown} className="pt-1 text-[30px] md:text-[26px]" />}
+            <input
+              id={`note-title-${noteId}`}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              onBlur={commitTitle}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitTitle();
+                  viewRef.current?.focus();
+                } else if (e.key === "Escape") {
+                  setTitle(meta?.title ?? "");
+                  e.currentTarget.blur();
+                }
+              }}
+              maxLength={200}
+              placeholder={t("notes.untitled", locale)}
+              aria-label={t("notes.untitled", locale)}
+              className="min-w-0 flex-1 bg-transparent text-[32px] leading-[1.15] font-bold tracking-[-0.03em] outline-none placeholder:text-muted-foreground/50 md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+            />
+          </div>
+          {shown && (
+            <p className="text-[12.5px] text-muted-foreground">
+              {editedLine}
+              <span className="md:hidden"> · {t(STATUS_KEYS[status], locale)}</span>
+            </p>
+          )}
+          {shown && <div className="flex flex-wrap items-center gap-2"><EntityTags variant="header" entity="notes" id={noteId} tags={shown.tags} projectId={shown.projectId} /></div>}
+        </header>
+
+        <div ref={editorHost} className={cn("note-editor min-h-[40vh]", !loaded && "animate-pulse rounded-lg bg-muted/40")} />
+      </div>
+      <NoteLinksPanel noteId={noteId} groups={linkGroups} failed={linksFailed} open={linksOpen} onOpenChange={showLinks} />
     </div>
   );
 }

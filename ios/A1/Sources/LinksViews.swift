@@ -199,21 +199,16 @@ struct LinkRow: View {
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier("link.\(link.id)")
-    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-      Button(role: .destructive) { store.deleteLink(link.id) } label: {
-        Label("Eliminar", systemImage: "trash")
-      }
-      .tint(.red)
-    }
+    .swipeToDelete { deleteLinkWithUndo(link.id) }
     .contextMenu {
-      if let url = URL(string: link.url) {
+      if let url = NoteLines.openableURL(link.url) {
         Button("Abrir link", systemImage: "safari") { openURL(url) }
         ShareLink(item: url) { Label("Compartir", systemImage: "square.and.arrow.up") }
       }
       Button("Copiar URL", systemImage: "doc.on.doc") { Pasteboard.copy(link.url) }
       LinkMoveMenu(link: link)
       Divider()
-      Button("Eliminar link", systemImage: "trash", role: .destructive) { store.deleteLink(link.id) }
+      Button("Eliminar link", systemImage: "trash", role: .destructive) { deleteLinkWithUndo(link.id) }
     }
   }
 }
@@ -257,7 +252,10 @@ struct LinkGlyph: View {
 /// What people type in the URL field: "example.com" becomes "https://example.com" (the server takes http(s) only).
 func normalizedLinkURL(_ text: String) -> String {
   let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-  if !trimmed.isEmpty, !trimmed.contains("://") { return "https://\(trimmed)" }
+  // "localhost:3000/x?next=http://b" has no scheme of its own: only a leading "name://" counts.
+  if !trimmed.isEmpty, trimmed.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*://"#, options: .regularExpression) == nil {
+    return "https://\(trimmed)"
+  }
   return trimmed
 }
 
@@ -437,7 +435,7 @@ struct LinkDetailSheet: View {
           }
         }
         .padding(.vertical, 2)
-        if let url = URL(string: link.url) {
+        if let url = NoteLines.openableURL(link.url) {
           Button("Abrir link", systemImage: "safari") { openURL(url) }
           ShareLink(item: url) { Label("Compartir", systemImage: "square.and.arrow.up") }
         }
@@ -559,5 +557,13 @@ struct ProjectLinksStack: View {
         }
       }
     }
+  }
+}
+
+extension LinkRow {
+  /// Like tasks and notes: deleted at once, with "Deshacer" in the toast.
+  fileprivate func deleteLinkWithUndo(_ id: LinkID) {
+    let undo = store.deleteLink(id)
+    nav.show("Link eliminado", actionTitle: "Deshacer", action: undo)
   }
 }

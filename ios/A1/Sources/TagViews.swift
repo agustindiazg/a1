@@ -169,6 +169,8 @@ struct TagsMenu<MenuLabel: View>: View {
   @Environment(AppStore.self) private var store
   @Environment(\.tagSheetHost) private var host
   let tags: [String]
+  /// Editing several items at once: the tags only some have, marked "−" (tap to add to all). `tags` are in all.
+  var partial: [String] = []
   /// Where the item lives (nil: private), for the tags to offer.
   let projectId: ProjectID?
   /// False for tags kept in a form before the item exists (its place may not exist yet either).
@@ -182,7 +184,7 @@ struct TagsMenu<MenuLabel: View>: View {
   @State private var coloring = false
 
   var body: some View {
-    let applied = Set(tags.map(Tags.key))
+    let applied = Set((tags + partial).map(Tags.key))
     let others = Tags.sorted(
       Tags.unique(store.localTagOptions(projectId: projectId) + remote).filter { !applied.contains(Tags.key($0)) }
     )
@@ -194,25 +196,29 @@ struct TagsMenu<MenuLabel: View>: View {
         Button { change(tag, false) } label: { Label(tag, systemImage: "checkmark") }
           .accessibilityLabel("Quitar tag \(tag)")
       }
+      ForEach(partial, id: \.self) { tag in
+        Button { change(tag, true) } label: { Label(tag, systemImage: "minus") }
+          .accessibilityLabel("Agregar tag \(tag) a todas")
+      }
       ForEach(others, id: \.self) { tag in
         Button { change(tag, true) } label: {
           Label { Text(tag) } icon: { tagDot(Tags.color(tag, in: colors)) }
         }
         .disabled(full)
       }
-      if !tags.isEmpty || !others.isEmpty { Divider() }
+      if !(tags.isEmpty && partial.isEmpty && others.isEmpty) { Divider() }
       Button("Nuevo tag…", systemImage: "plus") {
-        present(.create { label, color in create(label, color: color, matching: others) }) { creating = true }
+        present(.create { label, color in create(label, color: color, matching: partial + others) }) { creating = true }
       }
       .disabled(full)
-      if !tags.isEmpty {
+      if !(tags.isEmpty && partial.isEmpty) {
         Button("Quitar tags", systemImage: "xmark", role: .destructive) {
-          for tag in tags { change(tag, false) }
+          for tag in tags + partial { change(tag, false) }
         }
       }
-      if editsColors && !(tags.isEmpty && others.isEmpty) {
+      if editsColors && !(tags.isEmpty && partial.isEmpty && others.isEmpty) {
         Button("Colores de tags…", systemImage: "paintpalette") {
-          present(.colors(Tags.unique(tags + others))) { coloring = true }
+          present(.colors(Tags.unique(tags + partial + others))) { coloring = true }
         }
       }
     } label: {
@@ -220,10 +226,10 @@ struct TagsMenu<MenuLabel: View>: View {
     }
     .task(id: projectId) { remote = await store.tagSuggestions(projectId: projectId) }
     .sheet(isPresented: $coloring) {
-      TagColorsSheet(projectId: projectId, tags: Tags.unique(tags + others))
+      TagColorsSheet(projectId: projectId, tags: Tags.unique(tags + partial + others))
     }
     .sheet(isPresented: $creating) {
-      NewTagSheet(projectId: projectId) { label, color in create(label, color: color, matching: others) }
+      NewTagSheet(projectId: projectId) { label, color in create(label, color: color, matching: partial + others) }
     }
   }
 

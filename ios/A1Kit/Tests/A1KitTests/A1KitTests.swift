@@ -31,6 +31,25 @@ import Testing
     #expect(AppStore.position(inserting: 1, at: 0, into: [task(1, 5)]) == nil)
   }
 
+  @Test func severalTasksMoveTogetherBetweenNeighbors() {
+    func task(_ id: TaskID, _ position: Double) -> TaskItem {
+      TaskItem(id: id, projectId: 1, title: "t\(id)", done: false, position: position, createdAt: 0, updatedAt: 0)
+    }
+    let shown = [task(1, 4000), task(2, 3000), task(3, 2000), task(4, 1000)]
+    func moved(_ ids: Set<TaskID>, at index: Int) -> [String] {
+      (AppStore.positions(moving: ids, at: index, into: shown) ?? []).map { "\($0.0)@\(Int($0.1))" }
+    }
+    // Between 2 and 3 (index 1 of [2, 3]), in the order shown.
+    #expect(moved([4, 1], at: 1) == ["1@2666", "4@2333"])
+    // To the top and to the bottom, 1024 apart from the list.
+    #expect(moved([3, 4], at: 0) == ["3@6048", "4@5024"])
+    #expect(moved([1, 2], at: 2) == ["1@-24", "2@-1048"])
+    // One task: the same as a single move.
+    #expect(AppStore.positions(moving: [3], at: 0, into: shown)?.first?.1 == AppStore.position(inserting: 3, at: 0, into: shown))
+    #expect(AppStore.positions(moving: [9], at: 0, into: shown) == nil)
+    #expect(AppStore.positions(moving: [1, 2, 3, 4], at: 0, into: shown) == nil)
+  }
+
   @Test func taskPatchSendsExplicitNullToClear() throws {
     let json = String(decoding: try JSONEncoder().encode(TaskPatch(dueDate: .some(nil))), as: UTF8.self)
     #expect(json == #"{"dueDate":null}"#)

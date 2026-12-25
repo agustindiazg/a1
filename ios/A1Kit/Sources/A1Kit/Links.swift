@@ -13,6 +13,9 @@ public struct SavedLink: Codable, Hashable, Sendable, Identifiable {
   public var title: String
   /// The note this link is a 🔗 line of ("- 🔗 [Title](https://…) ^l45"), or nil.
   public var noteId: NoteID?
+  /// The note whose links panel lists this one without a line in its text, or nil (never set with `noteId`).
+  /// Older servers leave it out.
+  public var pinnedNoteId: NoteID? = nil
   public var createdAt: Double
   /// Optional labels (see `Tags`); nil when the link has none (the server leaves the key out).
   public var tags: [String]? = nil
@@ -39,6 +42,13 @@ extension APIClient {
     return try await send("POST", "/api/links", body: Body(url: url, title: title, projectId: projectId, tags: tags.isEmpty ? nil : tags))
   }
 
+  /// Saves a URL with a note (its links panel), in the note's place, without touching its text. A URL the
+  /// note already has returns that link.
+  public func pinLink(url: String, noteId: NoteID) async throws -> SavedLink {
+    struct Body: Encodable { var url: String; var noteId: NoteID }
+    return try await send("POST", "/api/links", body: Body(url: url, noteId: noteId))
+  }
+
   /// Moves a link to a project, or makes it private (`projectId` nil).
   public func moveLink(id: LinkID, projectId: ProjectID?) async throws -> SavedLink {
     // The server needs `projectId` present, `null` included, so it's encoded by hand.
@@ -53,7 +63,29 @@ extension APIClient {
     return try await send("PATCH", "/api/links/\(id)", body: Body(projectId: projectId))
   }
 
-  public func deleteLink(id: LinkID) async throws {
-    try await sendIgnoringBody("DELETE", "/api/links/\(id)")
+  /// With `pinnedTo` (a note's links panel) the server refuses (409) unless it's still pinned to that note:
+  /// someone may have made it a line of the text meanwhile.
+  public func deleteLink(id: LinkID, pinnedTo noteId: NoteID? = nil) async throws {
+    let suffix = noteId.map { "?pinnedTo=\($0)" } ?? ""
+    try await sendIgnoringBody("DELETE", "/api/links/\(id)\(suffix)")
+  }
+
+  public func restoreLink(id: LinkID) async throws -> SavedLink {
+    try await send("POST", "/api/links/\(id)/restore")
+  }
+}
+
+/// What a note's links panel lists (web: noteLinkGroups): its saved links, then the other addresses in its text.
+public struct NoteLinkGroups: Equatable, Sendable {
+  /// Saved with the note: pinned from its links panel, or a 🔗 line in it.
+  public var saved: [SavedLink]
+  /// Addresses written in the text that aren't one of the note's saved links.
+  public var inText: [TextURL]
+  public var count: Int { saved.count + inText.count }
+
+  public init(noteId: NoteID, links: [SavedLink], body: String) {
+    saved = links.filter { $0.pinnedNoteId == noteId || $0.noteId == noteId }
+    let savedURLs = Set(saved.map(\.url))
+    inText = NoteLines.parseTextURLs(body).filter { !savedURLs.contains($0.url) }
   }
 }
