@@ -42,7 +42,7 @@ test("sign-up rejects a password shorter than 8 characters", async ({ page, acco
 test("the landing page opens sign-in, Back returns to it, and it switches to Spanish", async ({ page }) => {
   const title = page.getByRole("heading", { level: 1 });
   await page.goto("/");
-  await expect(title).toHaveText("Your agents' to-do list. And yours.");
+  await expect(title).toHaveText("Your agents' to‑do list. And yours.");
   await expect(page.getByRole("button", { name: "Open the app" }).first()).toBeVisible();
 
   await page.getByRole("navigation", { name: "Site" }).getByRole("button", { name: "Sign in" }).click();
@@ -51,7 +51,7 @@ test("the landing page opens sign-in, Back returns to it, and it switches to Spa
 
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
-  await expect(title).toHaveText("Your agents' to-do list. And yours.");
+  await expect(title).toHaveText("Your agents' to‑do list. And yours.");
 
   await page.getByRole("button", { name: "Cambiar a español" }).click();
   await expect(title).toHaveText("La lista de tareas de tus agentes. Y la tuya.");

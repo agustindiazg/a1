@@ -678,7 +678,7 @@ const dict = {
     "landing.switchLanguage": "Español",
     "landing.switchLanguageLabel": "Cambiar a español",
     "landing.badge": "open source · MIT · speaks MCP",
-    "landing.title": "Your agents' to-do list. And yours.",
+    "landing.title": "Your agents' to‑do list. And yours.",
     "landing.subtitle": "A1 is an open source, real-time task list that speaks MCP. Paste one URL into Claude, Cursor or Codex and they read and write the same projects your team uses.",
     "landing.tryGuest": "Open the app",
     "landing.tryGuestPending": "Creating guest account",
