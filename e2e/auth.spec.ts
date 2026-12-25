@@ -42,8 +42,8 @@ test("sign-up rejects a password shorter than 8 characters", async ({ page, acco
 test("the landing page opens sign-in, Back returns to it, and it switches to Spanish", async ({ page }) => {
   const title = page.getByRole("heading", { level: 1 });
   await page.goto("/");
-  await expect(title).toHaveText("Tasks that move while you watch.");
-  await expect(page.getByRole("button", { name: "Make a list" }).first()).toBeVisible();
+  await expect(title).toHaveText("Try it right here. Check something off.");
+  await expect(page.getByRole("button", { name: "Make your own list" }).first()).toBeVisible();
 
   await page.getByRole("navigation", { name: "Site" }).getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/login$/);
@@ -51,8 +51,8 @@ test("the landing page opens sign-in, Back returns to it, and it switches to Spa
 
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
-  await expect(title).toHaveText("Tasks that move while you watch.");
+  await expect(title).toHaveText("Try it right here. Check something off.");
 
   await page.getByRole("button", { name: "Cambiar a español" }).click();
-  await expect(title).toHaveText("Tareas que se mueven mientras mirás.");
+  await expect(title).toHaveText("Probala acá. Tachá algo.");
 });
