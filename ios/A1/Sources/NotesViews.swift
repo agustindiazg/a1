@@ -688,9 +688,13 @@ struct NoteDetailView: View {
           .accessibilityLabel("Eliminar nota")
       }
     }
-    .inspector(isPresented: linksShown) {
-      NoteLinksPanel(noteId: noteId, groups: groups, asSheet: linksSheetMode)
+    // A real sheet on an iPhone, like the task's: an inspector shown as a sheet can't hold its own NavigationStack.
+    .inspector(isPresented: linksSheetMode ? .constant(false) : $linksDocked) {
+      NoteLinksPanel(noteId: noteId, groups: groups)
         .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
+    }
+    .sheet(isPresented: $linksSheet) {
+      NoteLinksPanel(noteId: noteId, groups: groups, asSheet: true) { linksSheet = false }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }

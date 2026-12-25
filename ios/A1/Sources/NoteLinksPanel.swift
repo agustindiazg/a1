@@ -8,14 +8,45 @@ struct NoteLinksPanel: View {
   @Environment(Nav.self) private var nav
   let noteId: NoteID
   let groups: NoteLinkGroups
-  /// Presented as a sheet (iPhone): the app's toast sits under it, so "Deshacer" shows in here.
+  /// Presented as a sheet (iPhone): titled with a close button like the task sheet, and the app's toast sits
+  /// under it, so "Deshacer" shows in here.
   var asSheet = false
+  var onClose: () -> Void = {}
 
   @State private var draft = ""
   @State private var pending = false
   @State private var error: String?
 
   var body: some View {
+    Group {
+      #if os(iOS)
+      if asSheet {
+        NavigationStack {
+          list
+            .navigationTitle("Links")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+              ToolbarItem(placement: .cancellationAction) {
+                Button(action: onClose) { Image(systemName: "xmark") }
+                  .accessibilityLabel("Cerrar links")
+                  .accessibilityIdentifier("noteLinks.close")
+              }
+            }
+        }
+      } else {
+        list
+      }
+      #else
+      list
+      #endif
+    }
+    .overlay(alignment: .bottom) {
+      if asSheet { ToastView().padding(.bottom, 12) }
+    }
+    .accessibilityIdentifier("noteLinks.panel")
+  }
+
+  private var list: some View {
     List {
       Section {
         HStack(spacing: 8) {
@@ -40,7 +71,7 @@ struct NoteLinksPanel: View {
           Text(error).font(.footnote).foregroundStyle(.red)
         }
       } header: {
-        Text("Links").font(.headline).foregroundStyle(.primary).textCase(nil)
+        if !asSheet { Text("Links").font(.headline).foregroundStyle(.primary).textCase(nil) } // the sheet's title says it
       } footer: {
         if store.linksFailed {
           Button("No se pudieron cargar los links. Reintentar") { store.reloadLinks() }
@@ -66,10 +97,6 @@ struct NoteLinksPanel: View {
       }
     }
     .a1ListStyle()
-    .overlay(alignment: .bottom) {
-      if asSheet { ToastView().padding(.bottom, 12) }
-    }
-    .accessibilityIdentifier("noteLinks.panel")
   }
 
   private func add() {
