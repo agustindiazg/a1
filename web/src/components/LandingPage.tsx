@@ -1,10 +1,11 @@
-import { ArrowUpRightIcon, CheckIcon, LanguagesIcon, MoveLeftIcon, StarIcon } from "lucide-react";
-import { Button, buttonVariants } from "@/components/ui/button";
+import "@fontsource-variable/jetbrains-mono/wght.css";
+import { LanguagesIcon } from "lucide-react";
 import { setLocale, t, useLocale } from "@/lib/i18n";
 import { goToSignedOut } from "@/lib/signed-out-nav";
+import { CopyLine, landingMcpUrl } from "./LandingCopyUrl";
 import { GuestButton, LANDING_REPO_URL } from "./LandingGuestButton";
-import { Agents, ClosingCta, Features, OpenSource, PRIMARY_BUTTON } from "./LandingSections";
-import { TryList } from "./LandingTryList";
+import { Agents, ClosingCta, Features, OUTLINE_BUTTON, OpenSource } from "./LandingSections";
+import { Terminal } from "./LandingTerminal";
 
 const LICENSE_URL = `${LANDING_REPO_URL}/blob/main/LICENSE`;
 const CONTACT_EMAIL = "hello@cientocincostudio.com";
@@ -12,7 +13,7 @@ const CONTACT_EMAIL = "hello@cientocincostudio.com";
 /** The public home page for signed-out visitors at "/". Signed-in users never see it. */
 export function LandingPage() {
   return (
-    <div className="landing h-full overflow-y-auto overscroll-y-contain bg-white text-zinc-900 [-webkit-overflow-scrolling:touch]">
+    <div className="landing h-full overflow-y-auto overscroll-y-contain bg-[#0a0a0c] text-zinc-300 [-webkit-overflow-scrolling:touch]">
       <LandingHeader />
       <main>
         <Hero />
@@ -26,35 +27,25 @@ export function LandingPage() {
   );
 }
 
-/** The A1 mark: a checked box. */
-function LandingLogo({ className = "size-7" }: { className?: string }) {
-  return (
-    <span aria-hidden="true" className={`flex items-center justify-center rounded-lg bg-indigo-600 text-white ${className}`}>
-      <CheckIcon className="size-4" strokeWidth={3} />
-    </span>
-  );
-}
+const NAV_LINK = "rounded-md px-2.5 py-1.5 text-zinc-400 no-underline hover:bg-white/5 hover:text-white";
 
 function LandingHeader() {
   const locale = useLocale();
   const other = locale === "es" ? "en" : "es";
   return (
-    <header className="sticky top-0 z-20 border-b border-zinc-200/70 bg-white/80 pt-[env(safe-area-inset-top)] backdrop-blur">
-      <nav aria-label={t("landing.nav", locale)} className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:px-6">
-        <a href="/" className="mr-auto flex items-center gap-2 font-semibold text-zinc-900 no-underline">
-          <LandingLogo />
-          A1 Todo
+    <header className="landing-mono sticky top-0 z-20 border-b border-white/5 bg-[#0a0a0c]/85 pt-[env(safe-area-inset-top)] text-sm backdrop-blur">
+      <nav aria-label={t("landing.nav", locale)} className="mx-auto flex h-14 max-w-6xl items-center gap-1 px-4 sm:px-6">
+        <a href="/" className="mr-auto flex items-center gap-2 font-semibold text-white no-underline">
+          <span aria-hidden="true" className="text-indigo-400">▍</span>a1 todo
         </a>
-        <Button variant="ghost" size="sm" aria-label={t("landing.switchLanguageLabel", locale)} onClick={() => setLocale(other)}>
-          <LanguagesIcon aria-hidden="true" />
+        <button type="button" className={`${NAV_LINK} flex items-center gap-1.5`} aria-label={t("landing.switchLanguageLabel", locale)} onClick={() => setLocale(other)}>
+          <LanguagesIcon aria-hidden="true" className="size-4" />
           <span className="hidden sm:inline">{t("landing.switchLanguage", locale)}</span>
-        </Button>
-        <a href={LANDING_REPO_URL} className={buttonVariants({ variant: "ghost", size: "sm", className: "hidden items-center gap-2 whitespace-nowrap no-underline sm:inline-flex" })}>
-          GitHub
-        </a>
-        <Button variant="outline" size="sm" onClick={() => goToSignedOut("/login")}>
+        </button>
+        <a href={LANDING_REPO_URL} className={`${NAV_LINK} hidden sm:inline`}>github</a>
+        <button type="button" className={`${NAV_LINK} text-white`} onClick={() => goToSignedOut("/login")}>
           {t("landing.signIn", locale)}
-        </Button>
+        </button>
       </nav>
     </header>
   );
@@ -63,54 +54,59 @@ function LandingHeader() {
 function Hero() {
   const locale = useLocale();
   return (
-    <section className="relative overflow-hidden bg-gradient-to-b from-indigo-50/70 to-white">
-      <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 pt-14 pb-20 sm:px-6 md:pt-20 lg:grid-cols-[1fr_1.05fr]">
-        <div className="flex flex-col items-start gap-6">
-          <span className="rounded-full border border-indigo-200 bg-white px-3 py-1 text-[0.8125rem] font-medium text-indigo-700">{t("landing.badge", locale)}</span>
-          <h1 className="text-4xl leading-[1.05] font-bold tracking-tight text-balance sm:text-6xl">{t("landing.title", locale)}</h1>
-          <p className="max-w-xl text-lg text-pretty text-zinc-600">{t("landing.subtitle", locale)}</p>
-          <div className="flex flex-wrap items-start gap-3">
-            <GuestButton buttonClassName={PRIMARY_BUTTON} />
-            <a href={LANDING_REPO_URL} className={buttonVariants({ variant: "outline", size: "lg", className: "inline-flex h-11 items-center gap-2 rounded-lg px-5 whitespace-nowrap no-underline" })}>
-              <StarIcon aria-hidden="true" />
-              {t("landing.github", locale)}
-              <ArrowUpRightIcon aria-hidden="true" />
-            </a>
-          </div>
-          <p className="text-sm text-zinc-500">
-            {t("landing.guestNote", locale)} {t("landing.haveAccount", locale)}{" "}
-            <button type="button" className="font-medium text-zinc-900 underline underline-offset-4" onClick={() => goToSignedOut("/login")}>
-              {t("landing.signIn", locale)}
-            </button>
-          </p>
+    <section className="relative overflow-hidden">
+      <div aria-hidden="true" className="pointer-events-none absolute top-[-14rem] left-1/2 h-[30rem] w-[60rem] -translate-x-1/2 rounded-full bg-indigo-500/15 blur-3xl" />
+      <div className="relative mx-auto flex max-w-4xl flex-col items-center gap-6 px-4 pt-16 pb-10 text-center sm:px-6 md:pt-24">
+        <span className="landing-mono rounded-full border border-white/10 px-3 py-1 text-xs text-zinc-400">{t("landing.badge", locale)}</span>
+        <h1 className="text-4xl leading-[1.05] font-semibold tracking-tight text-balance text-white sm:text-6xl">{t("landing.title", locale)}</h1>
+        <p className="max-w-2xl text-lg text-pretty text-zinc-400">{t("landing.subtitle", locale)}</p>
+        <div className="flex flex-wrap items-start justify-center gap-3">
+          <CopyMcpButton />
+          <GuestButton buttonClassName={OUTLINE_BUTTON} />
         </div>
-        <div className="flex flex-col gap-3">
-          <TryList />
-          <p className="flex items-center gap-2 text-sm text-zinc-500">
-            <MoveLeftIcon aria-hidden="true" className="size-4 rotate-90 text-indigo-500" />
-            <span>
-              <span className="font-semibold text-indigo-700">{t("landing.try.arrow", locale)}.</span> {t("landing.try.hint", locale)}
-            </span>
-          </p>
-        </div>
+        <CopyLine
+          prefix="$"
+          text={`claude mcp add --transport http a1-todo ${landingMcpUrl()}`}
+          className="landing-mono w-full max-w-2xl rounded-lg border border-white/10 bg-white/[0.03] py-2 pr-2 pl-4 text-left text-xs text-zinc-400 sm:text-sm"
+        />
+        <p className="text-sm text-zinc-500">
+          {t("landing.haveAccount", locale)}{" "}
+          <button type="button" className="text-zinc-300 underline underline-offset-4" onClick={() => goToSignedOut("/login")}>
+            {t("landing.signIn", locale)}
+          </button>
+        </p>
+      </div>
+      <div className="relative mx-auto max-w-5xl px-4 pb-20 sm:px-6">
+        <Terminal />
       </div>
     </section>
+  );
+}
+
+function CopyMcpButton() {
+  const locale = useLocale();
+  return (
+    <button
+      type="button"
+      className="landing-mono inline-flex h-11 items-center gap-2 rounded-lg bg-white px-5 text-sm font-semibold text-black hover:bg-zinc-200"
+      onClick={() => void navigator.clipboard.writeText(landingMcpUrl())}
+    >
+      {t("landing.copyMcp", locale)}
+    </button>
   );
 }
 
 function LandingFooter() {
   const locale = useLocale();
   return (
-    <footer className="border-t border-zinc-200 pb-[env(safe-area-inset-bottom)] text-zinc-500">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-8 text-sm sm:px-6">
-        <span className="mr-auto flex items-center gap-2">
-          <LandingLogo className="size-6" />
-          <span className="font-semibold text-zinc-900">A1 Todo</span>
-          <span>· {t("landing.footer.made", locale)}</span>
+    <footer className="landing-mono border-t border-white/5 pb-[env(safe-area-inset-bottom)] text-xs text-zinc-500">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-8 sm:px-6">
+        <span className="mr-auto">
+          <span className="text-indigo-400">▍</span>a1 todo · {t("landing.footer.made", locale)}
         </span>
-        <a href={LANDING_REPO_URL} className="text-zinc-500 no-underline hover:text-zinc-900">GitHub</a>
-        <a href={LICENSE_URL} className="text-zinc-500 no-underline hover:text-zinc-900">{t("landing.footer.license", locale)}</a>
-        <a href={`mailto:${CONTACT_EMAIL}`} className="text-zinc-500 no-underline hover:text-zinc-900">{t("landing.footer.contact", locale)}</a>
+        <a href={LANDING_REPO_URL} className="text-zinc-500 no-underline hover:text-white">github</a>
+        <a href={LICENSE_URL} className="text-zinc-500 no-underline hover:text-white">{t("landing.footer.license", locale)}</a>
+        <a href={`mailto:${CONTACT_EMAIL}`} className="text-zinc-500 no-underline hover:text-white">{t("landing.footer.contact", locale)}</a>
       </div>
     </footer>
   );
