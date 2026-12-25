@@ -1,5 +1,6 @@
 import "@fontsource-variable/jetbrains-mono/wght.css";
-import { LanguagesIcon } from "lucide-react";
+import { useState } from "react";
+import { CheckIcon, LanguagesIcon } from "lucide-react";
 import { setLocale, t, useLocale } from "@/lib/i18n";
 import { goToSignedOut } from "@/lib/signed-out-nav";
 import { CopyLine, landingMcpUrl } from "./LandingCopyUrl";
@@ -85,13 +86,26 @@ function Hero() {
 
 function CopyMcpButton() {
   const locale = useLocale();
+  const [copied, setCopied] = useState(false);
+
+  async function onCopy() {
+    try {
+      await navigator.clipboard.writeText(landingMcpUrl());
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setCopied(false);
+    }
+  }
+
   return (
     <button
       type="button"
       className="landing-mono inline-flex h-11 items-center gap-2 rounded-lg bg-white px-5 text-sm font-semibold text-black hover:bg-zinc-200"
-      onClick={() => void navigator.clipboard.writeText(landingMcpUrl())}
+      onClick={() => void onCopy()}
     >
-      {t("landing.copyMcp", locale)}
+      {copied && <CheckIcon aria-hidden="true" className="size-4" />}
+      {copied ? t("landing.copied", locale) : t("landing.copyMcp", locale)}
     </button>
   );
 }

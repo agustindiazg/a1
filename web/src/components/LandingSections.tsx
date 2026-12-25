@@ -32,7 +32,7 @@ export function Features() {
       <ul className="mt-8 grid overflow-hidden rounded-xl border border-white/10 sm:grid-cols-2 lg:grid-cols-3">
         {FEATURES.map(({ flag, title, body }) => (
           <li key={title} className="flex flex-col gap-2 border-white/10 p-6 [&:not(:last-child)]:border-b sm:[&:nth-child(odd)]:border-r lg:border-r lg:[&:nth-child(3n)]:border-r-0">
-            <code className="landing-mono text-xs text-indigo-300">{flag}</code>
+            <code className="landing-mono w-fit bg-transparent p-0 text-xs text-indigo-300">{flag}</code>
             <h3 className="font-semibold text-white">{t(title, locale)}</h3>
             <p className="text-sm text-pretty text-zinc-400">{t(body, locale)}</p>
           </li>
