@@ -1702,3 +1702,8 @@ html[data-nav-transition^="desktop-"]::view-transition-new(page-content) {
 }
 
 /* Rounded display type for the landing headings and buttons. */
+
+.landing-serif {
+  font-family: "Instrument Serif", Georgia, serif;
+  font-weight: 400;
+}

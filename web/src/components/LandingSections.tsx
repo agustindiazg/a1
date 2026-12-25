@@ -1,133 +1,133 @@
-import {
-  ArrowUpRightIcon,
-  ClockIcon,
-  KeyboardIcon,
-  Link2Icon,
-  LockIcon,
-  NotebookTextIcon,
-  RefreshCwIcon,
-  ShieldCheckIcon,
-  SparklesIcon,
-  StarIcon,
-  WifiOffIcon,
-  type LucideIcon,
-} from "lucide-react";
-import { buttonVariants } from "@/components/ui/button";
+import { ArrowUpRightIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { t, useLocale, type I18nKey } from "@/lib/i18n";
-import { CopyLine, landingMcpUrl } from "./LandingCopyUrl";
 import { GuestButton, LANDING_REPO_URL } from "./LandingGuestButton";
 
-/** Primary button look shared by the landing's calls to action. */
-export const PRIMARY_BUTTON = "h-11 rounded-lg bg-indigo-600 px-5 font-semibold text-white shadow-sm hover:bg-indigo-500";
+/** Dark ink button used for the landing's calls to action. */
+export const INK_BUTTON = "h-11 rounded-md bg-[#1d1a16] px-5 font-medium text-[#f4efe4] shadow-none hover:bg-[#3a342c]";
 
-const FEATURES: { icon: LucideIcon; title: I18nKey; body: I18nKey }[] = [
-  { icon: RefreshCwIcon, title: "landing.features.live", body: "landing.features.liveBody" },
-  { icon: WifiOffIcon, title: "landing.features.offline", body: "landing.features.offlineBody" },
-  { icon: Link2Icon, title: "landing.features.share", body: "landing.features.shareBody" },
-  { icon: NotebookTextIcon, title: "landing.features.notes", body: "landing.features.notesBody" },
-  { icon: SparklesIcon, title: "landing.features.capture", body: "landing.features.captureBody" },
-  { icon: KeyboardIcon, title: "landing.features.keyboard", body: "landing.features.keyboardBody" },
+/** A notebook section: a numbered label in the margin, then the content. */
+function Section({ number, label, title, children }: { number: string; label: I18nKey; title: I18nKey; children: ReactNode }) {
+  const locale = useLocale();
+  return (
+    <section className="border-b border-[#1d1a16]/10">
+      <div className="mx-auto grid max-w-6xl gap-8 px-4 py-16 sm:px-6 md:py-20 lg:grid-cols-[12rem_1fr]">
+        <p className="font-mono text-xs tracking-wider text-[#b4532a] uppercase">
+          § {number} · {t(label, locale)}
+        </p>
+        <div className="flex flex-col gap-8">
+          <h2 className="landing-serif text-4xl leading-tight text-balance sm:text-5xl">{t(title, locale)}</h2>
+          {children}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const STEPS: { title: I18nKey; body: I18nKey }[] = [
+  { title: "landing.steps.make", body: "landing.steps.makeBody" },
+  { title: "landing.steps.share", body: "landing.steps.shareBody" },
+  { title: "landing.steps.agent", body: "landing.steps.agentBody" },
+];
+
+export function Steps() {
+  const locale = useLocale();
+  return (
+    <Section number="01" label="landing.nb.how" title="landing.steps.title">
+      <ol className="grid gap-8 md:grid-cols-3 md:gap-0 md:divide-x md:divide-[#1d1a16]/10">
+        {STEPS.map((step, index) => (
+          <li key={step.title} className="flex flex-col gap-2 md:px-6 md:first:pl-0">
+            <span className="landing-serif text-5xl text-[#b4532a] italic">{index + 1}.</span>
+            <h3 className="font-semibold">{t(step.title, locale)}</h3>
+            <p className="text-pretty text-[#4a4238]">{t(step.body, locale)}</p>
+          </li>
+        ))}
+      </ol>
+    </Section>
+  );
+}
+
+const FEATURES: { title: I18nKey; body: I18nKey }[] = [
+  { title: "landing.features.live", body: "landing.features.liveBody" },
+  { title: "landing.features.offline", body: "landing.features.offlineBody" },
+  { title: "landing.features.share", body: "landing.features.shareBody" },
+  { title: "landing.features.notes", body: "landing.features.notesBody" },
+  { title: "landing.features.capture", body: "landing.features.captureBody" },
+  { title: "landing.features.keyboard", body: "landing.features.keyboardBody" },
 ];
 
 export function Features() {
   const locale = useLocale();
   return (
-    <section className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
-      <h2 className="text-3xl font-bold tracking-tight text-balance sm:text-4xl">{t("landing.features.title", locale)}</h2>
-      <ul className="mt-10 grid gap-x-10 gap-y-9 sm:grid-cols-2 lg:grid-cols-3">
-        {FEATURES.map(({ icon: Icon, title, body }) => (
-          <li key={title} className="flex flex-col gap-2">
-            <span aria-hidden="true" className="flex size-10 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
-              <Icon className="size-5" />
-            </span>
-            <h3 className="mt-1 font-semibold">{t(title, locale)}</h3>
-            <p className="text-sm text-pretty text-zinc-600">{t(body, locale)}</p>
-          </li>
+    <Section number="02" label="landing.nb.what" title="landing.features.title">
+      <dl className="grid gap-x-12 sm:grid-cols-2">
+        {FEATURES.map(({ title, body }) => (
+          <div key={title} className="flex flex-col gap-1 border-t border-[#1d1a16]/15 py-5">
+            <dt className="font-semibold">{t(title, locale)}</dt>
+            <dd className="text-pretty text-[#4a4238]">{t(body, locale)}</dd>
+          </div>
         ))}
-      </ul>
-    </section>
+      </dl>
+    </Section>
   );
 }
 
-const AGENT_POINTS: { icon: LucideIcon; title: I18nKey; body: I18nKey }[] = [
-  { icon: ShieldCheckIcon, title: "landing.agents.readonly", body: "landing.agents.readonlyBody" },
-  { icon: LockIcon, title: "landing.agents.projects", body: "landing.agents.projectsBody" },
-  { icon: ClockIcon, title: "landing.agents.expire", body: "landing.agents.expireBody" },
+const AGENT_ROWS: { title: I18nKey; body: I18nKey }[] = [
+  { title: "landing.agents.readonly", body: "landing.agents.readonlyBody" },
+  { title: "landing.agents.projects", body: "landing.agents.projectsBody" },
+  { title: "landing.agents.expire", body: "landing.agents.expireBody" },
 ];
-
-const CLIENTS = ["Claude", "Claude Code", "ChatGPT", "Codex", "Cursor"];
 
 export function Agents() {
   const locale = useLocale();
   return (
-    <section className="bg-zinc-950 px-4 py-20 text-white sm:px-6">
-      <div className="mx-auto grid max-w-6xl items-start gap-12 lg:grid-cols-2">
-        <div className="flex flex-col gap-5">
-          <p className="text-sm font-semibold text-indigo-300">{t("landing.agents.eyebrow", locale)}</p>
-          <h2 className="text-3xl leading-tight font-bold tracking-tight text-balance sm:text-4xl">{t("landing.agents.title", locale)}</h2>
-          <p className="text-pretty text-zinc-400">{t("landing.agents.body", locale)}</p>
-          <div className="mt-2 flex flex-col gap-2">
-            <p className="text-xs font-medium text-zinc-500">{t("landing.agents.urlLabel", locale)}</p>
-            <CopyLine text={landingMcpUrl()} className="rounded-lg border border-zinc-800 bg-zinc-900 py-2.5 pr-2 pl-4 text-zinc-100" />
-          </div>
-          <p className="text-sm text-zinc-500">
-            {t("landing.agents.clients", locale)}: <span className="text-zinc-300">{CLIENTS.join(" · ")}</span>
+    <Section number="03" label="landing.nb.agents" title="landing.agents.title">
+      <div className="grid gap-10 lg:grid-cols-[1fr_1.2fr]">
+        <div className="flex flex-col gap-4">
+          <p className="text-lg text-pretty text-[#4a4238]">{t("landing.agents.body", locale)}</p>
+          <p className="font-mono text-xs text-[#6b6256]">
+            {t("landing.agents.clients", locale)}: Claude, Claude Code, ChatGPT, Codex, Cursor
           </p>
         </div>
-        <ul className="flex flex-col gap-4">
-          {AGENT_POINTS.map(({ icon: Icon, title, body }) => (
-            <li key={title} className="flex gap-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
-              <Icon aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-indigo-300" />
-              <div>
-                <h3 className="font-semibold">{t(title, locale)}</h3>
-                <p className="mt-1 text-sm text-pretty text-zinc-400">{t(body, locale)}</p>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <table className="w-full border-collapse self-start text-left">
+          <tbody>
+            {AGENT_ROWS.map(({ title, body }) => (
+              <tr key={title} className="border-t border-[#1d1a16]/15 align-top last:border-b">
+                <th scope="row" className="w-2/5 py-4 pr-4 font-semibold">{t(title, locale)}</th>
+                <td className="py-4 text-sm text-pretty text-[#4a4238]">{t(body, locale)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
-    </section>
+    </Section>
   );
 }
-
-const OSS_CHIPS: I18nKey[] = ["landing.oss.license", "landing.oss.free", "landing.oss.selfHost"];
 
 export function OpenSource() {
   const locale = useLocale();
   return (
-    <section className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
-      <div className="grid items-center gap-10 rounded-2xl border border-zinc-200 bg-zinc-50 px-6 py-10 sm:px-10 lg:grid-cols-[1.4fr_1fr]">
-        <div className="flex flex-col items-start gap-4">
-          <h2 className="text-3xl font-bold tracking-tight text-balance">{t("landing.oss.title", locale)}</h2>
-          <p className="max-w-xl text-pretty text-zinc-600">{t("landing.oss.body", locale)}</p>
-          <ul className="flex flex-wrap gap-2">
-            {OSS_CHIPS.map((chip) => (
-              <li key={chip} className="rounded-full border border-zinc-200 bg-white px-3 py-1 text-sm text-zinc-700">{t(chip, locale)}</li>
-            ))}
-          </ul>
-          <p className="text-sm text-zinc-500">{t("landing.oss.story", locale)}</p>
-        </div>
-        <div className="flex flex-col items-start gap-3 lg:items-end">
-          <a href={LANDING_REPO_URL} className={buttonVariants({ variant: "outline", size: "lg", className: "inline-flex h-11 items-center gap-2 rounded-lg bg-white px-5 whitespace-nowrap no-underline" })}>
-            <StarIcon aria-hidden="true" />
-            {t("landing.oss.star", locale)}
-            <ArrowUpRightIcon aria-hidden="true" />
-          </a>
-          <p className="text-sm text-zinc-500 lg:text-right">{t("landing.apps.title", locale)}</p>
-        </div>
+    <Section number="04" label="landing.nb.oss" title="landing.oss.title">
+      <div className="flex max-w-2xl flex-col items-start gap-5">
+        <p className="text-lg text-pretty text-[#4a4238]">{t("landing.oss.body", locale)}</p>
+        <p className="landing-serif text-2xl text-pretty italic">{t("landing.oss.story", locale)}</p>
+        <a href={LANDING_REPO_URL} className="inline-flex items-center gap-1.5 font-medium text-[#1d1a16] underline decoration-[#b4532a] decoration-2 underline-offset-4">
+          {t("landing.oss.star", locale)}
+          <ArrowUpRightIcon aria-hidden="true" className="size-4" />
+        </a>
       </div>
-    </section>
+    </Section>
   );
 }
 
 export function ClosingCta() {
   const locale = useLocale();
   return (
-    <section className="bg-indigo-600 px-4 py-16 text-white sm:px-6">
-      <div className="mx-auto flex max-w-2xl flex-col items-center gap-4 text-center">
-        <h2 className="text-3xl font-bold tracking-tight text-balance sm:text-4xl">{t("landing.cta.title", locale)}</h2>
-        <p className="text-pretty text-indigo-100">{t("landing.cta.body", locale)}</p>
-        <GuestButton className="mt-2 items-center" buttonClassName={`${PRIMARY_BUTTON} bg-white text-indigo-700 hover:bg-indigo-50`} />
+    <section className="px-4 py-20 sm:px-6">
+      <div className="mx-auto flex max-w-2xl flex-col items-center gap-5 text-center">
+        <h2 className="landing-serif text-5xl leading-tight text-balance italic">{t("landing.cta.title", locale)}</h2>
+        <p className="text-pretty text-[#4a4238]">{t("landing.cta.body", locale)}</p>
+        <GuestButton className="items-center" buttonClassName={INK_BUTTON} />
       </div>
     </section>
   );
