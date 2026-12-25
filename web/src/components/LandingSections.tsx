@@ -12,7 +12,7 @@ function Section({ number, label, title, children }: { number: string; label: I1
   return (
     <section className="border-b border-[#1d1a16]/10">
       <div className="mx-auto grid max-w-6xl gap-8 px-4 py-16 sm:px-6 md:py-20 lg:grid-cols-[12rem_1fr]">
-        <p className="font-mono text-xs tracking-wider text-[#b4532a] uppercase">
+        <p className="font-mono text-xs tracking-wider text-[#b4532a] uppercase lg:pt-5">
           § {number} · {t(label, locale)}
         </p>
         <div className="flex flex-col gap-8">
