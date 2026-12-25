@@ -151,7 +151,7 @@ function registerRecurrenceUndo(tasks: TaskRoutes): void {
             removedId = spawned.id;
           }
         }
-        db.prepare("UPDATE tasks SET done = 0, completed_by = NULL, recurrence = ?, updated_at = ? WHERE id = ?").run(
+        db.prepare("UPDATE tasks SET done = 0, completed_by = NULL, completed_via_token_id = NULL, completed_via_name = NULL, recurrence = ?, updated_at = ? WHERE id = ?").run(
           JSON.stringify(recurrence),
           now,
           existing.id,

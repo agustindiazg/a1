@@ -102,7 +102,7 @@ export class FakeServer {
     const subtasks = Array.isArray(titles) ? titles.map((t, i) => this.newSubtask(id, String(t), (i + 1) * 1024)) : [];
     const task: Task = {
       id, projectId, title, done: false, position: id * 1024, dueDate: null, dueTime: null, dueTz: null, priority: 0, recurrence: null,
-      subtasks, reminders: [], assignedTo: null, noteId: null, createdBy: USER.id, completedBy: null, createdVia: null, createdAt: now, updatedAt: now,
+      subtasks, reminders: [], assignedTo: null, noteId: null, createdBy: USER.id, completedBy: null, createdVia: null, completedVia: null, createdAt: now, updatedAt: now,
     };
     this.rows.set(id, { task, deleted: false });
     if (clientOpId !== null) this.byClientOp.set(clientOpId, id);

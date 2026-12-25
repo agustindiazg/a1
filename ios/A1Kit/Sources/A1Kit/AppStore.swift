@@ -316,6 +316,7 @@ public final class AppStore {
     var optimistic = task
     optimistic.done.toggle()
     optimistic.completedBy = optimistic.done ? self.me?.id : nil
+    optimistic.completedVia = nil
     optimistic.updatedAt = Date.now.timeIntervalSince1970 * 1000
     tasks[id] = optimistic
     Task {
@@ -602,7 +603,7 @@ public final class AppStore {
 
   public func uncheckAll(in projectId: ProjectID) {
     let before = tasks
-    for (id, t) in tasks where t.projectId == projectId && t.done { tasks[id]?.done = false; tasks[id]?.completedBy = nil }
+    for (id, t) in tasks where t.projectId == projectId && t.done { tasks[id]?.done = false; tasks[id]?.completedBy = nil; tasks[id]?.completedVia = nil }
     Task {
       do { try await api.uncheckAll(projectId: projectId) } catch { tasks = before; fail(error) }
     }

@@ -687,3 +687,33 @@ test("guest accounts can use MCP with their own API token", async () => {
   assert.equal(added.isError, false);
   assert.equal(added.data.tasks[0]!.createdVia, "Cursor");
 });
+
+test("a task completed over MCP records which connection completed it, until it is reopened", async () => {
+  const g = client(BASE);
+  assert.equal((await g("POST", "/api/guest")).status, 200);
+  const [project] = (await g<Snapshot>("GET", "/api/state")).body.projects;
+  assert.ok(project);
+  const tok = await createToken(g, "Claude Code", TOKEN_SCOPE_PRESETS.tasks);
+  type ViaTask = { id: number; done: boolean; completedVia: string | null };
+
+  const added = await callTool<{ tasks: ViaTask[] }>(tok.secret, "add_tasks", { projectId: project.id, tasks: [{ title: "Ship it" }] });
+  const [task] = added.data.tasks;
+  assert.ok(task);
+  assert.equal(task.completedVia, null);
+
+  const done = await callTool<ViaTask>(tok.secret, "update_task", { taskId: task.id, done: true });
+  assert.equal(done.isError, false);
+  const viaInState = async () => (await g<Snapshot>("GET", "/api/state")).body.tasks.find((t) => t.id === task.id)?.completedVia;
+  assert.equal(await viaInState(), "Claude Code");
+
+  // Editing a done task from the app keeps who completed it.
+  assert.equal((await g("PATCH", `/api/tasks/${task.id}`, { title: "Ship it now" })).status, 200);
+  assert.equal(await viaInState(), "Claude Code");
+
+  // Reopened in the app, then completed in the app: no connection did it.
+  const reopened = await g<{ completedVia: string | null }>("PATCH", `/api/tasks/${task.id}`, { done: false });
+  assert.equal(reopened.body.completedVia, null);
+  const appDone = await g<{ completedVia: string | null; done: boolean }>("PATCH", `/api/tasks/${task.id}`, { done: true });
+  assert.equal(appDone.body.done, true);
+  assert.equal(appDone.body.completedVia, null);
+});

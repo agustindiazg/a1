@@ -8,7 +8,7 @@ import type { Task } from "../shared/types.ts";
 function task(id: number, title = `Task ${id}`): Task {
   return {
     id, projectId: 1, title, done: false, position: 1, dueDate: null, dueTime: null, dueTz: null, priority: 0, recurrence: null,
-    subtasks: [], reminders: [], assignedTo: null, noteId: null, createdBy: 1, completedBy: null, createdVia: null, createdAt: 1, updatedAt: 1,
+    subtasks: [], reminders: [], assignedTo: null, noteId: null, createdBy: 1, completedBy: null, createdVia: null, completedVia: null, createdAt: 1, updatedAt: 1,
   };
 }
 const ids = (m: ReadonlyMap<number, Task>) => [...m.keys()];

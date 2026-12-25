@@ -174,7 +174,7 @@ export function keepLocalEdits(saved: Task, temp: Task | undefined, edited: Read
   if (!temp) return saved;
   const fields = EDITABLE_FIELDS.filter((field) => edited.has(field) || (field === "dueTime" && edited.has("dueDate")));
   const mine = Object.fromEntries(fields.map((field) => [field, temp[field]]));
-  const completedBy = edited.has("done") ? { completedBy: temp.completedBy } : {};
+  const completedBy = edited.has("done") ? { completedBy: temp.completedBy, completedVia: temp.completedVia } : {};
   const { subtasks, changed } = subtasksAsHere(saved, temp, subtasksMade);
   // Newer than the answer (and than the edits' own bump), so the live copy of the task that comes with it, or after it, doesn't undo them.
   const updatedAt = fields.length > 0 || changed ? Math.max(saved.updatedAt + 1, temp.updatedAt) : saved.updatedAt;
