@@ -153,6 +153,13 @@ final class A1UITests: XCTestCase {
     XCTAssertNotNil(undo, "Deshacer can be tapped over the panel")
     undo?.tap()
     waitFor(app.staticTexts["hotel.example.com/booking"])
+
+    // On an iPhone it's a sheet titled like the task sheet, closed with its ✕.
+    if UIDevice.current.userInterfaceIdiom != .pad {
+      waitFor(app.navigationBars["Links"])
+      app.buttons["noteLinks.close"].tap()
+      XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+    }
   }
 
   /// "+" → "Nota": a quick note in the project on screen, then "Privada" when there's no project on screen.
