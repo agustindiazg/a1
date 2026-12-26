@@ -1,10 +1,11 @@
-// Signed-out navigation: the landing page at "/", the sign-in form at "/login" and sign-up at "/signup".
+// Signed-out navigation: the landing page at "/", the sign-in form at "/login", sign-up at "/signup",
+// and the password reset steps at "/forgot-password" and "/reset-password?token=…" (the emailed link).
 // The store only routes signed-in screens, so these paths are read straight from the URL.
 import { useSyncExternalStore } from "react";
 import { getPendingInvite } from "./router";
 import { signedOutScreenFor, type SignedOutScreenKind } from "./view-route";
 
-type SignedOutPath = "/" | "/login" | "/signup";
+type SignedOutPath = "/" | "/login" | "/signup" | "/forgot-password";
 
 const NAV_EVENT = "a1:signed-out-nav";
 
