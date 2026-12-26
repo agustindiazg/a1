@@ -31,7 +31,7 @@
 ## Data model
 
 Users belong to projects through `project_members`, including the default "My tasks" project.
-Projects have an owner. Tasks belong to a project and record who created and completed them.
+Projects have an owner. Tasks belong to a project and record who created and completed them. When an API token or MCP connection creates or completes a task, its name is kept too (`createdVia`, `completedVia`), so the task reads "Done by Claude" even though the agent acts as you. Reopening a task clears `completedVia`, and the web app shows a toast when an agent completes one of your tasks.
 Notes and links can also be private. See [the SQLite schema and migrations](../server/db.ts)
 and [the shared API types](../shared/types.ts) for the full model.
 

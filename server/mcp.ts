@@ -91,6 +91,7 @@ export type McpTask = {
   completedBy: McpPerson | null;
   assignedTo: McpPerson | null;
   createdVia: string | null;
+  completedVia: string | null;
   /** The note this task is a checkbox line of, or null. */
   noteId: number | null;
   noteTitle: string | null;
@@ -582,6 +583,7 @@ const TASK_SCHEMA = {
     completedBy: NULLABLE_PERSON_SCHEMA,
     assignedTo: NULLABLE_PERSON_SCHEMA,
     createdVia: { type: ["string", "null"] },
+    completedVia: { type: ["string", "null"] },
     noteId: { type: ["integer", "null"], description: "The note this task is a checkbox line of (read it with get_note)." },
     noteTitle: { type: ["string", "null"] },
     tags: TAGS_SCHEMA,
@@ -591,7 +593,7 @@ const TASK_SCHEMA = {
   required: [
     "id", "projectId", "projectName", "title", "done", "dueDate", "dueTime", "dueTz",
     "priority", "recurrence", "subtasks", "reminders",
-    "createdBy", "completedBy", "assignedTo", "createdVia", "noteId", "noteTitle", "tags", "createdAt", "updatedAt",
+    "createdBy", "completedBy", "assignedTo", "createdVia", "completedVia", "noteId", "noteTitle", "tags", "createdAt", "updatedAt",
   ],
 };
 

@@ -966,14 +966,23 @@ const live = new LiveSync({
   }),
 });
 
+/** "Claude" when an agent completed a task with your own account, "Ana via Claude" with hers, else "Ana". */
+function completerName(task: Task, nameOf: (id: number | null) => string): string {
+  if (!task.completedVia) return nameOf(task.completedBy);
+  if (task.completedBy === state.user?.id) return task.completedVia;
+  return `${nameOf(task.completedBy)} via ${task.completedVia}`;
+}
+
 function onLiveTask(task: Task, prev: Task | undefined): void {
   if (prev && prev.done !== task.done) flash(task.id);
-  if (prev && !prev.done && task.done && task.completedBy !== state.user?.id && !prefsOf(task.projectId).muted) {
+  // Someone else completed it, or an agent did with your own account (completedVia names the token).
+  const byOther = task.completedBy !== state.user?.id || task.completedVia !== null;
+  if (prev && !prev.done && task.done && byOther && !prefsOf(task.projectId).muted) {
     const projectName = state.projects.get(task.projectId)?.name;
     const inOther = (state.view !== "project" || task.projectId !== state.currentProjectId) && projectName ? ` in "${projectName}"` : "";
-    toast.success(`${whoIs(task.completedBy)} completed a task${inOther}`, { description: task.title });
+    toast.success(`${completerName(task, whoIs)} completed a task${inOther}`, { description: task.title });
     if (document.visibilityState !== "visible" && prefsOf(task.projectId).push) {
-      showLocalNotification(`${displayNameOf(task.completedBy)} completed in ${projectName ?? "A1 Todo"}`, task.title, task.projectId);
+      showLocalNotification(`${completerName(task, displayNameOf)} completed in ${projectName ?? "A1 Todo"}`, task.title, task.projectId);
     }
   } else if (!prev && task.createdBy !== state.user?.id && document.visibilityState !== "visible") {
     const p = prefsOf(task.projectId);
@@ -1610,6 +1619,7 @@ export const actions = {
       createdBy: state.user?.id ?? null,
       completedBy: null,
       createdVia: null,
+      completedVia: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -1763,6 +1773,8 @@ export const actions = {
     const prev = state.tasks.get(id);
     if (!prev || !state.user) return null;
     const completedBy = patch.done === undefined ? prev.completedBy : patch.done ? state.user.id : null;
+    // Done or reopened here, in the app: no token did it.
+    const completedVia = patch.done === undefined ? prev.completedVia : null;
     const nextDueDate = patch.dueDate === undefined ? prev.dueDate : patch.dueDate;
     const nextDueTime = nextDueDate === null ? null : patch.dueTime === undefined ? prev.dueTime : patch.dueTime;
     const { reminders: _ignoredReminders, ...taskPatch } = patch;
@@ -1772,6 +1784,7 @@ export const actions = {
       dueDate: nextDueDate,
       dueTime: nextDueTime,
       completedBy,
+      completedVia,
       updatedAt: Date.now(),
     };
     set((s) => ({ tasks: withEntry(s.tasks, id, optimistic) }));
@@ -2129,7 +2142,7 @@ export const actions = {
     if (affected.length === 0) return;
     set((s) => {
       const next = new Map(s.tasks);
-      for (const t of affected) next.set(t.id, { ...t, done: false, completedBy: null });
+      for (const t of affected) next.set(t.id, { ...t, done: false, completedBy: null, completedVia: null });
       return { tasks: next };
     });
     try {

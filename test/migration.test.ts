@@ -128,7 +128,7 @@ test("migrates a database created with the previous schema, keeping users, sessi
     for (const col of ["display_name", "email", "password_changed_at", "default_completed"]) assert.ok(columns(db, "users").includes(col), col);
     for (const col of ["user_agent", "last_used_at"]) assert.ok(columns(db, "sessions").includes(col), col);
     for (const col of ["scopes", "expires_at"]) assert.ok(columns(db, "api_tokens").includes(col), col);
-    for (const col of ["created_via_token_id", "created_via_name"]) assert.ok(columns(db, "tasks").includes(col), col);
+    for (const col of ["created_via_token_id", "created_via_name", "completed_via_token_id", "completed_via_name"]) assert.ok(columns(db, "tasks").includes(col), col);
     for (const col of ["note_id", "pinned_note_id", "deleted_at", "tags"]) assert.ok(columns(db, "links").includes(col), col);
     assert.deepEqual(columns(db, "avatars"), ["user_id", "image", "mime", "version"]);
     db.prepare("UPDATE users SET super_admin=1 WHERE id=1").run();

@@ -497,6 +497,7 @@ function toTask(
     createdBy: t.created_by,
     completedBy: t.completed_by,
     createdVia: t.created_via_name ?? null,
+    completedVia: t.completed_via_name ?? null,
     createdAt: t.created_at,
     updatedAt: t.updated_at,
   };
@@ -1277,6 +1278,8 @@ const qLife = {
       created_via_token_id = CASE WHEN created_by   = ?1 THEN NULL ELSE created_via_token_id END,
       created_via_name     = CASE WHEN created_by   = ?1 THEN NULL ELSE created_via_name END,
       completed_by         = CASE WHEN completed_by = ?1 THEN NULL ELSE completed_by END,
+      completed_via_token_id = CASE WHEN completed_by = ?1 THEN NULL ELSE completed_via_token_id END,
+      completed_via_name   = CASE WHEN completed_by = ?1 THEN NULL ELSE completed_via_name END,
       assigned_to          = CASE WHEN assigned_to  = ?1 THEN NULL ELSE assigned_to END,
       updated_at           = CASE WHEN deleted_at IS NULL THEN ?2 ELSE updated_at END
     WHERE ?1 IN (created_by, completed_by, assigned_to)`),
@@ -1651,8 +1654,9 @@ const qNotes = {
   unlinkTask: db.prepare("UPDATE tasks SET note_id = NULL WHERE id = ?"),
   insertTask: db.prepare(`
     INSERT INTO tasks (project_id, title, done, position, due_date, assigned_to, note_id,
-      created_by, completed_by, created_via_token_id, created_via_name, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+      created_by, completed_by, created_via_token_id, created_via_name, completed_via_token_id, completed_via_name,
+      created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   search: db.prepare(`
     SELECT n.*, snippet(notes_fts, 1, '', '', '…', 16) AS snippet
     FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid
@@ -1905,7 +1909,8 @@ function reconcileNoteTasks(actor: NoteActor, noteId: number, taskProjectId: num
     if (title.length > 500) throw new HttpError(400, `Task title is too long: "${title.slice(0, 40)}…"`);
     const { lastInsertRowid } = qNotes.insertTask.run(
       taskProjectId, title, line.done ? 1 : 0, nextTaskPosition(taskProjectId), line.dueDate, assignee, noteId,
-      actor.id, line.done ? actor.id : null, actor.tokenId, actor.tokenName, now, now,
+      actor.id, line.done ? actor.id : null, actor.tokenId, actor.tokenName,
+      line.done ? actor.tokenId : null, line.done ? actor.tokenName : null, now, now,
     );
     const row = getTask(Number(lastInsertRowid));
     changes.created.push(row);
@@ -2881,6 +2886,7 @@ function toMcpTasks(rows: TaskRow[], projectNames: Map<number, string>, forUserI
       completedBy: r.completed_by !== null ? (people.get(r.completed_by) ?? null) : null,
       assignedTo: r.assigned_to !== null ? (people.get(r.assigned_to) ?? null) : null,
       createdVia: r.created_via_name ?? null,
+      completedVia: r.completed_via_name ?? null,
       noteId: r.note_id,
       noteTitle: r.note_id !== null ? noteTitles.get(r.note_id) || null : null,
       tags: storedTags(r.tags),

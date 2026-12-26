@@ -391,7 +391,9 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
   const activityLine = useMemo(() => {
     const deletedLabel = t("common.deletedUser", locale);
     if (task.done) {
-      return `${tf("people.doneBy", { name: displayNameOf(task.completedBy, deletedLabel) }, locale)} · ${createdDate}`;
+      const doneBy = tf("people.doneBy", { name: displayNameOf(task.completedBy, deletedLabel) }, locale);
+      const via = task.completedVia ? ` ${t("people.viaPrefix", locale)} ${task.completedVia}` : "";
+      return `${doneBy}${via} · ${createdDate}`;
     }
     if (task.createdVia) {
       return `${t("people.addedViaPrefix", locale)} ${task.createdVia} · ${createdDate}`;
@@ -400,7 +402,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
       return `${tf("people.addedBy", { name: displayNameOf(task.createdBy, deletedLabel) }, locale)} · ${createdDate}`;
     }
     return tf("task.createdOn", { date: createdDate }, locale);
-  }, [task.done, task.completedBy, task.createdVia, task.createdBy, shared, user?.id, createdDate, locale]);
+  }, [task.done, task.completedBy, task.completedVia, task.createdVia, task.createdBy, shared, user?.id, createdDate, locale]);
 
   function handleDueAction(value: string) {
     if (value === "today") void actions.updateTask(task.id, { dueDate: todayIso() });

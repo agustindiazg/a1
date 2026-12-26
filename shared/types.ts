@@ -288,6 +288,8 @@ export type Task = {
   completedBy: number | null;
   /** Name of the API token that created this task (e.g. "Claude"), or null if created in the app. */
   createdVia: string | null;
+  /** Name of the API token that completed this task, or null if it is open or was completed in the app. */
+  completedVia: string | null;
   createdAt: number;
   updatedAt: number;
 };

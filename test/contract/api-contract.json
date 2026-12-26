@@ -116,6 +116,7 @@
           "task": {
             "assignedTo": "number",
             "completedBy": "null",
+            "completedVia": "null",
             "createdAt": "number",
             "createdBy": "number",
             "createdVia": "null",
@@ -544,6 +545,7 @@
             {
               "assignedTo": "null | number",
               "completedBy": "null",
+              "completedVia": "null",
               "createdAt": "number",
               "createdBy": "number",
               "createdVia": "null",
@@ -1029,6 +1031,7 @@
           "task": {
             "assignedTo": "number",
             "completedBy": "null",
+            "completedVia": "null",
             "createdAt": "number",
             "createdBy": "number",
             "createdVia": "null",
@@ -1081,6 +1084,7 @@
           "task": {
             "assignedTo": "number",
             "completedBy": "null",
+            "completedVia": "null",
             "createdAt": "number",
             "createdBy": "number",
             "createdVia": "null",
@@ -1133,6 +1137,7 @@
         "response": {
           "assignedTo": "null",
           "completedBy": "null",
+          "completedVia": "null",
           "createdAt": "number",
           "createdBy": "number",
           "createdVia": "null",
@@ -1160,6 +1165,7 @@
         "response": {
           "assignedTo": "null",
           "completedBy": "number",
+          "completedVia": "null",
           "createdAt": "number",
           "createdBy": "number",
           "createdVia": "null",
@@ -1187,6 +1193,7 @@
         "response": {
           "assignedTo": "null",
           "completedBy": "number",
+          "completedVia": "null",
           "createdAt": "number",
           "createdBy": "number",
           "createdVia": "null",
@@ -1198,6 +1205,7 @@
           "nextTask": {
             "assignedTo": "null",
             "completedBy": "null",
+            "completedVia": "null",
             "createdAt": "number",
             "createdBy": "number",
             "createdVia": "null",
@@ -1239,6 +1247,7 @@
         "response": {
           "assignedTo": "null",
           "completedBy": "number",
+          "completedVia": "null",
           "createdAt": "number",
           "createdBy": "number",
           "createdVia": "null",
@@ -1752,6 +1761,7 @@
         "response": {
           "assignedTo": "null",
           "completedBy": "null",
+          "completedVia": "null",
           "createdAt": "number",
           "createdBy": "number",
           "createdVia": "null",
@@ -1789,6 +1799,7 @@
         "response": {
           "assignedTo": "null",
           "completedBy": "null",
+          "completedVia": "null",
           "createdAt": "number",
           "createdBy": "number",
           "createdVia": "null",
@@ -1830,6 +1841,7 @@
         "response": {
           "assignedTo": "number",
           "completedBy": "null",
+          "completedVia": "null",
           "createdAt": "number",
           "createdBy": "number",
           "createdVia": "null",
@@ -1881,6 +1893,7 @@
         "response": {
           "assignedTo": "null",
           "completedBy": "null",
+          "completedVia": "null",
           "createdAt": "number",
           "createdBy": "number",
           "createdVia": "null",
@@ -1916,6 +1929,7 @@
         "response": {
           "assignedTo": "null",
           "completedBy": "null",
+          "completedVia": "null",
           "createdAt": "number",
           "createdBy": "number",
           "createdVia": "null",
@@ -1948,6 +1962,7 @@
             {
               "assignedTo": "null",
               "completedBy": "null",
+              "completedVia": "null",
               "createdAt": "number",
               "createdBy": "number",
               "createdVia": "null",
@@ -1987,6 +2002,7 @@
           "task": {
             "assignedTo": "number",
             "completedBy": "null",
+            "completedVia": "null",
             "createdAt": "number",
             "createdBy": "number",
             "createdVia": "null",
@@ -2084,6 +2100,7 @@
           "parentTask": {
             "assignedTo": "number",
             "completedBy": "null",
+            "completedVia": "null",
             "createdAt": "number",
             "createdBy": "number",
             "createdVia": "null",
@@ -2121,6 +2138,7 @@
           "task": {
             "assignedTo": "null",
             "completedBy": "null",
+            "completedVia": "null",
             "createdAt": "number",
             "createdBy": "number",
             "createdVia": "null",
@@ -2149,6 +2167,7 @@
         "response": {
           "assignedTo": "number",
           "completedBy": "null",
+          "completedVia": "null",
           "createdAt": "number",
           "createdBy": "number",
           "createdVia": "null",
@@ -2204,6 +2223,7 @@
           "task": {
             "assignedTo": "number",
             "completedBy": "null",
+            "completedVia": "null",
             "createdAt": "number",
             "createdBy": "number",
             "createdVia": "null",
@@ -2257,6 +2277,7 @@
           "task": {
             "assignedTo": "null",
             "completedBy": "null",
+            "completedVia": "null",
             "createdAt": "number",
             "createdBy": "number",
             "createdVia": "null",
@@ -2526,6 +2547,7 @@
       "task": {
         "assignedTo": "null | number",
         "completedBy": "null | number",
+        "completedVia": "null",
         "createdAt": "number",
         "createdBy": "number",
         "createdVia": "null",
@@ -2588,6 +2610,7 @@
         {
           "assignedTo": "null | number",
           "completedBy": "null | number",
+          "completedVia": "null",
           "createdAt": "number",
           "createdBy": "number",
           "createdVia": "null",

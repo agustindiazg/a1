@@ -132,8 +132,9 @@ function registerSubtaskEdits(tasks: TaskEvents): void {
         const pos = nextTaskPosition(parent.project_id);
         const { lastInsertRowid } = db
           .prepare(
-            `INSERT INTO tasks (project_id, title, done, position, created_by, completed_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO tasks (project_id, title, done, position, created_by, completed_by,
+           completed_via_token_id, completed_via_name, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             parent.project_id,
@@ -142,6 +143,8 @@ function registerSubtaskEdits(tasks: TaskEvents): void {
             pos,
             user.id,
             existing.done ? user.id : null,
+            existing.done ? user.tokenId : null,
+            existing.done ? user.tokenName : null,
             now,
             now,
           );

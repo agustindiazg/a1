@@ -444,6 +444,14 @@ if (!hasColumn("tasks", "created_via_token_id")) {
 if (!hasColumn("tasks", "created_via_name")) {
   db.exec("ALTER TABLE tasks ADD COLUMN created_via_name TEXT");
 }
+// tasks.completed_via_token_id & completed_via_name: the same, for the token that completed a task, so you can
+// see which agent checked something off. Cleared when the task is reopened.
+if (!hasColumn("tasks", "completed_via_token_id")) {
+  db.exec("ALTER TABLE tasks ADD COLUMN completed_via_token_id INTEGER REFERENCES api_tokens(id) ON DELETE SET NULL");
+}
+if (!hasColumn("tasks", "completed_via_name")) {
+  db.exec("ALTER TABLE tasks ADD COLUMN completed_via_name TEXT");
+}
 
 // ---------- Power features: priorities, subtasks, due_time/reminders, recurrence ----------
 
@@ -826,6 +834,8 @@ export type TaskRow = {
   completed_by: number | null;
   created_via_token_id: number | null;
   created_via_name: string | null;
+  completed_via_token_id: number | null;
+  completed_via_name: string | null;
   created_at: number;
   updated_at: number;
   deleted_at: number | null;
