@@ -85,6 +85,8 @@ mails saved accounts that have an email a one-hour, single-use link to `/reset-p
 `POST /api/password-reset/confirm` sets the new password and signs out every session (API tokens keep
 working, as with a password change). Sending needs `RESEND_API_KEY` and `MAIL_FROM` (see
 [deploy/README.md](../deploy/README.md#running-the-docker-image)); without them the request answers 503 and
-the form says email reset isn't set up. `MAIL_OUTBOX=<file>` writes mails to a file instead, for local
+the form says email reset isn't set up. `GET /api/password-reset` answers `{ enabled }`, and the web and
+Apple sign-in screens only show "Forgot your password?" when it is true, so the feature stays out of sight
+until email is configured. `MAIL_OUTBOX=<file>` writes mails to a file instead, for local
 development. Email addresses are not verified yet. Guests can save their account with a
 new username, but cannot merge it into an existing account. Some web UI strings are still English-only.

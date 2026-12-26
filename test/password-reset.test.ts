@@ -98,8 +98,10 @@ test("a made-up or empty token is turned down", async () => {
 });
 
 test("without email set up, the server says so instead of pretending to send", async () => {
+  assert.deepEqual((await client(BASE)("GET", "/api/password-reset")).body, { enabled: true });
   const bare = await startServer();
   try {
+    assert.deepEqual((await client(bare.base)("GET", "/api/password-reset")).body, { enabled: false });
     const res = await client(bare.base)<{ error: string }>("POST", "/api/password-reset", { identifier: "someone" });
     assert.equal(res.status, 503);
   } finally {

@@ -1,4 +1,5 @@
-// Forgot password: POST /api/password-reset asks for a link by username or email; the link opens
+// Forgot password: GET /api/password-reset says whether email is set up (the apps hide the link until it is);
+// POST /api/password-reset asks for a link by username or email; the link opens
 // /reset-password?token=… in the web app, which posts the new password to /api/password-reset/confirm.
 // The request answers the same whether or not an account matched, so it can't be used to find accounts.
 import { randomBytes } from "node:crypto";
@@ -63,6 +64,11 @@ function resetMail(user: ResetUser, link: string): Mail {
 }
 
 export function registerPasswordResetRoutes(deps: PasswordResetDeps): void {
+  // Whether this server can send reset links, so the apps only offer "Forgot your password?" when it works.
+  publicRoute("GET", "/api/password-reset", (_req, res) => {
+    json(res, 200, { enabled: mailConfigured() });
+  });
+
   publicRoute("POST", "/api/password-reset", async (req, res) => {
     const ip = deps.clientIp(req);
     deps.checkRateLimit(`reset:ip:${ip}`, 10, 15 * 60_000);

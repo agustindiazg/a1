@@ -9,6 +9,8 @@ struct AuthView: View {
   @State private var password = ""
   @State private var busy = false
   @State private var error: String?
+  /// "¿Olvidaste tu contraseña?" shows only once the server says it can email reset links.
+  @State private var resetEnabled = false
   @FocusState private var focus: Field?
 
   enum Mode { case signIn, signUp }
@@ -29,7 +31,7 @@ struct AuthView: View {
                 .transition(.opacity)
             }
             primaryButton
-            if mode == .signIn { forgotLink }
+            if mode == .signIn && resetEnabled { forgotLink }
           }
           orDivider
           guestButton
@@ -50,6 +52,7 @@ struct AuthView: View {
     .animation(.smooth(duration: 0.2), value: mode)
     .animation(.smooth(duration: 0.2), value: error)
     .disabled(busy)
+    .task { resetEnabled = await store.api.passwordResetEnabled() }
   }
 
   private var header: some View {

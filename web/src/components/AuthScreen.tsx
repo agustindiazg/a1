@@ -6,6 +6,7 @@ import { ChevronLeftIcon, CircleAlertIcon, UserRoundIcon, UsersIcon } from "luci
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { authErrorMessage } from "@/lib/account-errors";
+import { api } from "@/lib/api";
 import { getPendingInvite } from "@/lib/router";
 import { goToSignedOut, isStandaloneDisplay } from "@/lib/signed-out-nav";
 import { APP_ICON_URL } from "@/lib/env";
@@ -20,6 +21,7 @@ export function AuthScreen({ initialMode = "login" }: { initialMode?: "login" | 
   const [pending, setPending] = useState(false);
   const [guestPending, setGuestPending] = useState(false);
   const [invite, setInvite] = useState<InvitePreview | null>(null);
+  const resetEnabled = usePasswordResetEnabled();
   const signup = mode === "signup";
 
   useEffect(() => {
@@ -99,7 +101,7 @@ export function AuthScreen({ initialMode = "login" }: { initialMode?: "login" | 
                 <PasswordInputToggle aria-label={t("password.show", locale)} />
               </PasswordInput>
               {signup && <FieldDescription className="text-muted-foreground">{locale === "es" ? "Al menos 8 caracteres." : "At least 8 characters."}</FieldDescription>}
-              {!signup && (
+              {!signup && resetEnabled && (
                 <button
                   type="button"
                   className="self-end text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
@@ -156,4 +158,19 @@ export function AuthScreen({ initialMode = "login" }: { initialMode?: "login" | 
       </Card>
     </main>
   );
+}
+
+/** Whether this server can email reset links (GET /api/password-reset); false until it answers. */
+function usePasswordResetEnabled(): boolean {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    let active = true;
+    api<{ enabled: boolean }>("GET", "/api/password-reset")
+      .then((data) => active && setEnabled(data.enabled))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+  return enabled;
 }
