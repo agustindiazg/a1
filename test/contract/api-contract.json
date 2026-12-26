@@ -391,6 +391,15 @@
         }
       }
     ],
+    "GET /api/password-reset": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "enabled": "boolean"
+        }
+      }
+    ],
     "GET /api/projects/:id/invite": [
       {
         "status": 200,

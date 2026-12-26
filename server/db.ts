@@ -867,6 +867,14 @@ export function tx<T>(fn: () => T): T {
   }
 }
 
+// Password reset by email: one pending link per account, stored as a SHA-256 hash, valid for an hour.
+db.exec(`CREATE TABLE IF NOT EXISTS password_resets (
+  user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+)`);
+
 // Short-lived recovery credentials are scoped to the session that requested them.
 db.exec(`CREATE TABLE IF NOT EXISTS temporary_passwords (
   user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

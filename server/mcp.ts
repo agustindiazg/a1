@@ -3,6 +3,7 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash } from "node:crypto";
+import { escapeHtml } from "./http.ts";
 import { pickTaskUpdate, type NewTaskInput, type TaskUpdateInput } from "./task-input.ts";
 import {
   PROJECT_COLORS,
@@ -2666,10 +2667,6 @@ function sendHtml(
     ...headers,
   });
   res.end(html);
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 function renderMcpBrowserGuide(endpointUrl: string, origin: string, readonlyMode: boolean): string {

@@ -18,6 +18,7 @@ import { registerLinkRoutes, type LinkChange } from "./routes/links.ts";
 import { registerNoteRoutes } from "./routes/notes.ts";
 import { registerOAuthRoutes } from "./routes/oauth.ts";
 import { registerPushRoutes } from "./routes/push.ts";
+import { registerPasswordResetRoutes } from "./routes/password-reset.ts";
 import { parseTagChange, retag, setEntityTags, storedTags } from "./tags.ts";
 import { registerTagRoutes, type TagEntity } from "./routes/tags.ts";
 import { registerSubtaskRoutes } from "./routes/subtasks.ts";
@@ -1482,6 +1483,13 @@ const oauthDeps: OAuthDeps = {
 
 registerTokenRoutes(endTokenStreams);
 registerOAuthRoutes(oauthDeps);
+registerPasswordResetRoutes({
+  checkRateLimit,
+  clientIp,
+  hashPassword,
+  endSessionStreams,
+  origin: (req) => publicOrigin(req, TRUST_PROXY),
+});
 registerPushRoutes();
 
 route("GET", "/api/users", (_req, res, { user, query }) => {

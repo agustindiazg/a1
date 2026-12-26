@@ -9,6 +9,8 @@ struct AuthView: View {
   @State private var password = ""
   @State private var busy = false
   @State private var error: String?
+  /// "¿Olvidaste tu contraseña?" shows only once the server says it can email reset links.
+  @State private var resetEnabled = false
   @FocusState private var focus: Field?
 
   enum Mode { case signIn, signUp }
@@ -29,6 +31,7 @@ struct AuthView: View {
                 .transition(.opacity)
             }
             primaryButton
+            if mode == .signIn && resetEnabled { forgotLink }
           }
           orDivider
           guestButton
@@ -49,6 +52,7 @@ struct AuthView: View {
     .animation(.smooth(duration: 0.2), value: mode)
     .animation(.smooth(duration: 0.2), value: error)
     .disabled(busy)
+    .task { resetEnabled = await store.api.passwordResetEnabled() }
   }
 
   private var header: some View {
@@ -121,6 +125,14 @@ struct AuthView: View {
     .controlSize(.large)
     .keyboardShortcut(.defaultAction)
     .disabled(username.isEmpty || password.isEmpty)
+  }
+
+  /// Opens the web page that emails a reset link; the link itself opens in the browser too.
+  private var forgotLink: some View {
+    Link("¿Olvidaste tu contraseña?", destination: A1App.serverURL.appending(path: "forgot-password"))
+      .font(.footnote)
+      .foregroundStyle(.secondary)
+      .accessibilityIdentifier("auth.forgotPassword")
   }
 
   private var orDivider: some View {
