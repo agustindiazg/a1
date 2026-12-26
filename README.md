@@ -2,9 +2,49 @@
 
 # A1 Todo
 
-A1 is a collaborative task manager for the web, iPhone, iPad and Mac. Share a project,
-check off a task on your phone and everyone sees the update live. Markdown notes can
-contain real tasks and saved links. AI assistants can work with the same data through MCP.
+**Your agents' to-do list. And yours.** A1 is an open source, real-time task list for the web,
+iPhone, iPad and Mac. Share a project with a link, check off a task on your phone and everyone
+sees it live. Connect Claude, Cursor, Codex or ChatGPT over MCP and they read and write the same
+projects your team uses.
+
+[Try it](https://a1.cientocincostudio.com) (no sign-up: choose **Open the app** to start as a guest) ·
+[Run your own](#run-your-own-server) · [Contribute](CONTRIBUTING.md)
+
+<img src="web/public/og-image.png" width="720" alt="A1 Todo: the MCP command and a task list shared by a person and two AI agents">
+
+## Why A1
+
+- **People and agents in one list.** Each task shows who added it, and which agent when one did,
+  so you can follow what your agents are doing from your phone.
+- **Live everywhere.** Changes reach every device right away over Server-Sent Events, and
+  the apps keep working offline.
+- **You decide what an agent can touch.** Each connection can be limited to some projects, made
+  read-only, or set to expire, and you can disconnect it from Settings.
+- **Small and hackable.** A Node server with SQLite and no runtime dependencies, a React PWA and
+  native SwiftUI apps, all in this repository under the MIT license.
+
+## Connect an AI assistant
+
+In the app, open **Settings › AI assistants** to copy your MCP URL. For Claude Code:
+
+```sh
+claude mcp add --transport http a1-todo https://a1.cientocincostudio.com/mcp
+```
+
+A1 opens so you can approve access and pick projects. In Claude, Cursor, Codex or ChatGPT, add the
+same URL as a custom remote MCP connector. There is also a read-only URL, `/mcp/readonly`. On your
+own server, use its address instead.
+
+## Run your own server
+
+```sh
+docker build -t a1-todo .
+docker run -p 127.0.0.1:3000:3000 -v a1data:/data a1-todo
+```
+
+Then open http://localhost:3000. Put it behind HTTPS before you share it: the PWA, push
+notifications and OAuth need a secure origin. [Deployment](deploy/README.md) covers settings,
+backups and the setup that runs a1.cientocincostudio.com.
 
 ## Run locally
 
