@@ -7,10 +7,10 @@ export const PW = "password123";
 
 export type TestServer = { base: string; stop: () => Promise<void> };
 
-export async function startServer(databasePath = ":memory:"): Promise<TestServer> {
+export async function startServer(databasePath = ":memory:", env: Record<string, string> = {}): Promise<TestServer> {
   // PORT=0: the OS picks a free port, so test files running in parallel never collide.
   const proc = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "server/index.ts"], {
-    env: { ...process.env, PORT: "0", DATABASE_PATH: databasePath },
+    env: { ...process.env, PORT: "0", DATABASE_PATH: databasePath, ...env },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const [first] = await once(proc.stdout, "data");

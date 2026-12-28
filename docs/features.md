@@ -1,5 +1,11 @@
 # A1 product and API notes
 
+## Landing page and sign-in
+
+- Signed-out visitors at `/` in a browser tab see the public landing page (`web/src/components/LandingPage.tsx`). Its guest button signs in as a guest in one click.
+- `/login` and `/signup` open the sign-in and sign-up forms. The installed app, invite links and every other signed-out path go straight to the form, so a deep link still signs in first. `signedOutScreenFor` in `web/src/lib/view-route.ts` decides which screen shows.
+- Signed-in users at `/` go straight to the app, as before. Link previews use the Open Graph tags in `web/index.html` and `web/public/og-image.png`.
+
 ## Guest accounts
 
 - `POST /api/guest` creates a normal user with `is_guest = 1` and no password (`password_hash = ""`), so password login always fails for it. The session cookie is the only way in (30 days).
@@ -25,7 +31,7 @@
 ## Data model
 
 Users belong to projects through `project_members`, including the default "My tasks" project.
-Projects have an owner. Tasks belong to a project and record who created and completed them.
+Projects have an owner. Tasks belong to a project and record who created and completed them. When an API token or MCP connection creates or completes a task, its name is kept too (`createdVia`, `completedVia`), so the task reads "Done by Claude" even though the agent acts as you. Reopening a task clears `completedVia`, and the web app shows a toast when an agent completes one of your tasks.
 Notes and links can also be private. See [the SQLite schema and migrations](../server/db.ts)
 and [the shared API types](../shared/types.ts) for the full model.
 
@@ -45,6 +51,8 @@ Tasks have no description: a task is something you complete, and its context liv
 Use **Links** or **New link** in the desktop command palette, or **A1** in any iOS app's share sheet. Save a URL privately or choose a project; a project's **Links** section also lets you save directly into it. Private links are visible only to you. Project links are visible to members, and project editors can move or delete them. Deleted links stay in the trash for 24 hours. The server never visits the URL; the host is the default title.
 
 - **In notes:** a `- 🔗 [Title](https://…)` line (or `- 🔗 https://…`) is a saved link, the way a checkbox line is a task. Saving the note saves the link in the note's place and writes its id back (`^l45`); editing the line changes the link, removing it trashes the link, and changing the link in Links rewrites the line. Ordinary Markdown links stay plain text.
+- **Pinned to a note:** a note's reference links can also be pinned to it without a line in its text (`POST /api/links` with `noteId`, or `save_links` with `noteId`). They're saved in the note's place, need the right to edit the note, and go to the trash, come back and move along with it. Writing a 🔗 line with a pinned URL turns that link into the line.
+- **Links panel:** the 🔗 button in a note's header shows its links beside the text (web: a bottom drawer on phones; Apple apps: the trailing inspector on iPad and Mac, a sheet on iPhone): a field to paste one (pinned to the note), its saved links, and the other addresses written in its text (`parseTextUrls` in `shared/note-lines.ts`, ported to A1Kit `NoteLines.parseTextURLs`). On desktop, iPad and Mac it remembers whether it was open.
 - **Agents:** MCP tools `list_links`, `save_links`, `update_link`, `delete_link`, `restore_link`; the server's instructions tell agents to save URLs there, never as task titles. API tokens read links with `read` and change them with `notes:write`.
 - **Agent parity:** `test/agent-parity.test.ts` fails when an API resource or a kind of user data has no MCP tools and no stated reason to be app-only, so a new feature can't ship invisible to agents again.
 
@@ -71,5 +79,14 @@ Tasks, notes and links can carry tags: free-form labels (up to 64 characters, ma
 
 ## Account limitations
 
-Password recovery and email verification are pending. Guests can save their account with a
+**Forgot password:** "Forgot your password?" on the sign-in form (`/forgot-password`) asks for a link by
+username or email. `POST /api/password-reset` answers the same whether or not an account matched, and
+mails saved accounts that have an email a one-hour, single-use link to `/reset-password?token=…`.
+`POST /api/password-reset/confirm` sets the new password and signs out every session (API tokens keep
+working, as with a password change). Sending needs `RESEND_API_KEY` and `MAIL_FROM` (see
+[deploy/README.md](../deploy/README.md#running-the-docker-image)); without them the request answers 503 and
+the form says email reset isn't set up. `GET /api/password-reset` answers `{ enabled }`, and the web and
+Apple sign-in screens only show "Forgot your password?" when it is true, so the feature stays out of sight
+until email is configured. `MAIL_OUTBOX=<file>` writes mails to a file instead, for local
+development. Email addresses are not verified yet. Guests can save their account with a
 new username, but cannot merge it into an existing account. Some web UI strings are still English-only.

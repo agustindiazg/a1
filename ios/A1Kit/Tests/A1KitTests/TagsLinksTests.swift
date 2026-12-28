@@ -145,3 +145,123 @@ import Testing
     #expect(legacy.tagColors.isEmpty)
   }
 }
+
+/// Same cases as test/web-note-links.test.ts: the web and the apps list the same links for a note.
+@Suite struct NoteLinksTests {
+  @Test func textYieldsEachAddressOnceWithoutLinkLinesCodeOrImages() {
+    let body = [
+      "See https://a.dev/x. And (https://b.dev/wiki/Foo_(bar)) too.",
+      #"Read [the spec](https://c.dev/spec "Spec") and <https://d.dev>"#,
+      "- 🔗 [Saved](https://e.dev) ^l4",
+      "`https://code.dev` and ![chart](https://img.dev/p.png)",
+      "```",
+      "https://fenced.dev",
+      "```",
+      "again https://a.dev/x, [named](https://a.dev/x) and http:// alone",
+    ].joined(separator: "\n")
+    #expect(NoteLines.parseTextURLs(body) == [
+      TextURL(url: "https://a.dev/x", title: "named"),
+      TextURL(url: "https://b.dev/wiki/Foo_(bar)", title: nil),
+      TextURL(url: "https://c.dev/spec", title: "the spec"),
+      TextURL(url: "https://d.dev/", title: nil),
+    ])
+  }
+
+  @Test func addressesComeAsStoredInWrittenOrderWithParentheses() {
+    let body = [
+      "<https://z.dev/1> then [Foo](https://en.wikipedia.org/wiki/Foo_(bar)) then https://a.dev/2",
+      "HTTPS://Example.COM/Path and https://example.com/Path, https://github.com and https://es.wikipedia.org/wiki/España",
+      "localhost https://a.dev:443/3",
+    ].joined(separator: "\n")
+    #expect(NoteLines.parseTextURLs(body).map(\.url) == [
+      "https://z.dev/1",
+      "https://en.wikipedia.org/wiki/Foo_(bar)",
+      "https://a.dev/2",
+      "https://example.com/Path",
+      "https://github.com/",
+      "https://es.wikipedia.org/wiki/Espa%C3%B1a",
+      "https://a.dev/3",
+    ])
+  }
+
+  @Test func aSavedLinkIsNotListedAgainForTheSameAddressWrittenDifferently() {
+    let saved = [SavedLink(id: 1, projectId: nil, ownerId: 1, url: "https://github.com/", title: "github.com", noteId: nil, pinnedNoteId: 7, createdAt: 0)]
+    let groups = NoteLinkGroups(noteId: 7, links: saved, body: "See https://GitHub.com and https://github.com")
+    #expect(groups.inText.isEmpty)
+    #expect(groups.count == 1)
+  }
+
+  @Test func panelListsTheNotesSavedLinksThenAddressesOnlyInItsText() {
+    func link(_ id: Int, _ url: String, noteId: Int? = nil, pinnedNoteId: Int? = nil) -> SavedLink {
+      SavedLink(id: id, projectId: nil, ownerId: 1, url: url, title: url, noteId: noteId, pinnedNoteId: pinnedNoteId, createdAt: 0)
+    }
+    let links = [
+      link(1, "https://pinned.dev/", pinnedNoteId: 7),
+      link(2, "https://line.dev/", noteId: 7),
+      link(3, "https://other-note.dev/", pinnedNoteId: 8),
+      link(4, "https://loose.dev/"),
+    ]
+    let groups = NoteLinkGroups(noteId: 7, links: links, body: "https://line.dev and https://pinned.dev, https://loose.dev, https://fresh.dev")
+    #expect(groups.saved.map(\.id) == [1, 2])
+    #expect(groups.inText.map(\.url) == ["https://loose.dev/", "https://fresh.dev/"])
+    #expect(groups.count == 4)
+  }
+
+  /// The same cases as test/web-note-links.test.ts, where Node's URL gives the answers.
+  @Test func addressesAreStoredTheWayTheURLStandardWritesThem() {
+    let cases: [(String, String?)] = [
+    ("https://example.com/?filter[a]=1", "https://example.com/?filter[a]=1"),
+    ("https://example.com/mi%20año", "https://example.com/mi%20a%C3%B1o"),
+    ("https://example.com/a?q=x|y", "https://example.com/a?q=x|y"),
+    ("https://example.com/a/../b", "https://example.com/b"),
+    ("https://example.com/a^b", "https://example.com/a^b"),
+    ("https://example.com/a{b}`c", "https://example.com/a%7Bb%7D%60c"),
+    ("https://example.com/a?q=it's<b>", "https://example.com/a?q=it%27s%3Cb%3E"),
+    ("https://example.com/a#fr ag`x", "https://example.com/a#fr%20ag%60x"),
+    ("HTTPS://Example.COM:443/./x/./y/..", "https://example.com/x/"),
+    ("https://example.com:0443", "https://example.com/"),
+    ("https://example.com/%7e/~x", "https://example.com/%7e/~x"),
+    ("https://example.com/a/%2e%2E/b", "https://example.com/b"),
+    ("https://example.com/x?", "https://example.com/x?"),
+    ("https://example.com/x#", "https://example.com/x#"),
+    ("http://a.dev:80/p", "http://a.dev/p"),
+    ("https://[::1]:8080/x", "https://[::1]:8080/x"),
+    ("https://a.dev/O'Reilly", "https://a.dev/O'Reilly"),
+      (#"https://a.dev/a\b"#, "https://a.dev/a/b"),
+      (#"https://a.dev\x"#, "https://a.dev/x"),
+      ("https://user:pw@a.dev/", nil),
+      ("ftp://a.dev/", nil),
+    ]
+    for (input, stored) in cases { #expect(NoteLines.canonicalURL(input) == stored, "\(input)") }
+  }
+
+  @Test func anApostropheStaysInABareAddressAndABadgesImageIsNotListed() {
+    let body = "Read https://a.dev/O'Reilly' and [![build](https://img.dev/b.svg)](https://ci.dev/run)"
+    #expect(NoteLines.parseTextURLs(body).map(\.url) == ["https://a.dev/O'Reilly", "https://ci.dev/run"])
+  }
+
+  @Test func quotesAndEmphasisInsideParenthesesStayOutAndLongRunsParseFast() {
+    let body = "fetch('https://a.dev/x') and ('https://b.dev') and (**https://c.dev/x**)"
+    #expect(NoteLines.parseTextURLs(body).map(\.url) == ["https://a.dev/x", "https://b.dev/", "https://c.dev/x"])
+    let started = Date()
+    #expect(NoteLines.parseTextURLs("https://d.dev/" + String(repeating: ")", count: 20_000)).map(\.url) == ["https://d.dev/"])
+    #expect(NoteLines.parseTextURLs(String(repeating: "<https://a", count: 4_000)).map(\.url) == ["https://a/"])
+    #expect(Date().timeIntervalSince(started) < 2)
+  }
+
+  /// Opening or sharing keeps the escapes a stored address has; Foundation alone would turn "%20" into "%2520".
+  @Test func aStoredAddressOpensWithItsEscapesKept() {
+    #expect(NoteLines.openableURL("https://a.dev/?filter[name]=John%20Doe")?.absoluteString == "https://a.dev/?filter%5Bname%5D=John%20Doe")
+    #expect(NoteLines.openableURL("https://a.dev/a|b%20c#x y")?.absoluteString == "https://a.dev/a%7Cb%20c#x%20y")
+    #expect(NoteLines.openableURL("https://[::1]:8080/x?q=1")?.absoluteString == "https://[::1]:8080/x?q=1")
+    #expect(NoteLines.openableURL("https://example.com/mi%20a%C3%B1o")?.absoluteString == "https://example.com/mi%20a%C3%B1o")
+    #expect(NoteLines.openableURL("https://a.dev/?q=50%&name=John%20Doe")?.absoluteString == "https://a.dev/?q=50%25&name=John%20Doe")
+  }
+
+  @Test func decodesPinnedNoteIdAndOlderServersWithoutIt() throws {
+    let pinned = #"{"id":1,"projectId":null,"ownerId":1,"url":"https://a.dev","title":"a.dev","noteId":null,"pinnedNoteId":7,"createdAt":1}"#
+    #expect(try JSONDecoder().decode(SavedLink.self, from: Data(pinned.utf8)).pinnedNoteId == 7)
+    let older = #"{"id":1,"projectId":null,"ownerId":1,"url":"https://a.dev","title":"a.dev","noteId":null,"createdAt":1}"#
+    #expect(try JSONDecoder().decode(SavedLink.self, from: Data(older.utf8)).pinnedNoteId == nil)
+  }
+}

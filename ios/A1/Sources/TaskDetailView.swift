@@ -602,7 +602,8 @@ struct TaskDetailView: View {
     )
     if task.done {
       let who = store.profile(task.completedBy)?.name ?? "Usuario eliminado"
-      return "Completada por \(who) · \(dateText)"
+      let via = task.completedVia.map { " vía \($0)" } ?? ""
+      return "Completada por \(who)\(via) · \(dateText)"
     }
     if let via = task.createdVia {
       return "Agregada por \(via) · \(dateText)"

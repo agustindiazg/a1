@@ -101,6 +101,8 @@ The [Dockerfile](../Dockerfile) sets the following defaults.
 | `DATABASE_PATH` | `/data/todo.db` | Mount persistent storage at `/data`. Outside Docker, Node defaults to `data/todo.db`. |
 | `NODE_ENV` | `production` | Cookies use `Secure` by default. Behind a trusted proxy the server checks `X-Forwarded-Proto`. |
 | `TRUST_PROXY` | Unset | Leave unset for direct connections. Proxy settings affect per-IP rate limits. |
+| `RESEND_API_KEY`, `MAIL_FROM` | Unset | Send password reset emails through Resend. Without them, "Forgot your password?" says email reset isn't set up. |
+| `MAIL_OUTBOX` | Unset | Local development: write outgoing mail to this file as JSON lines instead of sending it. |
 
 Use `TRUST_PROXY=1` behind a single trusted proxy that appends the client IP to
 `X-Forwarded-For`. Use `TRUST_PROXY=cloudflare` only when all requests reach the origin

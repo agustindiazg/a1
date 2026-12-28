@@ -29,3 +29,38 @@ test("checkbox lines in a note become tasks in its project, and checking one in 
   await expect(page).toHaveURL(/\/notes\/\d+$/);
   await expect(page.getByRole("textbox", { name: "Trip plan" }).or(page.getByRole("textbox", { name: "Untitled" }))).toBeVisible();
 });
+
+test("a note keeps reference links in its links panel, beside the addresses written in its text", async ({ signedInPage: page }) => {
+  await page.getByRole("button", { name: "Project options" }).click();
+  await page.getByRole("menuitem", { name: "New note" }).click();
+  await page.getByRole("textbox", { name: "Untitled" }).fill("Trip plan");
+  const body = page.getByRole("textbox", { name: /Write something/ });
+  await body.click();
+  await body.pressSequentially("Read [the map](https://maps.example.com/tokyo) first.");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+
+  await page.getByRole("main").getByRole("button", { name: "Links", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Links" });
+  await expect(panel.getByRole("region", { name: "In the text" }).getByRole("link", { name: /the map/ })).toHaveAttribute("href", "https://maps.example.com/tokyo");
+
+  // A pasted address without a scheme is saved with the note, and the text stays as it was.
+  const add = panel.getByRole("textbox", { name: "Paste a link…" });
+  await add.fill("hotel.example.com/booking");
+  await add.press("Enter");
+  const saved = panel.getByRole("region", { name: "Saved" });
+  await expect(saved.getByRole("link", { name: /hotel\.example\.com/ })).toHaveAttribute("href", "https://hotel.example.com/booking");
+  await expect(add).toHaveValue("");
+  await expect(body).not.toContainText("hotel.example.com");
+
+  // Removing it can be undone.
+  await saved.getByRole("button", { name: /^Remove link/ }).click();
+  await expect(saved).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(saved.getByRole("link", { name: /hotel\.example\.com/ })).toBeVisible();
+
+  // The panel stays open across a reload, with the link still there.
+  await reload(page);
+  await expect(page.getByRole("complementary", { name: "Links" }).getByRole("region", { name: "Saved" }).getByRole("link", { name: /hotel\.example\.com/ })).toBeVisible();
+  await page.getByRole("main").getByRole("button", { name: "Links", exact: true }).click();
+  await expect(page.getByRole("complementary", { name: "Links" })).toHaveCount(0);
+});

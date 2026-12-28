@@ -260,7 +260,19 @@ export function TaskItem({
   const me = getState().user?.id;
   const actor = task.done ? task.completedBy : task.createdBy;
   let meta: ReactNode = null;
-  if (task.done) {
+  if (task.done && task.completedVia) {
+    meta =
+      !shared || task.completedBy === me ? (
+        <>
+          {t("people.doneViaPrefix", locale)} <em className="italic">{task.completedVia}</em>
+        </>
+      ) : (
+        <>
+          {tf("people.doneBy", { name: displayNameOf(task.completedBy) }, locale)} {t("people.viaPrefix", locale)}{" "}
+          <em className="italic">{task.completedVia}</em>
+        </>
+      );
+  } else if (task.done) {
     if (shared || actor !== me) {
       meta = tf("people.doneBy", { name: displayNameOf(task.completedBy) }, locale);
     }

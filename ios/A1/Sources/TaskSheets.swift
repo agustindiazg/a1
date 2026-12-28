@@ -60,7 +60,7 @@ struct EditTaskSheet: View {
               LabeledContent("Agregada por", value: task.createdVia.map { "\(creator.name) vía \($0)" } ?? creator.name)
             }
             if task.done, let by = store.profile(task.completedBy) {
-              LabeledContent("Completada por", value: by.name)
+              LabeledContent("Completada por", value: task.completedVia.map { "\(by.name) vía \($0)" } ?? by.name)
             }
           }
           Section {

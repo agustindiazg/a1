@@ -182,7 +182,7 @@ export class TaskService {
       ).map((r) => r.id);
       if (ids.length === 0) return [];
       db.prepare(
-        "UPDATE tasks SET done = 0, completed_by = NULL, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL",
+        "UPDATE tasks SET done = 0, completed_by = NULL, completed_via_token_id = NULL, completed_via_name = NULL, updated_at = ? WHERE project_id = ? AND done = 1 AND deleted_at IS NULL",
       ).run(now, projectId);
       return ids.map((id) => getTask(id));
     });

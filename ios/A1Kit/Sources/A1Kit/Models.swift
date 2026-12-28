@@ -288,6 +288,8 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
   public var completedBy: UserID?
   /// Name of the API token that created this task (e.g. "Claude"), or nil if created in an app.
   public var createdVia: String?
+  /// Name of the API token that completed this task, or nil if it is open or was completed in an app.
+  public var completedVia: String?
   public var createdAt: Double
   public var updatedAt: Double
 
@@ -310,6 +312,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
     createdBy: UserID? = nil,
     completedBy: UserID? = nil,
     createdVia: String? = nil,
+    completedVia: String? = nil,
     createdAt: Double,
     updatedAt: Double
   ) {
@@ -331,13 +334,14 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
     self.createdBy = createdBy
     self.completedBy = completedBy
     self.createdVia = createdVia
+    self.completedVia = completedVia
     self.createdAt = createdAt
     self.updatedAt = updatedAt
   }
 
   enum CodingKeys: String, CodingKey {
     case id, projectId, title, done, position, dueDate, dueTime, dueTz, priority, recurrence, subtasks, reminders
-    case assignedTo, noteId, tags, createdBy, completedBy, createdVia, createdAt, updatedAt
+    case assignedTo, noteId, tags, createdBy, completedBy, createdVia, completedVia, createdAt, updatedAt
   }
 
   public init(from decoder: Decoder) throws {
@@ -360,6 +364,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
     createdBy = try c.decodeIfPresent(UserID.self, forKey: .createdBy)
     completedBy = try c.decodeIfPresent(UserID.self, forKey: .completedBy)
     createdVia = try c.decodeIfPresent(String.self, forKey: .createdVia)
+    completedVia = try c.decodeIfPresent(String.self, forKey: .completedVia)
     createdAt = try c.decode(Double.self, forKey: .createdAt)
     updatedAt = try c.decode(Double.self, forKey: .updatedAt)
   }

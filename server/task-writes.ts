@@ -34,7 +34,13 @@ const q = {
   ),
 };
 
-export type TaskActor = { id: number; allowedProjectIds?: ReadonlySet<number> | null };
+/** Who is editing. `tokenId`/`tokenName` name the API token or MCP connection, if any, so completions record it. */
+export type TaskActor = {
+  id: number;
+  allowedProjectIds?: ReadonlySet<number> | null;
+  tokenId?: number | null;
+  tokenName?: string | null;
+};
 export type TaskCreator = { id: number; tokenId: number | null; tokenName: string | null };
 
 export type TaskSurface = "rest" | "mcp";
@@ -236,10 +242,18 @@ function updatedPosition(existing: TaskRow, input: Edit, nextProjectId: number) 
   return position;
 }
 
-function updatedCompletion(existing: TaskRow, input: Edit, actorId: number) {
+function updatedCompletion(existing: TaskRow, input: Edit, actor: TaskActor) {
   const done = input.done === undefined ? existing.done === 1 : input.done === true;
-  const completedBy = done ? (existing.done ? existing.completed_by : actorId) : null;
-  return { done, completedBy };
+  if (!done) return { done, completedBy: null, viaTokenId: null, viaName: null };
+  if (existing.done) {
+    return {
+      done,
+      completedBy: existing.completed_by,
+      viaTokenId: existing.completed_via_token_id,
+      viaName: existing.completed_via_name,
+    };
+  }
+  return { done, completedBy: actor.id, viaTokenId: actor.tokenId ?? null, viaName: actor.tokenName ?? null };
 }
 
 function updateRelatedRows(
@@ -263,7 +277,7 @@ export function applyTaskUpdate(user: TaskActor, input: Edit, surface: TaskSurfa
   const existing = getTask(input.taskId);
   requireCan(user, existing.project_id, "edit-tasks");
   const title = input.title === undefined ? existing.title : text(input.title, "Title");
-  const { done, completedBy } = updatedCompletion(existing, input, user.id);
+  const { done, completedBy, viaTokenId, viaName } = updatedCompletion(existing, input, user);
   const dates = updatedDates(existing, input, user.id);
   const { dueDate, dueTime, dueTz } = dates;
   const details = updatedDetails(existing, input);
@@ -273,7 +287,8 @@ export function applyTaskUpdate(user: TaskActor, input: Edit, surface: TaskSurfa
 
   db.prepare(
     `UPDATE tasks SET project_id = ?, title = ?, done = ?, position = ?, due_date = ?, due_time = ?, due_tz = ?,
-       priority = ?, recurrence = ?, assigned_to = ?, completed_by = ?, updated_at = ?
+       priority = ?, recurrence = ?, assigned_to = ?, completed_by = ?, completed_via_token_id = ?,
+       completed_via_name = ?, updated_at = ?
      WHERE id = ?`,
   ).run(
     nextProjectId,
@@ -287,6 +302,8 @@ export function applyTaskUpdate(user: TaskActor, input: Edit, surface: TaskSurfa
     recurrence ? JSON.stringify(recurrence) : null,
     assignedTo,
     completedBy,
+    viaTokenId,
+    viaName,
     now,
     existing.id,
   );

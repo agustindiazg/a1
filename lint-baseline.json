@@ -19,7 +19,7 @@
     "eslint(no-console)": 5,
     "typescript(no-base-to-string)": 2,
     "typescript(no-misused-promises)": 1,
-    "typescript(no-non-null-assertion)": 61,
+    "typescript(no-non-null-assertion)": 59,
     "typescript(no-unnecessary-condition)": 7,
     "typescript(no-unnecessary-type-assertion)": 1,
     "typescript(no-unsafe-type-assertion)": 23,
