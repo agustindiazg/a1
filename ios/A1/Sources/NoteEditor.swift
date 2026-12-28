@@ -12,18 +12,28 @@ typealias PlatformColor = NSColor
 typealias TextStorageEditActions = NSTextStorageEditActions
 #endif
 
-/// The note editor's text and task ids, reachable from the note screen (to save, load what
-/// someone else wrote, or focus). Task ids never appear in the text: `tracker` keeps them attached
-/// to their lines through every edit and `body()` puts them back (web: note-editor.ts).
-@MainActor final class NoteEditorModel {
+/// The note editor's text and line ids, reachable from the note screen (to save, load what
+/// someone else wrote, or focus). Task, link and comment ids never appear in the text: `tracker` keeps
+/// them attached to their lines through every edit and `body()` puts them back (web: note-editor.ts).
+@MainActor @Observable final class NoteEditorModel {
   #if os(iOS)
-  fileprivate weak var textView: NoteTextView?
+  @ObservationIgnored fileprivate weak var textView: NoteTextView?
   #else
-  fileprivate weak var textView: NoteNSTextView?
+  @ObservationIgnored fileprivate weak var textView: NoteNSTextView?
   #endif
-  fileprivate var tracker = LineIdTracker()
+  @ObservationIgnored fileprivate var tracker = LineIdTracker()
   /// Set while loading someone else's text, so it isn't reported as a local edit.
-  fileprivate var loading = false
+  @ObservationIgnored fileprivate var loading = false
+  /// The line the cursor is on, for the comments panel (nil before the editor exists).
+  private(set) var target: NoteCommentTarget?
+  /// The comments that exist: only their lines show a 💬 (a deleted one keeps its id, for undo).
+  @ObservationIgnored var knownComments: Set<NoteCommentID> = [] {
+    didSet { if knownComments != oldValue { badgesChanged() } }
+  }
+  /// A comment was anchored or taken off its line: the body changed, save it like typing.
+  @ObservationIgnored var onAnchorsChanged: () -> Void = {}
+  /// The 💬 at the end of a commented line was tapped.
+  @ObservationIgnored var onOpenComment: (NoteCommentID) -> Void = { _ in }
 
   /// The body as stored (with task ids), or nil before the editor exists.
   func body() -> String? {
@@ -49,8 +59,101 @@ typealias TextStorageEditActions = NSTextStorageEditActions
     if endCur > start || endNew > start {
       storage.replaceCharacters(in: NSRange(location: start, length: endCur - start), with: target.substring(with: NSRange(location: start, length: endNew - start)))
     }
+    // The comment being written keeps its line (the edit above already moved it).
+    let pending = tracker.pendingAnchor
     tracker = next
+    tracker.pendingAnchor = pending
     loading = false
+    refreshTarget()
+    badgesChanged()
+  }
+
+  // MARK: comments
+
+  private var text: String { storage?.string ?? "" }
+
+  private var cursor: Int {
+    #if os(iOS)
+    textView?.selectedRange.location ?? 0
+    #else
+    textView?.selectedRange().location ?? 0
+    #endif
+  }
+
+  /// Recomputes `target` after the cursor moved or the text changed.
+  func refreshTarget() {
+    guard storage != nil else { return }
+    let next = tracker.commentTarget(at: min(cursor, (text as NSString).length), in: text)
+    if next != target { target = next }
+  }
+
+  /// Remembers the cursor's line for the comment about to be written. False when it can't take one.
+  func startCompose() -> Bool {
+    refreshTarget()
+    guard let target, target.canComment else { return false }
+    tracker.pendingAnchor = LineIdTracker.lineStarts(text)[target.line]
+    return true
+  }
+
+  func cancelCompose() { tracker.pendingAnchor = nil }
+
+  /// Anchors a comment just saved where writing started. False when that line went away or took another.
+  func finishCompose(_ id: NoteCommentID) -> Bool {
+    defer { tracker.pendingAnchor = nil }
+    guard let at = tracker.pendingAnchor, tracker.anchorComment(id, at: at, in: text) else { return false }
+    anchorsChanged()
+    return true
+  }
+
+  /// Puts a loose comment on the cursor's line, if it can take one.
+  func attachComment(_ id: NoteCommentID) {
+    guard tracker.anchorComment(id, at: cursor, in: text) else { return }
+    anchorsChanged()
+  }
+
+  func detachComment(_ id: NoteCommentID) {
+    tracker.detachComment(id)
+    anchorsChanged()
+  }
+
+  /// Moves the cursor to the comment's line and shows it.
+  func reveal(_ id: NoteCommentID) {
+    guard let line = tracker.commentLine(id, in: text) else { return }
+    let range = NSRange(location: LineIdTracker.lineStarts(text)[line], length: 0)
+    #if os(iOS)
+    textView?.selectedRange = range
+    textView?.scrollRangeToVisible(range)
+    #else
+    textView?.setSelectedRange(range)
+    textView?.scrollRangeToVisible(range)
+    #endif
+    focus()
+  }
+
+  /// The commented lines that show a 💬: the comment and the offset where its line's text ends.
+  fileprivate func commentBadges() -> [(id: NoteCommentID, end: Int)] {
+    let ns = text as NSString
+    return tracker.markers.compactMap { marker in
+      guard marker.id.hasPrefix("c"), let id = Int(marker.id.dropFirst()), knownComments.contains(id), marker.position <= ns.length else { return nil }
+      var start = 0
+      var end = 0
+      ns.getLineStart(&start, end: nil, contentsEnd: &end, for: NSRange(location: marker.position, length: 0))
+      return end > start ? (id, end) : nil
+    }
+  }
+
+  private func anchorsChanged() {
+    refreshTarget()
+    badgesChanged()
+    onAnchorsChanged()
+  }
+
+  fileprivate func badgesChanged() {
+    #if os(iOS)
+    textView?.setNeedsLayout()
+    #else
+    textView?.needsDisplay = true
+    #endif
   }
 
   func focus() {
@@ -264,14 +367,54 @@ struct NoteMarker: Equatable {
       #else
       NoteStyle.apply(to: storage)
       #endif
-      if !model.loading { onChange() }
+      if !model.loading {
+        model.refreshTarget()
+        model.badgesChanged()
+        onChange()
+      }
     }
   }
 }
 
 #if os(iOS)
 /// Editable only once you tap into the text: tapping a checkbox just toggles it, without the keyboard.
-final class NoteTextView: UITextView {}
+/// A commented line shows a 💬 button after its text.
+final class NoteTextView: UITextView {
+  weak var model: NoteEditorModel?
+  private var badges: [NoteCommentID: UIButton] = [:]
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    layoutBadges()
+  }
+
+  private func layoutBadges() {
+    let wanted = model?.commentBadges() ?? []
+    let ids = Set(wanted.map(\.id))
+    for (id, badge) in badges where !ids.contains(id) {
+      badge.removeFromSuperview()
+      badges[id] = nil
+    }
+    for (id, end) in wanted {
+      guard let position = position(from: beginningOfDocument, offset: end) else { continue }
+      let caret = caretRect(for: position)
+      guard !caret.isNull, !caret.isInfinite else { continue }
+      let badge = badges[id] ?? makeBadge(id)
+      badge.frame = CGRect(x: min(caret.maxX + 2, bounds.width - 26), y: caret.midY - 13, width: 26, height: 26)
+    }
+  }
+
+  private func makeBadge(_ id: NoteCommentID) -> UIButton {
+    let badge = UIButton(type: .system)
+    badge.setImage(UIImage(systemName: "text.bubble", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote)), for: .normal)
+    badge.accessibilityLabel = "Abrir comentario"
+    badge.accessibilityIdentifier = "note.commentBadge"
+    badge.addAction(UIAction { [weak self] _ in self?.model?.onOpenComment(id) }, for: .touchUpInside)
+    addSubview(badge)
+    badges[id] = badge
+    return badge
+  }
+}
 
 struct NoteEditor: UIViewRepresentable {
   let model: NoteEditorModel
@@ -299,10 +442,12 @@ struct NoteEditor: UIViewRepresentable {
     let (text, tracker) = LineIdTracker.load(initialBody)
     model.tracker = tracker
     model.textView = view
+    view.model = model
     view.textStorage.delegate = context.coordinator.storageDelegate
     model.loading = true
     view.textStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: text)
     model.loading = false
+    model.refreshTarget()
     context.coordinator.placeholder.text = placeholder
     context.coordinator.updatePlaceholder(view)
     view.addSubview(context.coordinator.placeholder)
@@ -335,6 +480,11 @@ struct NoteEditor: UIViewRepresentable {
 
     func textViewDidChange(_ textView: UITextView) { updatePlaceholder(textView) }
 
+    func textViewDidChangeSelection(_ textView: UITextView) { storageDelegate.model.refreshTarget() }
+
+    /// A tap on a 💬 is the button's, not a tap into the text.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool { !(touch.view is UIButton) }
+
     func textViewDidEndEditing(_ textView: UITextView) { textView.isEditable = false }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
@@ -363,7 +513,10 @@ struct NoteEditor: UIViewRepresentable {
 /// macOS: a click on a checkbox toggles it instead of moving the cursor. Lines read formatted, and the line
 /// with the cursor shows its Markdown so it can be edited (like Bear or Obsidian's live preview).
 final class NoteNSTextView: NSTextView {
+  weak var model: NoteEditorModel?
   private var markers: [NoteMarker] = []
+  /// Where each 💬 was drawn, for clicks.
+  private var badgeRects: [(id: NoteCommentID, rect: NSRect)] = []
   /// The paragraph shown as raw Markdown: the one with the cursor, while editing.
   private var activeLine: NSRange?
 
@@ -394,7 +547,10 @@ final class NoteNSTextView: NSTextView {
 
   override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
     super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
-    if !stillSelecting { refreshLive() }
+    if !stillSelecting {
+      refreshLive()
+      model?.refreshTarget()
+    }
   }
 
   override func becomeFirstResponder() -> Bool {
@@ -411,6 +567,7 @@ final class NoteNSTextView: NSTextView {
 
   override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
+    drawBadges()
     guard let window, !markers.isEmpty else { return }
     let size = font?.pointSize ?? 14
     for marker in markers {
@@ -436,8 +593,32 @@ final class NoteNSTextView: NSTextView {
     }
   }
 
+  /// A 💬 after each commented line's text.
+  private func drawBadges() {
+    badgeRects = []
+    guard let window, let model else { return }
+    let size = (font?.pointSize ?? 14) - 1
+    let config = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
+      .applying(NSImage.SymbolConfiguration(paletteColors: [.controlAccentColor]))
+    guard let image = NSImage(systemSymbolName: "text.bubble", accessibilityDescription: "Abrir comentario")?.withSymbolConfiguration(config) else { return }
+    for (id, end) in model.commentBadges() {
+      var actual = NSRange()
+      let screen = firstRect(forCharacterRange: NSRange(location: end - 1, length: 1), actualRange: &actual)
+      guard screen.width > 0 || screen.height > 0 else { continue }
+      let line = convert(window.convertFromScreen(screen), from: nil)
+      let s = image.size
+      let rect = NSRect(x: line.maxX + 6, y: line.midY - s.height / 2, width: s.width, height: s.height)
+      image.draw(in: rect)
+      badgeRects.append((id, rect.insetBy(dx: -4, dy: -4)))
+    }
+  }
+
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
+    if let badge = badgeRects.first(where: { $0.rect.contains(point) }) {
+      model?.onOpenComment(badge.id)
+      return
+    }
     let index = characterIndexForInsertion(at: point)
     if let box = MarkdownStyle.checkbox(at: index, in: string), let toggle = MarkdownStyle.toggled(box, in: string) {
       if shouldChangeText(in: toggle.range, replacementString: toggle.replacement) {
@@ -477,10 +658,12 @@ struct NoteEditor: NSViewRepresentable {
     let (text, tracker) = LineIdTracker.load(initialBody)
     model.tracker = tracker
     model.textView = view
+    view.model = model
     view.textStorage?.delegate = context.coordinator.delegate
     model.loading = true
     view.textStorage?.replaceCharacters(in: NSRange(location: 0, length: 0), with: text)
     model.loading = false
+    model.refreshTarget()
     return scroll
   }
 

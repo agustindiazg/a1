@@ -162,6 +162,67 @@ final class A1UITests: XCTestCase {
     }
   }
 
+  /// A note's comments: "Comentar “línea”" keeps a payload beside the cursor's line (its id stays out of the
+  /// text), the line shows a 💬 that opens it, and taking it off the line leaves it in "Sin línea".
+  func testNoteCommentsPanel() throws {
+    signInAsGuest()
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    if pad {
+      XCUIDevice.shared.orientation = .landscapeLeft
+      app.descendants(matching: .any)["sidebar.notes"].firstMatch.tap()
+      waitFor(app.buttons["Nueva nota"].firstMatch)
+      app.buttons["Nueva nota"].firstMatch.tap()
+    } else {
+      app.tabBars.buttons["Notas"].tap()
+      waitFor(app.tabBars.buttons["Nueva nota"])
+      app.tabBars.buttons["Nueva nota"].tap()
+    }
+    let editor = app.textViews["note.editor"]
+    waitFor(editor)
+    editor.typeText("Deploy falló")
+    Thread.sleep(forTimeInterval: 1)
+
+    app.buttons["note.comments"].tap()
+    let panel = app.descendants(matching: .any)["noteComments.panel"]
+    waitFor(panel)
+    let compose = app.buttons["noteComments.compose"]
+    waitFor(compose)
+    XCTAssertTrue(compose.label.contains("Deploy falló"), "offers the cursor's line: \(compose.label)")
+    compose.tap()
+    let field = app.textViews["noteComments.field"]
+    waitFor(field)
+    field.typeText("{\"error\": \"timeout\"}")
+    shot("37-note-comment-writing")
+    app.buttons["noteComments.save"].tap()
+    // The comment's text is the label of the button that edits it.
+    let payload = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "{\"error\": \"timeout\"}")).firstMatch
+    waitFor(app.staticTexts["En el texto"])
+    waitFor(payload)
+    shot("38-note-comment-saved")
+    Thread.sleep(forTimeInterval: 2) // saved with the note
+    XCTAssertFalse((editor.value as? String ?? "").contains("^c"), "comment ids never show in the editor")
+
+    // Closed, the line keeps a 💬 that opens the comment again.
+    if pad {
+      app.buttons["note.comments"].tap()
+    } else {
+      app.buttons["noteComments.close"].tap()
+    }
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+    let badge = app.buttons["note.commentBadge"]
+    waitFor(badge)
+    shot("39-note-comment-badge")
+    badge.tap()
+    waitFor(panel)
+
+    // Taken off its line, it stays with the note.
+    waitFor(payload)
+    payload.press(forDuration: 1)
+    app.buttons["Quitar de la línea"].tap()
+    waitFor(app.staticTexts["Sin línea"])
+    XCTAssertFalse(app.staticTexts["En el texto"].exists)
+  }
+
   /// "+" → "Nota": a quick note in the project on screen, then "Privada" when there's no project on screen.
   func testNoteFromPlus() throws {
     try skipOnPad()

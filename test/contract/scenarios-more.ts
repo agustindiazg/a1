@@ -1,6 +1,6 @@
 // Contract scenarios: sharing, notes, links, custom views and admin, with the bodies the Swift apps
-// send (APIClient+More.swift, APIClient+Notes.swift, Links.swift, Tags.swift, CustomViews.swift, Admin.swift).
-import type { CustomView, Note, SavedLink, Task } from "../../shared/types.ts";
+// send (APIClient+More.swift, APIClient+Notes.swift, NoteComments.swift, Links.swift, Tags.swift, CustomViews.swift, Admin.swift).
+import type { CustomView, Note, NoteComment, SavedLink, Task } from "../../shared/types.ts";
 import { bodyOf, makeSuperAdmin, signup, type Account, type Ctx } from "./context.ts";
 
 /** Shares `projectId` with b (by username and by id), and has b come online and rename itself. */
@@ -29,6 +29,12 @@ export async function noteScenarios(ctx: Ctx, a: Account, projectId: number): Pr
   const meta = bodyOf(await rec.call<Note>(a.c, `PATCH /api/notes/${note.id}`, { title: "Renamed" }), "note title");
   await rec.call(a.c, `PATCH /api/notes/${note.id}`, { body: "Hello", baseRevision: meta.revision });
   await rec.call(a.c, "GET /api/notes/search?q=Hello&limit=30");
+  // Comments beside the note (NoteComments.swift); the app anchors one by saving the body with its ^c id.
+  const comment = bodyOf(await rec.call<NoteComment>(a.c, `POST /api/notes/${note.id}/comments`, { body: "Payload", clientOpId: "6f1c2d3e-0000-4000-8000-000000000001" }), "comment");
+  await rec.call(a.c, `GET /api/notes/${note.id}/comments`);
+  bodyOf(await rec.call(a.c, `PATCH /api/notes/${note.id}/comments/${comment.id}`, { body: "Edited payload" }), "edit comment");
+  bodyOf(await rec.call(a.c, `DELETE /api/notes/${note.id}/comments/${comment.id}`), "delete comment");
+  bodyOf(await rec.call(a.c, `POST /api/notes/${note.id}/comments/${comment.id}/restore`), "restore comment");
   bodyOf(await rec.call(a.c, `DELETE /api/notes/${note.id}`), "delete note");
   bodyOf(await rec.call(a.c, `POST /api/notes/${note.id}/restore`), "restore note");
 }

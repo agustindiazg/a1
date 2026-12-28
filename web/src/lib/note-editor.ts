@@ -1,13 +1,13 @@
 // The note editor: CodeMirror 6 over plain Markdown, with a live preview in the style of Bear or
 // Obsidian. Markup is styled and its symbols hidden except on the line you're editing; checkboxes
-// are clickable. Task and link ids (`^t123`, `^l45`) never appear in the text: they're kept as markers
-// attached to their lines and written back on save, so typing can't break the tie between a line and
-// its task or saved link.
+// are clickable. Task, link and comment ids (`^t123`, `^l45`, `^c12`) never appear in the text:
+// they're kept as markers attached to their lines and written back on save, so typing can't break
+// the tie between a line and its task, saved link or comment. A commented line shows a 💬 at its end.
 
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown";
 import { LanguageSupport, syntaxTree } from "@codemirror/language";
-import { Annotation, EditorState, MapMode, RangeSet, RangeValue, StateEffect, StateField, type Extension, type Range } from "@codemirror/state";
+import { EditorState, type Extension, type Range } from "@codemirror/state";
 import {
   Decoration,
   EditorView,
@@ -18,81 +18,16 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
-import { withLineIds, withoutLineIds, type LineId } from "../../../shared/note-lines.ts";
-
-// ---------- task and link ids, kept out of the text ----------
-
-/** Marks a transaction that loaded someone else's text, so it isn't treated as a local edit. */
-export const remoteLoad = Annotation.define<boolean>();
-
-class TaskIdMarker extends RangeValue {
-  readonly id: LineId;
-  constructor(id: LineId) {
-    super();
-    this.id = id;
-  }
-  // Sticks to the start of its line: text typed at the very start stays on the same line, and the
-  // marker goes away when its line is deleted.
-  override startSide = 1;
-  override endSide = 1;
-  override mapMode = MapMode.TrackDel;
-  override eq(other: RangeValue): boolean {
-    return other instanceof TaskIdMarker && other.id === this.id;
-  }
-}
-
-const setTaskIds = StateEffect.define<RangeSet<TaskIdMarker>>();
-
-const taskIdsField = StateField.define<RangeSet<TaskIdMarker>>({
-  create: () => RangeSet.empty,
-  update(value, tr) {
-    for (const e of tr.effects) if (e.is(setTaskIds)) return e.value;
-    return tr.docChanged ? value.map(tr.changes) : value;
-  },
-});
-
-function markersFor(state: EditorState, ids: readonly (LineId | null)[]): RangeSet<TaskIdMarker> {
-  const ranges: Range<TaskIdMarker>[] = [];
-  ids.forEach((id, i) => {
-    if (id !== null && i < state.doc.lines) ranges.push(new TaskIdMarker(id).range(state.doc.line(i + 1).from));
-  });
-  return RangeSet.of(ranges, true);
-}
+import { withoutLineIds } from "../../../shared/note-lines.ts";
+import { commentEditing, commentFields, type CommentEditorOptions } from "./note-editor-comments.ts";
+import { markersFor, remoteLoad, setTaskIds, taskIdsField } from "./note-line-markers.ts";
 
 /** An editor state over `body` with only the task-id bookkeeping (for tests, and the base of the editor). */
 export function createNoteState(body: string, extensions: Extension[] = []): EditorState {
   const { text, ids } = withoutLineIds(body);
-  const state = EditorState.create({ doc: text, extensions: [taskIdsField, ...extensions] });
+  const state = EditorState.create({ doc: text, extensions: [taskIdsField, commentFields, ...extensions] });
   return state.update({ effects: setTaskIds.of(markersFor(state, ids)), annotations: remoteLoad.of(true) }).state;
 }
-
-/** The note body as stored: the editor's text with task and link ids put back on their lines. */
-export function serializeNote(state: EditorState): string {
-  const ids: (LineId | null)[] = new Array(state.doc.lines).fill(null);
-  state.field(taskIdsField).between(0, state.doc.length, (from, _to, marker) => {
-    const line = state.doc.lineAt(from).number - 1;
-    if (ids[line] === null) ids[line] = marker.id;
-  });
-  return withLineIds(state.doc.toString(), ids);
-}
-
-/** Replaces the editor's content with `body` (a stored note), changing only what differs. */
-export function loadNoteBody(view: EditorView, body: string): void {
-  const { text, ids } = withoutLineIds(body);
-  const current = view.state.doc.toString();
-  let start = 0;
-  while (start < current.length && start < text.length && current[start] === text[start]) start++;
-  let endCur = current.length;
-  let endNew = text.length;
-  while (endCur > start && endNew > start && current[endCur - 1] === text[endNew - 1]) {
-    endCur--;
-    endNew--;
-  }
-  const changes = current === text ? [] : [{ from: start, to: endCur, insert: text.slice(start, endNew) }];
-  const next = view.state.update({ changes }).state;
-  view.dispatch({ changes, effects: setTaskIds.of(markersFor(next, ids)), annotations: remoteLoad.of(true) });
-}
-
 
 // ---------- live preview ----------
 
@@ -354,7 +289,7 @@ export type NoteEditorOptions = {
   /** Called after every local edit (not after loading someone else's text). */
   onChange: () => void;
   onOpenLink: (target: NoteLinkTarget) => void;
-};
+} & CommentEditorOptions;
 
 export function createNoteEditor(opts: NoteEditorOptions): EditorView {
   const extensions: Extension[] = [
@@ -374,6 +309,7 @@ export function createNoteEditor(opts: NoteEditorOptions): EditorView {
     EditorState.readOnly.of(!opts.editable),
     EditorView.editable.of(opts.editable),
     placeholderExt(opts.placeholder),
+    commentEditing(opts),
     livePreview,
     theme,
     EditorView.domEventHandlers({

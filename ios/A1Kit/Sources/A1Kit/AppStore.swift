@@ -24,6 +24,10 @@ public final class AppStore {
   /// The last load of `links` failed and there's nothing to show.
   public private(set) var linksFailed = false
   private var linksLoad: Task<Void, Never>?
+  /// Comments of the notes open now (see NoteComments.swift), loaded when a note opens.
+  public internal(set) var noteComments: [NoteID: [NoteComment]] = [:]
+  /// Open notes whose comments couldn't be loaded and have nothing to show.
+  public internal(set) var noteCommentsFailed: Set<NoteID> = []
   /// Your custom views (pages joining several projects), in order.
   public private(set) var customViews: [CustomView] = []
   public private(set) var prefs: [ProjectID: ProjectPrefs] = [:]
@@ -201,6 +205,7 @@ public final class AppStore {
             case .open:
               self.apply(try await self.api.state())
               self.reloadLinks()
+              self.reloadOpenNoteComments()
               self.connection = .live
               delay = .seconds(1)
             case let .event(event):
@@ -243,13 +248,14 @@ public final class AppStore {
     signedOutLocally()
   }
 
-  private func signedOutLocally() {
+  func signedOutLocally() {
     liveTask?.cancel()
     liveTask = nil
     phase = .signedOut
     me = nil
     projects = [:]; tasks = [:]; notes = [:]; prefs = [:]; users = [:]; lastSeen = [:]; onlineUsers = []
     linksLoad?.cancel(); links = nil; linksFailed = false
+    noteComments = [:]; noteCommentsFailed = []
     customViews = []
     pendingCreates = [:]
   }
@@ -1010,6 +1016,11 @@ public final class AppStore {
     }
   }
 
+  /// After reconnecting: the open notes' comments may have changed meanwhile.
+  private func reloadOpenNoteComments() {
+    for noteId in Set(noteComments.keys).union(noteCommentsFailed) { Task { await loadNoteComments(noteId) } }
+  }
+
   /// Links in projects you still have, plus your private ones.
   public var visibleLinks: [SavedLink] {
     (links ?? []).filter { link in link.projectId.map { projects[$0] != nil } ?? true }
@@ -1286,6 +1297,8 @@ public final class AppStore {
       notes[noteId] = nil
     case .linksChanged:
       reloadLinks()
+    case let .noteCommentsChanged(noteId):
+      if noteComments[noteId] != nil || noteCommentsFailed.contains(noteId) { Task { await loadNoteComments(noteId) } }
     case let .views(views):
       customViews = views
     }

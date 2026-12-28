@@ -18,6 +18,7 @@ type LiveStore = {
   removeProject(id: number): void;
   applyMe(me: Me): void;
   invalidateLinks(): void;
+  invalidateNoteComments(): void;
   reminder(event: ServerEvents["reminder"]): void;
 };
 
@@ -92,8 +93,7 @@ export function storeEvents(store: LiveStore): LiveHandlers {
     user: ({ user }) => store.set((s) => applyProfile(s, user)),
     me: ({ me }) => store.applyMe(me),
     "links-changed": () => store.invalidateLinks(),
-    // The web app doesn't show note comments yet; it keeps their ids on their lines (shared/note-lines.ts).
-    "note-comments-changed": () => {},
+    "note-comments-changed": () => store.invalidateNoteComments(),
     views: ({ views }) => store.set({ customViews: views }),
     note: ({ note }) => store.set((s) => ({ notes: withEntry(s.notes, note.id, note) })),
     "note-removed": ({ noteId }) => store.set((s) => ({ notes: without(s.notes, noteId) })),

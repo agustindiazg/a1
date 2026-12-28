@@ -1,0 +1,59 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { EditorState, TransactionSpec } from "@codemirror/state";
+import { createNoteState } from "../web/src/lib/note-editor.ts";
+import { anchorCommentSpec, commentLineOf, commentTargetAt, detachCommentSpec, pendingAnchor, pendingAnchorSpec } from "../web/src/lib/note-editor-comments.ts";
+import { serializeNote } from "../web/src/lib/note-line-markers.ts";
+import { anchorLabel, copyableComment, noteCommentGroups } from "../web/src/lib/note-comments.ts";
+import type { NoteComment } from "../shared/types.ts";
+
+const comment = (id: number, body = `comment ${id}`): NoteComment => ({
+  id, noteId: 1, body, createdBy: 1, updatedBy: 1, updatedVia: null, createdAt: 0, updatedAt: 0,
+});
+
+const lineStart = (state: EditorState, line: number) => state.doc.line(line).from;
+
+function apply(state: EditorState, spec: TransactionSpec | null): EditorState {
+  assert.ok(spec, "the line takes the comment");
+  return state.update(spec).state;
+}
+
+test("the panel lists anchored comments in the order of the text, then the loose ones", () => {
+  const body = "## Rollback ^c2\nIntro\n## Deploy ^c1\n- [ ] Ship ^t9";
+  const groups = noteCommentGroups([comment(1), comment(2), comment(3)], body);
+  assert.deepEqual(groups.anchored.map((a) => [a.comment.id, a.line, a.label]), [[2, 1, "Rollback"], [1, 3, "Deploy"]]);
+  assert.deepEqual(groups.loose.map((c) => c.id), [3]);
+  assert.equal(groups.count, 3);
+  assert.equal(anchorLabel("- **Step** one"), "Step one");
+  assert.equal(copyableComment("```json\n{ \"a\": 1 }\n```"), "{ \"a\": 1 }");
+  assert.equal(copyableComment("text\n```\ncode\n```"), "text\n```\ncode\n```");
+});
+
+test("a line takes a comment when it has text and no other id; anchoring and detaching are saved with the note", () => {
+  let state = createNoteState("## Deploy\nRun it ^c4\n- [ ] Ship ^t9\n\n```\ncode\n```");
+  assert.deepEqual(commentTargetAt(state, lineStart(state, 1)), { line: 1, text: "## Deploy", commentId: null, canComment: true });
+  assert.deepEqual(commentTargetAt(state, lineStart(state, 2)), { line: 2, text: "Run it", commentId: 4, canComment: false });
+  for (const line of [3, 4, 6]) assert.equal(commentTargetAt(state, lineStart(state, line)).canComment, false, `line ${line}`);
+  assert.equal(anchorCommentSpec(state, 7, lineStart(state, 3)), null, "not on a checkbox line");
+
+  // Moving comment 4 to the heading takes it off its old line.
+  state = apply(state, anchorCommentSpec(state, 4, lineStart(state, 1)));
+  assert.equal(serializeNote(state), "## Deploy ^c4\nRun it\n- [ ] Ship ^t9\n\n```\ncode\n```");
+  assert.equal(commentLineOf(state, 4), 1);
+  state = state.update(detachCommentSpec(state, 4)).state;
+  assert.equal(serializeNote(state), "## Deploy\nRun it\n- [ ] Ship ^t9\n\n```\ncode\n```");
+  assert.equal(commentLineOf(state, 4), null);
+});
+
+test("where a comment being written goes follows the text typed meanwhile", () => {
+  let state = createNoteState("Intro\nTarget line");
+  state = state.update(pendingAnchorSpec(lineStart(state, 2) + 3)).state;
+  state = state.update({ changes: { from: 0, insert: "New first line\n" } }).state;
+  const at = pendingAnchor(state);
+  assert.ok(at !== null);
+  assert.equal(state.doc.lineAt(at).text, "Target line");
+  state = apply(state, anchorCommentSpec(state, 8, at));
+  assert.equal(serializeNote(state), "New first line\nIntro\nTarget line ^c8");
+  state = state.update(pendingAnchorSpec(null)).state;
+  assert.equal(pendingAnchor(state), null);
+});

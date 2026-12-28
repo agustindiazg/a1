@@ -81,6 +81,15 @@ public struct LinkLine: Equatable, Sendable {
   public var id: LinkID?
 }
 
+/// A commented line: "## Deploy ^c12" (shared/note-lines.ts CommentAnchor). The `^c12` ties the line to a
+/// comment kept beside the note; on a heading it stands for the section.
+public struct CommentAnchor: Equatable, Sendable {
+  public var index: Int
+  public var id: NoteCommentID
+  /// The line without its id.
+  public var text: String
+}
+
 /// A web address written in a note's text (not on a 🔗 line), with the words it was linked from, if any.
 public struct TextURL: Equatable, Sendable {
   public var url: String
@@ -102,6 +111,7 @@ public enum NoteLines {
   nonisolated(unsafe) static let trailingDue = try! NSRegularExpression(pattern: #"[ \t]+📅[ \t]*(\d{4}-\d{2}-\d{2})[ \t]*$"#)
   nonisolated(unsafe) static let trailingWho = try! NSRegularExpression(pattern: #"[ \t]+@([A-Za-z0-9_.-]+)[ \t]*$"#)
   nonisolated(unsafe) static let fence = try! NSRegularExpression(pattern: #"^\s{0,3}(`{3,}|~{3,})"#)
+  nonisolated(unsafe) static let trailingCommentId = try! NSRegularExpression(pattern: #"[ \t]+\^c(\d+)[ \t]*$"#)
 
   /// Lines of `body`, each with whether it's inside a fenced code block.
   static func scan(_ body: String) -> [(line: String, inFence: Bool)] {
@@ -352,6 +362,43 @@ public enum NoteLines {
     return found
   }
 
+  // MARK: comment anchors (shared/note-lines.ts)
+
+  /// Whether a line (without any comment id) may carry one: text, and neither a checkbox nor a 🔗 line.
+  static func takesComment(_ line: String) -> Bool {
+    let r = NSRange(location: 0, length: (line as NSString).length)
+    return !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && taskLine.firstMatch(in: line, range: r) == nil
+      && linkLine.firstMatch(in: line, range: r) == nil
+  }
+
+  /// The line without a trailing comment id, and that id (nil when it has none).
+  public static func splitCommentId(_ line: String) -> (text: String, id: NoteCommentID?) {
+    let ns = line as NSString
+    guard let m = trailingCommentId.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)),
+          let id = Int(ns.substring(with: m.range(at: 1))) else { return (line, nil) }
+    return (ns.substring(to: m.range.location), id)
+  }
+
+  /// The lines that carry a comment id, in order. Ids on lines that can't take one are left out.
+  public static func parseCommentAnchors(_ body: String) -> [CommentAnchor] {
+    scan(body).enumerated().compactMap { index, entry in
+      guard !entry.inFence else { return nil }
+      let (text, id) = splitCommentId(entry.line)
+      guard let id, takesComment(text) else { return nil }
+      return CommentAnchor(index: index, id: id, text: text)
+    }
+  }
+
+  /// The lines that can take a comment and have none yet, by line number.
+  public static func commentableLines(_ body: String) -> [(index: Int, text: String)] {
+    scan(body).enumerated().compactMap { index, entry in
+      guard !entry.inFence else { return nil }
+      let (text, id) = splitCommentId(entry.line)
+      return id == nil && takesComment(text) ? (index, text) : nil
+    }
+  }
+
   static func isCalendarDate(_ s: String) -> Bool {
     let f = DateFormatter()
     f.calendar = Calendar(identifier: .gregorian)
@@ -361,12 +408,14 @@ public enum NoteLines {
     return f.string(from: d) == s
   }
 
-  /// The text people edit (ids removed) and the id of each line: "t123" for a task, "l45" for a link.
+  /// The text people edit (ids removed) and the id of each line: "t123" for a task, "l45" for a link,
+  /// "c12" for a comment.
   public static func withoutLineIds(_ body: String) -> (text: String, ids: [String?]) {
     var lines = body.components(separatedBy: "\n")
     var ids = [String?](repeating: nil, count: lines.count)
     let found = parse(body).compactMap { l in l.id.map { (l.index, "t\($0)") } }
       + parseLinks(body).compactMap { l in l.id.map { (l.index, "l\($0)") } }
+      + parseCommentAnchors(body).map { ($0.index, "c\($0.id)") }
     for (index, id) in found {
       ids[index] = id
       let text = lines[index] as NSString
@@ -380,15 +429,20 @@ public enum NoteLines {
   }
 
   /// Puts ids back at the end of the lines they belong to: task ids on checkbox lines, link ids on
-  /// 🔗 lines (others drop them, and no id is used twice).
+  /// 🔗 lines, comment ids on any other line with text (others drop them, and no id is used twice).
   public static func withLineIds(_ text: String, ids: [String?]) -> String {
     let lines = text.components(separatedBy: "\n")
     let taskLines = Set(parse(text).map(\.index))
     let linkLines = Set(parseLinks(text).map(\.index))
+    let commentLines = Set(commentableLines(text).map(\.index))
+    func allowed(for id: String) -> Set<Int> {
+      if id.hasPrefix("t") { return taskLines }
+      return id.hasPrefix("l") ? linkLines : id.hasPrefix("c") ? commentLines : []
+    }
     var used = Set<String>()
     return lines.enumerated().map { i, line in
       guard i < ids.count, let id = ids[i], !used.contains(id) else { return line }
-      guard (id.hasPrefix("t") ? taskLines : linkLines).contains(i) else { return line }
+      guard allowed(for: id).contains(i) else { return line }
       used.insert(id)
       var trimmed = line
       while trimmed.hasSuffix(" ") || trimmed.hasSuffix("\t") { trimmed.removeLast() }
@@ -399,11 +453,14 @@ public enum NoteLines {
 
 // MARK: - task and link ids kept out of the editor's text
 
-/// Task and link ids ("t123", "l45") attached to positions (UTF-16 offsets at the start of their
+/// Task, link and comment ids ("t123", "l45", "c12") attached to positions (UTF-16 offsets at the start of their
 /// lines), moved along with edits the way the web editor's markers are: typing at the very start of
 /// a line keeps the id on it, deleting the line drops it.
 public struct LineIdTracker: Sendable {
   public private(set) var markers: [(position: Int, id: String)]
+  /// Where a comment being written will be anchored: a position that follows edits made meanwhile,
+  /// and goes away with its line's first character (web: pendingAnchorField).
+  public var pendingAnchor: Int?
 
   public init(markers: [(position: Int, id: String)] = []) {
     self.markers = markers
@@ -429,29 +486,91 @@ public struct LineIdTracker: Sendable {
       if marker.position >= location && oldLength > 0 { return nil } // the line's first character went away
       return marker
     }
+    if let at = pendingAnchor {
+      if at >= location + oldLength { pendingAnchor = at + delta }
+      else if at >= location && oldLength > 0 { pendingAnchor = nil }
+    }
   }
 
   /// The body to store: `text` with each id put back on the line its marker is on.
   public func serialize(_ text: String) -> String {
-    let lines = text.components(separatedBy: "\n")
+    NoteLines.withLineIds(text, ids: lineIds(text))
+  }
+
+  /// UTF-16 offset where each line of `text` starts.
+  public static func lineStarts(_ text: String) -> [Int] {
     var starts: [Int] = []
     var offset = 0
-    for line in lines {
+    for line in text.components(separatedBy: "\n") {
       starts.append(offset)
       offset += (line as NSString).length + 1
     }
-    var ids = [String?](repeating: nil, count: lines.count)
-    for marker in markers.sorted(by: { $0.position < $1.position }) {
-      var lo = 0
-      var hi = starts.count - 1
-      while lo < hi {
-        let mid = (lo + hi + 1) / 2
-        if starts[mid] <= marker.position { lo = mid } else { hi = mid - 1 }
-      }
-      if ids[lo] == nil { ids[lo] = marker.id }
-    }
-    return NoteLines.withLineIds(text, ids: ids)
+    return starts
   }
+
+  /// The line (0-based) that `position` falls on.
+  static func line(of position: Int, starts: [Int]) -> Int {
+    var lo = 0
+    var hi = starts.count - 1
+    while lo < hi {
+      let mid = (lo + hi + 1) / 2
+      if starts[mid] <= position { lo = mid } else { hi = mid - 1 }
+    }
+    return lo
+  }
+
+  /// The id each line of `text` carries (the first marker on it).
+  func lineIds(_ text: String) -> [String?] {
+    let starts = Self.lineStarts(text)
+    var ids = [String?](repeating: nil, count: starts.count)
+    for marker in markers.sorted(by: { $0.position < $1.position }) {
+      let line = Self.line(of: marker.position, starts: starts)
+      if ids[line] == nil { ids[line] = marker.id }
+    }
+    return ids
+  }
+
+  // MARK: comments
+
+  /// What the line at `position` holds: the comment anchored to it, or whether it can take one.
+  public func commentTarget(at position: Int, in text: String) -> NoteCommentTarget {
+    let starts = Self.lineStarts(text)
+    let line = Self.line(of: position, starts: starts)
+    let lineText = text.components(separatedBy: "\n")[line]
+    let id = lineIds(text)[line]
+    let commentId = id.flatMap { $0.hasPrefix("c") ? Int($0.dropFirst()) : nil }
+    let free = id == nil && NoteLines.commentableLines(text).contains { $0.index == line }
+    return NoteCommentTarget(line: line, text: lineText, commentId: commentId, canComment: free)
+  }
+
+  /// Puts comment `id` on the line at `position`, if that line can take it. False when it can't.
+  @discardableResult
+  public mutating func anchorComment(_ id: NoteCommentID, at position: Int, in text: String) -> Bool {
+    let target = commentTarget(at: position, in: text)
+    guard target.canComment else { return false }
+    detachComment(id)
+    markers.append((Self.lineStarts(text)[target.line], "c\(id)"))
+    return true
+  }
+
+  /// Takes comment `id` off its line (the comment becomes loose).
+  public mutating func detachComment(_ id: NoteCommentID) {
+    markers.removeAll { $0.id == "c\(id)" }
+  }
+
+  /// The line (0-based) comment `id` is anchored to in `text`, or nil when it's loose.
+  public func commentLine(_ id: NoteCommentID, in text: String) -> Int? {
+    lineIds(text).firstIndex { $0 == "c\(id)" }
+  }
+}
+
+/// The line the cursor is on, for the comments panel (web: CommentTarget).
+public struct NoteCommentTarget: Equatable, Sendable {
+  /// 0-based line number.
+  public var line: Int
+  public var text: String
+  public var commentId: NoteCommentID?
+  public var canComment: Bool
 }
 
 // MARK: - three-way merge (shared/text-merge.ts)

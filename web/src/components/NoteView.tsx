@@ -32,22 +32,34 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { NoteIcon } from "@/components/NoteList";
 import { NoteLinksButton, NoteLinksPanel } from "@/components/NoteLinksPanel";
+import { NoteCommentsButton, NoteCommentsPanel } from "@/components/NoteCommentsPanel";
+import { useNoteComments } from "@/components/useNoteComments";
 import { useVisibleLinks } from "@/components/LinksView";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { api, ApiRequestError } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
-import { createNoteEditor, loadNoteBody, serializeNote, type NoteLinkTarget } from "@/lib/note-editor";
+import { createNoteEditor, type NoteLinkTarget } from "@/lib/note-editor";
+import { loadNoteBody, serializeNote } from "@/lib/note-line-markers";
 import { noteLinkGroups } from "@/lib/note-links";
 import { NoteSync, type NoteSyncStatus } from "@/lib/note-sync";
-import { useCanSplitDetail } from "@/lib/media";
+import { useCanSplitDetail, useIsMobile } from "@/lib/media";
 import { storageGet, storageSet } from "@/lib/storage";
 import { actions, displayNameOf, getState, prefsOf, useStore } from "@/lib/store";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { cn } from "@/lib/utils";
 import type { Note, NoteMeta } from "../../../shared/types.ts";
 
+/** Which panel desktop keeps open beside notes: "open" (links, as it was first stored), "comments" or "". */
 const LINKS_PANEL_KEY = "noteLinksPanel";
+
+type NotePanel = "links" | "comments" | null;
+
+function storedPanel(): NotePanel {
+  const stored = storageGet(LINKS_PANEL_KEY);
+  if (stored === "open") return "links";
+  return stored === "comments" ? "comments" : null;
+}
 
 const STATUS_KEYS = {
   saved: "notes.saved",
@@ -96,16 +108,25 @@ export function NoteView({ noteId }: { noteId: number }) {
   // The text as of the last pause in typing: the links panel lists the addresses in it.
   const [body, setBody] = useState("");
   const bodyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Desktop remembers whether the panel was open; on a phone it's a drawer opened on demand.
+  // Desktop remembers which panel was open; on a phone it's a drawer opened on demand.
   // Only where it docks beside the text: restored as an overlay, it would cover every note opened.
   const canDock = useCanSplitDetail(sidebarCollapsed);
-  const [linksOpen, setLinksOpen] = useState(() => canDock && storageGet(LINKS_PANEL_KEY) === "open");
+  const isMobile = useIsMobile();
+  const [panel, setPanel] = useState<NotePanel>(() => (canDock ? storedPanel() : null));
   const linkGroups = useMemo(() => noteLinkGroups(noteId, links ?? [], body), [noteId, links, body]);
-
-  function showLinks(open: boolean) {
-    setLinksOpen(open);
-    if (canDock) storageSet(LINKS_PANEL_KEY, open ? "open" : "");
+  function showPanel(next: NotePanel) {
+    setPanel(next);
+    if (canDock) storageSet(LINKS_PANEL_KEY, next === "links" ? "open" : next ?? "");
   }
+  const showLinks = (open: boolean) => showPanel(open ? "links" : null);
+  const showComments = (open: boolean) => showPanel(open ? "comments" : null);
+
+  /** A change to which line carries which comment: saved like typing. */
+  function anchorsChanged(view: EditorView) {
+    syncRef.current?.edited();
+    setBody(serializeNote(view.state));
+  }
+  const comments = useNoteComments({ noteId, body, viewRef, anchorsChanged, showComments, isMobile });
 
   useEffect(() => {
     let cancelled = false;
@@ -138,7 +159,9 @@ export function NoteView({ noteId }: { noteId: number }) {
         bodyTimer.current = setTimeout(() => setBody(serializeNote(view.state)), 400);
       },
       onOpenLink: openLink,
+      ...comments.editorOptions(),
     });
+    comments.attached(view);
     const sync = new NoteSync(loaded, {
       read: () => serializeNote(view.state),
       load: (next) => {
@@ -166,6 +189,7 @@ export function NoteView({ noteId }: { noteId: number }) {
       view.destroy();
       viewRef.current = null;
       syncRef.current = null;
+      comments.detached();
     };
   }, [loaded, noteId]); // intentionally not on `locale`: the editor is rebuilt only for another note or a fresh load
 
@@ -281,7 +305,8 @@ export function NoteView({ noteId }: { noteId: number }) {
             <span>{t("nav.notes", locale)}</span>
           </button>
           <div className="ios-glass-cluster liquid-glass">
-            <NoteLinksButton glass count={linkGroups.count} open={linksOpen} onToggle={() => showLinks(!linksOpen)} />
+            <NoteCommentsButton glass count={comments.count} open={panel === "comments"} onToggle={() => showComments(panel !== "comments")} />
+            <NoteLinksButton glass count={linkGroups.count} open={panel === "links"} onToggle={() => showLinks(panel !== "links")} />
             <Menu presentation="auto" onAction={(value) => runAction(String(value))}>
               <MenuTrigger aria-label={t("notes.options", locale)} className="ios-glass-icon-btn">
                 <EllipsisIcon aria-hidden="true" />
@@ -328,7 +353,13 @@ export function NoteView({ noteId }: { noteId: number }) {
             <span className="ml-auto hidden text-[12px] text-muted-foreground md:inline" aria-live="polite">
               {t(STATUS_KEYS[status], locale)}
             </span>
-            <NoteLinksButton count={linkGroups.count} open={linksOpen} onToggle={() => showLinks(!linksOpen)} className="hidden md:inline-flex" />
+            <NoteCommentsButton
+              count={comments.count}
+              open={panel === "comments"}
+              onToggle={() => showComments(panel !== "comments")}
+              className="hidden md:inline-flex"
+            />
+            <NoteLinksButton count={linkGroups.count} open={panel === "links"} onToggle={() => showLinks(panel !== "links")} className="hidden md:inline-flex" />
             <Menu presentation="auto" onAction={(value) => runAction(String(value))}>
               <MenuTrigger aria-label={t("notes.options", locale)} className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "hidden md:inline-flex")}>
                 <MoreHorizontalIcon />
@@ -373,7 +404,8 @@ export function NoteView({ noteId }: { noteId: number }) {
 
         <div ref={editorHost} className={cn("note-editor min-h-[40vh]", !loaded && "animate-pulse rounded-lg bg-muted/40")} />
       </div>
-      <NoteLinksPanel noteId={noteId} groups={linkGroups} failed={linksFailed} open={linksOpen} onOpenChange={showLinks} />
+      <NoteLinksPanel noteId={noteId} groups={linkGroups} failed={linksFailed} open={panel === "links"} onOpenChange={showLinks} />
+      <NoteCommentsPanel open={panel === "comments"} {...comments.panel} />
     </div>
   );
 }

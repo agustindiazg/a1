@@ -14,7 +14,6 @@
   "exports web/src/lib/env.ts APP_ENV",
   "exports web/src/lib/env.ts IS_DEV_ENV",
   "exports web/src/lib/media.ts useIsWideDesktop",
-  "exports web/src/lib/note-editor.ts remoteLoad",
   "exports web/src/lib/pwa-update.ts APP_BUILD_ID",
   "exports web/src/lib/router.ts routeToPath",
   "exports web/src/lib/sidebar.ts setSidebarCollapsed",

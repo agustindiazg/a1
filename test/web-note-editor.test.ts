@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createNoteState, serializeNote } from "../web/src/lib/note-editor.ts";
+import { createNoteState } from "../web/src/lib/note-editor.ts";
+import { serializeNote } from "../web/src/lib/note-line-markers.ts";
 
 const body = "# Trip\n- [ ] Book hotel 📅 2026-12-05 ^t12\n- [x] Pack ^t3\nNotes";
 

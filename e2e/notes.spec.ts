@@ -64,3 +64,33 @@ test("a note keeps reference links in its links panel, beside the addresses writ
   await page.getByRole("main").getByRole("button", { name: "Links", exact: true }).click();
   await expect(page.getByRole("complementary", { name: "Links" })).toHaveCount(0);
 });
+
+test("a comment stays beside the note line it was added to, out of the note's text", async ({ signedInPage: page }) => {
+  await page.getByRole("button", { name: "Project options" }).click();
+  await page.getByRole("menuitem", { name: "New note" }).click();
+  await page.getByRole("textbox", { name: "Untitled" }).fill("Deploy log");
+  const body = page.getByRole("textbox", { name: /Write something/ });
+  await body.click();
+  await body.pressSequentially("Staging failed");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+
+  await page.getByRole("main").getByRole("button", { name: "Comments", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Comments" });
+  await panel.getByRole("button", { name: "Comment “Staging failed”" }).click();
+  await panel.getByRole("textbox", { name: /Paste a payload/ }).fill('{"error": "timeout"}');
+  await panel.getByRole("button", { name: "Add comment" }).click();
+
+  const inText = panel.getByRole("region", { name: "In the text" });
+  await expect(inText.getByText('{"error": "timeout"}')).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open comment" })).toBeVisible();
+  await expect(body).toHaveText("Staging failed");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+
+  // After a reload the comment is still on its line; taking it off leaves it in the panel.
+  await reload(page);
+  const reloaded = page.getByRole("complementary", { name: "Comments" });
+  await expect(reloaded.getByRole("region", { name: "In the text" }).getByText('{"error": "timeout"}')).toBeVisible();
+  await reloaded.getByRole("button", { name: "Take off its line" }).click();
+  await expect(reloaded.getByRole("region", { name: "Without a line" }).getByText('{"error": "timeout"}')).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open comment" })).toHaveCount(0);
+});
