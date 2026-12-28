@@ -38,6 +38,7 @@ const API_RESOURCES: Record<string, Coverage> = {
   signup: { appOnly: "Account creation." },
   guest: { appOnly: "Account creation." },
   login: { appOnly: "Signing in." },
+  "password-reset": { appOnly: "Recovering an account is for its owner, through their own email." },
   logout: { appOnly: "Signing out." },
   health: { appOnly: "Uptime check, no user data." },
 };

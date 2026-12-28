@@ -2,23 +2,26 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { PasswordInput, PasswordInputControl, PasswordInputToggle } from "@ui-sdk/react/password-input";
-import { CircleAlertIcon, UserRoundIcon, UsersIcon } from "lucide-react";
+import { ChevronLeftIcon, CircleAlertIcon, UserRoundIcon, UsersIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { authErrorMessage } from "@/lib/account-errors";
+import { api } from "@/lib/api";
 import { getPendingInvite } from "@/lib/router";
+import { goToSignedOut, isStandaloneDisplay } from "@/lib/signed-out-nav";
 import { APP_ICON_URL } from "@/lib/env";
 import { t, useLocale } from "@/lib/i18n";
 import { actions } from "@/lib/store";
 import type { InvitePreview } from "../../../shared/types.ts";
 
-export function AuthScreen() {
+export function AuthScreen({ initialMode = "login" }: { initialMode?: "login" | "signup" }) {
   const locale = useLocale();
-  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [mode, setMode] = useState<"login" | "signup">(initialMode);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [guestPending, setGuestPending] = useState(false);
   const [invite, setInvite] = useState<InvitePreview | null>(null);
+  const resetEnabled = usePasswordResetEnabled();
   const signup = mode === "signup";
 
   useEffect(() => {
@@ -60,6 +63,16 @@ export function AuthScreen() {
 
   return (
     <main className="relative flex h-full flex-col overflow-y-auto overscroll-y-contain touch-pan-y bg-[var(--app-canvas)] p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] [-webkit-overflow-scrolling:touch]">
+      {!isStandaloneDisplay() && (
+        <button
+          type="button"
+          className="absolute top-[max(1rem,env(safe-area-inset-top))] left-4 flex items-center gap-1 rounded-md px-2 py-1 text-sm text-muted-foreground hover:text-foreground"
+          onClick={() => goToSignedOut("/")}
+        >
+          <ChevronLeftIcon aria-hidden="true" className="size-4" />
+          A1 Todo
+        </button>
+      )}
       <Card className="m-auto w-full max-w-sm rounded-2xl border-border/60 bg-[var(--app-surface)] shadow-sm">
         <CardHeader className="items-center text-center">
           <img src={APP_ICON_URL} alt="" className="mb-2 size-10" />
@@ -88,6 +101,15 @@ export function AuthScreen() {
                 <PasswordInputToggle aria-label={t("password.show", locale)} />
               </PasswordInput>
               {signup && <FieldDescription className="text-muted-foreground">{locale === "es" ? "Al menos 8 caracteres." : "At least 8 characters."}</FieldDescription>}
+              {!signup && resetEnabled && (
+                <button
+                  type="button"
+                  className="self-end text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  onClick={() => goToSignedOut("/forgot-password")}
+                >
+                  {t("auth.forgot", locale)}
+                </button>
+              )}
             </Field>
             {error && (
               <p
@@ -136,4 +158,19 @@ export function AuthScreen() {
       </Card>
     </main>
   );
+}
+
+/** Whether this server can email reset links (GET /api/password-reset); false until it answers. */
+function usePasswordResetEnabled(): boolean {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    let active = true;
+    api<{ enabled: boolean }>("GET", "/api/password-reset")
+      .then((data) => active && setEnabled(data.enabled))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+  return enabled;
 }

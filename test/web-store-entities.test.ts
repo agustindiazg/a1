@@ -44,6 +44,7 @@ test("legacy snapshots restore defaults and use numeric keys for profiles, prefe
     createdBy: 1,
     completedBy: null,
     createdVia: null,
+    completedVia: null,
     createdAt: 1,
     updatedAt: 1,
   };

@@ -98,7 +98,7 @@ function TagTrigger({ variant, tags, colors }: { variant: TagVariant; tags: read
       aria-label={label}
       className={
         variant === "header" && tags.length
-          ? "inline-flex max-w-full items-center rounded-md py-0.5 outline-offset-2 hover:opacity-80"
+          ? "inline-flex h-auto max-w-full items-center rounded-md border-0 bg-transparent p-0 outline-offset-2 hover:bg-transparent hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring"
           : cn("task-detail-chip", tags.length ? "task-detail-chip-filled max-w-full" : "task-detail-chip-empty")
       }
     >

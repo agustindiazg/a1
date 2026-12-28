@@ -101,6 +101,13 @@ public final class APIClient: Sendable {
     try await sendIgnoringBody("POST", "/api/guest", body: [String: String]())
   }
 
+  /// Whether the server can email password reset links; false if it can't say (older server, offline).
+  public func passwordResetEnabled() async -> Bool {
+    struct Answer: Decodable { let enabled: Bool }
+    let answer: Answer? = try? await send("GET", "/api/password-reset")
+    return answer?.enabled ?? false
+  }
+
   public func logout() async throws {
     try await sendIgnoringBody("POST", "/api/logout", body: [String: String]())
   }

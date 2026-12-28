@@ -151,6 +151,96 @@ export function renderLinkLine(l: { indent: string; bullet: string; title: strin
   return `${l.indent}${l.bullet} 🔗 [${title}](${url}) ^l${l.id}`;
 }
 
+// ---------- other web addresses in the text ----------
+
+/**
+ * A URL as saved links store it (the URL parser's form: "https://Example.com" → "https://example.com/"),
+ * or null if it isn't an http(s) URL without credentials. Compare addresses by this, never as typed.
+ */
+export function canonicalUrl(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) return null;
+  return url.href.length > 4096 ? null : url.href;
+}
+
+/** A web address written in a note's text (not on a 🔗 line), with the words it was linked from, if any. */
+export type TextUrl = { url: string; title: string | null };
+
+// A link's address may hold one level of parentheses: [Foo](https://en.wikipedia.org/wiki/Foo_(bar)).
+const INLINE_LINK = /(!?)\[([^[\]\n]*)\]\((?:<(https?:\/\/[^\s<>]+)>|(https?:\/\/(?:[^\s()]|\([^\s()]*\))+))(?:[ \t]+"[^"\n]*")?\)/gi;
+const AUTOLINK = /<(https?:\/\/[^\s<>]+)>/gi;
+const BARE_URL = /https?:\/\/[^\s<>"`]+/gi;
+const CODE_SPAN = /`[^`\n]*`/g;
+
+/** A bare URL ends before the punctuation around it ("see https://a.dev/x." or "(https://a.dev)"). */
+function trimBareUrl(url: string): string {
+  const punctuation = ".,;:!?'\"*_~";
+  let end = url.length;
+  const trim = () => {
+    while (end > 0 && punctuation.includes(url.charAt(end - 1))) end--;
+  };
+  trim();
+  let open = 0;
+  let close = 0;
+  for (let i = 0; i < end; i++) {
+    if (url[i] === "(") open++;
+    else if (url[i] === ")") close++;
+  }
+  // One pass from the end: an unmatched ")" closes the text around the URL.
+  while (end > 0 && url[end - 1] === ")" && open < close) {
+    end--;
+    close--;
+    trim();
+  }
+  return url.slice(0, end);
+}
+
+type Found = { at: number; url: string; title: string | null };
+
+/** The addresses in one line, by position. Each match is blanked out (same length) before the next kind is looked for. */
+function lineUrls(line: string): Found[] {
+  const found: Found[] = [];
+  const blank = (m: string) => " ".repeat(m.length);
+  const rest = line
+    .replace(CODE_SPAN, blank)
+    .replace(INLINE_LINK, (m, ...[image, title, bracketed, plain, at]: (string | number | undefined)[]) => {
+      if (!image) found.push({ at: Number(at), url: String(bracketed ?? plain ?? ""), title: unescapeTitle(String(title ?? "")).trim() || null });
+      return blank(m);
+    })
+    .replace(AUTOLINK, (m, url: string, at: number) => {
+      found.push({ at, url, title: null });
+      return blank(m);
+    });
+  for (const m of rest.matchAll(BARE_URL)) found.push({ at: m.index, url: trimBareUrl(m[0]), title: null });
+  return found.sort((a, b) => a.at - b.at);
+}
+
+/**
+ * The http(s) addresses in a note's text outside its 🔗 lines and code: Markdown links
+ * (`[words](https://…)`, not images), `<https://…>` and bare URLs. Each address once (as `canonicalUrl`
+ * gives it), in order of first appearance.
+ */
+export function parseTextUrls(body: string): TextUrl[] {
+  const linkLines = new Set(parseLinkLines(body).map((l) => l.index));
+  const found = new Map<string, TextUrl>();
+  scanLines(body).forEach(({ line, inFence }, index) => {
+    if (inFence || linkLines.has(index)) return;
+    for (const { url: raw, title } of lineUrls(line)) {
+      const url = canonicalUrl(raw);
+      if (!url) continue;
+      const seen = found.get(url);
+      if (!seen) found.set(url, { url, title });
+      else if (!seen.title && title) seen.title = title;
+    }
+  });
+  return [...found.values()];
+}
+
 // ---------- ids kept out of sight while editing ----------
 
 /** The hidden id at the end of a task line (`t123`) or a link line (`l45`), without its caret. */

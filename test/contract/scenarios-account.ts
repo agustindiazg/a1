@@ -11,6 +11,7 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 export async function authScenarios(ctx: Ctx): Promise<void> {
   const { rec } = ctx;
   const guest = client(ctx.base);
+  await rec.call(guest, "GET /api/password-reset");
   await rec.call(guest, "POST /api/guest", {});
   bodyOf(await rec.call(guest, "POST /api/me/upgrade", { username: "contract_guest", password: PW, email: "guest@example.com" }), "upgrade");
   await rec.call(guest, "POST /api/logout", {});

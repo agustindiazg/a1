@@ -444,6 +444,14 @@ if (!hasColumn("tasks", "created_via_token_id")) {
 if (!hasColumn("tasks", "created_via_name")) {
   db.exec("ALTER TABLE tasks ADD COLUMN created_via_name TEXT");
 }
+// tasks.completed_via_token_id & completed_via_name: the same, for the token that completed a task, so you can
+// see which agent checked something off. Cleared when the task is reopened.
+if (!hasColumn("tasks", "completed_via_token_id")) {
+  db.exec("ALTER TABLE tasks ADD COLUMN completed_via_token_id INTEGER REFERENCES api_tokens(id) ON DELETE SET NULL");
+}
+if (!hasColumn("tasks", "completed_via_name")) {
+  db.exec("ALTER TABLE tasks ADD COLUMN completed_via_name TEXT");
+}
 
 // ---------- Power features: priorities, subtasks, due_time/reminders, recurrence ----------
 
@@ -602,6 +610,22 @@ if (!hasColumn("links", "deleted_at")) {
   db.exec("ALTER TABLE links ADD COLUMN deleted_at INTEGER");
 }
 db.exec("CREATE INDEX IF NOT EXISTS links_note ON links(note_id) WHERE note_id IS NOT NULL");
+// links.pinned_note_id: the note whose links panel lists this link without a line in its text (added
+// in the panel, or by an agent with save_links noteId), or NULL. A link is a note's 🔗 line (note_id)
+// or pinned to a note, never both. Pinned links are trashed, restored and moved along with their note.
+if (!hasColumn("links", "pinned_note_id")) {
+  db.exec("ALTER TABLE links ADD COLUMN pinned_note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL");
+}
+db.exec("CREATE INDEX IF NOT EXISTS links_pinned_note ON links(pinned_note_id) WHERE pinned_note_id IS NOT NULL");
+// A live link is a note's line only where the note lives. Before December 2026 a link restored while its
+// note was in the trash and then moved kept pointing at the note (another member's private link listed
+// in it, or a private note's title in a member's links). Cheap and idempotent, so it runs on every start.
+db.exec(`
+  UPDATE links SET note_id = NULL
+  WHERE note_id IS NOT NULL AND deleted_at IS NULL AND EXISTS (
+    SELECT 1 FROM notes n WHERE n.id = links.note_id AND (n.project_id IS NOT links.project_id OR n.owner_id IS NOT links.owner_id)
+  )
+`);
 
 // tasks.notes → notes (December 2026): tasks lost their descriptions. Each description becomes a note
 // in the task's project (same author and dates; in the trash too if the task is), with the task as
@@ -810,6 +834,8 @@ export type TaskRow = {
   completed_by: number | null;
   created_via_token_id: number | null;
   created_via_name: string | null;
+  completed_via_token_id: number | null;
+  completed_via_name: string | null;
   created_at: number;
   updated_at: number;
   deleted_at: number | null;
@@ -840,6 +866,14 @@ export function tx<T>(fn: () => T): T {
     txDepth--;
   }
 }
+
+// Password reset by email: one pending link per account, stored as a SHA-256 hash, valid for an hour.
+db.exec(`CREATE TABLE IF NOT EXISTS password_resets (
+  user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+)`);
 
 // Short-lived recovery credentials are scoped to the session that requested them.
 db.exec(`CREATE TABLE IF NOT EXISTS temporary_passwords (
