@@ -4,6 +4,7 @@
 // The request answers the same whether or not an account matched, so it can't be used to find accounts.
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { RESET_LINK_INVALID } from "../../shared/types.ts";
 import { all, db, one, tx } from "../db.ts";
 import { escapeHtml, HttpError, json, readJson } from "../http.ts";
 import { mailConfigured, sendMail, type Mail } from "../mail.ts";
@@ -38,6 +39,11 @@ const q = {
   purge: db.prepare("DELETE FROM password_resets WHERE expires_at < ?"),
   sessions: db.prepare("SELECT token FROM sessions WHERE user_id = ?"),
 };
+
+/** The token is unknown, expired, replaced or already used. The message is what people read; `code` is what the app checks. */
+function invalidResetLink(): HttpError {
+  return new HttpError(400, "This reset link has expired or was already used. Ask for a new one.", undefined, { code: RESET_LINK_INVALID });
+}
 
 function resetMail(user: ResetUser, link: string): Mail {
   const text = [
@@ -98,13 +104,13 @@ export function registerPasswordResetRoutes(deps: PasswordResetDeps): void {
     const tokenHash = sha256Hex(token);
     const pending = token ? one<{ user_id: number; expires_at: number }>(q.byHash, tokenHash) : undefined;
     if (!pending || pending.expires_at <= Date.now()) {
-      throw new HttpError(400, "This reset link has expired or was already used. Ask for a new one.");
+      throw invalidResetLink();
     }
     const password = parsePassword(body["newPassword"], "New password");
     const hash = await deps.hashPassword(password);
     const ended = tx(() => {
       if (!q.consume.run(pending.user_id, tokenHash, Date.now()).changes) {
-        throw new HttpError(400, "This reset link has expired or was already used. Ask for a new one.");
+        throw invalidResetLink();
       }
       db.prepare("UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ?").run(hash, Date.now(), pending.user_id);
       db.prepare("DELETE FROM temporary_passwords WHERE user_id = ?").run(pending.user_id);
