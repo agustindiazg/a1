@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Snapshot } from "../shared/types.ts";
+import { RESET_LINK_INVALID, type Snapshot } from "../shared/types.ts";
 import { client, newAccount, PW, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 const OUTBOX = join(mkdtempSync(join(tmpdir(), "a1-mail-")), "outbox.jsonl");
@@ -107,4 +107,26 @@ test("without email set up, the server says so instead of pretending to send", a
   } finally {
     await bare.stop();
   }
+});
+
+test("a turned-down reset link says so with a code, and other 400s don't", async () => {
+  const anon = client(BASE);
+  type Refusal = { error: string; code?: string };
+  const madeUp = await anon<Refusal>("POST", "/api/password-reset/confirm", { token: "nope", newPassword: "new-password-456" });
+  assert.equal(madeUp.status, 400);
+  assert.equal(madeUp.body.code, RESET_LINK_INVALID);
+  assert.equal(madeUp.body.error, "This reset link has expired or was already used. Ask for a new one.");
+
+  await withEmail("reset_code", "code@example.com");
+  await client(BASE)("POST", "/api/password-reset", { identifier: "code@example.com" });
+  const token = linkTo("code@example.com");
+  // A weak password on a good link is a 400 too, but not about the link.
+  const weak = await anon<Refusal>("POST", "/api/password-reset/confirm", { token, newPassword: "x" });
+  assert.equal(weak.status, 400);
+  assert.equal(weak.body.code, undefined);
+
+  assert.equal((await anon("POST", "/api/password-reset/confirm", { token, newPassword: "new-password-456" })).status, 200);
+  const used = await anon<Refusal>("POST", "/api/password-reset/confirm", { token, newPassword: "another-password-789" });
+  assert.equal(used.status, 400);
+  assert.equal(used.body.code, RESET_LINK_INVALID);
 });

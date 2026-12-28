@@ -6,6 +6,7 @@ import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { isStatus, messageOf } from "@/lib/account-errors";
+import { isInvalidResetLink } from "@/lib/reset-link";
 import { api } from "@/lib/api";
 import { APP_ICON_URL } from "@/lib/env";
 import { t, tf, useLocale } from "@/lib/i18n";
@@ -80,7 +81,7 @@ function NewPasswordStep({ token, onExpired }: { token: string; onExpired: () =>
       setOutcome({ kind: "done", text: t("reset.done", locale) });
     } catch (err) {
       // "This reset link has expired or was already used": go back to asking for a new one.
-      if (isStatus(err, 400) && err instanceof Error && err.message.toLowerCase().includes("link")) onExpired();
+      if (isInvalidResetLink(err)) onExpired();
       else setOutcome({ kind: "error", text: messageOf(err, t("err.unknown", locale)) });
     } finally {
       setPending(false);
