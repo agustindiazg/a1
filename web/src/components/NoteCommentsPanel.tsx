@@ -1,8 +1,9 @@
-import { MessageSquarePlusIcon, MessageSquareTextIcon } from "lucide-react";
+import { createPortal } from "react-dom";
+import { CornerDownRightIcon, MessageSquarePlusIcon, MessageSquareTextIcon, XIcon } from "lucide-react";
 import { CommentCard, CommentEditor } from "@/components/NoteCommentCard";
 import { NoteSidePanel } from "@/components/NoteSidePanel";
-import type { NoteCommentActions } from "@/components/useNoteComments";
-import { Button, buttonVariants } from "@/components/ui/button";
+import type { CommentDraft, NoteCommentActions } from "@/components/useNoteComments";
+import { buttonVariants } from "@/components/ui/button";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { anchorLabel, type NoteCommentGroups } from "@/lib/note-comments";
 import type { CommentTarget } from "@/lib/note-editor-comments";
@@ -15,9 +16,10 @@ type PanelProps = {
   failed: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** The line the cursor is on, null before the editor is ready. */
+  /** The line the cursor is on (where a loose comment can be attached), null before the editor is ready. */
   target: CommentTarget | null;
-  composing: boolean;
+  /** The comment being written in the panel, if one is. */
+  draft: CommentDraft | null;
   /** The comment to bring into view (its 💬 was clicked). */
   focused: number | null;
   noteId: number;
@@ -77,33 +79,62 @@ export function NoteCommentsButton({
 
 const SHORTCUT = typeof navigator !== "undefined" && /Mac|iP(hone|ad)/.test(navigator.userAgent) ? "⌥⌘M" : "Ctrl+Alt+M";
 
-const sectionHeading = "px-2 text-[11.5px] font-semibold tracking-wide text-muted-foreground uppercase";
-/** "Comment “line”" for the cursor's line, or the editor for the comment being written. */
-function ComposeArea({ target, composing, act }: Pick<PanelProps, "target" | "composing" | "act">) {
+const sectionHeading = "px-2.5 pt-1 text-[11.5px] font-semibold text-muted-foreground";
+
+/** Where the comment being written in the panel goes: the cursor's line (which can be dropped), or none. */
+function DraftAnchor({ line, act }: { line: string | null; act: NoteCommentActions }) {
   const locale = useLocale();
-  if (composing) return <CommentEditor initial="" saveLabel={t("noteComments.add", locale)} onSave={act.create} onCancel={act.cancelCompose} />;
-  const canComment = target?.canComment === true;
+  if (line === null) return <span className="block min-h-5 truncate px-0.5 text-[12px] leading-5 text-muted-foreground">{t("noteComments.loose", locale)}</span>;
   return (
-    <>
-      <Button variant="outline" size="sm" disabled={!canComment} onClick={act.compose} className="justify-start gap-2" data-note-comment-line="">
-        <MessageSquarePlusIcon aria-hidden="true" />
-        <span className="min-w-0 truncate">
-          {canComment ? tf("noteComments.commentLine", { line: anchorLabel(target.text) }, locale) : t("noteComments.commentLineIdle", locale)}
-        </span>
-      </Button>
-      {!canComment && <p className="text-[12px] leading-snug text-muted-foreground">{t("noteComments.hint", locale)}</p>}
-    </>
+    <span className="flex min-w-0 items-center gap-0.5 px-0.5 text-[12px] text-muted-foreground" title={t("noteComments.goesTo", locale)}>
+      <CornerDownRightIcon aria-hidden="true" className="size-3 shrink-0" />
+      <span className="truncate">{anchorLabel(line) || t("noteComments.emptyLine", locale)}</span>
+      <button
+        type="button"
+        onClick={act.unanchorDraft}
+        aria-label={t("noteComments.saveLoose", locale)}
+        title={t("noteComments.saveLoose", locale)}
+        className="inline-flex size-5 shrink-0 items-center justify-center rounded hover:bg-muted hover:text-foreground"
+      >
+        <XIcon aria-hidden="true" className="size-3" />
+      </button>
+    </span>
+  );
+}
+
+/** "Add a comment", or the form for it: for the cursor's line unless dropped. */
+function PanelCompose({ draft, act }: Pick<PanelProps, "draft" | "act">) {
+  const locale = useLocale();
+  if (draft) {
+    return (
+      <div key={draft.opId} className="mx-0.5 flex flex-col gap-1.5 rounded-xl border border-[var(--app-pane-border)] bg-background p-2">
+        <DraftAnchor line={draft.line} act={act} />
+        <CommentEditor initial="" rows={3} saveLabel={t("noteComments.add", locale)} onSave={act.create} onCancel={act.cancelCompose} />
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={act.composeInPanel}
+      data-note-comment-new=""
+      className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+    >
+      <MessageSquarePlusIcon aria-hidden="true" className="size-4 shrink-0" />
+      {t("noteComments.new", locale)}
+    </button>
   );
 }
 
 type SectionItem = { comment: NoteComment; label: string | null };
 
-function CommentSection({ title, items, canAttach, noteId, focused, act }: { title: string; items: SectionItem[]; canAttach: boolean } & Pick<PanelProps, "noteId" | "focused" | "act">) {
+/** A list of comments, under a heading when there's more than one kind to tell apart. */
+function CommentSection({ title, items, canAttach, noteId, focused, act }: { title: string | null; items: SectionItem[]; canAttach: boolean } & Pick<PanelProps, "noteId" | "focused" | "act">) {
   if (items.length === 0) return null;
   return (
-    <section aria-label={title} className="flex flex-col gap-1">
-      <h3 className={sectionHeading}>{title}</h3>
-      <ul className="flex flex-col gap-1">
+    <section aria-label={title ?? undefined} className="flex flex-col gap-0.5">
+      {title && <h3 className={sectionHeading}>{title}</h3>}
+      <ul className="flex flex-col gap-0.5">
         {items.map(({ comment, label }) => (
           <CommentCard key={comment.id} comment={comment} label={label} noteId={noteId} focused={focused === comment.id} canAttach={canAttach} act={act} />
         ))}
@@ -112,24 +143,24 @@ function CommentSection({ title, items, canAttach, noteId, focused, act }: { tit
   );
 }
 
-function NoteCommentsContent({ groups, failed, target, composing, focused, noteId, act }: Omit<PanelProps, "open" | "onOpenChange">) {
+function NoteCommentsContent({ groups, failed, target, draft, focused, noteId, act }: Omit<PanelProps, "open" | "onOpenChange">) {
   const locale = useLocale();
   const shared = { noteId, focused, act };
+  // Headings only tell comments on a line from loose ones: with no loose ones they'd be noise.
+  const split = groups.loose.length > 0;
   return (
-    <div className="flex min-h-0 flex-col gap-4">
-      <div className="flex flex-col gap-2 px-2">
-        <ComposeArea target={target} composing={composing} act={act} />
-      </div>
+    <div className="flex min-h-0 flex-col gap-3">
+      <PanelCompose draft={draft} act={act} />
       {failed && (
-        <p role="status" className="px-2 text-[13px] leading-snug text-muted-foreground">
+        <p role="status" className="px-2.5 text-[13px] leading-snug text-muted-foreground">
           {t("noteComments.loadError", locale)}{" "}
           <button type="button" className="underline" onClick={() => actions.invalidateNoteComments()}>
             {t("links.retry", locale)}
           </button>
         </p>
       )}
-      {groups.count === 0 && !failed && !composing && <p className="px-2 text-[13px] leading-snug text-muted-foreground">{t("noteComments.empty", locale)}</p>}
-      <CommentSection title={t("noteComments.inText", locale)} items={groups.anchored} canAttach={false} {...shared} />
+      {groups.count === 0 && !failed && !draft && <p className="px-2.5 text-[13px] leading-snug text-muted-foreground">{t("noteComments.empty", locale)}</p>}
+      <CommentSection title={split ? t("noteComments.inText", locale) : null} items={groups.anchored} canAttach={false} {...shared} />
       <CommentSection
         title={t("noteComments.loose", locale)}
         items={groups.loose.map((comment) => ({ comment, label: null }))}
@@ -137,6 +168,28 @@ function NoteCommentsContent({ groups, failed, target, composing, focused, noteI
         {...shared}
       />
     </div>
+  );
+}
+
+/** The comment being written, right under its line in the note (the editor places `host` there). */
+export function NoteCommentComposer({
+  host,
+  opId,
+  onSave,
+  onCancel,
+}: {
+  host: HTMLElement;
+  opId: string | null;
+  onSave: (body: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const locale = useLocale();
+  if (opId === null) return null;
+  return createPortal(
+    <div key={opId} className="rounded-xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] p-2 shadow-sm">
+      <CommentEditor initial="" rows={3} saveLabel={t("noteComments.add", locale)} onSave={onSave} onCancel={onCancel} />
+    </div>,
+    host,
   );
 }
 

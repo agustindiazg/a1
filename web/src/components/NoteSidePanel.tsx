@@ -5,6 +5,50 @@ import { Button } from "@/components/ui/button";
 import { useCanSplitDetail, useIsMobile } from "@/lib/media";
 import { useSidebarCollapsed } from "@/lib/sidebar";
 
+/**
+ * Where the panels beside a note's text (its links, its comments) show: docked at the right when
+ * there's room, over the right edge on a tighter desktop, and a bottom drawer on phones.
+ */
+type SideMode = "split" | "overlay" | "drawer";
+
+function useSideMode(): SideMode {
+  const isMobile = useIsMobile();
+  const canSplit = useCanSplitDetail(useSidebarCollapsed());
+  if (isMobile) return "drawer";
+  return canSplit ? "split" : "overlay";
+}
+
+/** The column the open panels share, one above the other; drawers show on their own. */
+export function NoteSideColumn({ anyOpen, onDismiss, children }: { anyOpen: boolean; onDismiss: () => void; children: ReactNode }) {
+  const mode = useSideMode();
+  const overlay = anyOpen && mode === "overlay";
+
+  // Escape closes the panels when they float over the note (unless a dialog or menu is open).
+  useEffect(() => {
+    if (!overlay) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]'))
+        return;
+      event.preventDefault();
+      onDismiss();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [overlay, onDismiss]);
+
+  if (mode === "drawer") return children;
+  if (!anyOpen) return null;
+  if (mode === "split") {
+    return <div className="sticky top-8 mt-8 mr-6 flex max-h-[calc(100dvh-6rem)] w-[288px] shrink-0 flex-col gap-3 self-start">{children}</div>;
+  }
+  return (
+    <>
+      <div aria-hidden="true" onClick={onDismiss} className="fixed inset-0 z-30 bg-black/15" />
+      <div className="fixed top-2.5 right-2.5 bottom-2.5 z-40 flex w-[min(340px,calc(100vw-28px))] flex-col gap-2.5">{children}</div>
+    </>
+  );
+}
+
 type Props = {
   /** Names the `data-note-<kind>` attribute ("split" or "overlay") tests and styles find it by. */
   kind: "links" | "comments";
@@ -15,29 +59,11 @@ type Props = {
   children: ReactNode;
 };
 
-/**
- * A panel beside a note's text (its links, its comments): docked at the right when there's room,
- * over the right edge on a tighter desktop, and a bottom drawer on phones.
- */
+/** One panel beside a note's text, inside NoteSideColumn (a drawer of its own on phones). */
 export function NoteSidePanel({ kind, title, closeLabel, open, onOpenChange, children }: Props) {
-  const isMobile = useIsMobile();
-  const canSplit = useCanSplitDetail(useSidebarCollapsed());
-  const overlay = open && !isMobile && !canSplit;
+  const mode = useSideMode();
 
-  // Escape closes the panel when it floats over the note (unless a dialog or menu is open).
-  useEffect(() => {
-    if (!overlay) return;
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]'))
-        return;
-      event.preventDefault();
-      onOpenChange(false);
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [overlay, onOpenChange]);
-
-  if (isMobile) {
+  if (mode === "drawer") {
     return (
       <Drawer side="bottom" open={open} onOpenChange={onOpenChange}>
         <DrawerBackdrop className="bg-black/35" />
@@ -55,9 +81,12 @@ export function NoteSidePanel({ kind, title, closeLabel, open, onOpenChange, chi
   }
 
   if (!open) return null;
-
-  const body = (
-    <>
+  return (
+    <aside
+      aria-label={title}
+      {...{ [`data-note-${kind}`]: mode }}
+      className="flex min-h-0 shrink flex-col overflow-hidden rounded-2xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.03)] data-[note-comments=overlay]:shadow-2xl data-[note-links=overlay]:shadow-2xl"
+    >
       <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3 pb-2">
         <h2 className="text-[13px] font-semibold">{title}</h2>
         <Button variant="ghost" size="icon-sm" aria-label={closeLabel} onClick={() => onOpenChange(false)}>
@@ -65,31 +94,6 @@ export function NoteSidePanel({ kind, title, closeLabel, open, onOpenChange, chi
         </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">{children}</div>
-    </>
-  );
-
-  if (canSplit) {
-    return (
-      <aside
-        aria-label={title}
-        {...{ [`data-note-${kind}`]: "split" }}
-        className="sticky top-8 mt-8 mr-6 flex max-h-[calc(100dvh-6rem)] w-[288px] shrink-0 flex-col self-start overflow-hidden rounded-2xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.03)]"
-      >
-        {body}
-      </aside>
-    );
-  }
-
-  return (
-    <>
-      <div aria-hidden="true" onClick={() => onOpenChange(false)} className="fixed inset-0 z-30 bg-black/15" />
-      <aside
-        aria-label={title}
-        {...{ [`data-note-${kind}`]: "overlay" }}
-        className="fixed top-2.5 right-2.5 bottom-2.5 z-40 flex w-[min(340px,calc(100vw-28px))] flex-col overflow-hidden rounded-2xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] shadow-2xl"
-      >
-        {body}
-      </aside>
-    </>
+    </aside>
   );
 }

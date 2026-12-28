@@ -182,45 +182,52 @@ final class A1UITests: XCTestCase {
     editor.typeText("Deploy falló")
     Thread.sleep(forTimeInterval: 1)
 
-    app.buttons["note.comments"].tap()
-    let panel = app.descendants(matching: .any)["noteComments.panel"]
-    waitFor(panel)
-    let compose = app.buttons["noteComments.compose"]
-    waitFor(compose)
-    XCTAssertTrue(compose.label.contains("Deploy falló"), "offers the cursor's line: \(compose.label)")
-    compose.tap()
+    // Writing, the cursor's line shows a 💬 in its margin: it opens a popover right there.
+    let add = app.buttons["note.commentAdd"]
+    waitFor(add)
+    add.tap()
     let field = app.textViews["noteComments.field"]
     waitFor(field)
     field.typeText("{\"error\": \"timeout\"}")
     shot("37-note-comment-writing")
     app.buttons["noteComments.save"].tap()
-    // The comment's text is the label of the button that edits it.
-    let payload = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "{\"error\": \"timeout\"}")).firstMatch
-    waitFor(app.staticTexts["En el texto"])
-    waitFor(payload)
-    shot("38-note-comment-saved")
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    let badge = app.buttons["note.commentBadge"]
+    waitFor(badge)
+    shot("38-note-comment-badge")
     Thread.sleep(forTimeInterval: 2) // saved with the note
     XCTAssertFalse((editor.value as? String ?? "").contains("^c"), "comment ids never show in the editor")
 
-    // Closed, the line keeps a 💬 that opens the comment again.
-    if pad {
-      app.buttons["note.comments"].tap()
-    } else {
-      app.buttons["noteComments.close"].tap()
-    }
-    XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
-    let badge = app.buttons["note.commentBadge"]
-    waitFor(badge)
-    shot("39-note-comment-badge")
+    // The line's 💬 opens its comment in the panel. The comment's text is the label of the button that edits it.
     badge.tap()
+    let panel = app.descendants(matching: .any)["noteComments.panel"]
     waitFor(panel)
+    let payload = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "{\"error\": \"timeout\"}")).firstMatch
+    waitFor(payload)
+
+    // The panel writes one too: the cursor's line already has one, so this one has no line.
+    app.buttons["noteComments.new"].tap()
+    waitFor(field)
+    field.typeText("Preguntar a ops")
+    app.buttons["noteComments.save"].tap()
+    waitFor(app.staticTexts["Sin línea"])
+    waitFor(app.staticTexts["En el texto"])
+    shot("39-note-comments-panel")
+
+    // On an iPad, links and comments can be open together.
+    if pad {
+      app.buttons["note.links"].tap()
+      waitFor(app.descendants(matching: .any)["noteLinks.panel"])
+      XCTAssertTrue(panel.exists, "the comments stay open beside the links")
+      shot("40-note-links-and-comments")
+      app.buttons["note.links"].tap()
+    }
 
     // Taken off its line, it stays with the note.
-    waitFor(payload)
     payload.press(forDuration: 1)
     app.buttons["Quitar de la línea"].tap()
-    waitFor(app.staticTexts["Sin línea"])
-    XCTAssertFalse(app.staticTexts["En el texto"].exists)
+    XCTAssertTrue(app.staticTexts["En el texto"].waitForNonExistence(timeout: 5))
+    XCTAssertFalse(badge.exists)
   }
 
   /// "+" → "Nota": a quick note in the project on screen, then "Privada" when there's no project on screen.

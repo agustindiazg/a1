@@ -32,8 +32,10 @@ typealias TextStorageEditActions = NSTextStorageEditActions
   }
   /// A comment was anchored or taken off its line: the body changed, save it like typing.
   @ObservationIgnored var onAnchorsChanged: () -> Void = {}
-  /// The 💬 at the end of a commented line was tapped.
+  /// The 💬 in the margin of a commented line was tapped.
   @ObservationIgnored var onOpenComment: (NoteCommentID) -> Void = { _ in }
+  /// The 💬 in the margin of a line without a comment was tapped: write one for the line starting at that offset.
+  @ObservationIgnored var onComposeAt: (Int) -> Void = { _ in }
 
   /// The body as stored (with task ids), or nil before the editor exists.
   func body() -> String? {
@@ -87,19 +89,30 @@ typealias TextStorageEditActions = NSTextStorageEditActions
     if next != target { target = next }
   }
 
-  /// Remembers the cursor's line for the comment about to be written. False when it can't take one.
-  func startCompose() -> Bool {
-    refreshTarget()
-    guard let target, target.canComment else { return false }
-    tracker.pendingAnchor = LineIdTracker.lineStarts(text)[target.line]
-    return true
+  /// What the line at `offset` (the cursor's by default) holds: its comment, or whether it can take one.
+  func lineTarget(at offset: Int? = nil) -> NoteCommentTarget? {
+    guard storage != nil else { return nil }
+    return tracker.commentTarget(at: min(offset ?? cursor, (text as NSString).length), in: text)
   }
 
-  func cancelCompose() { tracker.pendingAnchor = nil }
+  /// Remembers the line at `offset` (the cursor's by default) for the comment about to be written,
+  /// and returns it; nil when it can't take one.
+  func startCompose(at offset: Int? = nil) -> NoteCommentTarget? {
+    guard let here = lineTarget(at: offset), here.canComment else { return nil }
+    tracker.pendingAnchor = LineIdTracker.lineStarts(text)[here.line]
+    badgesChanged()
+    return here
+  }
+
+  /// Forgets the line of the comment being written (it's dropped, or will be saved without one).
+  func cancelCompose() {
+    tracker.pendingAnchor = nil
+    badgesChanged()
+  }
 
   /// Anchors a comment just saved where writing started. False when that line went away or took another.
   func finishCompose(_ id: NoteCommentID) -> Bool {
-    defer { tracker.pendingAnchor = nil }
+    defer { cancelCompose() }
     guard let at = tracker.pendingAnchor, tracker.anchorComment(id, at: at, in: text) else { return false }
     anchorsChanged()
     return true
@@ -130,16 +143,51 @@ typealias TextStorageEditActions = NSTextStorageEditActions
     focus()
   }
 
-  /// The commented lines that show a 💬: the comment and the offset where its line's text ends.
-  fileprivate func commentBadges() -> [(id: NoteCommentID, end: Int)] {
+  /// The 💬s in the margin: each commented line's, the line being commented, and `extra` (the hovered
+  /// line on the Mac, the cursor's on iOS) when it can take a comment.
+  fileprivate func marginItems(extra: Int?) -> [MarginItem] {
     let ns = text as NSString
-    return tracker.markers.compactMap { marker in
-      guard marker.id.hasPrefix("c"), let id = Int(marker.id.dropFirst()), knownComments.contains(id), marker.position <= ns.length else { return nil }
+    func line(_ offset: Int) -> NSRange? {
+      guard offset <= ns.length else { return nil }
       var start = 0
       var end = 0
-      ns.getLineStart(&start, end: nil, contentsEnd: &end, for: NSRange(location: marker.position, length: 0))
-      return end > start ? (id, end) : nil
+      ns.getLineStart(&start, end: nil, contentsEnd: &end, for: NSRange(location: offset, length: 0))
+      return end > start ? NSRange(location: start, length: end - start) : nil
     }
+    var items: [MarginItem] = tracker.markers.compactMap { marker in
+      guard marker.id.hasPrefix("c"), let id = Int(marker.id.dropFirst()), knownComments.contains(id), let range = line(marker.position) else { return nil }
+      return MarginItem(kind: .comment(id), line: range)
+    }
+    if let pending = tracker.pendingAnchor, let range = line(pending) { items.append(MarginItem(kind: .pending, line: range)) }
+    if let extra, let range = line(extra), !items.contains(where: { $0.line.location == range.location }),
+       tracker.commentTarget(at: range.location, in: text).canComment {
+      items.append(MarginItem(kind: .add, line: range))
+    }
+    return items
+  }
+
+  /// Where the 💬 of the line being commented shows (the margin beside it), to put a popover there.
+  func pendingMarginRect() -> CGRect? {
+    guard let pending = tracker.pendingAnchor, let line = lineRect(at: pending) else { return nil }
+    #if os(iOS)
+    let margin = NoteTextView.margin
+    #else
+    let margin = NoteNSTextView.margin
+    #endif
+    return CGRect(x: 0, y: line.minY, width: margin, height: line.height)
+  }
+
+  /// Where the line holding `offset` shows, in the editor view's own coordinates (top-left origin, as
+  /// SwiftUI places a popover); nil before the editor exists.
+  func lineRect(at offset: Int) -> CGRect? {
+    #if os(iOS)
+    guard let view = textView, let rect = view.lineRect(at: offset) else { return nil }
+    return rect.offsetBy(dx: -view.contentOffset.x, dy: -view.contentOffset.y)
+    #else
+    guard let view = textView, let scroll = view.enclosingScrollView, let rect = view.lineRect(at: offset) else { return nil }
+    let inScroll = scroll.convert(rect, from: view)
+    return scroll.isFlipped ? inScroll : CGRect(x: inScroll.minX, y: scroll.bounds.height - inScroll.maxY, width: inScroll.width, height: inScroll.height)
+    #endif
   }
 
   private func anchorsChanged() {
@@ -171,6 +219,25 @@ typealias TextStorageEditActions = NSTextStorageEditActions
     #else
     textView?.textStorage
     #endif
+  }
+}
+
+/// A 💬 in the editor's left margin: a line's comment (opens it), where one can be added, or the line
+/// whose comment is being written.
+struct MarginItem {
+  enum Kind: Equatable {
+    case comment(NoteCommentID)
+    case add
+    case pending
+  }
+
+  let kind: Kind
+  /// The line's text, without its line break.
+  let line: NSRange
+
+  var symbol: String {
+    if case .comment = kind { return "text.bubble" }
+    return "plus.bubble"
   }
 }
 
@@ -378,41 +445,66 @@ struct NoteMarker: Equatable {
 
 #if os(iOS)
 /// Editable only once you tap into the text: tapping a checkbox just toggles it, without the keyboard.
-/// A commented line shows a 💬 button after its text.
+/// The left margin holds a 💬 for each commented line, and one for the cursor's line while editing (a
+/// touch screen has no hover) to write a comment for it.
 final class NoteTextView: UITextView {
+  /// The width of the margin, left of the text.
+  static let margin: CGFloat = 20
   weak var model: NoteEditorModel?
-  private var badges: [NoteCommentID: UIButton] = [:]
+  private var marks: [UIButton] = []
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    layoutBadges()
+    layoutMargin()
   }
 
-  private func layoutBadges() {
-    let wanted = model?.commentBadges() ?? []
-    let ids = Set(wanted.map(\.id))
-    for (id, badge) in badges where !ids.contains(id) {
-      badge.removeFromSuperview()
-      badges[id] = nil
+  /// The rect of the first line of the text in `offset`'s line, in the view's content coordinates.
+  func lineRect(at offset: Int) -> CGRect? {
+    let ns = text as NSString
+    guard offset <= ns.length else { return nil }
+    var start = 0
+    var end = 0
+    ns.getLineStart(&start, end: nil, contentsEnd: &end, for: NSRange(location: offset, length: 0))
+    guard let from = position(from: beginningOfDocument, offset: start),
+          let to = position(from: beginningOfDocument, offset: max(end, start)),
+          let range = textRange(from: from, to: to) else { return nil }
+    let rect = end > start ? firstRect(for: range) : caretRect(for: from)
+    return rect.isNull || rect.isInfinite ? nil : rect
+  }
+
+  private func layoutMargin() {
+    let cursorLine = isFirstResponder ? selectedRange.location : nil
+    let items = model?.marginItems(extra: cursorLine) ?? []
+    while marks.count > items.count { marks.removeLast().removeFromSuperview() }
+    while marks.count < items.count {
+      let button = UIButton(type: .system)
+      addSubview(button)
+      marks.append(button)
     }
-    for (id, end) in wanted {
-      guard let position = position(from: beginningOfDocument, offset: end) else { continue }
-      let caret = caretRect(for: position)
-      guard !caret.isNull, !caret.isInfinite else { continue }
-      let badge = badges[id] ?? makeBadge(id)
-      badge.frame = CGRect(x: min(caret.maxX + 2, bounds.width - 26), y: caret.midY - 13, width: 26, height: 26)
+    for (item, button) in zip(items, marks) {
+      guard let line = lineRect(at: item.line.location) else { button.isHidden = true; continue }
+      button.isHidden = false
+      configure(button, for: item)
+      button.frame = CGRect(x: 0, y: line.midY - 15, width: Self.margin, height: 30)
     }
   }
 
-  private func makeBadge(_ id: NoteCommentID) -> UIButton {
-    let badge = UIButton(type: .system)
-    badge.setImage(UIImage(systemName: "text.bubble", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote)), for: .normal)
-    badge.accessibilityLabel = "Abrir comentario"
-    badge.accessibilityIdentifier = "note.commentBadge"
-    badge.addAction(UIAction { [weak self] _ in self?.model?.onOpenComment(id) }, for: .touchUpInside)
-    addSubview(badge)
-    badges[id] = badge
-    return badge
+  private func configure(_ button: UIButton, for item: MarginItem) {
+    let config = UIImage.SymbolConfiguration(textStyle: .footnote)
+    button.setImage(UIImage(systemName: item.symbol, withConfiguration: config), for: .normal)
+    // nil inherits the view's tint, which dims and comes back with a popover or sheet over it.
+    button.tintColor = item.kind == .add ? .secondaryLabel : nil
+    button.removeAction(identifiedBy: .init("margin"), for: .touchUpInside)
+    if case let .comment(id) = item.kind {
+      button.accessibilityLabel = "Abrir comentario"
+      button.accessibilityIdentifier = "note.commentBadge"
+      button.addAction(UIAction(identifier: .init("margin")) { [weak self] _ in self?.model?.onOpenComment(id) }, for: .touchUpInside)
+    } else {
+      let start = item.line.location
+      button.accessibilityLabel = "Comentar esta línea"
+      button.accessibilityIdentifier = "note.commentAdd"
+      button.addAction(UIAction(identifier: .init("margin")) { [weak self] _ in self?.model?.onComposeAt(start) }, for: .touchUpInside)
+    }
   }
 }
 
@@ -432,7 +524,7 @@ struct NoteEditor: UIViewRepresentable {
     view.isSelectable = true
     view.keyboardDismissMode = .interactive
     view.alwaysBounceVertical = true
-    view.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: 120, right: 0)
+    view.textContainerInset = UIEdgeInsets(top: 8, left: NoteTextView.margin, bottom: 120, right: 0)
     view.textContainer.lineFragmentPadding = 0
     view.adjustsFontForContentSizeCategory = true
     view.autocapitalizationType = .sentences
@@ -440,12 +532,14 @@ struct NoteEditor: UIViewRepresentable {
     view.smartQuotesType = .no
     view.delegate = context.coordinator
     let (text, tracker) = LineIdTracker.load(initialBody)
-    model.tracker = tracker
     model.textView = view
     view.model = model
     view.textStorage.delegate = context.coordinator.storageDelegate
     model.loading = true
     view.textStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: text)
+    // The ids go in after the text: set before, inserting it would read as typing at the start of the
+    // first line and push that line's id to the last one.
+    model.tracker = tracker
     model.loading = false
     model.refreshTarget()
     context.coordinator.placeholder.text = placeholder
@@ -475,17 +569,25 @@ struct NoteEditor: UIViewRepresentable {
 
     func updatePlaceholder(_ view: UITextView) {
       placeholder.isHidden = !view.text.isEmpty
-      placeholder.frame = CGRect(x: 0, y: view.textContainerInset.top, width: max(view.bounds.width, 300), height: 24)
+      placeholder.frame = CGRect(x: view.textContainerInset.left, y: view.textContainerInset.top, width: max(view.bounds.width, 300), height: 24)
     }
 
     func textViewDidChange(_ textView: UITextView) { updatePlaceholder(textView) }
 
-    func textViewDidChangeSelection(_ textView: UITextView) { storageDelegate.model.refreshTarget() }
+    func textViewDidChangeSelection(_ textView: UITextView) {
+      storageDelegate.model.refreshTarget()
+      textView.setNeedsLayout() // the cursor's line shows its 💬
+    }
+
+    func textViewDidBeginEditing(_ textView: UITextView) { textView.setNeedsLayout() }
 
     /// A tap on a 💬 is the button's, not a tap into the text.
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool { !(touch.view is UIButton) }
 
-    func textViewDidEndEditing(_ textView: UITextView) { textView.isEditable = false }
+    func textViewDidEndEditing(_ textView: UITextView) {
+      textView.isEditable = false
+      textView.setNeedsLayout()
+    }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
@@ -512,11 +614,16 @@ struct NoteEditor: UIViewRepresentable {
 #else
 /// macOS: a click on a checkbox toggles it instead of moving the cursor. Lines read formatted, and the line
 /// with the cursor shows its Markdown so it can be edited (like Bear or Obsidian's live preview).
+/// The left margin holds a 💬 for each commented line, and one for the hovered line to write a comment for it.
 final class NoteNSTextView: NSTextView {
+  /// The width of the margin, left of the text (the inset is the same on the right).
+  static let margin: CGFloat = 26
   weak var model: NoteEditorModel?
   private var markers: [NoteMarker] = []
-  /// Where each 💬 was drawn, for clicks.
-  private var badgeRects: [(id: NoteCommentID, rect: NSRect)] = []
+  /// Where each 💬 was drawn (the margin beside its line), for clicks.
+  private var marginRects: [(item: MarginItem, rect: NSRect)] = []
+  /// The start of the line under the pointer, which shows a 💬 to comment it.
+  private var hoveredLine: Int?
   /// The paragraph shown as raw Markdown: the one with the cursor, while editing.
   private var activeLine: NSRange?
 
@@ -567,9 +674,9 @@ final class NoteNSTextView: NSTextView {
 
   override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
-    drawBadges()
+    drawMargin()
     guard let window, !markers.isEmpty else { return }
-    let size = font?.pointSize ?? 14
+    let size = NoteStyle.bodyFont.pointSize
     for marker in markers {
       var actual = NSRange()
       let screen = firstRect(forCharacterRange: marker.range, actualRange: &actual)
@@ -593,30 +700,84 @@ final class NoteNSTextView: NSTextView {
     }
   }
 
-  /// A 💬 after each commented line's text.
-  private func drawBadges() {
-    badgeRects = []
-    guard let window, let model else { return }
-    let size = (font?.pointSize ?? 14) - 1
-    let config = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
-      .applying(NSImage.SymbolConfiguration(paletteColors: [.controlAccentColor]))
-    guard let image = NSImage(systemSymbolName: "text.bubble", accessibilityDescription: "Abrir comentario")?.withSymbolConfiguration(config) else { return }
-    for (id, end) in model.commentBadges() {
-      var actual = NSRange()
-      let screen = firstRect(forCharacterRange: NSRange(location: end - 1, length: 1), actualRange: &actual)
-      guard screen.width > 0 || screen.height > 0 else { continue }
-      let line = convert(window.convertFromScreen(screen), from: nil)
+  /// The first visual line of the text in `offset`'s line, in this view's coordinates.
+  func lineRect(at offset: Int) -> NSRect? {
+    guard let window else { return nil }
+    let ns = string as NSString
+    guard offset <= ns.length else { return nil }
+    var start = 0
+    var end = 0
+    ns.getLineStart(&start, end: nil, contentsEnd: &end, for: NSRange(location: offset, length: 0))
+    var actual = NSRange()
+    let screen = firstRect(forCharacterRange: NSRange(location: start, length: max(end - start, 0)), actualRange: &actual)
+    guard screen.width > 0 || screen.height > 0 else { return nil }
+    return convert(window.convertFromScreen(screen), from: nil)
+  }
+
+  /// The 💬s in the margin: tinted for a comment and the line being commented, faint for the hovered line.
+  private func drawMargin() {
+    marginRects = []
+    guard let model else { return }
+    // The text view clips drawing to its text container; the margin is outside it.
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSBezierPath(rect: bounds).setClip()
+    // The body's size, not `font`'s: that's the first character's, which hidden Markdown (a heading's
+    // "## ") makes tiny, and a symbol asked for at a size ≤ 0 aborts.
+    let size = NoteStyle.bodyFont.pointSize - 1
+    for item in model.marginItems(extra: hoveredLine) {
+      guard let line = lineRect(at: item.line.location) else { continue }
+      let color: NSColor = item.kind == .add ? .secondaryLabelColor : .controlAccentColor
+      let config = NSImage.SymbolConfiguration(pointSize: size, weight: .regular).applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+      guard let image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { continue }
       let s = image.size
-      let rect = NSRect(x: line.maxX + 6, y: line.midY - s.height / 2, width: s.width, height: s.height)
-      image.draw(in: rect)
-      badgeRects.append((id, rect.insetBy(dx: -4, dy: -4)))
+      // Close to the text: the editor reaches past its column's padding, which a narrow window clips.
+      image.draw(in: NSRect(x: Self.margin - s.width - 3, y: line.midY - s.height / 2, width: s.width, height: s.height))
+      // The whole margin beside the line takes the click, not just the icon.
+      marginRects.append((item, NSRect(x: 0, y: line.minY, width: Self.margin, height: line.height)))
     }
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    for area in trackingAreas where area.owner === self && area.userInfo?["margin"] != nil { removeTrackingArea(area) }
+    addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: ["margin": true]))
+  }
+
+  /// The start of the line under `point`, if the pointer is over the text's lines (margin included).
+  private func lineStart(at point: NSPoint) -> Int? {
+    let index = characterIndexForInsertion(at: NSPoint(x: Self.margin + 2, y: point.y))
+    let ns = string as NSString
+    guard index <= ns.length, let rect = lineRect(at: index), point.y >= rect.minY - 2, point.y <= rect.maxY + 2 else { return nil }
+    return ns.lineRange(for: NSRange(location: min(index, ns.length), length: 0)).location
+  }
+
+  override func mouseMoved(with event: NSEvent) {
+    super.mouseMoved(with: event)
+    let next = lineStart(at: convert(event.locationInWindow, from: nil))
+    if next != hoveredLine {
+      hoveredLine = next
+      needsDisplay = true
+    }
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    super.mouseExited(with: event)
+    if hoveredLine != nil {
+      hoveredLine = nil
+      needsDisplay = true
+    }
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    addCursorRect(NSRect(x: 0, y: 0, width: Self.margin, height: bounds.height), cursor: .arrow)
   }
 
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
-    if let badge = badgeRects.first(where: { $0.rect.contains(point) }) {
-      model?.onOpenComment(badge.id)
+    if let hit = marginRects.first(where: { $0.rect.contains(point) }) {
+      if case let .comment(id) = hit.item.kind { model?.onOpenComment(id) } else { model?.onComposeAt(hit.item.line.location) }
       return
     }
     let index = characterIndexForInsertion(at: point)
@@ -649,19 +810,20 @@ struct NoteEditor: NSViewRepresentable {
     view.drawsBackground = false
     view.isAutomaticQuoteSubstitutionEnabled = false
     view.isAutomaticDashSubstitutionEnabled = false
-    view.textContainerInset = NSSize(width: 0, height: 8)
+    view.textContainerInset = NSSize(width: NoteNSTextView.margin, height: 8)
     view.isVerticallyResizable = true
     view.autoresizingMask = [.width]
     view.textContainer?.widthTracksTextView = true
     view.setAccessibilityLabel(placeholder)
     scroll.documentView = view
     let (text, tracker) = LineIdTracker.load(initialBody)
-    model.tracker = tracker
     model.textView = view
     view.model = model
     view.textStorage?.delegate = context.coordinator.delegate
     model.loading = true
     view.textStorage?.replaceCharacters(in: NSRange(location: 0, length: 0), with: text)
+    // The ids go in after the text (see the iOS editor).
+    model.tracker = tracker
     model.loading = false
     model.refreshTarget()
     return scroll

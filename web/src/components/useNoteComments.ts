@@ -20,10 +20,14 @@ import type { NoteComment } from "../../../shared/types.ts";
 
 /** What the panel asks of the note view: everything that touches the note's text goes through it. */
 export type NoteCommentActions = {
-  /** Saves a new comment and anchors it where the cursor was when writing started. */
+  /** Saves a new comment and anchors it to the line it's being written under. */
   create: (body: string) => Promise<void>;
-  /** Starts writing a comment for the cursor's line (remembering that line). */
-  compose: () => void;
+  /** Starts writing a comment, under the line at `pos` (the cursor's by default), or opens the line's comment. */
+  compose: (pos?: number) => void;
+  /** Starts writing a comment in the panel, for the cursor's line when it can take one (loose otherwise). */
+  composeInPanel: () => void;
+  /** The comment being written in the panel will be saved without a line. */
+  unanchorDraft: () => void;
   cancelCompose: () => void;
   attach: (id: number) => void;
   detach: (id: number) => void;
@@ -79,30 +83,42 @@ type ActionContext = Pick<Wiring, "noteId" | "viewRef" | "anchorsChanged" | "sho
   setFocused: (id: number | null) => void;
 };
 
-/** The panel's actions: writing a comment for the cursor's line, and moving comments between lines. */
+/**
+ * The comment being written: its retry key (so a save retried after a lost answer adds it once),
+ * whether its form is in the panel or under its line, and the text of the line it goes to (null: none).
+ */
+export type CommentDraft = { opId: string; inPanel: boolean; line: string | null };
+
+/** Writing a comment, under a line or in the panel, and moving comments between lines. */
 function useCommentActions({ noteId, viewRef, anchorsChanged, showComments, isMobile, added, open, setFocused }: ActionContext) {
   const locale = useLocale();
-  const [composing, setComposing] = useState(false);
-  // One key per comment being written, so a save retried after a lost answer adds it once.
-  const composeOpId = useRef<string | null>(null);
+  const [draft, setDraft] = useState<CommentDraft | null>(null);
 
-  function compose() {
+  function compose(pos?: number) {
     const view = viewRef.current;
     if (!view) return;
-    const head = view.state.selection.main.head;
-    const here = commentTargetAt(view.state, head);
+    const at = pos ?? view.state.selection.main.head;
+    const here = commentTargetAt(view.state, at);
     if (here.commentId !== null) return open(here.commentId);
-    showComments(true);
-    if (!here.canComment) return;
-    view.dispatch(pendingAnchorSpec(head));
-    composeOpId.current = crypto.randomUUID();
-    setComposing(true);
+    // A line that can't take one (a task, a link): the panel says what can.
+    if (!here.canComment) return showComments(true);
+    // The form shows under the line; a phone's drawer would cover it.
+    if (isMobile) showComments(false);
+    view.dispatch(pendingAnchorSpec(view.state.doc.line(here.line).from));
+    setDraft({ opId: crypto.randomUUID(), inPanel: false, line: here.text });
+  }
+
+  function composeInPanel() {
+    const view = viewRef.current;
+    const here = view ? commentTargetAt(view.state, view.state.selection.main.head) : null;
+    const anchored = view && here?.canComment ? here : null;
+    view?.dispatch(pendingAnchorSpec(anchored ? view.state.doc.line(anchored.line).from : null, false));
+    setDraft({ opId: crypto.randomUUID(), inPanel: true, line: anchored?.text ?? null });
   }
 
   function endCompose() {
     viewRef.current?.dispatch(pendingAnchorSpec(null));
-    composeOpId.current = null;
-    setComposing(false);
+    setDraft(null);
   }
 
   /** Applies `spec` to the editor, if there is one, and saves the new anchors. */
@@ -115,17 +131,32 @@ function useCommentActions({ noteId, viewRef, anchorsChanged, showComments, isMo
     return true;
   }
 
+  /** Back to the text, where it was, after writing under a line (unless the editor is going away). */
+  function refocus() {
+    if (!draft?.inPanel && viewRef.current?.dom.isConnected) viewRef.current.focus();
+  }
+
   const act: NoteCommentActions = {
     compose,
-    cancelCompose: endCompose,
+    composeInPanel,
+    unanchorDraft() {
+      viewRef.current?.dispatch(pendingAnchorSpec(null));
+      setDraft((current) => current && { ...current, line: null });
+    },
+    cancelCompose() {
+      refocus();
+      endCompose();
+    },
     async create(text) {
-      const comment = await api<NoteComment>("POST", `/api/notes/${noteId}/comments`, { body: text, clientOpId: composeOpId.current });
+      const comment = await api<NoteComment>("POST", `/api/notes/${noteId}/comments`, { body: text, clientOpId: draft?.opId });
       added(comment);
       const placed = anchor((view) => {
         const at = pendingAnchor(view.state);
         return at === null ? null : anchorCommentSpec(view.state, comment.id, at);
       });
-      if (!placed) toast.info(t("noteComments.keptLoose", locale));
+      // Meant for a line that changed meanwhile: say why it's loose.
+      if (!placed && draft?.line != null) toast.info(t("noteComments.keptLoose", locale));
+      refocus();
       endCompose();
       setFocused(comment.id);
       actions.invalidateNoteComments();
@@ -142,13 +173,14 @@ function useCommentActions({ noteId, viewRef, anchorsChanged, showComments, isMo
     },
   };
 
-  return { act, composing };
+  return { act, draft };
 }
 
 /** A note's comments and what ties them to its editor: the 💬 lines, the cursor's line, and the panel's actions. */
 export function useNoteComments({ noteId, body, viewRef, anchorsChanged, showComments, isMobile }: Wiring) {
-  const locale = useLocale();
   const { comments, failed, added } = useNoteCommentList(noteId);
+  // The editor shows this element under the line being commented; the form renders into it.
+  const [composerHost] = useState(() => document.createElement("div"));
   const groups = useMemo(() => noteCommentGroups(comments ?? [], body), [comments, body]);
   const knownComments = useRef<ReadonlySet<number>>(new Set());
   const [target, setTarget] = useState<CommentTarget | null>(null);
@@ -166,7 +198,7 @@ export function useNoteComments({ noteId, body, viewRef, anchorsChanged, showCom
     showComments(true);
   }
 
-  const { act, composing } = useCommentActions({ noteId, viewRef, anchorsChanged, showComments, isMobile, added, open, setFocused });
+  const { act, draft } = useCommentActions({ noteId, viewRef, anchorsChanged, showComments, isMobile, added, open, setFocused });
 
   // The editor keeps the callbacks it was made with: this ref always reaches the current ones.
   const latest = useRef({ act, open });
@@ -179,9 +211,10 @@ export function useNoteComments({ noteId, body, viewRef, anchorsChanged, showCom
     /** Options for a new editor; call `attached` once it exists. */
     editorOptions: (): CommentEditorOptions => ({
       onOpenComment: (id) => latest.current.open(id),
+      onComposeAt: (pos) => latest.current.act.compose(pos),
       onCommentLine: () => latest.current.act.compose(),
       onTargetChange: setTarget,
-      commentLabel: t("noteComments.open", locale),
+      composerHost,
     }),
     attached: (view: EditorView) => view.dispatch(knownCommentsSpec(knownComments.current)),
     /** The editor went away (another note, or a fresh load). */
@@ -189,12 +222,14 @@ export function useNoteComments({ noteId, body, viewRef, anchorsChanged, showCom
       act.cancelCompose();
       setFocused(null);
     },
+    /** The form for the comment being written (keyed so each new one starts empty). */
+    composer: { host: composerHost, opId: draft && !draft.inPanel ? draft.opId : null, onSave: act.create, onCancel: act.cancelCompose },
     panel: {
       noteId,
       groups,
       failed,
       target,
-      composing,
+      draft: draft?.inPanel ? draft : null,
       focused,
       act,
       onOpenChange(next: boolean) {

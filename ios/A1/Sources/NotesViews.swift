@@ -585,14 +585,17 @@ struct NoteDetailView: View {
   /// The text as of the last pause in typing: the links panel lists the addresses in it.
   @State private var bodyText = ""
   @State private var bodyRefresh: Task<Void, Never>?
-  /// iPad and Mac remember which inspector was open (links or comments, one at a time); on an iPhone
-  /// each is a sheet opened on demand.
+  /// iPad and Mac remember which panels are open beside the note (links, comments or both, one above
+  /// the other); on an iPhone each is a sheet opened on demand.
   @AppStorage("noteLinksPanel") private var linksDocked = false
   @AppStorage("noteCommentsPanel") private var commentsDocked = false
   @State private var linksSheet = false
   @State private var commentsSheet = false
   /// The comment whose 💬 was tapped, brought into view in the panel.
   @State private var focusedComment: NoteCommentID?
+  /// The comment being written under its line (a popover beside its 💬), and where that 💬 is.
+  @State private var inlineDraft: NewCommentDraft?
+  @State private var inlineAnchor: CGRect = .zero
   #if os(iOS)
   @Environment(\.horizontalSizeClass) private var sizeClass
   #endif
@@ -607,15 +610,11 @@ struct NoteDetailView: View {
     #endif
   }
 
-  private var linksShown: Binding<Bool> {
-    linksSheetMode ? $linksSheet : Binding { linksDocked } set: { linksDocked = $0; if $0 { commentsDocked = false } }
-  }
+  private var linksShown: Binding<Bool> { linksSheetMode ? $linksSheet : $linksDocked }
 
-  private var commentsShown: Binding<Bool> {
-    linksSheetMode ? $commentsSheet : Binding { commentsDocked } set: { commentsDocked = $0; if $0 { linksDocked = false } }
-  }
+  private var commentsShown: Binding<Bool> { linksSheetMode ? $commentsSheet : $commentsDocked }
 
-  /// The inspector beside the note (iPad and Mac): whichever panel is docked.
+  /// The inspector beside the note (iPad and Mac): the docked panels, one above the other.
   private var inspectorShown: Binding<Bool> {
     Binding { !linksSheetMode && (linksDocked || commentsDocked) } set: { if !$0 { linksDocked = false; commentsDocked = false } }
   }
@@ -625,12 +624,18 @@ struct NoteDetailView: View {
     commentsShown.wrappedValue = true
   }
 
-  /// "Comentar esta línea" (⌥⌘M): opens the panel, or the comment already on the cursor's line.
-  private func commentCursorLine() {
-    editor.refreshTarget()
-    if let id = editor.target?.commentId { return openComment(id) }
-    focusedComment = nil
-    commentsShown.wrappedValue = true
+  /// A 💬 in the margin of the line at `offset`, or ⌥⌘M for the cursor's (nil): opens the line's
+  /// comment, or a popover beside the 💬 to write one. A line that can't take one opens the panel.
+  private func composeInline(at offset: Int?) {
+    guard let here = editor.lineTarget(at: offset) else { return }
+    if let id = here.commentId { return openComment(id) }
+    guard let target = editor.startCompose(at: offset), let rect = editor.pendingMarginRect() else {
+      focusedComment = nil
+      commentsShown.wrappedValue = true
+      return
+    }
+    inlineAnchor = rect
+    inlineDraft = NewCommentDraft(line: NoteCommentGroups.anchorLabel(target.text))
   }
 
   var body: some View {
@@ -669,6 +674,22 @@ struct NoteDetailView: View {
           })
             .frame(maxHeight: .infinity)
             .accessibilityIdentifier("note.editor")
+            // The 💬s sit in the editor's margin, left of the text: the text stays in line with the title.
+            #if os(iOS)
+            .padding(.leading, -NoteTextView.margin)
+            #else
+            .padding(.horizontal, -NoteNSTextView.margin)
+            #endif
+            .popover(item: $inlineDraft, attachmentAnchor: .rect(.rect(inlineAnchor)), arrowEdge: .top) { draft in
+              CommentComposer(draft: draft, noteId: noteId, editor: editor, onDone: { inlineDraft = nil })
+                .padding(12)
+                .frame(width: 340)
+                .presentationCompactAdaptation(.popover)
+            }
+            .onChange(of: inlineDraft?.id) { old, new in
+              // Dismissed without saving (a click outside): it forgets its line.
+              if old != nil, new == nil { editor.cancelCompose() }
+            }
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
@@ -711,7 +732,7 @@ struct NoteDetailView: View {
         .accessibilityIdentifier("note.links")
 
         Menu {
-          Button("Comentar esta línea", systemImage: "text.bubble", action: commentCursorLine)
+          Button("Comentar esta línea", systemImage: "text.bubble") { composeInline(at: nil) }
             .keyboardShortcut("m", modifiers: [.command, .option])
             .disabled(loaded == nil)
           Menu { moveItems(meta) } label: { Label("Mover a", systemImage: "folder") }
@@ -735,12 +756,10 @@ struct NoteDetailView: View {
     }
     // A real sheet on an iPhone, like the task's: an inspector shown as a sheet can't hold its own NavigationStack.
     .inspector(isPresented: inspectorShown) {
-      Group {
-        if commentsDocked {
-          NoteCommentsPanel(noteId: noteId, groups: comments, editor: editor, focused: focusedComment)
-        } else {
-          NoteLinksPanel(noteId: noteId, groups: groups)
-        }
+      VStack(spacing: 0) {
+        if linksDocked { NoteLinksPanel(noteId: noteId, groups: groups) }
+        if linksDocked && commentsDocked { Divider() }
+        if commentsDocked { NoteCommentsPanel(noteId: noteId, groups: comments, editor: editor, focused: focusedComment) }
       }
       .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
     }
@@ -871,6 +890,7 @@ struct NoteDetailView: View {
         bodyText = editor.body() ?? bodyText
       }
       editor.onOpenComment = { openComment($0) }
+      editor.onComposeAt = { composeInline(at: $0) }
       bodyText = note.body
       loaded = note
     } catch {

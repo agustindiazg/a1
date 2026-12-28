@@ -32,7 +32,8 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { NoteIcon } from "@/components/NoteList";
 import { NoteLinksButton, NoteLinksPanel } from "@/components/NoteLinksPanel";
-import { NoteCommentsButton, NoteCommentsPanel } from "@/components/NoteCommentsPanel";
+import { NoteCommentComposer, NoteCommentsButton, NoteCommentsPanel } from "@/components/NoteCommentsPanel";
+import { NoteSideColumn } from "@/components/NoteSidePanel";
 import { useNoteComments } from "@/components/useNoteComments";
 import { useVisibleLinks } from "@/components/LinksView";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
@@ -50,15 +51,20 @@ import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { cn } from "@/lib/utils";
 import type { Note, NoteMeta } from "../../../shared/types.ts";
 
-/** Which panel desktop keeps open beside notes: "open" (links, as it was first stored), "comments" or "". */
-const LINKS_PANEL_KEY = "noteLinksPanel";
+/** Which panels desktop keeps open beside notes: "open" (links, as it was first stored), "comments", "both" or "". */
+const PANELS_KEY = "noteLinksPanel";
 
-type NotePanel = "links" | "comments" | null;
+type NotePanels = { links: boolean; comments: boolean };
+const NO_PANELS: NotePanels = { links: false, comments: false };
 
-function storedPanel(): NotePanel {
-  const stored = storageGet(LINKS_PANEL_KEY);
-  if (stored === "open") return "links";
-  return stored === "comments" ? "comments" : null;
+function storedPanels(): NotePanels {
+  const stored = storageGet(PANELS_KEY);
+  return { links: stored === "open" || stored === "both", comments: stored === "comments" || stored === "both" };
+}
+
+function panelsValue({ links, comments }: NotePanels): string {
+  if (links) return comments ? "both" : "open";
+  return comments ? "comments" : "";
 }
 
 const STATUS_KEYS = {
@@ -108,18 +114,20 @@ export function NoteView({ noteId }: { noteId: number }) {
   // The text as of the last pause in typing: the links panel lists the addresses in it.
   const [body, setBody] = useState("");
   const bodyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Desktop remembers which panel was open; on a phone it's a drawer opened on demand.
+  // Desktop remembers which panels were open (links, comments or both); on a phone each is a drawer opened on demand.
   // Only where it docks beside the text: restored as an overlay, it would cover every note opened.
   const canDock = useCanSplitDetail(sidebarCollapsed);
   const isMobile = useIsMobile();
-  const [panel, setPanel] = useState<NotePanel>(() => (canDock ? storedPanel() : null));
+  const [panels, setPanels] = useState<NotePanels>(() => (canDock ? storedPanels() : NO_PANELS));
   const linkGroups = useMemo(() => noteLinkGroups(noteId, links ?? [], body), [noteId, links, body]);
-  function showPanel(next: NotePanel) {
-    setPanel(next);
-    if (canDock) storageSet(LINKS_PANEL_KEY, next === "links" ? "open" : next ?? "");
+  function setShownPanels(next: NotePanels) {
+    setPanels(next);
+    if (canDock) storageSet(PANELS_KEY, panelsValue(next));
   }
-  const showLinks = (open: boolean) => showPanel(open ? "links" : null);
-  const showComments = (open: boolean) => showPanel(open ? "comments" : null);
+  // A phone shows one drawer at a time; beside the text both can be open.
+  const showPanel = (kind: keyof NotePanels, open: boolean) => setShownPanels({ ...(isMobile ? NO_PANELS : panels), [kind]: open });
+  const showLinks = (open: boolean) => showPanel("links", open);
+  const showComments = (open: boolean) => showPanel("comments", open);
 
   /** A change to which line carries which comment: saved like typing. */
   function anchorsChanged(view: EditorView) {
@@ -305,8 +313,8 @@ export function NoteView({ noteId }: { noteId: number }) {
             <span>{t("nav.notes", locale)}</span>
           </button>
           <div className="ios-glass-cluster liquid-glass">
-            <NoteCommentsButton glass count={comments.count} open={panel === "comments"} onToggle={() => showComments(panel !== "comments")} />
-            <NoteLinksButton glass count={linkGroups.count} open={panel === "links"} onToggle={() => showLinks(panel !== "links")} />
+            <NoteCommentsButton glass count={comments.count} open={panels.comments} onToggle={() => showComments(!panels.comments)} />
+            <NoteLinksButton glass count={linkGroups.count} open={panels.links} onToggle={() => showLinks(!panels.links)} />
             <Menu presentation="auto" onAction={(value) => runAction(String(value))}>
               <MenuTrigger aria-label={t("notes.options", locale)} className="ios-glass-icon-btn">
                 <EllipsisIcon aria-hidden="true" />
@@ -355,11 +363,11 @@ export function NoteView({ noteId }: { noteId: number }) {
             </span>
             <NoteCommentsButton
               count={comments.count}
-              open={panel === "comments"}
-              onToggle={() => showComments(panel !== "comments")}
+              open={panels.comments}
+              onToggle={() => showComments(!panels.comments)}
               className="hidden md:inline-flex"
             />
-            <NoteLinksButton count={linkGroups.count} open={panel === "links"} onToggle={() => showLinks(panel !== "links")} className="hidden md:inline-flex" />
+            <NoteLinksButton count={linkGroups.count} open={panels.links} onToggle={() => showLinks(!panels.links)} className="hidden md:inline-flex" />
             <Menu presentation="auto" onAction={(value) => runAction(String(value))}>
               <MenuTrigger aria-label={t("notes.options", locale)} className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "hidden md:inline-flex")}>
                 <MoreHorizontalIcon />
@@ -404,8 +412,11 @@ export function NoteView({ noteId }: { noteId: number }) {
 
         <div ref={editorHost} className={cn("note-editor min-h-[40vh]", !loaded && "animate-pulse rounded-lg bg-muted/40")} />
       </div>
-      <NoteLinksPanel noteId={noteId} groups={linkGroups} failed={linksFailed} open={panel === "links"} onOpenChange={showLinks} />
-      <NoteCommentsPanel open={panel === "comments"} {...comments.panel} />
+      <NoteSideColumn anyOpen={panels.links || panels.comments} onDismiss={() => setShownPanels(NO_PANELS)}>
+        <NoteLinksPanel noteId={noteId} groups={linkGroups} failed={linksFailed} open={panels.links} onOpenChange={showLinks} />
+        <NoteCommentsPanel open={panels.comments} {...comments.panel} />
+      </NoteSideColumn>
+      <NoteCommentComposer {...comments.composer} />
     </div>
   );
 }
