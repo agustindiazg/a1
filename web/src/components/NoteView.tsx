@@ -262,7 +262,7 @@ export function NoteView({ noteId }: { noteId: number }) {
   function runAction(value: string) {
     const view = viewRef.current;
     const text = view ? serializeNote(view.state) : loaded?.body ?? "";
-    const plain = text.replace(/ \^t\d+(?=\s*$)/gm, "");
+    const plain = text.replace(/ \^[tc]\d+(?=\s*$)/gm, "");
     if (value === "copy") {
       void navigator.clipboard.writeText(`# ${shown?.title ?? ""}\n\n${plain}`).then(() => toast.success(t("notes.copied", locale)));
     } else if (value === "download") {

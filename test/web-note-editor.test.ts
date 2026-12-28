@@ -36,3 +36,14 @@ test("link lines hide their ids too, and keep them through edits to the title", 
   state = state.update({ changes: { from: at, to: at + 4, insert: "API docs" } }).state;
   assert.equal(serializeNote(state), "Sources\n- 🔗 [API docs](https://example.test/docs) ^l45\n- [ ] Read them ^t7");
 });
+
+test("commented lines hide their ids too, keep them while edited and drop them once emptied", () => {
+  let state = createNoteState("## Deploy ^c12\nRun the script ^c13");
+  assert.equal(state.doc.toString(), "## Deploy\nRun the script");
+  const at = state.doc.toString().indexOf("Deploy");
+  state = state.update({ changes: { from: at, to: at + 6, insert: "Deploy to prod" } }).state;
+  assert.equal(serializeNote(state), "## Deploy to prod ^c12\nRun the script ^c13");
+  const run = state.doc.line(2);
+  state = state.update({ changes: { from: run.from, to: run.to } }).state;
+  assert.equal(serializeNote(state), "## Deploy to prod ^c12\n");
+});

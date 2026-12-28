@@ -14,7 +14,7 @@ import { HttpError, json, readJson } from "../http.ts";
 import { route, type SessionUser } from "../router.ts";
 
 /** JSON requests that carry a whole note body (256 KB of UTF-8 can take a lot more once escaped). */
-const NOTE_REQUEST_MAX_CHARS = 1_200_000;
+export const NOTE_REQUEST_MAX_CHARS = 1_200_000;
 
 type NoteRoutes = {
   createTaggedNote(user: SessionUser, input: NoteCreateInput, tags: string[]): NoteRow;

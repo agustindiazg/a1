@@ -51,7 +51,7 @@ function headingLines(lines: string[]): { index: number; level: number; text: st
       return;
     }
     if (fence !== null) return;
-    const m = HEADING.exec(line);
+    const m = HEADING.exec(splitCommentId(line).text);
     if (m) found.push({ index, level: m[1]!.length, text: m[2]! });
   });
   return found;
@@ -85,8 +85,41 @@ export function appendMarkdown(body: string, markdown: string, afterHeading?: st
   return joinBlocks(lines.slice(0, cut).join("\n"), markdown, lines.slice(cut).join("\n"));
 }
 
-/** Ids hidden in task lines (`^t123`) and link lines (`^l45`) never show in excerpts or snippets. */
-const TASK_ID_MARK = /\s\^[tl]\d+\b/g;
+/** Where an agent anchors a comment: a heading (its section), or the one line containing some text. */
+export type CommentAnchorTarget = { heading: string } | { lineText: string };
+
+/**
+ * The line (0-based) a comment anchor points at in the body. Like `afterHeading` and `edits`, it
+ * must match exactly once, and the line must be able to take a comment and not have one already.
+ */
+export function commentAnchorLine(body: string, target: CommentAnchorTarget): number {
+  const lines = body.split("\n");
+  let index: number;
+  if ("heading" in target) {
+    const wanted = normalizeHeading(target.heading.replace(/^#+\s*/, ""));
+    const [match, ...others] = headingLines(lines).filter((h) => normalizeHeading(h.text) === wanted);
+    if (!match) throw new NoteOpError(`Heading "${target.heading}" was not found in the note`);
+    if (others.length > 0) throw new NoteOpError(`Heading "${target.heading}" appears ${others.length + 1} times in the note`);
+    index = match.index;
+  } else {
+    const needle = target.lineText.trim();
+    if (!needle) throw new NoteOpError("lineText can't be empty");
+    const visible = withoutLineIds(body).text.split("\n");
+    const [match, ...others] = visible.flatMap((line, i) => (line.includes(needle) ? [i] : []));
+    if (match === undefined) throw new NoteOpError(`No line contains "${needle}". Read the note again and copy the text exactly.`);
+    if (others.length > 0) throw new NoteOpError(`"${needle}" is on ${others.length + 1} lines. Include more of the line so it matches exactly one.`);
+    index = match;
+  }
+  const taken = parseCommentAnchors(body).find((a) => a.index === index);
+  if (taken) throw new NoteOpError(`That line already has comment ${taken.id}: change that one (update_note_comment) instead`);
+  if (!commentableLines(body).some((l) => l.index === index)) {
+    throw new NoteOpError("Comments can't go on checkbox lines, 🔗 lines or inside code blocks: pick a heading or another line");
+  }
+  return index;
+}
+
+/** Ids hidden in task lines (`^t123`), link lines (`^l45`) and commented lines (`^c12`) never show in excerpts or snippets. */
+const TASK_ID_MARK = /\s\^[tlc]\d+\b/g;
 
 /** The first words of the body as plain text, for lists. */
 export function excerptOf(body: string, max = 160): string {
@@ -106,7 +139,7 @@ export function excerptOf(body: string, max = 160): string {
   return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
-/** Removes the hidden task and link ids from a search snippet. */
+/** Removes the hidden task, link and comment ids from a search snippet. */
 export function cleanSnippet(snippet: string): string {
   return snippet.replace(TASK_ID_MARK, "").replace(/\s+/g, " ").trim();
 }
@@ -128,7 +161,7 @@ export function ftsQuery(input: string): string | null {
 // ---------- task and link lines (parsing shared with the web editor) ----------
 
 export { canonicalUrl, parseLinkLines, parseTaskLines, renderLinkLine, renderTaskLine, type LinkLine, type TaskLine } from "../shared/note-lines.ts";
-import { LINK_LINE, TASK_LINE } from "../shared/note-lines.ts";
+import { LINK_LINE, TASK_LINE, commentableLines, parseCommentAnchors, splitCommentId, withoutLineIds } from "../shared/note-lines.ts";
 
 /**
  * Rewrites lines by number (`null` removes the line), inserts lines after given line numbers
