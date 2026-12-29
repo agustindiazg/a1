@@ -1,6 +1,7 @@
-// Comments in the note editor: a `c` marker on a line (see note-line-markers.ts), a 💬 in the left
-// margin of each commented line, comment mode (a click or Enter on a line comments it), and the
-// comment being written, right under its line.
+// Comments in the note editor: a `c` marker on a line (see note-line-markers.ts), a pin in the right
+// margin of each commented line (its author's), comment mode (a click or Enter on a line comments it),
+// and the line whose comment is open or being written, which stands out. The cards beside the pins
+// are the note view's (NoteCommentFloats).
 
 import { invertedEffects } from "@codemirror/commands";
 import { MapMode, Prec, StateEffect, StateField, type EditorState, type Extension, type Range, type RangeSet, type Transaction, type TransactionSpec } from "@codemirror/state";
@@ -9,16 +10,34 @@ import { commentableLines, type LineId } from "../../../shared/note-lines.ts";
 import { commentMarginTheme } from "./note-editor-comment-theme.ts";
 import { TaskIdMarker, remoteLoad, restoreMarkers, setTaskIds, taskIdsField } from "./note-line-markers.ts";
 
-/** The comments that exist (not deleted), so only their lines show a 💬; set from the comments list. */
-const setKnownComments = StateEffect.define<ReadonlySet<number>>();
+/** A comment's pin: its author's initials (and photo, when they have one), their color, and its name for screen readers. */
+export type CommentPin = { initials: string; color: string; photo: string | null; label: string };
 
-const knownCommentsField = StateField.define<ReadonlySet<number>>({
-  create: () => new Set(),
+/** The comments that exist (not deleted), so only their lines show a pin; set from the comments list. */
+const setKnownComments = StateEffect.define<ReadonlyMap<number, CommentPin>>();
+
+const knownCommentsField = StateField.define<ReadonlyMap<number, CommentPin>>({
+  create: () => new Map(),
   update(value, tr) {
     for (const e of tr.effects) if (e.is(setKnownComments)) return e.value;
     return value;
   },
 });
+
+/** The comment whose card is open beside its pin: its pin and line stand out. */
+const setOpenComment = StateEffect.define<number | null>();
+
+const openCommentField = StateField.define<number | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setOpenComment)) return e.value;
+    return value;
+  },
+});
+
+export function openCommentSpec(id: number | null): TransactionSpec {
+  return { effects: setOpenComment.of(id) };
+}
 
 /**
  * Comment mode: the text is read-only, the pointer is a 💬 and clicking (tapping) a line, or Enter on
@@ -118,11 +137,11 @@ export function commentLineOf(state: EditorState, id: number): number | null {
   return line;
 }
 
-export function knownCommentsSpec(ids: ReadonlySet<number>): TransactionSpec {
-  return { effects: setKnownComments.of(ids) };
+export function knownCommentsSpec(pins: ReadonlyMap<number, CommentPin>): TransactionSpec {
+  return { effects: setKnownComments.of(pins) };
 }
 
-/** Remembers where the comment being written goes (null forgets it); `inline` puts its form under the line. */
+/** Remembers where the comment being written goes (null forgets it); `inline` puts its card beside the line. */
 export function pendingAnchorSpec(pos: number | null, inline = true): TransactionSpec {
   return { effects: setPendingAnchor.of(pos === null ? null : { pos, inline }) };
 }
@@ -131,28 +150,65 @@ export function pendingAnchor(state: EditorState): number | null {
   return state.field(pendingAnchorField)?.pos ?? null;
 }
 
-/** The comment being written: an element the note view renders its form into, under the line. */
-class ComposerWidget extends WidgetType {
-  readonly host: HTMLElement;
-  constructor(host: HTMLElement) {
+type PinEvents = Pick<CommentEditorOptions, "onOpenComment" | "onPinHover">;
+
+/**
+ * A comment's pin, in the margin right of its line (left of it on a phone): a rounded drop with its
+ * author's initials or photo. `id` null is the pin of the comment being written. It handles its own
+ * clicks, so a click on it never moves the cursor.
+ */
+class PinWidget extends WidgetType {
+  readonly id: number | null;
+  readonly pin: CommentPin;
+  readonly open: boolean;
+  readonly events: PinEvents;
+  constructor(id: number | null, pin: CommentPin, open: boolean, events: PinEvents) {
     super();
-    this.host = host;
+    this.id = id;
+    this.pin = pin;
+    this.open = open;
+    this.events = events;
   }
-  override eq(other: ComposerWidget): boolean {
-    return other.host === this.host;
+  override eq(other: PinWidget): boolean {
+    const a = this.pin;
+    const b = other.pin;
+    return other.id === this.id && other.open === this.open && a.initials === b.initials && a.color === b.color && a.photo === b.photo && a.label === b.label;
   }
   toDOM(): HTMLElement {
-    this.host.className = "cm-comment-composer";
-    return this.host;
+    const el = document.createElement("span");
+    el.className = `cm-comment-pin${this.open ? " cm-comment-pin-open" : ""}${this.id === null ? " cm-comment-pin-draft" : ""}`;
+    el.style.setProperty("--pin", this.pin.color);
+    // Drawn from an attribute, so the line's text stays the line's.
+    el.dataset["initials"] = this.pin.initials;
+    if (this.pin.photo) {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.src = this.pin.photo;
+      img.addEventListener("error", () => img.remove());
+      el.append(img);
+    }
+    const id = this.id;
+    if (id === null) {
+      el.setAttribute("aria-hidden", "true");
+      return el;
+    }
+    el.dataset["commentId"] = String(id);
+    el.setAttribute("role", "button");
+    el.setAttribute("aria-label", this.pin.label);
+    el.addEventListener("mousedown", (event) => event.preventDefault());
+    el.addEventListener("click", () => this.events.onOpenComment(id));
+    el.addEventListener("mouseenter", () => this.events.onPinHover(id));
+    el.addEventListener("mouseleave", () => this.events.onPinHover(null));
+    return el;
   }
-  override get estimatedHeight(): number {
-    return 160;
+  override ignoreEvent(): boolean {
+    return true;
   }
 }
 
 /**
  * The lines without a comment that can take one, in comment mode, with the cursor's (where Enter
- * comments) marked; outside it, only the line whose comment is being written (⌥⌘M) shows where it goes.
+ * comments) marked; outside it, only the line whose comment is being written (⌥⌘M).
  */
 function offerDecorations(state: EditorState, commented: ReadonlySet<number>, pendingLine: number | null): Range<Decoration>[] {
   const offering = inCommentMode(state);
@@ -166,10 +222,17 @@ function offerDecorations(state: EditorState, commented: ReadonlySet<number>, pe
   return decos;
 }
 
-/** Marks each line for its 💬: commented, able to take a comment (in comment mode), the one being commented. */
-function commentDecorations(composerHost: HTMLElement): Extension {
-  return EditorView.decorations.compute([taskIdsField, knownCommentsField, pendingAnchorField, commentableField, commentModeField, "selection"], (state) => {
+/** The line at `from` stands out (its comment is open, or being written): its text, not the whole width. */
+function activeLine(state: EditorState, from: number): Range<Decoration>[] {
+  const line = state.doc.lineAt(from);
+  return line.length ? [Decoration.mark({ class: "cm-comment-active" }).range(line.from, line.to)] : [];
+}
+
+/** Each commented line's pin, the lines that can take a comment (in comment mode), and the one being commented. */
+function commentDecorations(opts: CommentEditorOptions): Extension {
+  return EditorView.decorations.compute([taskIdsField, knownCommentsField, openCommentField, pendingAnchorField, commentableField, commentModeField, "selection"], (state) => {
     const known = state.field(knownCommentsField);
+    const openId = state.field(openCommentField);
     const pending = state.field(pendingAnchorField);
     const pendingLine = pending === null ? null : state.doc.lineAt(pending.pos).number;
     const decos: Range<Decoration>[] = [];
@@ -178,11 +241,17 @@ function commentDecorations(composerHost: HTMLElement): Extension {
       const line = state.doc.lineAt(from);
       commented.add(line.number);
       const id = marker.id.startsWith("c") ? Number(marker.id.slice(1)) : null;
-      if (id === null || !known.has(id)) return;
+      const pin = id === null ? undefined : known.get(id);
+      if (id === null || !pin) return;
       decos.push(Decoration.line({ class: "cm-comment-line", attributes: { "data-comment-id": String(id) } }).range(line.from));
+      decos.push(Decoration.widget({ widget: new PinWidget(id, pin, id === openId, opts), side: -1 }).range(line.from));
+      if (id === openId) decos.push(...activeLine(state, line.from));
     });
     decos.push(...offerDecorations(state, commented, pendingLine));
-    if (pendingLine !== null && pending?.inline) decos.push(Decoration.widget({ widget: new ComposerWidget(composerHost), block: true, side: 1 }).range(state.doc.line(pendingLine).to));
+    if (pendingLine !== null && pending?.inline) {
+      const from = state.doc.line(pendingLine).from;
+      decos.push(Decoration.widget({ widget: new PinWidget(null, opts.myPin, true, opts), side: -1 }).range(from), ...activeLine(state, from));
+    }
     return Decoration.set(decos, true);
   });
 }
@@ -210,7 +279,7 @@ const restoreOnUndo = invertedEffects.of((tr) => {
 });
 
 /** The fields every note state carries for comments (see createNoteState). */
-export const commentFields: Extension = [knownCommentsField, pendingAnchorField, commentableField, commentModeField, restoreOnUndo];
+export const commentFields: Extension = [knownCommentsField, openCommentField, pendingAnchorField, commentableField, commentModeField, restoreOnUndo];
 
 /** Whether `tr` was a local edit (not a load, undo or redo) that left a known comment without its line. */
 function loosensComment(tr: Transaction): boolean {
@@ -221,9 +290,11 @@ function loosensComment(tr: Transaction): boolean {
 }
 
 export type CommentEditorOptions = {
-  /** The 💬 in the margin of a commented line was clicked. */
+  /** A comment's pin was clicked (or its line, in comment mode): open its card. */
   onOpenComment: (id: number) => void;
-  /** The 💬 in the margin of a line without a comment was clicked: write one for the line at `pos`. */
+  /** The pointer went over a comment's pin (null: off it). */
+  onPinHover: (id: number | null) => void;
+  /** A line was clicked in comment mode: write a comment for the line at `pos` (or open its comment). */
   onComposeAt: (pos: number) => void;
   /** Mod-Alt-M: comment the line the cursor is on (or open its comment). */
   onCommentLine: () => void;
@@ -235,37 +306,28 @@ export type CommentEditorOptions = {
   onTypeInMode: () => void;
   /** Tells screen readers how comment mode works, while it's on. */
   modeDescription: string;
-  /** Where the form for the comment being written is rendered; the editor puts it under its line. */
-  composerHost: HTMLElement;
+  /** The pin of the comment being written (the user's). */
+  myPin: CommentPin;
+  /** The text moved or resized: the cards beside the pins follow. */
+  onLayout: () => void;
 };
 
 function sameTarget(a: CommentTarget, b: CommentTarget): boolean {
   return a.line === b.line && a.text === b.text && a.commentId === b.commentId && a.canComment === b.canComment;
 }
 
-/** The line whose 💬 was clicked: the icon sits in the margin, left of where the text starts. */
-function marginLine(event: MouseEvent): HTMLElement | null {
-  const line = event.target instanceof Element ? event.target.closest<HTMLElement>(".cm-comment-line, .cm-commentable") : null;
-  if (!line || event.clientX >= line.getBoundingClientRect().left) return null;
-  return line;
-}
-
-function inComposer(event: Event): boolean {
-  return event.target instanceof Element && event.target.closest(".cm-comment-composer") !== null;
-}
-
 /** In comment mode a click on a line writes a comment for it (or opens its comment), not moves the cursor. */
 function commentModeClick(event: MouseEvent, view: EditorView, opts: CommentEditorOptions): boolean {
-  if (!inCommentMode(view.state) || inComposer(event)) return false;
+  if (!inCommentMode(view.state)) return false;
   event.preventDefault();
   const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
   if (pos !== null) opts.onComposeAt(pos);
   return true;
 }
 
-/** Keys that would change the text (the text is read-only in comment mode). */
+/** Keys that would change the text (the text is read-only in comment mode). C isn't one: it leaves the mode. */
 function edits(event: KeyboardEvent): boolean {
-  if (event.metaKey || event.ctrlKey) return false;
+  if (event.metaKey || event.ctrlKey || event.key.toLowerCase() === "c") return false;
   return event.key.length === 1 || event.key === "Backspace" || event.key === "Delete";
 }
 
@@ -274,7 +336,7 @@ const commentModeKeys = (opts: CommentEditorOptions) =>
   Prec.highest(
     EditorView.domEventHandlers({
       keydown(event, view) {
-        if (!inCommentMode(view.state) || inComposer(event)) return false;
+        if (!inCommentMode(view.state)) return false;
         if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) {
           event.preventDefault();
           opts.onCommentLine();
@@ -299,7 +361,7 @@ function commentModeAttributes(opts: CommentEditorOptions): Extension {
   ];
 }
 
-/** The editor side of comments: the 💬 in the margin, its clicks, the shortcut and the cursor's target. */
+/** The editor side of comments: the pins, comment mode's clicks and keys, the shortcut and the cursor's target. */
 export function commentEditing(opts: CommentEditorOptions): Extension {
   let lastTarget: CommentTarget | null = null;
   return [
@@ -313,21 +375,12 @@ export function commentEditing(opts: CommentEditorOptions): Extension {
       },
     ]),
     commentModeKeys(opts),
-    commentDecorations(opts.composerHost),
+    commentDecorations(opts),
     commentMarginTheme,
     commentModeAttributes(opts),
-    EditorView.domEventHandlers({
-      mousedown(event, view) {
-        const line = marginLine(event);
-        if (line) {
-          event.preventDefault();
-          const id = line.dataset["commentId"];
-          if (id) opts.onOpenComment(Number(id));
-          else opts.onComposeAt(view.posAtDOM(line, 0));
-          return true;
-        }
-        return commentModeClick(event, view, opts);
-      },
+    EditorView.domEventHandlers({ mousedown: (event, view) => commentModeClick(event, view, opts) }),
+    EditorView.updateListener.of((u) => {
+      if (u.geometryChanged || u.docChanged) opts.onLayout();
     }),
     EditorView.updateListener.of((u) => {
       if (u.docChanged && u.transactions.some(loosensComment)) opts.onCommentsLoosened();

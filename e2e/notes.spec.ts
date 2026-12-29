@@ -66,14 +66,6 @@ test("a note keeps reference links in its links panel, beside the addresses writ
   await expect(page.getByRole("complementary", { name: "Links" })).toHaveCount(0);
 });
 
-/** Clicks the 💬 in the margin left of `line`. */
-async function clickMargin(page: Page, line: Locator) {
-  await line.hover();
-  const box = await line.boundingBox();
-  if (!box) throw new Error("The line has no box");
-  await page.mouse.click(box.x - 20, box.y + box.height / 2);
-}
-
 /** A new note with `text`, saved; returns its editor. */
 async function newNote(page: Page, text: string): Promise<Locator> {
   await page.getByRole("button", { name: "Project options" }).click();
@@ -85,10 +77,10 @@ async function newNote(page: Page, text: string): Promise<Locator> {
   return body;
 }
 
-test("a comment is written under its line in comment mode, and stays out of the note's text", async ({ signedInPage: page }) => {
+test("a comment is written beside its line in comment mode, and stays out of the note's text", async ({ signedInPage: page }) => {
   const body = await newNote(page, "Staging failed\nRetry at noon");
 
-  // Lines take a comment only in comment mode, where clicking one opens the form right under it.
+  // Lines take a comment only in comment mode, where clicking one opens the form beside its pin.
   const line = page.locator(".cm-line", { hasText: "Staging failed" });
   const retry = page.locator(".cm-line", { hasText: "Retry at noon" });
   const bar = page.locator("[data-comment-mode]");
@@ -106,7 +98,7 @@ test("a comment is written under its line in comment mode, and stays out of the 
   await expect(body).toHaveText("Staging failedRetry at noon");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
-  const composer = page.locator(".cm-comment-composer");
+  const composer = page.locator('[data-comment-float="composer"]');
   const retryField = composer.getByRole("textbox", { name: "Comment for “Retry at noon”" });
   await expect(retryField).toBeFocused();
   await expect(bar).toHaveCount(0);
@@ -115,7 +107,8 @@ test("a comment is written under its line in comment mode, and stays out of the 
   const field = composer.getByRole("textbox", { name: "Comment for “Staging failed”" });
   await expect(field).toBeFocused();
   await field.fill('{"error": "timeout"}');
-  await retry.click();
+  // At its start: the form beside the line above may cover the rest of it.
+  await retry.click({ position: { x: 5, y: 5 } });
   await expect(composer.getByText("Save or cancel this comment first.")).toBeVisible();
   await expect(field).toBeFocused();
   await composer.getByRole("button", { name: "Add comment" }).click();
@@ -130,14 +123,23 @@ test("a comment is written under its line in comment mode, and stays out of the 
   await expect(page.locator(".cm-commentable")).toHaveCount(0);
   await expect(body).not.toHaveAttribute("aria-readonly", "true");
 
-  // The 💬 of a commented line opens its comment in the panel, beside the links panel when both are open.
-  await page.getByRole("main").getByRole("button", { name: "Links", exact: true }).click();
-  await clickMargin(page, line);
-  const panel = page.getByRole("complementary", { name: "Comments" });
-  await expect(panel.getByText('{"error": "timeout"}')).toBeVisible();
-  await expect(page.getByRole("complementary", { name: "Links" })).toBeVisible();
+  // The line's pin (its author's) opens its card beside it; Esc closes it. The panel stays as it was.
+  const pin = page.locator(".cm-comment-pin[data-comment-id]");
+  await expect(pin).toHaveAttribute("aria-label", /'s comment$/);
+  await pin.hover();
+  await expect(page.locator('[data-comment-float="preview"]')).toContainText('{"error": "timeout"}');
+  await pin.click();
+  const card = page.locator('[data-comment-float="card"]');
+  await expect(card.getByText('{"error": "timeout"}')).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
 
-  // After a reload the comment is still on its line; taking it off leaves it in the panel.
+  // The comments and links panels open together; after a reload the comment is still on its line,
+  // and taking it off leaves it in the panel.
+  await page.getByRole("main").getByRole("button", { name: "Links", exact: true }).click();
+  await page.locator("[data-note-comments-toggle]").filter({ visible: true }).click();
+  await expect(page.getByRole("complementary", { name: "Comments" }).getByText('{"error": "timeout"}')).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Links" })).toBeVisible();
   await reload(page);
   const reloaded = page.getByRole("complementary", { name: "Comments" });
   await expect(reloaded.getByText('{"error": "timeout"}')).toBeVisible();
@@ -186,7 +188,7 @@ test("on a phone, comment mode starts from the comments drawer: a tap on a line 
   const bar = page.locator("[data-comment-mode]");
   await expect(bar).toContainText("Comment mode · Tap a line");
   await line.click();
-  const composer = page.locator(".cm-comment-composer");
+  const composer = page.locator('[data-comment-float="composer"]');
   await expect(composer.getByRole("textbox", { name: "Comment for “Staging failed”" })).toBeFocused();
   await composer.getByRole("button", { name: "Cancel" }).click();
   await expect(composer).toHaveCount(0);
@@ -195,38 +197,39 @@ test("on a phone, comment mode starts from the comments drawer: a tap on a line 
   await expect(page.locator(".cm-commentable")).toHaveCount(0);
 });
 
-test("comment mode opens the panel when there are comments to see, and Esc closes what's on top first", async ({ signedInPage: page }) => {
+test("in comment mode a commented line opens its card, C turns the mode on and off, and Esc closes what's on top first", async ({ signedInPage: page }) => {
   await newNote(page, "Staging failed\n- [ ] Ship it");
   const line = page.locator(".cm-line", { hasText: "Staging failed" });
   const bar = page.locator("[data-comment-mode]");
-  const panel = page.getByRole("complementary", { name: "Comments" });
+  const card = page.locator('[data-comment-float="card"]');
   await page.locator("[data-comment-mode-toggle]").click();
   await line.click();
-  await page.locator(".cm-comment-composer").getByRole("textbox").fill("Timeout at 30s");
+  await page.locator('[data-comment-float="composer"]').getByRole("textbox").fill("Timeout at 30s");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(line).toHaveAttribute("data-comment-id", /\d+/);
   // A task line can't take one: the bar says so.
   await page.locator(".cm-line", { hasText: "Ship it" }).click({ position: { x: 60, y: 5 } });
   await expect(bar).toContainText("don't take comments");
+
+  // The commented line opens its card, not the panel; Esc closes the card, then the mode.
+  await line.click({ position: { x: 5, y: 5 } });
+  await expect(card).toContainText("Timeout at 30s");
+  await expect(page.getByRole("complementary", { name: "Comments" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+  await expect(bar).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(bar).toHaveCount(0);
 
-  // Now there's one to see: entering again opens the panel beside the text.
-  await page.locator("[data-comment-mode-toggle]").click();
-  await expect(panel).toBeVisible();
-  await page.locator("[data-comment-mode-toggle]").click();
-  await panel.getByRole("button", { name: "Close comments" }).click();
-
-  // In a narrow window the panel floats over the text: Esc closes it before leaving the mode.
-  await page.setViewportSize({ width: 900, height: 800 });
-  await page.locator("[data-comment-mode-toggle]").click();
+  // C enters and leaves the mode, unless it would type a "c".
+  await page.locator(".cm-content").blur();
+  await page.keyboard.press("c");
   await expect(bar).toBeVisible();
+  await page.keyboard.press("c");
+  await expect(bar).toHaveCount(0);
   await line.click();
-  await expect(panel.getByText("Timeout at 30s")).toBeVisible();
+  await page.keyboard.press("End");
+  await page.keyboard.press("c");
   await expect(bar).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(panel).toHaveCount(0);
-  await expect(bar).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(bar).toHaveCount(0);
+  await expect(line).toHaveText("Staging failedc");
 });

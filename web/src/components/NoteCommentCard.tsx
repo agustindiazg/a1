@@ -144,7 +144,7 @@ function looksLikeCode(body: string): boolean {
 }
 
 /** The comment's text, cut to a few lines until asked for all of it. */
-function CommentPreview({ body }: { body: string }) {
+export function CommentPreview({ body }: { body: string }) {
   const locale = useLocale();
   const [expanded, setExpanded] = useState(false);
   const long = body.length > 600 || body.split("\n").length > 12;
@@ -198,10 +198,21 @@ type CardProps = {
   act: NoteCommentActions;
 };
 
+/** Saves an edit to a comment's text. */
+export async function editComment(noteId: number, id: number, body: string) {
+  await api("PATCH", `/api/notes/${noteId}/comments/${id}`, { body });
+  actions.invalidateNoteComments();
+}
+
+/** Copies a comment's text (without the fence it was pasted in), and says so. */
+export function copyComment(comment: NoteComment, locale: Locale) {
+  void navigator.clipboard.writeText(copyableComment(comment.body)).then(() => toast.success(t("notes.copied", locale)));
+}
+
 /** Copy, edit, go to or take off its line (or attach it to the cursor's), and delete. */
-function CommentMenu({ comment, label, noteId, canAttach, act, onEdit }: Omit<CardProps, "focused"> & { onEdit: () => void }) {
+export function CommentMenu({ comment, label, noteId, canAttach, act, onEdit }: Omit<CardProps, "focused"> & { onEdit: () => void }) {
   const locale = useLocale();
-  const copy = () => void navigator.clipboard.writeText(copyableComment(comment.body)).then(() => toast.success(t("notes.copied", locale)));
+  const copy = () => copyComment(comment, locale);
   return (
     <Menu presentation="auto">
       <MenuTrigger
@@ -265,9 +276,8 @@ export function CommentCard(props: CardProps) {
   }, [focused]);
 
   async function edit(body: string) {
-    await api("PATCH", `/api/notes/${noteId}/comments/${comment.id}`, { body });
+    await editComment(noteId, comment.id, body);
     setEditing(false);
-    actions.invalidateNoteComments();
   }
 
   return (

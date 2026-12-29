@@ -3,6 +3,7 @@ import { undo } from "@codemirror/commands";
 import type { EditorView } from "@codemirror/view";
 import { toast } from "@/components/ui/toaster";
 import { useCommentMode, useModeNotice, type CommentModeNotice, type CommentModeState } from "@/components/useCommentMode";
+import { pinFor, useCommentPinning } from "@/components/useCommentPins";
 import { api } from "@/lib/api";
 import { t, useLocale, type Locale } from "@/lib/i18n";
 import { noteCommentGroups } from "@/lib/note-comments";
@@ -25,7 +26,7 @@ import type { NoteComment } from "../../../shared/types.ts";
 export type NoteCommentActions = {
   /** Saves a new comment and anchors it to the line it's being written under. */
   create: (body: string) => Promise<void>;
-  /** Starts writing a comment, under the line at `pos` (the cursor's by default), or opens the line's comment. */
+  /** Starts writing a comment beside the line at `pos` (the cursor's by default), or opens the line's comment. */
   compose: (pos?: number) => void;
   /** Starts writing a comment in the panel, for the cursor's line when it can take one (loose otherwise). */
   composeInPanel: () => void;
@@ -87,6 +88,8 @@ type Wiring = {
 type ActionContext = Pick<Wiring, "noteId" | "viewRef" | "anchorsChanged" | "showComments" | "isMobile"> & {
   added: (comment: NoteComment) => void;
   open: (id: number) => void;
+  /** A new comment is being written: the open card steps aside. */
+  closeCard: () => void;
   setFocused: (id: number | null) => void;
   mode: RefObject<CommentModeState>;
   notify: (kind: CommentModeNotice["kind"]) => void;
@@ -135,7 +138,7 @@ function useCantComment(mode: RefObject<CommentModeState>, notify: ActionContext
   };
 }
 
-type ComposeContext = Pick<ActionContext, "viewRef" | "showComments" | "isMobile" | "open"> & {
+type ComposeContext = Pick<ActionContext, "viewRef" | "showComments" | "isMobile" | "open" | "closeCard"> & {
   draft: CommentDraft | null;
   setDraft: (draft: CommentDraft) => void;
   text: ReturnType<typeof useDraftText>;
@@ -143,7 +146,7 @@ type ComposeContext = Pick<ActionContext, "viewRef" | "showComments" | "isMobile
 };
 
 /** Starting a comment: under a line (or opening the line's comment), or in the panel. */
-function useComposeActions({ viewRef, showComments, isMobile, open, draft, setDraft, text, cantComment }: ComposeContext) {
+function useComposeActions({ viewRef, showComments, isMobile, open, closeCard, draft, setDraft, text, cantComment }: ComposeContext) {
   /** Whether the comment being written keeps its place: it's already on `line`, or has text. */
   function draftStays(view: EditorView, line: number): boolean {
     if (!draft) return false;
@@ -159,8 +162,9 @@ function useComposeActions({ viewRef, showComments, isMobile, open, draft, setDr
     if (here.commentId !== null) return open(here.commentId);
     if (!here.canComment) return cantComment();
     if (draftStays(view, here.line)) return;
-    // The form shows under the line; a phone's drawer would cover it.
+    // The form shows beside the line; a phone's drawer would cover it.
     if (isMobile) showComments(false);
+    closeCard();
     const from = view.state.doc.line(here.line).from;
     // A click also moves the cursor there, so arrows and Enter go on from that line.
     view.dispatch(pendingAnchorSpec(from), pos === undefined ? {} : { selection: { anchor: from } });
@@ -181,12 +185,12 @@ function useComposeActions({ viewRef, showComments, isMobile, open, draft, setDr
 }
 
 /** Writing a comment, under a line or in the panel, and moving comments between lines. */
-function useCommentActions({ noteId, viewRef, anchorsChanged, showComments, isMobile, added, open, setFocused, mode, notify }: ActionContext) {
+function useCommentActions({ noteId, viewRef, anchorsChanged, showComments, isMobile, added, open, closeCard, setFocused, mode, notify }: ActionContext) {
   const locale = useLocale();
   const [draft, setDraft] = useState<CommentDraft | null>(null);
   const text = useDraftText();
   const cantComment = useCantComment(mode, notify);
-  const { compose, composeInPanel } = useComposeActions({ viewRef, showComments, isMobile, open, draft, setDraft, text, cantComment });
+  const { compose, composeInPanel } = useComposeActions({ viewRef, showComments, isMobile, open, closeCard, draft, setDraft, text, cantComment });
 
   function endCompose() {
     viewRef.current?.dispatch(pendingAnchorSpec(null));
@@ -244,6 +248,7 @@ function useCommentActions({ noteId, viewRef, anchorsChanged, showComments, isMo
       if (isMobile) showComments(false);
       view.dispatch({ selection: { anchor: view.state.doc.line(line).from }, scrollIntoView: true });
       view.focus();
+      open(id);
     },
   };
 
@@ -269,6 +274,12 @@ function useFocusedComment() {
   return [focused, setFocused] as const;
 }
 
+/** The form for the comment being written beside its line (keyed so each new one starts empty). */
+function composerProps(draft: CommentDraft | null, nudge: number, act: NoteCommentActions) {
+  const beside = draft && !draft.inPanel ? draft : null;
+  return { opId: beside?.opId ?? null, line: beside?.line ?? null, nudge, onSave: act.create, onCancel: act.cancelCompose, onTextChange: act.typed };
+}
+
 /** "The comment lost its line", with Undo (which puts it back on it). */
 function loosenedToast(view: EditorView | null, locale: Locale) {
   toast(t("noteComments.loosened", locale), {
@@ -281,39 +292,44 @@ function loosenedToast(view: EditorView | null, locale: Locale) {
   });
 }
 
-/** A note's comments and what ties them to its editor: the 💬 lines, the cursor's line, and the panel's actions. */
+/** A note's comments and what ties them to its editor: the pinned lines, the cursor's line, and the panel's actions. */
 export function useNoteComments({ noteId, body, viewRef, anchorsChanged, showComments, isMobile, docked }: Wiring) {
   const locale = useLocale();
+  const me = useStore().user?.id ?? null;
   const { comments, failed, added } = useNoteCommentList(noteId);
-  // The editor shows this element under the line being commented; the form renders into it.
-  const [composerHost] = useState(() => document.createElement("div"));
   const groups = useMemo(() => noteCommentGroups(comments ?? [], body), [comments, body]);
-  const knownComments = useRef<ReadonlySet<number>>(new Set());
+  const { card, known: knownComments } = useCommentPinning(viewRef, comments, groups.anchored);
   const [target, setTarget] = useState<CommentTarget | null>(null);
   const [focused, setFocused] = useFocusedComment();
 
-  // The editor marks only the lines whose comment exists (a deleted one keeps its id for undo).
-  useEffect(() => {
-    if (!comments) return;
-    knownComments.current = new Set(comments.map((c) => c.id));
-    viewRef.current?.dispatch(knownCommentsSpec(knownComments.current));
-  }, [comments, viewRef]);
-
+  /** Its card opens beside its pin; the panel, if open, shows it too. */
   function open(id: number) {
+    card.open(id);
     setFocused(id);
-    showComments(true);
   }
 
   const modeState = useRef<CommentModeState>({ on: false, touch: isMobile });
   const { notice, notify } = useModeNotice();
-  const { act, draft, nudge, releaseDraft } = useCommentActions({ noteId, viewRef, anchorsChanged, showComments, isMobile, added, open, setFocused, mode: modeState, notify });
+  const { act, draft, nudge, releaseDraft } = useCommentActions({
+    noteId,
+    viewRef,
+    anchorsChanged,
+    showComments,
+    isMobile,
+    added,
+    open,
+    closeCard: card.close,
+    setFocused,
+    mode: modeState,
+    notify,
+  });
   const composing = draft !== null;
-  const mode = useCommentMode({ viewRef, docked, touch: isMobile, hasComments: groups.count > 0, composing, showComments, releaseDraft });
+  const mode = useCommentMode({ viewRef, docked, touch: isMobile, composing, showComments, releaseDraft });
 
   // The editor keeps the callbacks it was made with: these refs always reach the current ones.
-  const latest = useRef({ act, open });
+  const latest = useRef({ act, open, card });
   useEffect(() => {
-    latest.current = { act, open };
+    latest.current = { act, open, card };
     modeState.current = { on: mode.on, touch: isMobile };
   });
 
@@ -322,33 +338,28 @@ export function useNoteComments({ noteId, body, viewRef, anchorsChanged, showCom
     /** Options for a new editor; call `attached` once it exists. */
     editorOptions: (): CommentEditorOptions => ({
       onOpenComment: (id) => latest.current.open(id),
+      onPinHover: (id) => latest.current.card.hover(id),
       onComposeAt: (pos) => latest.current.act.compose(pos),
       onCommentLine: () => latest.current.act.compose(),
       onTargetChange: setTarget,
       onCommentsLoosened: () => loosenedToast(viewRef.current, locale),
       onTypeInMode: () => notify("typing"),
       modeDescription: t("noteComments.modeDescription", locale),
-      composerHost,
+      myPin: pinFor(me, me, locale),
+      onLayout: () => latest.current.card.relayout(),
     }),
     attached: (view: EditorView) => view.dispatch(knownCommentsSpec(knownComments.current), commentModeSpec(modeState.current.on, modeState.current.touch)),
     /** The editor went away (another note, or a fresh load). */
     detached() {
       act.cancelCompose();
+      card.close();
       setFocused(null);
       mode.reset();
     },
     /** Comment mode, for the header's toggle and the bar that says it's on (and what just happened). */
     mode: { on: mode.on, toggle: mode.toggle, exit: mode.exit, notice, composing },
-    /** The form for the comment being written (keyed so each new one starts empty). */
-    composer: {
-      host: composerHost,
-      opId: draft && !draft.inPanel ? draft.opId : null,
-      line: draft?.line ?? null,
-      nudge,
-      onSave: act.create,
-      onCancel: act.cancelCompose,
-      onTextChange: act.typed,
-    },
+    /** The cards beside the pins: the open comment, the pointer's preview, and the comment being written. */
+    floats: { noteId, comments, act, card, modeOn: mode.on, composer: composerProps(draft, nudge, act) },
     panel: {
       noteId,
       groups,

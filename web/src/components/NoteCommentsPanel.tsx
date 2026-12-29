@@ -1,4 +1,3 @@
-import { createPortal } from "react-dom";
 import { CornerDownRightIcon, MessageSquarePlusIcon, MessageSquareTextIcon, PencilIcon, XIcon } from "lucide-react";
 import { COMMENT_LINE_KEYS, CommentCard, CommentEditor } from "@/components/NoteCommentCard";
 import { NoteSidePanel } from "@/components/NoteSidePanel";
@@ -88,7 +87,7 @@ export function NoteCommentsButton({
 const sectionHeading = "px-2.5 pt-1 text-[11.5px] font-semibold text-muted-foreground";
 
 /** The form's name for screen readers: which line the comment goes to, when it has one. */
-function fieldLabel(line: string | null, locale: Locale): string {
+export function fieldLabel(line: string | null, locale: Locale): string {
   const text = line === null ? "" : anchorLabel(line);
   return text ? tf("noteComments.fieldFor", { line: text }, locale) : t("noteComments.placeholder", locale);
 }
@@ -201,45 +200,6 @@ function NoteCommentsContent({ groups, failed, target, draft, nudge, focused, no
         {...shared}
       />
     </div>
-  );
-}
-
-/** The comment being written, right under its line in the note (the editor places `host` there). */
-export function NoteCommentComposer({
-  host,
-  opId,
-  line,
-  nudge,
-  onSave,
-  onCancel,
-  onTextChange,
-}: {
-  host: HTMLElement;
-  opId: string | null;
-  /** The text of the line it goes under. */
-  line: string | null;
-  nudge: number;
-  onSave: (body: string) => Promise<void>;
-  onCancel: () => void;
-  onTextChange: (text: string) => void;
-}) {
-  const locale = useLocale();
-  if (opId === null) return null;
-  return createPortal(
-    <div key={opId} className="rounded-xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] p-2 shadow-sm">
-      <CommentEditor
-        initial=""
-        rows={3}
-        saveLabel={t("noteComments.add", locale)}
-        label={fieldLabel(line, locale)}
-        showKeys
-        nudge={nudge}
-        onSave={onSave}
-        onCancel={onCancel}
-        onTextChange={onTextChange}
-      />
-    </div>,
-    host,
   );
 }
 

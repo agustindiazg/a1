@@ -27,7 +27,7 @@ export function NoteSideColumn({ anyOpen, onDismiss, children }: { anyOpen: bool
   useEffect(() => {
     if (!overlay) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]'))
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]'))
         return;
       event.preventDefault();
       onDismiss();

@@ -33,7 +33,8 @@ import { toast } from "@/components/ui/toaster";
 import { NoteIcon } from "@/components/NoteList";
 import { NoteLinksButton, NoteLinksPanel } from "@/components/NoteLinksPanel";
 import { CommentModeBar, CommentModeButton } from "@/components/CommentModeControls";
-import { NoteCommentComposer, NoteCommentsButton, NoteCommentsPanel } from "@/components/NoteCommentsPanel";
+import { NoteCommentFloats } from "@/components/NoteCommentFloats";
+import { NoteCommentsButton, NoteCommentsPanel } from "@/components/NoteCommentsPanel";
 import { NoteSideColumn, useSideMode } from "@/components/NoteSidePanel";
 import { useNoteComments } from "@/components/useNoteComments";
 import { useVisibleLinks } from "@/components/LinksView";
@@ -68,13 +69,7 @@ function panelsValue({ links, comments }: NotePanels): string {
   return comments ? "comments" : "";
 }
 
-const STATUS_KEYS = {
-  saved: "notes.saved",
-  pending: "notes.pending",
-  saving: "notes.saving",
-  offline: "notes.offline",
-  error: "notes.saveError",
-} as const;
+const STATUS_KEYS = { saved: "notes.saved", pending: "notes.pending", saving: "notes.saving", offline: "notes.offline", error: "notes.saveError" } as const;
 
 function openLink(target: NoteLinkTarget): void {
   if (target.kind === "note") return actions.openNote(target.id);
@@ -109,6 +104,7 @@ export function NoteView({ noteId }: { noteId: number }) {
   const [status, setStatus] = useState<NoteSyncStatus>("saved");
   const [title, setTitle] = useState(meta?.title ?? "");
   const editorHost = useRef<HTMLDivElement>(null);
+  const column = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const syncRef = useRef<NoteSync | null>(null);
   const { links, failed: linksFailed } = useVisibleLinks();
@@ -308,7 +304,7 @@ export function NoteView({ noteId }: { noteId: number }) {
 
   return (
     <div className="flex w-full items-start">
-      <div className="task-view mx-auto flex min-h-dvh w-full min-w-0 max-w-[820px] flex-col gap-3 px-4 pt-0 pb-6 md:px-10 md:py-8">
+      <div ref={column} className="task-view relative mx-auto flex min-h-dvh w-full min-w-0 max-w-[820px] flex-col gap-3 px-4 pt-0 pb-6 md:px-10 md:py-8">
         <div className="ios-mobile-topbar flex items-center justify-between gap-3 md:hidden">
           <button type="button" onClick={() => actions.selectView("notes")} className="ios-glass-pill liquid-glass">
             <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
@@ -422,12 +418,12 @@ export function NoteView({ noteId }: { noteId: number }) {
           hidden={comments.mode.composing || (!docked && (panels.links || panels.comments))}
           onDone={comments.mode.exit}
         />
+        <NoteCommentFloats column={column} {...comments.floats} />
       </div>
       <NoteSideColumn anyOpen={panels.links || panels.comments} onDismiss={() => setShownPanels(NO_PANELS)}>
         <NoteLinksPanel noteId={noteId} groups={linkGroups} failed={linksFailed} open={panels.links} onOpenChange={showLinks} />
         <NoteCommentsPanel open={panels.comments} {...comments.panel} />
       </NoteSideColumn>
-      <NoteCommentComposer {...comments.composer} />
     </div>
   );
 }
