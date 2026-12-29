@@ -461,6 +461,9 @@ public struct LineIdTracker: Sendable {
   /// Where a comment being written will be anchored: a position that follows edits made meanwhile,
   /// and goes away with its line's first character (web: pendingAnchorField).
   public var pendingAnchor: Int?
+  /// The note's comments that exist; nil until they've loaded. A deleted comment's id stays on its line
+  /// (so undoing the delete puts it back there), but the line is free for another (web: isDeletedComment).
+  public var existingComments: Set<NoteCommentID>?
 
   public init(markers: [(position: Int, id: String)] = []) {
     self.markers = markers
@@ -612,11 +615,17 @@ public struct LineIdTracker: Sendable {
     return lo
   }
 
-  /// The id each line of `text` carries (the first marker on it).
-  func lineIds(_ text: String) -> [String?] {
+  /// Whether `id` is a comment's that was deleted (false while the comments haven't loaded).
+  func isDeletedComment(_ id: String) -> Bool {
+    guard let existingComments, id.hasPrefix("c"), let comment = Int(id.dropFirst()) else { return false }
+    return !existingComments.contains(comment)
+  }
+
+  /// The id each line of `text` carries (the first marker on it); `live` leaves out deleted comments'.
+  func lineIds(_ text: String, live: Bool = false) -> [String?] {
     let starts = Self.lineStarts(text)
     var ids = [String?](repeating: nil, count: starts.count)
-    for marker in markers.sorted(by: { $0.position < $1.position }) {
+    for marker in markers.sorted(by: { $0.position < $1.position }) where !(live && isDeletedComment(marker.id)) {
       let line = Self.line(of: marker.position, starts: starts)
       if ids[line] == nil { ids[line] = marker.id }
     }
@@ -630,7 +639,7 @@ public struct LineIdTracker: Sendable {
     let starts = Self.lineStarts(text)
     let line = Self.line(of: position, starts: starts)
     let lineText = text.components(separatedBy: "\n")[line]
-    let id = lineIds(text)[line]
+    let id = lineIds(text, live: true)[line]
     let commentId = id.flatMap { $0.hasPrefix("c") ? Int($0.dropFirst()) : nil }
     let free = id == nil && NoteLines.commentableLines(text).contains { $0.index == line }
     return NoteCommentTarget(line: line, text: lineText, commentId: commentId, canComment: free)
@@ -640,7 +649,7 @@ public struct LineIdTracker: Sendable {
   /// checkbox or 🔗 line): where comment mode offers one.
   public func commentableLineStarts(in text: String) -> [Int] {
     let starts = Self.lineStarts(text)
-    let ids = lineIds(text)
+    let ids = lineIds(text, live: true)
     return NoteLines.commentableLines(text).compactMap { ids[$0.index] == nil ? starts[$0.index] : nil }
   }
 
@@ -650,7 +659,10 @@ public struct LineIdTracker: Sendable {
     let target = commentTarget(at: position, in: text)
     guard target.canComment else { return false }
     detachComment(id)
-    markers.append((Self.lineStarts(text)[target.line], "c\(id)"))
+    let start = Self.lineStarts(text)[target.line]
+    let deleted = Set(markers.filter { $0.position == start && isDeletedComment($0.id) }.map(\.id))
+    markers.removeAll { deleted.contains($0.id) }
+    markers.append((start, "c\(id)"))
     return true
   }
 

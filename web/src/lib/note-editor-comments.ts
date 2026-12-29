@@ -16,8 +16,9 @@ export type CommentPin = { initials: string; color: string; ink: string; photo: 
 /** The comments that exist (not deleted), so only their lines show a pin; set from the comments list. */
 const setKnownComments = StateEffect.define<ReadonlyMap<number, CommentPin>>();
 
-const knownCommentsField = StateField.define<ReadonlyMap<number, CommentPin>>({
-  create: () => new Map(),
+/** The note's comments that exist, by id; null until they've loaded. */
+const knownCommentsField = StateField.define<ReadonlyMap<number, CommentPin> | null>({
+  create: () => null,
   update(value, tr) {
     for (const e of tr.effects) if (e.is(setKnownComments)) return e.value;
     return value;
@@ -95,11 +96,20 @@ function commentableSet(state: EditorState): ReadonlySet<number> {
 /** What the line at `pos` holds: the comment anchored to it, or whether it can take one. */
 export type CommentTarget = { line: number; text: string; commentId: number | null; canComment: boolean };
 
+/**
+ * A deleted comment's id stays on its line, so undoing the delete puts it back there; until then the line
+ * is free for another comment. (Before the comments have loaded every id counts.)
+ */
+function isDeletedComment(state: EditorState, id: LineId): boolean {
+  const known = state.field(knownCommentsField);
+  return known !== null && id.startsWith("c") && !known.has(Number(id.slice(1)));
+}
+
 function markerOnLine(state: EditorState, line: number): LineId | null {
   const { from } = state.doc.line(line);
   let found: LineId | null = null;
   state.field(taskIdsField).between(from, from, (_from, _to, marker) => {
-    found ??= marker.id;
+    if (!isDeletedComment(state, marker.id)) found ??= marker.id;
   });
   return found;
 }
@@ -114,8 +124,12 @@ export function commentTargetAt(state: EditorState, pos: number): CommentTarget 
 /** Puts comment `id` on the line at `pos`, if that line can take it; null otherwise. */
 export function anchorCommentSpec(state: EditorState, id: number, pos: number): TransactionSpec | null {
   if (!commentTargetAt(state, pos).canComment) return null;
-  const without = removeMarker(state, `c${id}`);
-  const marker = new TaskIdMarker(`c${id}`).range(state.doc.lineAt(pos).from);
+  const { from } = state.doc.lineAt(pos);
+  // Its own id, wherever it was, and a deleted comment's that was holding this line.
+  const without = state.field(taskIdsField).update({
+    filter: (at, _to, marker) => marker.id !== `c${id}` && !(at === from && isDeletedComment(state, marker.id)),
+  });
+  const marker = new TaskIdMarker(`c${id}`).range(from);
   return { effects: setTaskIds.of(without.update({ add: [marker], sort: true })) };
 }
 
@@ -269,9 +283,10 @@ function commentDecorations(opts: CommentEditorOptions): Extension {
     const commented = new Set<number>();
     state.field(taskIdsField).between(0, state.doc.length, (from, _to, marker) => {
       const line = state.doc.lineAt(from);
+      if (isDeletedComment(state, marker.id)) return;
       commented.add(line.number);
       const id = marker.id.startsWith("c") ? Number(marker.id.slice(1)) : null;
-      const pin = id === null ? undefined : known.get(id);
+      const pin = id === null ? undefined : known?.get(id);
       if (id === null || !pin) return;
       decos.push(Decoration.line({ class: "cm-comment-line", attributes: { "data-comment-id": String(id) } }).range(line.from));
       decos.push(Decoration.widget({ widget: new PinWidget(id, pin, id === openId, opts), side: -1 }).range(line.from));
@@ -316,7 +331,7 @@ function loosensComment(tr: Transaction): boolean {
   if (tr.annotation(remoteLoad) || tr.isUserEvent("undo") || tr.isUserEvent("redo")) return false;
   if (tr.effects.some((e) => e.is(setTaskIds))) return false;
   const known = tr.startState.field(knownCommentsField);
-  return loosenedBy(tr).some((m) => known.has(Number(m.id.slice(1))));
+  return loosenedBy(tr).some((m) => known?.has(Number(m.id.slice(1))) === true);
 }
 
 export type CommentEditorOptions = {

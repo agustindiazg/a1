@@ -1,5 +1,5 @@
 import { CornerDownRightIcon, MessageSquarePlusIcon, MessageSquareTextIcon, PencilIcon, XIcon } from "lucide-react";
-import { COMMENT_LINE_KEYS, CommentCard, CommentEditor } from "@/components/NoteCommentCard";
+import { COMMENT_LINE_KEYS, CommentCard, CommentComposeField } from "@/components/NoteCommentCard";
 import { NoteSidePanel } from "@/components/NoteSidePanel";
 import type { CommentDraft, NoteCommentActions } from "@/components/useNoteComments";
 import { buttonVariants } from "@/components/ui/button";
@@ -97,7 +97,7 @@ function DraftAnchor({ line, act }: { line: string | null; act: NoteCommentActio
   const locale = useLocale();
   if (line === null) return <span className="block min-h-5 truncate px-0.5 text-[12px] leading-5 text-muted-foreground">{t("noteComments.loose", locale)}</span>;
   return (
-    <span className="flex min-w-0 items-center gap-0.5 px-0.5 text-[12px] text-muted-foreground" title={t("noteComments.goesTo", locale)}>
+    <span className="inline-flex max-w-full min-w-0 items-center gap-0.5 rounded-full bg-muted py-0.5 pr-0.5 pl-2 align-middle text-[12px] text-muted-foreground" title={t("noteComments.goesTo", locale)}>
       <CornerDownRightIcon aria-hidden="true" className="size-3 shrink-0" />
       <span className="truncate">{anchorLabel(line) || t("noteComments.emptyLine", locale)}</span>
       <button
@@ -105,7 +105,7 @@ function DraftAnchor({ line, act }: { line: string | null; act: NoteCommentActio
         onClick={act.unanchorDraft}
         aria-label={t("noteComments.saveLoose", locale)}
         title={t("noteComments.saveLoose", locale)}
-        className="inline-flex size-5 shrink-0 items-center justify-center rounded hover:bg-muted hover:text-foreground"
+        className="inline-flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-foreground/10 hover:text-foreground"
       >
         <XIcon aria-hidden="true" className="size-3" />
       </button>
@@ -122,10 +122,23 @@ function PanelCompose({ draft, nudge, act, modeOn, enterMode }: Pick<PanelProps,
   if (draft) {
     return (
       <div key={draft.opId} className="mx-0.5 flex flex-col gap-1.5 rounded-xl border border-[var(--app-pane-border)] bg-background p-2">
-        <DraftAnchor line={draft.line} act={act} />
-        <CommentEditor
-          initial=""
-          rows={3}
+        <div className="flex min-w-0 items-center gap-1">
+          <div className="min-w-0 flex-1">
+            <DraftAnchor line={draft.line} act={act} />
+          </div>
+          <button
+            type="button"
+            onClick={act.cancelCompose}
+            aria-label={t("common.cancel", locale)}
+            title={`${t("common.cancel", locale)} (Esc)`}
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <XIcon aria-hidden="true" className="size-3.5" />
+          </button>
+        </div>
+        {/* Two lines to start with: the panel is narrow, and the placeholder wraps. */}
+        <CommentComposeField
+          rows={2}
           saveLabel={t("noteComments.add", locale)}
           label={fieldLabel(draft.line, locale)}
           nudge={nudge}

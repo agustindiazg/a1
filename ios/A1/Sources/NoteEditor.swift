@@ -28,7 +28,10 @@ typealias TextStorageEditActions = NSTextStorageEditActions
   private(set) var target: NoteCommentTarget?
   /// The comments that exist: only their lines show a 💬 (a deleted one keeps its id, for undo).
   @ObservationIgnored var knownComments: Set<NoteCommentID> = [] {
-    didSet { if knownComments != oldValue { badgesChanged() } }
+    didSet {
+      tracker.existingComments = knownComments
+      if knownComments != oldValue { badgesChanged() }
+    }
   }
   /// A comment was anchored or taken off its line: the body changed, save it like typing.
   @ObservationIgnored var onAnchorsChanged: () -> Void = {}
@@ -77,8 +80,10 @@ typealias TextStorageEditActions = NSTextStorageEditActions
     }
     // The comment being written keeps its line (the edit above already moved it).
     let pending = tracker.pendingAnchor
+    let existing = tracker.existingComments
     tracker = next
     tracker.pendingAnchor = pending
+    tracker.existingComments = existing
     loading = false
     refreshTarget()
     badgesChanged()

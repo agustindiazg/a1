@@ -143,8 +143,8 @@ test("a comment is written beside its line in comment mode, and stays out of the
   await reload(page);
   const reloaded = page.getByRole("complementary", { name: "Comments" });
   await expect(reloaded.getByText('{"error": "timeout"}')).toBeVisible();
-  await reloaded.getByRole("button", { name: "Comment options" }).click();
-  await page.getByRole("menuitem", { name: "Take off its line" }).click();
+  await expect(reloaded.getByRole("button", { name: "Comment options" })).toHaveCount(0);
+  await reloaded.getByRole("button", { name: "Take off its line" }).click();
   await expect(reloaded.getByRole("region", { name: "Without a line" }).getByText('{"error": "timeout"}')).toBeVisible();
   await expect(page.locator(".cm-comment-line")).toHaveCount(0);
 
@@ -234,14 +234,17 @@ test("in comment mode a commented line opens its card, C turns the mode on and o
   await expect(line).toHaveText("Staging failedc");
 });
 
-test("a comment's card shows its actions once the pointer is over it, with no menu: edit and delete from there", async ({ signedInPage: page }) => {
+test("a comment is sent from its form's button, and its card shows its actions once the pointer is over it: edit and delete from there, and the line takes a new one", async ({ signedInPage: page }) => {
   await newNote(page, "Staging failed");
   const line = page.locator(".cm-line", { hasText: "Staging failed" });
   const card = page.locator('[data-comment-float="card"]');
   await page.locator("[data-comment-mode-toggle]").click();
   await line.click();
-  await page.locator('[data-comment-float="composer"]').getByRole("textbox").fill("Timeout at 30s");
-  await page.keyboard.press("ControlOrMeta+Enter");
+  // Like the card, the form has no Save/Cancel row: its send button lights up once there's text.
+  const composer = page.locator('[data-comment-float="composer"]');
+  await expect(composer.getByRole("button", { name: "Add comment" })).toBeDisabled();
+  await composer.getByRole("textbox").fill("Timeout at 30s");
+  await composer.getByRole("button", { name: "Add comment" }).click();
   await expect(line).toHaveAttribute("data-comment-id", /\d+/);
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-comment-mode]")).toHaveCount(0);
@@ -263,4 +266,11 @@ test("a comment's card shows its actions once the pointer is over it, with no me
   await card.getByRole("button", { name: "Delete comment" }).click();
   await expect(card).toHaveCount(0);
   await expect(line).not.toHaveAttribute("data-comment-id", /\d+/);
+
+  // The line is free again: a new comment takes it.
+  await page.locator("[data-comment-mode-toggle]").click();
+  await line.click();
+  await composer.getByRole("textbox").fill("Fixed in 1.2");
+  await composer.getByRole("button", { name: "Add comment" }).click();
+  await expect(line).toHaveAttribute("data-comment-id", /\d+/);
 });

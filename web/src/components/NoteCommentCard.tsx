@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { ClipboardCopyIcon, CornerDownRightIcon, EllipsisIcon, LinkIcon, PencilIcon, Trash2Icon, UnlinkIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { ArrowUpIcon, ClipboardCopyIcon, CornerDownRightIcon, LinkIcon, PencilIcon, Trash2Icon, UnlinkIcon } from "lucide-react";
 import { pinFor } from "@/components/useCommentPins";
 import type { NoteCommentActions } from "@/components/useNoteComments";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { api } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/dates";
@@ -12,9 +11,6 @@ import { copyableComment } from "@/lib/note-comments";
 import { actions, displayNameOf, profileOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { NOTE_COMMENT_MAX_BYTES, type NoteComment } from "../../../shared/types.ts";
-
-const iconButton =
-  "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground md:size-7";
 
 function tooBig(body: string): boolean {
   return new TextEncoder().encode(body).length > NOTE_COMMENT_MAX_BYTES;
@@ -33,8 +29,6 @@ type CommentEditorProps = {
   rows?: number;
   /** Names the field for screen readers. */
   label?: string;
-  /** Shows "⌘⏎ saves · Esc cancels" (where there's room for it). */
-  showKeys?: boolean;
   /** Bumped when something asks this comment to be saved or dropped first: it shakes and says so. */
   nudge?: number;
   onTextChange?: (text: string) => void;
@@ -81,11 +75,9 @@ function editorKey(event: KeyboardEvent<HTMLTextAreaElement>, save: () => Promis
   }
 }
 
-/** A textarea for a comment's Markdown, with Save and Cancel. */
-export function CommentEditor({ initial, saveLabel, onSave, onCancel, rows = 6, label, showKeys = false, nudge = 0, onTextChange }: CommentEditorProps) {
+/** A comment's text as it's written, and saving it: refused while it's empty, too big, offline or already saving. */
+function useCommentDraft(initial: string, onSave: (body: string) => Promise<void>) {
   const locale = useLocale();
-  const root = useRef<HTMLDivElement>(null);
-  useNudge(root, nudge);
   const [draft, setDraft] = useState(initial);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -104,7 +96,15 @@ export function CommentEditor({ initial, saveLabel, onSave, onCancel, rows = 6, 
       setPending(false);
     }
   }
+  return { draft, setDraft, error, offline, save, blocked: pending || offline || !draft.trim() };
+}
 
+/** A textarea for a comment's Markdown, with Save and Cancel. */
+export function CommentEditor({ initial, saveLabel, onSave, onCancel, rows = 6, label, nudge = 0, onTextChange }: CommentEditorProps) {
+  const locale = useLocale();
+  const root = useRef<HTMLDivElement>(null);
+  useNudge(root, nudge);
+  const { draft, setDraft, error, offline, save, blocked } = useCommentDraft(initial, onSave);
   return (
     <div ref={root} className="flex flex-col gap-1.5">
       <textarea
@@ -122,19 +122,67 @@ export function CommentEditor({ initial, saveLabel, onSave, onCancel, rows = 6, 
         className="min-h-16 w-full resize-y rounded-lg border border-input bg-background px-2.5 py-2 text-[16px] leading-[1.5] outline-none placeholder:text-muted-foreground focus:border-ring md:text-[13.5px]"
       />
       <EditorNotes offline={offline} nudged={nudge > 0} error={error} />
-      {showKeys && (
-        <span aria-hidden="true" className="hidden text-[11.5px] text-muted-foreground [@media(hover:hover)]:block">
-          {tf("noteComments.keys", { save: SAVE_KEYS }, locale)}
-        </span>
-      )}
       <div className="flex items-center justify-end gap-1.5">
         <Button variant="ghost" size="sm" onClick={onCancel}>
           {t("common.cancel", locale)}
         </Button>
-        <Button size="sm" disabled={pending || offline || !draft.trim()} onClick={() => void save()}>
+        <Button size="sm" disabled={blocked} onClick={() => void save()}>
           {saveLabel}
         </Button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * A new comment, written the way Figma writes one: a field that grows with its text and a round send
+ * button inside it, lit once there's something to send. ⌘⏎ (Ctrl+Enter) sends; Esc drops it.
+ */
+export function CommentComposeField({ saveLabel, onSave, onCancel, rows = 1, label, nudge = 0, onTextChange }: Omit<CommentEditorProps, "initial">) {
+  const locale = useLocale();
+  const root = useRef<HTMLDivElement>(null);
+  useNudge(root, nudge);
+  const { draft, setDraft, error, offline, save, blocked } = useCommentDraft("", onSave);
+  function change(event: ChangeEvent<HTMLTextAreaElement>) {
+    const field = event.target;
+    setDraft(field.value);
+    onTextChange?.(field.value);
+    field.style.height = "auto";
+    field.style.height = `${Math.min(field.scrollHeight, 240)}px`;
+  }
+  return (
+    <div ref={root} className="flex flex-col gap-1.5">
+      <div className="relative rounded-lg border border-input bg-background focus-within:border-ring">
+        <textarea
+          autoFocus
+          value={draft}
+          onChange={change}
+          onKeyDown={(event) => editorKey(event, save, onCancel)}
+          rows={rows}
+          spellCheck={false}
+          placeholder={t("noteComments.placeholder", locale)}
+          aria-label={label ?? t("noteComments.placeholder", locale)}
+          className="block max-h-60 min-h-9 w-full resize-none bg-transparent py-1.5 pr-10 pl-2.5 text-[16px] leading-[1.5] outline-none placeholder:text-muted-foreground md:text-[13.5px]"
+        />
+        {/* A plain button: ui-sdk's own button styles would paint over the tint. */}
+        <button
+          type="button"
+          aria-label={saveLabel}
+          title={`${saveLabel} (${SAVE_KEYS})`}
+          disabled={blocked}
+          onClick={() => void save()}
+          className={cn(
+            buttonVariants({ variant: "ghost", size: "icon-sm" }),
+            "absolute right-1 bottom-1 inline-flex size-7 items-center justify-center rounded-full",
+            blocked
+              ? "bg-muted text-muted-foreground disabled:opacity-100"
+              : "bg-[var(--app-tint,#2563eb)] text-[var(--comment-pin-own-ink,#fff)] hover:bg-[var(--app-tint,#2563eb)] hover:brightness-110",
+          )}
+        >
+          <ArrowUpIcon aria-hidden="true" />
+        </button>
+      </div>
+      <EditorNotes offline={offline} nudged={nudge > 0} error={error} />
     </div>
   );
 }
@@ -193,7 +241,7 @@ export function PinAvatar({ userId, size = 20 }: { userId: number | null; size?:
 }
 
 /** Deletes a comment, with an undo in its toast. */
-export async function removeComment(noteId: number, id: number, locale: Locale) {
+async function removeComment(noteId: number, id: number, locale: Locale) {
   try {
     await api("DELETE", `/api/notes/${noteId}/comments/${id}`);
     actions.invalidateNoteComments();
@@ -229,59 +277,66 @@ export async function editComment(noteId: number, id: number, body: string) {
 }
 
 /** Copies a comment's text (without the fence it was pasted in), and says so. */
-export function copyComment(comment: NoteComment, locale: Locale) {
+function copyComment(comment: NoteComment, locale: Locale) {
   void navigator.clipboard.writeText(copyableComment(comment.body)).then(() => toast.success(t("notes.copied", locale)));
 }
 
-/** Copy, edit, go to or take off its line (or attach it to the cursor's), and delete. */
-function CommentMenu({ comment, label, noteId, canAttach, act, onEdit }: Omit<CardProps, "focused"> & { onEdit: () => void }) {
-  const locale = useLocale();
-  const copy = () => copyComment(comment, locale);
+const actionButton = "size-7 text-muted-foreground hover:text-foreground [&_svg]:size-3.5";
+
+/** One of a comment's actions: an icon, named by its tooltip. */
+function CommentAction({ label, onClick, danger = false, disabled = false, children }: { label: string; onClick: () => void; danger?: boolean; disabled?: boolean; children: ReactNode }) {
   return (
-    <Menu presentation="auto">
-      <MenuTrigger
-        aria-label={t("noteComments.options", locale)}
-        className={cn(iconButton, "md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:aria-expanded:opacity-100")}
-      >
-        <EllipsisIcon aria-hidden="true" className="size-4" />
-      </MenuTrigger>
-      <MenuContent align="end" collisionPadding={8}>
-        <MenuItem value="copy" onSelect={copy}>
-          <MenuItemIcon>
-            <ClipboardCopyIcon />
-          </MenuItemIcon>
-          {t("noteComments.copy", locale)}
-        </MenuItem>
-        <MenuItem value="edit" onSelect={onEdit}>
-          <MenuItemIcon>
-            <PencilIcon />
-          </MenuItemIcon>
-          {t("noteComments.edit", locale)}
-        </MenuItem>
-        {label !== null ? (
-          <MenuItem value="detach" onSelect={() => act.detach(comment.id)}>
-            <MenuItemIcon>
-              <UnlinkIcon />
-            </MenuItemIcon>
-            {t("noteComments.detach", locale)}
-          </MenuItem>
-        ) : (
-          <MenuItem value="attach" disabled={!canAttach} onSelect={() => act.attach(comment.id)}>
-            <MenuItemIcon>
-              <LinkIcon />
-            </MenuItemIcon>
-            {t(canAttach ? "noteComments.attach" : "noteComments.attachHint", locale)}
-          </MenuItem>
-        )}
-        <MenuSeparator />
-        <MenuItem value="delete" destructive onSelect={() => void removeComment(noteId, comment.id, locale)}>
-          <MenuItemIcon>
-            <Trash2Icon />
-          </MenuItemIcon>
-          {t("noteComments.delete", locale)}
-        </MenuItem>
-      </MenuContent>
-    </Menu>
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      className={cn(actionButton, danger && "hover:bg-destructive/10 hover:text-destructive")}
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {children}
+    </Button>
+  );
+}
+
+type ActionsProps = {
+  comment: NoteComment;
+  noteId: number;
+  act: NoteCommentActions;
+  onEdit: () => void;
+  /** Whether it's on a line (it can be taken off) or loose (it can go to the cursor's line, when that's free). */
+  anchored: boolean;
+  canAttach?: boolean;
+};
+
+/**
+ * A comment's actions in one row of icons: copy, edit, take off its line (or put it on the cursor's) and
+ * delete. Where there's a pointer they show once it's over the comment (`group`) or the keyboard is in it.
+ */
+export function CommentActions({ comment, noteId, act, onEdit, anchored, canAttach = false }: ActionsProps) {
+  const locale = useLocale();
+  return (
+    <div className="flex shrink-0 items-center transition-opacity duration-150 pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100">
+      <CommentAction label={t("noteComments.copy", locale)} onClick={() => copyComment(comment, locale)}>
+        <ClipboardCopyIcon />
+      </CommentAction>
+      <CommentAction label={t("noteComments.edit", locale)} onClick={onEdit}>
+        <PencilIcon />
+      </CommentAction>
+      {anchored ? (
+        <CommentAction label={t("noteComments.detach", locale)} onClick={() => act.detach(comment.id)}>
+          <UnlinkIcon />
+        </CommentAction>
+      ) : (
+        <CommentAction label={t(canAttach ? "noteComments.attach" : "noteComments.attachHint", locale)} disabled={!canAttach} onClick={() => act.attach(comment.id)}>
+          <LinkIcon />
+        </CommentAction>
+      )}
+      <CommentAction label={t("noteComments.delete", locale)} danger onClick={() => void removeComment(noteId, comment.id, locale)}>
+        <Trash2Icon />
+      </CommentAction>
+    </div>
   );
 }
 
@@ -333,7 +388,7 @@ export function CommentCard(props: CardProps) {
             <p className="min-w-0 flex-1 truncate text-[11.5px] text-muted-foreground">
               {by} · {formatRelativeTime(comment.updatedAt, locale)}
             </p>
-            <CommentMenu {...props} onEdit={() => setEditing(true)} />
+            <CommentActions comment={comment} noteId={noteId} act={act} onEdit={() => setEditing(true)} anchored={label !== null} canAttach={props.canAttach} />
           </div>
         </>
       )}

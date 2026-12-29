@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { history, redo, undo } from "@codemirror/commands";
 import type { EditorState, Transaction, TransactionSpec } from "@codemirror/state";
 import { createNoteState } from "../web/src/lib/note-editor.ts";
-import { anchorCommentSpec, commentLineOf, commentTargetAt, detachCommentSpec, pendingAnchor, pendingAnchorSpec } from "../web/src/lib/note-editor-comments.ts";
+import { anchorCommentSpec, commentLineOf, commentTargetAt, detachCommentSpec, knownCommentsSpec, pendingAnchor, pendingAnchorSpec, type CommentPin } from "../web/src/lib/note-editor-comments.ts";
 import { serializeNote } from "../web/src/lib/note-line-markers.ts";
 import { anchorLabel, copyableComment, noteCommentGroups } from "../web/src/lib/note-comments.ts";
 import type { NoteComment } from "../shared/types.ts";
@@ -44,6 +44,18 @@ test("a line takes a comment when it has text and no other id; anchoring and det
   state = state.update(detachCommentSpec(state, 4)).state;
   assert.equal(serializeNote(state), "## Deploy\nRun it\n- [ ] Ship ^t9\n\n```\ncode\n```");
   assert.equal(commentLineOf(state, 4), null);
+});
+
+test("a deleted comment's line takes a new one: its id gives way, and counts again only before comments load", () => {
+  const pin: CommentPin = { initials: "AL", color: "#000", ink: "#fff", photo: null, label: "Ada" };
+  let state = createNoteState("Run it ^c4\nKeep ^c5");
+  assert.equal(commentTargetAt(state, lineStart(state, 1)).canComment, false, "unknown until comments load");
+  // Comment 4 was deleted (its id stays for undo); 5 still exists.
+  state = state.update(knownCommentsSpec(new Map([[5, pin]]))).state;
+  assert.deepEqual(commentTargetAt(state, lineStart(state, 1)), { line: 1, text: "Run it", commentId: null, canComment: true });
+  assert.equal(commentTargetAt(state, lineStart(state, 2)).canComment, false);
+  state = apply(state, anchorCommentSpec(state, 9, lineStart(state, 1)));
+  assert.equal(serializeNote(state), "Run it ^c9\nKeep ^c5");
 });
 
 test("where a comment being written goes follows the text typed meanwhile", () => {

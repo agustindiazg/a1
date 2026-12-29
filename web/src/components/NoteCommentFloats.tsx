@@ -1,19 +1,19 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ClipboardCopyIcon, PencilIcon, Trash2Icon, UnlinkIcon, XIcon } from "lucide-react";
+import { XIcon } from "lucide-react";
 import {
+  CommentActions,
+  CommentComposeField,
   CommentEditor,
   CommentPreview,
   PinAvatar,
   authorName,
-  copyComment,
   editComment,
-  removeComment,
 } from "@/components/NoteCommentCard";
 import { fieldLabel } from "@/components/NoteCommentsPanel";
 import type { NoteCommentActions } from "@/components/useNoteComments";
 import { Button } from "@/components/ui/button";
 import { formatRelativeTime } from "@/lib/dates";
-import { t, useLocale, type Locale } from "@/lib/i18n";
+import { t, useLocale } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
 import type { NoteComment } from "../../../shared/types.ts";
 
@@ -130,40 +130,6 @@ function Byline({ comment }: { comment: NoteComment }) {
 
 const cardButton = "size-7 text-muted-foreground hover:text-foreground [&_svg]:size-3.5";
 
-/** One of the card's actions: an icon, named by its tooltip. */
-function CardAction({ label, onClick, danger = false, children }: { label: string; onClick: () => void; danger?: boolean; children: ReactNode }) {
-  const tone = danger ? `${cardButton} hover:bg-destructive/10 hover:text-destructive` : cardButton;
-  return (
-    <Button variant="ghost" size="icon-sm" className={tone} aria-label={label} title={label} onClick={onClick}>
-      {children}
-    </Button>
-  );
-}
-
-/**
- * Everything a comment's card does, in one row: copy, edit, take off its line and delete. Where there's a
- * pointer they show once it's over the card (or the keyboard is in it), so a card opened to read stays quiet.
- */
-function CardActions({ comment, noteId, act, locale, onEdit }: { comment: NoteComment; noteId: number; act: NoteCommentActions; locale: Locale; onEdit: () => void }) {
-  return (
-    <div className="flex items-center transition-opacity duration-150 pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100">
-      <CardAction label={t("noteComments.copy", locale)} onClick={() => copyComment(comment, locale)}>
-        <ClipboardCopyIcon />
-      </CardAction>
-      <CardAction label={t("noteComments.edit", locale)} onClick={onEdit}>
-        <PencilIcon />
-      </CardAction>
-      <CardAction label={t("noteComments.detach", locale)} onClick={() => act.detach(comment.id)}>
-        <UnlinkIcon />
-      </CardAction>
-      <CardAction label={t("noteComments.delete", locale)} danger onClick={() => void removeComment(noteId, comment.id, locale)}>
-        <Trash2Icon />
-      </CardAction>
-      <span aria-hidden="true" className="mx-1 h-4 w-px bg-[var(--app-pane-border)]" />
-    </div>
-  );
-}
-
 /** A comment's card, open beside its pin: the whole comment, to read, edit, copy, take off its line or delete. */
 function OpenCard({
   comment,
@@ -192,7 +158,12 @@ function OpenCard({
         <div className="min-w-0 flex-1">
           <Byline comment={comment} />
         </div>
-        {!editing && <CardActions comment={comment} noteId={noteId} act={act} locale={locale} onEdit={() => setEditing(true)} />}
+        {!editing && (
+          <>
+            <CommentActions comment={comment} noteId={noteId} act={act} onEdit={() => setEditing(true)} anchored />
+            <span aria-hidden="true" className="mx-1 h-4 w-px bg-[var(--app-pane-border)] pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100" />
+          </>
+        )}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -245,23 +216,26 @@ type FloatingComposerProps = {
 function Composer({ line, nudge, onSave, onCancel, onTextChange }: Omit<FloatingComposerProps, "opId">) {
   const locale = useLocale();
   const me = useStore().user?.id ?? null;
+  const cancel = t("common.cancel", locale);
   return (
-    <div className={`${cardShell} flex flex-col gap-2 p-2.5 shadow-[var(--comment-shadow)]`}>
+    <div className={`${cardShell} flex flex-col gap-1.5 p-2.5 pt-1.5 pr-1.5 shadow-[var(--comment-shadow)]`}>
       <div className="flex items-center gap-2 text-[12.5px]">
         <PinAvatar userId={me} />
-        <span className="font-semibold">{t("noteComments.you", locale)}</span>
+        <span className="flex-1 font-semibold">{t("noteComments.you", locale)}</span>
+        <Button variant="ghost" size="icon-sm" className={cardButton} aria-label={cancel} title={`${cancel} (Esc)`} onClick={onCancel}>
+          <XIcon />
+        </Button>
       </div>
-      <CommentEditor
-        initial=""
-        rows={3}
-        saveLabel={t("noteComments.add", locale)}
-        label={fieldLabel(line, locale)}
-        showKeys
-        nudge={nudge}
-        onSave={onSave}
-        onCancel={onCancel}
-        onTextChange={onTextChange}
-      />
+      <div className="pr-1">
+        <CommentComposeField
+          saveLabel={t("noteComments.add", locale)}
+          label={fieldLabel(line, locale)}
+          nudge={nudge}
+          onSave={onSave}
+          onCancel={onCancel}
+          onTextChange={onTextChange}
+        />
+      </div>
     </div>
   );
 }

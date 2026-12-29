@@ -56,6 +56,19 @@ import Testing
     #expect(tracker.serialize(text) == "New line\nIntro\n## Deploy ^c8\n- [ ] Ship ^t3")
   }
 
+  @Test func deletedCommentsLineTakesANewOne() {
+    let (text, loaded) = LineIdTracker.load("Run it ^c4\nKeep ^c5")
+    var tracker = loaded
+    #expect(!tracker.commentTarget(at: 0, in: text).canComment, "unknown until comments load")
+    // Comment 4 was deleted (its id stays for undo); 5 still exists.
+    tracker.existingComments = [5]
+    #expect(tracker.commentTarget(at: 0, in: text) == NoteCommentTarget(line: 0, text: "Run it", commentId: nil, canComment: true))
+    #expect(tracker.commentableLineStarts(in: text) == [0])
+    let taken = tracker.anchorComment(9, at: 0, in: text)
+    #expect(taken)
+    #expect(tracker.serialize(text) == "Run it ^c9\nKeep ^c5")
+  }
+
   /// Applies an edit to the text and the tracker, as the editor's storage does.
   private struct Editing {
     var text: String
