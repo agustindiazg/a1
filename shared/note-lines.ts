@@ -241,14 +241,91 @@ export function parseTextUrls(body: string): TextUrl[] {
   return [...found.values()];
 }
 
+// ---------- comment anchors: "## Deploy ^c12" ----------
+
+/**
+ * A comment is kept beside a note, out of its text, and anchored to one line by a hidden id at the
+ * end of it (`^c12`): any line with text outside code blocks, except checkbox and 🔗 lines (their
+ * own ids end those). On a heading it stands for the whole section. One comment per line. A comment
+ * whose id is on no line is "loose": it stays with the note until someone anchors or deletes it.
+ */
+export type CommentAnchor = {
+  /** Line number (0-based) in the body. */
+  index: number;
+  id: number;
+  /** The line without its id. */
+  text: string;
+};
+
+const TRAILING_COMMENT_ID = /[ \t]+\^c(\d+)[ \t]*$/;
+
+/** Whether a line (without any comment id) may carry one: text, and neither a checkbox nor a 🔗 line. */
+function takesComment(line: string): boolean {
+  return line.trim().length > 0 && !TASK_LINE.test(line) && !LINK_LINE.test(line);
+}
+
+/** The line without a trailing comment id, and that id (null when it has none). */
+export function splitCommentId(line: string): { text: string; id: number | null } {
+  const m = TRAILING_COMMENT_ID.exec(line);
+  return m ? { text: line.slice(0, m.index), id: Number(m[1]) } : { text: line, id: null };
+}
+
+/** The lines that carry a comment id, in order. Ids on lines that can't take one are left out. */
+export function parseCommentAnchors(body: string): CommentAnchor[] {
+  const found: CommentAnchor[] = [];
+  scanLines(body).forEach(({ line, inFence }, index) => {
+    if (inFence) return;
+    const { text, id } = splitCommentId(line);
+    if (id !== null && takesComment(text)) found.push({ index, id, text });
+  });
+  return found;
+}
+
+/**
+ * The body with comment ids only where they belong: `keep(id)` says which ids are this note's
+ * comments, and each one anchors a single line (the first). Other ids, including any on checkbox
+ * and 🔗 lines (where they would hide the task or link id), are removed. Code blocks are left alone.
+ */
+export function keepCommentIds(body: string, keep: (id: number) => boolean): string {
+  const seen = new Set<number>();
+  return scanLines(body)
+    .map(({ line, inFence }) => {
+      if (inFence) return line;
+      const { text, id } = splitCommentId(line);
+      if (id === null) return line;
+      if (!takesComment(text) || !keep(id) || seen.has(id)) return text;
+      seen.add(id);
+      return line;
+    })
+    .join("\n");
+}
+
+/** Puts comment `id` at the end of line `index` (which must be able to take one and have none). */
+export function withCommentId(body: string, index: number, id: number): string {
+  return body
+    .split("\n")
+    .map((line, i) => (i === index ? `${line.replace(/[ \t]+$/, "")} ^c${id}` : line))
+    .join("\n");
+}
+
+/** The lines that can take a comment and have none yet, by line number. */
+export function commentableLines(body: string): { index: number; text: string }[] {
+  return scanLines(body).flatMap(({ line, inFence }, index) => {
+    if (inFence) return [];
+    const { text, id } = splitCommentId(line);
+    return id === null && takesComment(text) ? [{ index, text }] : [];
+  });
+}
+
 // ---------- ids kept out of sight while editing ----------
 
-/** The hidden id at the end of a task line (`t123`) or a link line (`l45`), without its caret. */
-export type LineId = `t${number}` | `l${number}`;
+/** The hidden id at the end of a task line (`t123`), a link line (`l45`) or a commented line (`c12`), without its caret. */
+export type LineId = `t${number}` | `l${number}` | `c${number}`;
 
 /**
  * Splits a body into the text people edit (ids removed) and the id of each line (`t123` for a
- * task, `l45` for a link), so an editor can keep ids out of sight and put them back with `withLineIds`.
+ * task, `l45` for a link, `c12` for a comment), so an editor can keep ids out of sight and put them
+ * back with `withLineIds`.
  */
 export function withoutLineIds(body: string): { text: string; ids: (LineId | null)[] } {
   const lines = body.split("\n");
@@ -256,6 +333,7 @@ export function withoutLineIds(body: string): { text: string; ids: (LineId | nul
   const found: { index: number; id: LineId }[] = [
     ...parseTaskLines(body).flatMap((l) => (l.id === null ? [] : [{ index: l.index, id: `t${l.id}` as LineId }])),
     ...parseLinkLines(body).flatMap((l) => (l.id === null ? [] : [{ index: l.index, id: `l${l.id}` as LineId }])),
+    ...parseCommentAnchors(body).map((a) => ({ index: a.index, id: `c${a.id}` as LineId })),
   ];
   for (const { index, id } of found) {
     ids[index] = id;
@@ -268,17 +346,25 @@ export function withoutLineIds(body: string): { text: string; ids: (LineId | nul
   return { text: lines.join("\n"), ids };
 }
 
-/** Puts ids back at the end of the lines they belong to (task ids on checkbox lines, link ids on 🔗 lines; others are dropped). */
+/**
+ * Puts ids back at the end of the lines they belong to (task ids on checkbox lines, link ids on 🔗
+ * lines, comment ids on any other line with text; others are dropped).
+ */
 export function withLineIds(text: string, ids: readonly (LineId | null)[]): string {
   const lines = text.split("\n");
   const taskLines = new Set(parseTaskLines(text).map((l) => l.index));
   const linkLines = new Set(parseLinkLines(text).map((l) => l.index));
+  const commentLines = new Set(commentableLines(text).map((l) => l.index));
+  const linesFor = (id: LineId) => {
+    if (id.startsWith("t")) return taskLines;
+    return id.startsWith("l") ? linkLines : commentLines;
+  };
   const used = new Set<LineId>();
   return lines
     .map((line, i) => {
       const id = ids[i] ?? null;
       if (id === null || used.has(id)) return line;
-      if (!(id.startsWith("t") ? taskLines : linkLines).has(i)) return line;
+      if (!linesFor(id).has(i)) return line;
       used.add(id);
       return `${line.replace(/[ \t]+$/, "")} ^${id}`;
     })

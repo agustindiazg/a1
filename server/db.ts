@@ -594,6 +594,25 @@ db.exec(`
   END;
 `);
 
+// Note comments (see NoteComment in shared/types.ts): Markdown kept beside a note, anchored to a line
+// of its body by a hidden `^c<id>`. The body decides the anchor, so no line is stored here.
+// AUTOINCREMENT: an id is never handed out again, so an old revision's `^c<id>` can't anchor a newer comment.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS note_comments (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    note_id              INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    body                 TEXT NOT NULL,
+    created_by           INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_by           INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_via_token_id INTEGER REFERENCES api_tokens(id) ON DELETE SET NULL,
+    updated_via_name     TEXT,
+    created_at           INTEGER NOT NULL,
+    updated_at           INTEGER NOT NULL,
+    deleted_at           INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS note_comments_note ON note_comments(note_id);
+`);
+
 // tasks.note_id: the note whose checkbox line this task is ("- [ ] Title ^t123"), or NULL.
 if (!hasColumn("tasks", "note_id")) {
   db.exec("ALTER TABLE tasks ADD COLUMN note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL");
@@ -784,6 +803,19 @@ export type TaskReminderRow = {
   sent_at: number | null;
   created_at: number;
 };
+export type NoteCommentRow = {
+  id: number;
+  note_id: number;
+  body: string;
+  created_by: number | null;
+  updated_by: number | null;
+  updated_via_token_id: number | null;
+  updated_via_name: string | null;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+};
+
 export type NoteRow = {
   tags: string;
   id: number;

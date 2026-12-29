@@ -162,6 +162,93 @@ final class A1UITests: XCTestCase {
     }
   }
 
+  /// A note's comments: "Comentar “línea”" keeps a payload beside the cursor's line (its id stays out of the
+  /// text), the line shows a 💬 that opens it, and taking it off the line leaves it in "Sin línea".
+  func testNoteCommentsPanel() throws {
+    signInAsGuest()
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    if pad {
+      XCUIDevice.shared.orientation = .landscapeLeft
+      app.descendants(matching: .any)["sidebar.notes"].firstMatch.tap()
+      waitFor(app.buttons["Nueva nota"].firstMatch)
+      app.buttons["Nueva nota"].firstMatch.tap()
+    } else {
+      app.tabBars.buttons["Notas"].tap()
+      waitFor(app.tabBars.buttons["Nueva nota"])
+      app.tabBars.buttons["Nueva nota"].tap()
+    }
+    let editor = app.textViews["note.editor"]
+    waitFor(editor)
+    editor.typeText("Deploy falló")
+    Thread.sleep(forTimeInterval: 1)
+
+    // Nothing to comment with until comment mode: then each line that can take one shows a 💬 in its margin.
+    let add = app.buttons["note.commentAdd"]
+    XCTAssertFalse(add.exists, "writing, the margin stays empty")
+    if pad {
+      app.buttons["note.commentMode"].tap()
+    } else {
+      app.buttons["Más acciones"].tap()
+      app.buttons["Comentar una línea"].tap()
+    }
+    let bar = app.descendants(matching: .any)["note.commentModeBar"]
+    waitFor(bar)
+    waitFor(add)
+    shot("36-note-comment-mode")
+    add.tap()
+    let field = app.textViews["noteComments.field"]
+    waitFor(field)
+    field.typeText("{\"error\": \"timeout\"}")
+    // With text in it, a tap outside doesn't close it: only Cancelar or saving does.
+    app.staticTexts["Privada"].tap() // above the keyboard
+    XCTAssertTrue(field.waitForExistence(timeout: 2), "a tap outside keeps what's written")
+    shot("37-note-comment-writing")
+    app.buttons["noteComments.save"].tap()
+    waitFor(app.staticTexts["Comentario agregado · Elegí otra línea"]) // for 2.5 s
+    XCTAssertFalse(field.exists)
+    let badge = app.buttons["note.commentBadge"]
+    waitFor(badge)
+    shot("38-note-comment-badge")
+    // "Listo" goes back to editing: the 💬 stays on its line, the 💬+ go.
+    app.buttons["note.commentModeDone"].tap()
+    XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+    XCTAssertFalse(add.exists)
+    Thread.sleep(forTimeInterval: 2) // saved with the note
+    XCTAssertFalse((editor.value as? String ?? "").contains("^c"), "comment ids never show in the editor")
+
+    // The line's 💬 opens its comment in the panel. The comment's text is the label of the button that edits it.
+    badge.tap()
+    let panel = app.descendants(matching: .any)["noteComments.panel"]
+    waitFor(panel)
+    let payload = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "{\"error\": \"timeout\"}")).firstMatch
+    waitFor(payload)
+
+    // The panel enters comment mode too, or writes one: the cursor's line already has one, so this one has no line.
+    XCTAssertTrue(app.buttons["noteComments.mode"].exists)
+    app.buttons["noteComments.new"].tap()
+    waitFor(field)
+    field.typeText("Preguntar a ops")
+    app.buttons["noteComments.save"].tap()
+    waitFor(app.staticTexts["Sin línea"])
+    waitFor(app.staticTexts["En el texto"])
+    shot("39-note-comments-panel")
+
+    // On an iPad, links and comments can be open together.
+    if pad {
+      app.buttons["note.links"].tap()
+      waitFor(app.descendants(matching: .any)["noteLinks.panel"])
+      XCTAssertTrue(panel.exists, "the comments stay open beside the links")
+      shot("40-note-links-and-comments")
+      app.buttons["note.links"].tap()
+    }
+
+    // Taken off its line, it stays with the note.
+    payload.press(forDuration: 1)
+    app.buttons["Quitar de la línea"].tap()
+    XCTAssertTrue(app.staticTexts["En el texto"].waitForNonExistence(timeout: 5))
+    XCTAssertFalse(badge.exists)
+  }
+
   /// "+" → "Nota": a quick note in the project on screen, then "Privada" when there's no project on screen.
   func testNoteFromPlus() throws {
     try skipOnPad()
