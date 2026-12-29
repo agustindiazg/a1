@@ -43,6 +43,12 @@ export const USERNAME_MAX = 32;
 export const GUEST_PREFIX = "guest_";
 export const DISPLAY_NAME_MAX = 50;
 export const PASSWORD_MIN = 8;
+
+/**
+ * `code` sent next to `error` when POST /api/password-reset/confirm turns a token down (unknown, expired,
+ * replaced or already used). The web app goes back to asking for a new link by this, not by the message text.
+ */
+export const RESET_LINK_INVALID = "reset_link_invalid";
 /** Avatars are cropped and resized in the browser to AVATAR_SIZE x AVATAR_SIZE before upload. */
 export const AVATAR_SIZE = 256;
 export const AVATAR_MAX_BYTES = 256 * 1024;
