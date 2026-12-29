@@ -5,7 +5,7 @@ import { toast } from "@/components/ui/toaster";
 import { useCommentMode, useModeNotice, type CommentModeNotice, type CommentModeState } from "@/components/useCommentMode";
 import { pinFor, useCommentPinning } from "@/components/useCommentPins";
 import { api } from "@/lib/api";
-import { t, useLocale, type Locale } from "@/lib/i18n";
+import { t, tf, useLocale, type Locale } from "@/lib/i18n";
 import { noteCommentGroups } from "@/lib/note-comments";
 import {
   anchorCommentSpec,
@@ -298,7 +298,7 @@ export function useNoteComments({ noteId, body, viewRef, anchorsChanged, showCom
   const me = useStore().user?.id ?? null;
   const { comments, failed, added } = useNoteCommentList(noteId);
   const groups = useMemo(() => noteCommentGroups(comments ?? [], body), [comments, body]);
-  const { card, known: knownComments } = useCommentPinning(viewRef, comments, groups.anchored);
+  const { card, known: knownComments, unfold } = useCommentPinning(viewRef, comments, groups.anchored);
   const [target, setTarget] = useState<CommentTarget | null>(null);
   const [focused, setFocused] = useFocusedComment();
 
@@ -339,6 +339,8 @@ export function useNoteComments({ noteId, body, viewRef, anchorsChanged, showCom
     editorOptions: (): CommentEditorOptions => ({
       onOpenComment: (id) => latest.current.open(id),
       onPinHover: (id) => latest.current.card.hover(id),
+      onRunHover: unfold,
+      runLabel: (count) => tf("noteComments.runLabel", { count }, locale),
       onComposeAt: (pos) => latest.current.act.compose(pos),
       onCommentLine: () => latest.current.act.compose(),
       onTargetChange: setTarget,
@@ -359,7 +361,7 @@ export function useNoteComments({ noteId, body, viewRef, anchorsChanged, showCom
     /** Comment mode, for the header's toggle and the bar that says it's on (and what just happened). */
     mode: { on: mode.on, toggle: mode.toggle, exit: mode.exit, notice, composing },
     /** The cards beside the pins: the open comment, the pointer's preview, and the comment being written. */
-    floats: { noteId, comments, act, card, modeOn: mode.on, composer: composerProps(draft, nudge, act) },
+    floats: { noteId, comments, anchored: groups.anchored, act, card: { ...card, open }, modeOn: mode.on, composer: composerProps(draft, nudge, act) },
     panel: {
       noteId,
       groups,

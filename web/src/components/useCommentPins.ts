@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { EditorView } from "@codemirror/view";
 import { tf, useLocale, type Locale } from "@/lib/i18n";
-import { knownCommentsSpec, openCommentSpec, type CommentPin } from "@/lib/note-editor-comments";
+import { unfoldRunSpec, type CommentPin } from "@/lib/note-editor-comment-pins";
+import { knownCommentsSpec, openCommentSpec } from "@/lib/note-editor-comments";
 import { displayNameOf, profileOf, useStore } from "@/lib/store";
 import { initials } from "@/lib/utils";
 import { avatarUrl, type NoteComment } from "../../../shared/types.ts";
@@ -47,7 +48,7 @@ function useCommentPins(comments: NoteComment[] | null): ReadonlyMap<number, Com
 }
 
 // A click on these keeps the card open: the card itself, a pin (which opens its own), a menu or a dialog.
-const KEEPS_OPEN = '[data-comment-float], .cm-comment-pin, [role="menu"], [role="dialog"], [role="alertdialog"]';
+const KEEPS_OPEN = '[data-comment-float], .cm-comment-pin, .cm-comment-run, [role="menu"], [role="dialog"], [role="alertdialog"]';
 
 /**
  * The comment whose card is open beside its pin, the one whose pin the pointer is over, and a count
@@ -111,6 +112,34 @@ function useCommentCard(viewRef: RefObject<EditorView | null>) {
 }
 
 /**
+ * The folded run the pointer is over, open into its pins (by its first comment): it folds again a
+ * moment after the pointer leaves the run (its capsule, which stays there unseen, and its pins).
+ */
+function useRunUnfolding(viewRef: RefObject<EditorView | null>) {
+  const [run, setRun] = useState<number | null>(null);
+  useEffect(() => {
+    viewRef.current?.dispatch(unfoldRunSpec(run));
+    if (run === null) return;
+    let timer = 0;
+    function onPointerMove(event: PointerEvent) {
+      const inside = event.target instanceof Element && event.target.closest(`[data-comment-run="${run}"]`);
+      if (inside) {
+        window.clearTimeout(timer);
+        timer = 0;
+      } else if (!timer) {
+        timer = window.setTimeout(() => setRun(null), 250);
+      }
+    }
+    document.addEventListener("pointermove", onPointerMove);
+    return () => {
+      document.removeEventListener("pointermove", onPointerMove);
+      window.clearTimeout(timer);
+    };
+  }, [run, viewRef]);
+  return setRun;
+}
+
+/**
  * The comments' pins in the editor and the card open beside one. Only lines whose comment exists get
  * a pin (a deleted one keeps its id for undo); a comment that loses its line loses its card.
  */
@@ -122,6 +151,7 @@ export function useCommentPinning(
   const pins = useCommentPins(comments);
   const known = useRef<ReadonlyMap<number, CommentPin>>(new Map());
   const card = useCommentCard(viewRef);
+  const unfold = useRunUnfolding(viewRef);
 
   useEffect(() => {
     if (!pins) return;
@@ -135,5 +165,5 @@ export function useCommentPinning(
     if (openGone) close();
   }, [openGone, close]);
 
-  return { card, known };
+  return { card, known, unfold };
 }

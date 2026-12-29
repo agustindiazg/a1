@@ -31,6 +31,24 @@ export function noteCommentGroups(comments: readonly NoteComment[], body: string
   return { anchored, loose, count: comments.length };
 }
 
+/** From this many comments on consecutive lines, their pins fold into one. */
+export const FOLD_AT = 3;
+
+/**
+ * Comments on consecutive lines, in runs (`sorted` in the order of the text): pins side by side would
+ * touch, so a run's pins zigzag, and from FOLD_AT on they fold into one.
+ */
+export function commentRuns<T extends { line: number }>(sorted: readonly T[]): T[][] {
+  const runs: T[][] = [];
+  for (const item of sorted) {
+    const run = runs.at(-1);
+    const end = run?.at(-1);
+    if (run && end && end.line === item.line - 1) run.push(item);
+    else runs.push([item]);
+  }
+  return runs;
+}
+
 /** The text a comment's copy button puts on the clipboard: a lone fenced block without its fences. */
 export function copyableComment(body: string): string {
   return /^\s*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n\s*\1\s*$/.exec(body)?.[2] ?? body;

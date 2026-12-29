@@ -1761,7 +1761,8 @@ html[data-nav-transition^="desktop-"]::view-transition-new(page-content) {
   cursor: default;
 }
 /* The comments there are step back while you pick a line. */
-.cm-editor.cm-comment-mode .cm-comment-pin:not(.cm-comment-pin-draft) {
+.cm-editor.cm-comment-mode .cm-comment-pin:not(.cm-comment-pin-draft),
+.cm-editor.cm-comment-mode .cm-comment-run:not(.cm-comment-run-unfolded) {
   opacity: 0.55;
 }
 /* No text cursor: the text can't be edited. Where Enter comments (the cursor's line, while the text

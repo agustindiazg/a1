@@ -5,13 +5,11 @@
 
 import { invertedEffects } from "@codemirror/commands";
 import { MapMode, Prec, StateEffect, StateField, type EditorState, type Extension, type Range, type RangeSet, type Transaction, type TransactionSpec } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
+import { Decoration, EditorView, keymap } from "@codemirror/view";
 import { commentableLines, type LineId } from "../../../shared/note-lines.ts";
+import { PinWidget, pinDecorations, unfoldedRunField, type CommentPin, type PinEvents, type PlacedPin } from "./note-editor-comment-pins.ts";
 import { commentMarginTheme } from "./note-editor-comment-theme.ts";
 import { TaskIdMarker, remoteLoad, restoreMarkers, setTaskIds, taskIdsField } from "./note-line-markers.ts";
-
-/** A comment's pin: its author's initials (and photo, when they have one), their colour and the initials', and its name for screen readers. */
-export type CommentPin = { initials: string; color: string; ink: string; photo: string | null; label: string };
 
 /** The comments that exist (not deleted), so only their lines show a pin; set from the comments list. */
 const setKnownComments = StateEffect.define<ReadonlyMap<number, CommentPin>>();
@@ -164,64 +162,6 @@ export function pendingAnchor(state: EditorState): number | null {
   return state.field(pendingAnchorField)?.pos ?? null;
 }
 
-type PinEvents = Pick<CommentEditorOptions, "onOpenComment" | "onPinHover">;
-
-/**
- * A comment's pin, in the margin right of its line (left of it on a phone): a rounded drop with its
- * author's initials or photo. `id` null is the pin of the comment being written. It handles its own
- * clicks, so a click on it never moves the cursor.
- */
-class PinWidget extends WidgetType {
-  readonly id: number | null;
-  readonly pin: CommentPin;
-  readonly open: boolean;
-  readonly events: PinEvents;
-  constructor(id: number | null, pin: CommentPin, open: boolean, events: PinEvents) {
-    super();
-    this.id = id;
-    this.pin = pin;
-    this.open = open;
-    this.events = events;
-  }
-  override eq(other: PinWidget): boolean {
-    const a = this.pin;
-    const b = other.pin;
-    const samePin = a.initials === b.initials && a.color === b.color && a.ink === b.ink && a.photo === b.photo && a.label === b.label;
-    return other.id === this.id && other.open === this.open && samePin;
-  }
-  toDOM(): HTMLElement {
-    const el = document.createElement("span");
-    el.className = `cm-comment-pin${this.open ? " cm-comment-pin-open" : ""}${this.id === null ? " cm-comment-pin-draft" : ""}`;
-    el.style.setProperty("--pin", this.pin.color);
-    el.style.setProperty("--pin-ink", this.pin.ink);
-    // Drawn from an attribute, so the line's text stays the line's.
-    el.dataset["initials"] = this.pin.initials;
-    if (this.pin.photo) {
-      const img = document.createElement("img");
-      img.alt = "";
-      img.src = this.pin.photo;
-      img.addEventListener("error", () => img.remove());
-      el.append(img);
-    }
-    const id = this.id;
-    if (id === null) {
-      el.setAttribute("aria-hidden", "true");
-      return el;
-    }
-    el.dataset["commentId"] = String(id);
-    el.setAttribute("role", "button");
-    el.setAttribute("aria-label", this.pin.label);
-    el.addEventListener("mousedown", (event) => event.preventDefault());
-    el.addEventListener("click", () => this.events.onOpenComment(id));
-    el.addEventListener("mouseenter", () => this.events.onPinHover(id));
-    el.addEventListener("mouseleave", () => this.events.onPinHover(null));
-    return el;
-  }
-  override ignoreEvent(): boolean {
-    return true;
-  }
-}
-
 /**
  * The lines without a comment that can take one, in comment mode, with the cursor's (where Enter
  * comments) marked; outside it, only the line whose comment is being written (⌥⌘M).
@@ -274,13 +214,14 @@ function activeLine(state: EditorState, from: number): Range<Decoration>[] {
 
 /** Each commented line's pin, the lines that can take a comment (in comment mode), and the one being commented. */
 function commentDecorations(opts: CommentEditorOptions): Extension {
-  return EditorView.decorations.compute([taskIdsField, knownCommentsField, openCommentField, pendingAnchorField, commentableField, commentModeField, "selection"], (state) => {
+  return EditorView.decorations.compute([taskIdsField, knownCommentsField, openCommentField, unfoldedRunField, pendingAnchorField, commentableField, commentModeField, "selection"], (state) => {
     const known = state.field(knownCommentsField);
     const openId = state.field(openCommentField);
     const pending = state.field(pendingAnchorField);
     const pendingLine = pending === null ? null : state.doc.lineAt(pending.pos).number;
     const decos: Range<Decoration>[] = [];
     const commented = new Set<number>();
+    const pins: PlacedPin[] = [];
     state.field(taskIdsField).between(0, state.doc.length, (from, _to, marker) => {
       const line = state.doc.lineAt(from);
       if (isDeletedComment(state, marker.id)) return;
@@ -289,13 +230,13 @@ function commentDecorations(opts: CommentEditorOptions): Extension {
       const pin = id === null ? undefined : known?.get(id);
       if (id === null || !pin) return;
       decos.push(Decoration.line({ class: "cm-comment-line", attributes: { "data-comment-id": String(id) } }).range(line.from));
-      decos.push(Decoration.widget({ widget: new PinWidget(id, pin, id === openId, opts), side: -1 }).range(line.from));
+      pins.push({ id, pin, from: line.from, line: line.number });
       if (id === openId) decos.push(...activeLine(state, line.from));
     });
-    decos.push(...offerDecorations(state, commented, pendingLine));
+    decos.push(...pinDecorations(state, pins, openId, opts), ...offerDecorations(state, commented, pendingLine));
     if (pendingLine !== null && pending?.inline) {
       const from = state.doc.line(pendingLine).from;
-      decos.push(Decoration.widget({ widget: new PinWidget(null, opts.myPin, true, opts), side: -1 }).range(from), ...activeLine(state, from));
+      decos.push(Decoration.widget({ widget: new PinWidget(null, opts.myPin, { open: true, step: false, run: null }, opts), side: -1 }).range(from), ...activeLine(state, from));
     }
     return Decoration.set(decos, true);
   });
@@ -324,7 +265,7 @@ const restoreOnUndo = invertedEffects.of((tr) => {
 });
 
 /** The fields every note state carries for comments (see createNoteState). */
-export const commentFields: Extension = [knownCommentsField, openCommentField, hoverLineField, pendingAnchorField, commentableField, commentModeField, restoreOnUndo];
+export const commentFields: Extension = [knownCommentsField, openCommentField, unfoldedRunField, hoverLineField, pendingAnchorField, commentableField, commentModeField, restoreOnUndo];
 
 /** Whether `tr` was a local edit (not a load, undo or redo) that left a known comment without its line. */
 function loosensComment(tr: Transaction): boolean {
@@ -334,11 +275,7 @@ function loosensComment(tr: Transaction): boolean {
   return loosenedBy(tr).some((m) => known?.has(Number(m.id.slice(1))) === true);
 }
 
-export type CommentEditorOptions = {
-  /** A comment's pin was clicked (or its line, in comment mode): open its card. */
-  onOpenComment: (id: number) => void;
-  /** The pointer went over a comment's pin (null: off it). */
-  onPinHover: (id: number | null) => void;
+export type CommentEditorOptions = PinEvents & {
   /** A line was clicked in comment mode: write a comment for the line at `pos` (or open its comment). */
   onComposeAt: (pos: number) => void;
   /** Mod-Alt-M: comment the line the cursor is on (or open its comment). */

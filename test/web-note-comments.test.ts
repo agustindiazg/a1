@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { history, redo, undo } from "@codemirror/commands";
 import type { EditorState, Transaction, TransactionSpec } from "@codemirror/state";
 import { createNoteState } from "../web/src/lib/note-editor.ts";
-import { anchorCommentSpec, commentLineOf, commentTargetAt, detachCommentSpec, knownCommentsSpec, pendingAnchor, pendingAnchorSpec, type CommentPin } from "../web/src/lib/note-editor-comments.ts";
+import { anchorCommentSpec, commentLineOf, commentTargetAt, detachCommentSpec, knownCommentsSpec, pendingAnchor, pendingAnchorSpec } from "../web/src/lib/note-editor-comments.ts";
+import { PinWidget, pinDecorations, unfoldRunSpec, type CommentPin, type PinEvents } from "../web/src/lib/note-editor-comment-pins.ts";
 import { serializeNote } from "../web/src/lib/note-line-markers.ts";
-import { anchorLabel, copyableComment, noteCommentGroups } from "../web/src/lib/note-comments.ts";
+import { anchorLabel, commentRuns, copyableComment, noteCommentGroups } from "../web/src/lib/note-comments.ts";
 import type { NoteComment } from "../shared/types.ts";
 
 const comment = (id: number, body = `comment ${id}`): NoteComment => ({
@@ -103,4 +104,25 @@ test("joining a commented line into the one above leaves its comment loose, and 
   assert.equal(serializeNote(fromStart), "Intro\nOutro");
   const typo = state.update({ changes: { from: lineStart(state, 2), to: lineStart(state, 2) + 1, insert: "p" } }).state;
   assert.equal(serializeNote(typo), "Intro\npayload here ^c5\nOutro");
+});
+
+test("pins on consecutive lines zigzag, and from three on fold into one that opens while pointed at or while one is open", () => {
+  assert.deepEqual(commentRuns([1, 2, 3, 5, 7, 8].map((line) => ({ line }))).map((r) => r.map((p) => p.line)), [[1, 2, 3], [5], [7, 8]]);
+
+  const pin: CommentPin = { initials: "AL", color: "#000", ink: "#fff", photo: null, label: "Ada" };
+  const events: PinEvents = { onOpenComment: () => {}, onPinHover: () => {}, onRunHover: () => {}, runLabel: (n) => `${n}` };
+  let state = createNoteState("a ^c1\nb ^c2\nc ^c3\n\nd ^c4\ne ^c5");
+  const placed = [1, 2, 3, 5, 6].map((line, i) => ({ id: i + 1, pin, from: lineStart(state, line), line }));
+  const shown = (openId: number | null) =>
+    pinDecorations(state, placed, openId, events).map((d) => {
+      const widget: unknown = d.value.spec.widget;
+      if (widget instanceof PinWidget) return widget.look.step ? "pin→" : "pin";
+      return widget === undefined ? "rail" : "run";
+    });
+  // Folded: one capsule and its rail; the pair zigzags.
+  assert.deepEqual(shown(null), ["run", "rail", "rail", "rail", "pin", "pin→"]);
+  // Open (pointed at, or one of its comments open): its pins zigzag, over its capsule.
+  assert.deepEqual(shown(2), ["run", "pin", "pin→", "pin", "pin", "pin→"]);
+  state = state.update(unfoldRunSpec(1)).state;
+  assert.deepEqual(shown(null), ["run", "pin", "pin→", "pin", "pin", "pin→"]);
 });

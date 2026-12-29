@@ -274,3 +274,38 @@ test("a comment is sent from its form's button, and its card shows its actions o
   await composer.getByRole("button", { name: "Add comment" }).click();
   await expect(line).toHaveAttribute("data-comment-id", /\d+/);
 });
+
+test("pins on consecutive lines zigzag; from three on they fold into one, which opens while pointed at, and its cards step through them", async ({ signedInPage: page }) => {
+  await newNote(page, "goes here\nanother\nmore\n\nRun migrations\nCheck logs");
+  const card = page.locator('[data-comment-float="card"]');
+  const composer = page.locator('[data-comment-float="composer"]');
+  await page.locator("[data-comment-mode-toggle]").click();
+  for (const [text, body] of [["goes here", "One"], ["another", "Two"], ["more", "Three"], ["Run migrations", "Four"], ["Check logs", "Five"]] as const) {
+    await page.locator(".cm-line", { hasText: text }).click();
+    await composer.getByRole("textbox").fill(body);
+    await composer.getByRole("button", { name: "Add comment" }).click();
+    await expect(page.locator(".cm-line", { hasText: text })).toHaveAttribute("data-comment-id", /\d+/);
+  }
+  await page.keyboard.press("Escape");
+
+  // The three fold into one; the pair stays, its second pin moved toward the text.
+  const run = page.getByRole("button", { name: "3 comments on these lines" });
+  await expect(run).toBeVisible();
+  await expect(page.locator(".cm-comment-pin[data-comment-id]")).toHaveCount(2);
+  await expect(page.locator(".cm-comment-pin-step")).toHaveCount(1);
+
+  // Pointed at, it opens into its pins; away from it, it folds again.
+  await run.hover();
+  await expect(page.locator(".cm-comment-pin[data-comment-id]")).toHaveCount(5);
+  await page.mouse.move(5, 5);
+  await expect(page.locator(".cm-comment-pin[data-comment-id]")).toHaveCount(2);
+
+  // A click opens the first comment's card, which steps through the run; it stays open meanwhile.
+  await run.click();
+  await expect(card).toContainText("One");
+  await expect(card).toContainText("1 of 3 on these lines");
+  await card.getByRole("button", { name: "Next comment" }).click();
+  await expect(card).toContainText("Two");
+  await expect(page.locator(".cm-comment-pin-open")).toHaveCount(1);
+  await expect(page.locator(".cm-comment-pin[data-comment-id]")).toHaveCount(5);
+});

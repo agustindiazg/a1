@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { XIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react";
 import {
   CommentActions,
   CommentComposeField,
@@ -13,9 +13,13 @@ import { fieldLabel } from "@/components/NoteCommentsPanel";
 import type { NoteCommentActions } from "@/components/useNoteComments";
 import { Button } from "@/components/ui/button";
 import { formatRelativeTime } from "@/lib/dates";
-import { t, useLocale } from "@/lib/i18n";
+import { t, tf, useLocale } from "@/lib/i18n";
+import { commentRuns } from "@/lib/note-comments";
 import { useStore } from "@/lib/store";
 import type { NoteComment } from "../../../shared/types.ts";
+
+/** A comment on a line: its line (1-based). */
+type Anchored = { comment: NoteComment; line: number };
 
 // Raised above the text, which matters most in dark mode: an elevated surface, a rim and a deep shadow.
 const cardShell = "overflow-hidden rounded-xl border border-[var(--comment-border)] bg-[var(--app-surface-elevated)]";
@@ -63,6 +67,13 @@ function leftOf(col: DOMRect, pin: DOMRect, [w, h]: Size, textRight: number): Sp
   return { left: clampX(col, w, pin.right - col.left - w), top: pin.top - col.top - h - 8, origin: "right bottom" };
 }
 
+/** The pin's box widened to the left over the pins beside it (a run's zigzag), so a preview `h` tall left of it covers none. */
+function clearOf(pin: DOMRect, h: number, others: DOMRect[]): DOMRect {
+  const top = pin.top - 6;
+  const left = Math.min(pin.left, ...others.filter((o) => o.top < top + h && o.bottom > top).map((o) => o.left));
+  return new DOMRect(left, pin.top, pin.right - left, pin.height);
+}
+
 /** Where the text of the pin's line ends, on its rows (the pin itself aside). */
 function textRightOf(pin: Element): number {
   const line = pin.closest(".cm-line");
@@ -94,7 +105,7 @@ function Floating({ column, pin, layout, side, width, kind, children }: Floating
       const others = [...col.querySelectorAll(".cm-comment-pin")]
         .filter((o) => o !== target)
         .map((o) => o.getBoundingClientRect());
-      const spot = side === "left" ? leftOf(c, p, [w, h], textRightOf(target)) : below(c, p, [w, h], others);
+      const spot = side === "left" ? leftOf(c, clearOf(p, h, others), [w, h], textRightOf(target)) : below(c, p, [w, h], others);
       el.style.left = `${spot.left}px`;
       el.style.top = `${spot.top}px`;
       el.style.transformOrigin = spot.origin;
@@ -130,16 +141,47 @@ function Byline({ comment }: { comment: NoteComment }) {
 
 const cardButton = "size-7 text-muted-foreground hover:text-foreground [&_svg]:size-3.5";
 
+/** Where an open comment is among those on the lines next to its own: which, of how many, and the ones before and after. */
+type RunSteps = { n: number; count: number; prev: number | null; next: number | null };
+
+function runStepsOf(anchored: readonly Anchored[], id: number): RunSteps | null {
+  const run = commentRuns(anchored).find((r) => r.some((a) => a.comment.id === id));
+  if (!run || run.length < 2) return null;
+  const k = run.findIndex((a) => a.comment.id === id);
+  return { n: k + 1, count: run.length, prev: run[k - 1]?.comment.id ?? null, next: run[k + 1]?.comment.id ?? null };
+}
+
+/** ‹ › to the comments on the lines next to this one's, like the pins of a run. */
+function RunNav({ steps, onGo }: { steps: RunSteps; onGo: (id: number) => void }) {
+  const locale = useLocale();
+  const { prev, next } = steps;
+  return (
+    <div className="flex items-center justify-between border-t border-[var(--app-pane-border)] px-1.5 py-1 text-[11.5px] text-muted-foreground">
+      <Button variant="ghost" size="icon-sm" className={cardButton} aria-label={t("noteComments.previous", locale)} title={t("noteComments.previous", locale)} disabled={prev === null} onClick={() => prev !== null && onGo(prev)}>
+        <ChevronLeftIcon />
+      </Button>
+      <span>{tf("noteComments.runPosition", { n: steps.n, count: steps.count }, locale)}</span>
+      <Button variant="ghost" size="icon-sm" className={cardButton} aria-label={t("noteComments.next", locale)} title={t("noteComments.next", locale)} disabled={next === null} onClick={() => next !== null && onGo(next)}>
+        <ChevronRightIcon />
+      </Button>
+    </div>
+  );
+}
+
 /** A comment's card, open beside its pin: the whole comment, to read, edit, copy, take off its line or delete. */
 function OpenCard({
   comment,
   noteId,
   act,
+  steps,
+  onGo,
   onClose,
 }: {
   comment: NoteComment;
   noteId: number;
   act: NoteCommentActions;
+  steps: RunSteps | null;
+  onGo: (id: number) => void;
   onClose: () => void;
 }) {
   const locale = useLocale();
@@ -187,6 +229,7 @@ function OpenCard({
           <CommentPreview body={comment.body} />
         )}
       </div>
+      {steps && !editing && <RunNav steps={steps} onGo={onGo} />}
     </div>
   );
 }
@@ -244,16 +287,18 @@ type FloatsProps = {
   column: RefObject<HTMLElement | null>;
   noteId: number;
   comments: NoteComment[] | null;
+  /** The comments on a line, in the order of the text (their runs are the pins' runs). */
+  anchored: readonly Anchored[];
   act: NoteCommentActions;
   /** The comment whose card is open, the one whose pin the pointer is over, and a count bumped when the text moved. */
-  card: { openId: number | null; hovered: number | null; layout: number; close: () => void };
+  card: { openId: number | null; hovered: number | null; layout: number; open: (id: number) => void; close: () => void };
   /** Comment mode is on: pins don't preview while a line is being picked. */
   modeOn: boolean;
   composer: FloatingComposerProps;
 };
 
 /** The cards beside the pins in a note's margin: the open comment, the pointer's preview, the one being written. */
-export function NoteCommentFloats({ column, noteId, comments, act, card, modeOn, composer }: FloatsProps) {
+export function NoteCommentFloats({ column, noteId, comments, anchored, act, card, modeOn, composer }: FloatsProps) {
   const { openId, hovered, layout, close } = card;
   const find = (id: number | null) => (id === null ? undefined : comments?.find((c) => c.id === id));
   const open = find(openId);
@@ -271,7 +316,7 @@ export function NoteCommentFloats({ column, noteId, comments, act, card, modeOn,
           width={320}
           kind="card"
         >
-          <OpenCard comment={open} noteId={noteId} act={act} onClose={close} />
+          <OpenCard comment={open} noteId={noteId} act={act} steps={runStepsOf(anchored, open.id)} onGo={card.open} onClose={close} />
         </Floating>
       )}
       {preview && (
