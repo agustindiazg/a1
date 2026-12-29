@@ -182,19 +182,37 @@ final class A1UITests: XCTestCase {
     editor.typeText("Deploy falló")
     Thread.sleep(forTimeInterval: 1)
 
-    // Writing, the cursor's line shows a 💬 in its margin: it opens a popover right there.
+    // Nothing to comment with until comment mode: then each line that can take one shows a 💬 in its margin.
     let add = app.buttons["note.commentAdd"]
+    XCTAssertFalse(add.exists, "writing, the margin stays empty")
+    if pad {
+      app.buttons["note.commentMode"].tap()
+    } else {
+      app.buttons["Más acciones"].tap()
+      app.buttons["Comentar una línea"].tap()
+    }
+    let bar = app.descendants(matching: .any)["note.commentModeBar"]
+    waitFor(bar)
     waitFor(add)
+    shot("36-note-comment-mode")
     add.tap()
     let field = app.textViews["noteComments.field"]
     waitFor(field)
     field.typeText("{\"error\": \"timeout\"}")
+    // With text in it, a tap outside doesn't close it: only Cancelar or saving does.
+    app.staticTexts["Privada"].tap() // above the keyboard
+    XCTAssertTrue(field.waitForExistence(timeout: 2), "a tap outside keeps what's written")
     shot("37-note-comment-writing")
     app.buttons["noteComments.save"].tap()
-    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    waitFor(app.staticTexts["Comentario agregado · Elegí otra línea"]) // for 2.5 s
+    XCTAssertFalse(field.exists)
     let badge = app.buttons["note.commentBadge"]
     waitFor(badge)
     shot("38-note-comment-badge")
+    // "Listo" goes back to editing: the 💬 stays on its line, the 💬+ go.
+    app.buttons["note.commentModeDone"].tap()
+    XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+    XCTAssertFalse(add.exists)
     Thread.sleep(forTimeInterval: 2) // saved with the note
     XCTAssertFalse((editor.value as? String ?? "").contains("^c"), "comment ids never show in the editor")
 
@@ -205,7 +223,8 @@ final class A1UITests: XCTestCase {
     let payload = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "{\"error\": \"timeout\"}")).firstMatch
     waitFor(payload)
 
-    // The panel writes one too: the cursor's line already has one, so this one has no line.
+    // The panel enters comment mode too, or writes one: the cursor's line already has one, so this one has no line.
+    XCTAssertTrue(app.buttons["noteComments.mode"].exists)
     app.buttons["noteComments.new"].tap()
     waitFor(field)
     field.typeText("Preguntar a ops")

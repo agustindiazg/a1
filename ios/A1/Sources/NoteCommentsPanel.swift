@@ -2,9 +2,9 @@ import A1Kit
 import SwiftUI
 
 /// A note's comments (web: NoteCommentsPanel): Markdown kept beside the text and anchored to one of its
-/// lines, a payload or a log that shouldn't take room in the note. "Agregar un comentario" writes one
-/// for the cursor's line (or none); those on a line come first, in the text's order, then the loose
-/// ones. In the inspector on iPad and Mac (above or below the links), a sheet on iPhone.
+/// lines, a payload or a log that shouldn't take room in the note. "Comentar una línea" enters comment
+/// mode (a tap on a line comments it); "Escribir comentario" writes one for the cursor's line (or none).
+/// Those on a line come first, in the text's order, then the loose ones. In the inspector on iPad and Mac (above or below the links), a sheet on iPhone.
 struct NoteCommentsPanel: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -14,6 +14,9 @@ struct NoteCommentsPanel: View {
   /// The comment whose 💬 was tapped: shown first in view.
   var focused: NoteCommentID?
   var asSheet = false
+  /// Comment mode is on: its row is hidden, and the empty hint says to pick a line.
+  var modeOn = false
+  var enterMode: () -> Void = {}
   var onClose: () -> Void = {}
 
   /// The comment being written in the panel, if one is.
@@ -68,10 +71,16 @@ struct NoteCommentsPanel: View {
             }, onDone: { self.draft = nil })
             .id(draft.id)
           } else {
+            if !modeOn {
+              Button(action: enterMode) {
+                Label("Comentar una línea", systemImage: "plus.bubble")
+              }
+              .accessibilityIdentifier("noteComments.mode")
+            }
             Button {
               draft = NewCommentDraft(line: editor.startCompose().map { NoteCommentGroups.anchorLabel($0.text) })
             } label: {
-              Label("Agregar un comentario", systemImage: "plus.bubble")
+              Label("Escribir comentario", systemImage: "pencil")
             }
             .accessibilityIdentifier("noteComments.new")
           }
@@ -82,7 +91,7 @@ struct NoteCommentsPanel: View {
             Button("No se pudieron cargar los comentarios. Reintentar") { Task { await store.loadNoteComments(noteId) } }
               .buttonStyle(.borderless)
           } else if groups.count == 0 && draft == nil {
-            Text(Self.emptyHint)
+            Text(modeOn ? "Todavía no hay comentarios. Elegí una línea de la nota para agregar el primero." : Self.emptyHint)
           }
         }
 
@@ -108,9 +117,9 @@ struct NoteCommentsPanel: View {
   }
 
   #if os(macOS)
-  private static let emptyHint = "Pasá el mouse por una línea y hacé clic en el 💬 de su margen para guardarle un comentario: un payload, un log, lo que no tenga que ocupar lugar en la nota."
+  private static let emptyHint = "Usá «Comentar una línea» y elegí una línea para guardarle un comentario: un payload, un log, lo que no tenga que ocupar lugar en la nota. ⌥⌘M comenta la línea del cursor."
   #else
-  private static let emptyHint = "Tocá una línea y después el 💬 que aparece en su margen para guardarle un comentario: un payload, un log, lo que no tenga que ocupar lugar en la nota."
+  private static let emptyHint = "Tocá «Comentar una línea» y elegí una línea para guardarle un comentario: un payload, un log, lo que no tenga que ocupar lugar en la nota."
   #endif
 
   private func scroll(_ proxy: ScrollViewProxy) {
@@ -159,6 +168,10 @@ struct CommentComposer: View {
   let editor: NoteEditorModel
   /// Set in the panel: the ✕ beside the line saves it without one.
   var onDropLine: (() -> Void)?
+  /// Saved (before `onDone`): comment mode says so.
+  var onSaved: () -> Void = {}
+  /// Whether something is written: a popover with text isn't closed by a tap outside it.
+  var onWritten: (Bool) -> Void = { _ in }
   let onDone: () -> Void
 
   @State private var text = ""
@@ -182,21 +195,24 @@ struct CommentComposer: View {
         .frame(minHeight: 70, maxHeight: 180)
         .padding(4)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
-        .accessibilityLabel("Comentario")
+        .accessibilityLabel(draft.line.map { $0.isEmpty ? "Comentario" : "Comentario para «\($0)»" } ?? "Comentario")
         .accessibilityIdentifier("noteComments.field")
       if offline {
-        Text("Sin conexión: el comentario se puede guardar cuando vuelva.").font(.footnote).foregroundStyle(.secondary)
+        Text("Sin conexión: vas a poder guardarlo cuando vuelvas a estar en línea.").font(.footnote).foregroundStyle(.secondary)
       }
       if let error {
         Text(error).font(.footnote).foregroundStyle(.red)
       }
       HStack {
+        #if os(macOS)
+        Text("⌘⏎ guarda · Esc cancela").font(.caption).foregroundStyle(.secondary).lineLimit(1).accessibilityHidden(true)
+        #endif
         Spacer()
         Button("Cancelar", role: .cancel, action: cancel)
           .buttonStyle(.borderless)
           .keyboardShortcut(.cancelAction)
         Button { submit() } label: {
-          if busy { ProgressView().controlSize(.small) } else { Text("Agregar") }
+          if busy { ProgressView().controlSize(.small) } else { Text("Agregar comentario") }
         }
         .buttonStyle(.borderedProminent)
         .keyboardShortcut(.return, modifiers: .command)
@@ -207,6 +223,7 @@ struct CommentComposer: View {
     }
     .padding(.vertical, 4)
     .onAppear { focused = true }
+    .onChange(of: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) { _, empty in onWritten(!empty) }
   }
 
   @ViewBuilder private var anchor: some View {
@@ -250,6 +267,7 @@ struct CommentComposer: View {
         if draft.line != nil, !editor.finishCompose(comment.id) {
           nav.show("Se guardó sin línea: la línea cambió mientras tanto. Anclalo desde el panel.")
         }
+        onSaved()
         onDone()
       } catch {
         self.error = (error as? LocalizedError)?.errorDescription ?? "No se pudo guardar."
@@ -386,7 +404,7 @@ private struct CommentEditorSheet: View {
           .accessibilityLabel("Comentario")
           .accessibilityIdentifier("noteComments.field")
         if offline {
-          Text("Sin conexión: el comentario se puede guardar cuando vuelva.").font(.footnote).foregroundStyle(.secondary)
+          Text("Sin conexión: vas a poder guardarlo cuando vuelvas a estar en línea.").font(.footnote).foregroundStyle(.secondary)
         }
         if let error {
           Text(error).font(.footnote).foregroundStyle(.red)
@@ -435,5 +453,74 @@ private struct CommentEditorSheet: View {
         self.error = (error as? LocalizedError)?.errorDescription ?? "No se pudo guardar."
       }
     }
+  }
+}
+
+/// What comment mode's bar says for a moment (web: useModeNotice): a comment was saved, a key was typed
+/// in the read-only text, or the line can't take one.
+struct CommentModeNotice: Equatable {
+  enum Kind { case saved, typing, notHere }
+  let kind: Kind
+  let id = UUID()
+}
+
+/// Comment mode's bar at the bottom of the note (web: CommentModeBar): what to do, or what just happened,
+/// and "Listo" to go back to editing. Esc does the same on the Mac.
+struct CommentModeBar: View {
+  let notice: CommentModeNotice?
+  let onDone: () -> Void
+
+  private var message: String {
+    switch notice?.kind {
+    case .saved: "Comentario agregado · Elegí otra línea"
+    case .typing: "Estás comentando · Esc para editar"
+    case .notHere: "Las tareas, los links y las líneas vacías no llevan comentarios."
+    case nil:
+      #if os(macOS)
+      "Modo comentario · Hacé clic en una línea"
+      #else
+      "Modo comentario · Tocá una línea"
+      #endif
+    }
+  }
+
+  /// Typing or a line that can't take one: the bar nudges, so the message is noticed.
+  @State private var shakes = 0
+
+  var body: some View {
+    HStack(spacing: 12) {
+      Image(systemName: notice?.kind == .saved ? "checkmark.bubble" : "plus.bubble")
+        .foregroundStyle(Color.accentColor)
+        .accessibilityHidden(true)
+      Text(message).font(.subheadline).lineLimit(2)
+      #if os(macOS)
+      if notice == nil {
+        Text("Esc").font(.caption.monospaced()).foregroundStyle(.secondary)
+          .padding(.horizontal, 5).padding(.vertical, 1)
+          .overlay(RoundedRectangle(cornerRadius: 4).stroke(.secondary.opacity(0.5)))
+          .accessibilityHidden(true)
+      }
+      #endif
+      Button("Listo", action: onDone)
+        .font(.subheadline.bold())
+        .accessibilityIdentifier("note.commentModeDone")
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 10)
+    .glassEffect(.regular, in: .capsule)
+    .keyframeAnimator(initialValue: 0.0, trigger: shakes) { view, x in
+      view.offset(x: x)
+    } keyframes: { _ in
+      KeyframeTrack {
+        SpringKeyframe(-6, duration: 0.08)
+        SpringKeyframe(6, duration: 0.08)
+        SpringKeyframe(-3, duration: 0.08)
+        SpringKeyframe(0, duration: 0.12)
+      }
+    }
+    .onChange(of: notice) { _, next in if next?.kind == .typing || next?.kind == .notHere { shakes += 1 } }
+    .animation(.snappy, value: notice)
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("note.commentModeBar")
   }
 }

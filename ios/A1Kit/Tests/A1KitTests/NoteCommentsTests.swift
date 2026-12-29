@@ -56,6 +56,57 @@ import Testing
     #expect(tracker.serialize(text) == "New line\nIntro\n## Deploy ^c8\n- [ ] Ship ^t3")
   }
 
+  /// Applies an edit to the text and the tracker, as the editor's storage does.
+  private struct Editing {
+    var text: String
+    var tracker: LineIdTracker
+    init(_ body: String) { (text, tracker) = LineIdTracker.load(body) }
+    @discardableResult
+    mutating func replace(_ location: Int, _ length: Int, with replacement: String) -> [String] {
+      let old = text as NSString
+      text = old.replacingCharacters(in: NSRange(location: location, length: length), with: replacement)
+      return tracker.edit(location: location, oldLength: length, newLength: (replacement as NSString).length, old: old, new: text as NSString)
+    }
+    var body: String { tracker.serialize(text) }
+  }
+
+  @Test func joiningACommentedLineLeavesItsCommentLooseUntilTheTextIsBack() {
+    var e = Editing("Intro\nPayload here ^c5\nOutro")
+    // Backspace at the start of the commented line, twice: the comment doesn't move to "Intro".
+    #expect(e.replace(5, 1, with: "") == ["c5"])
+    #expect(e.body == "IntroPayload here\nOutro")
+    e.replace(4, 1, with: "")
+    #expect(e.body == "IntrPayload here\nOutro")
+    // Undo puts back both characters at once, and the comment with them.
+    e.replace(4, 0, with: "o\n")
+    #expect(e.body == "Intro\nPayload here ^c5\nOutro")
+
+    // One character at a time works as well (undo step by step, or typing it again).
+    e.replace(5, 1, with: "")
+    e.replace(5, 0, with: "\n")
+    #expect(e.body == "Intro\nPayload here ^c5\nOutro")
+  }
+
+  @Test func deletingACommentedLineDoesNotHandItsCommentToAnotherLine() {
+    var e = Editing("Intro\nPayload here ^c5\nOutro")
+    // From its start through its line break (a selected line): not onto "Outro".
+    #expect(e.replace(6, 13, with: "") == ["c5"])
+    #expect(e.body == "Intro\nOutro")
+    e.replace(6, 0, with: "Payload here\n")
+    #expect(e.body == "Intro\nPayload here ^c5\nOutro")
+    // The lines above it, or a typo in its first letter, leave it where it is.
+    #expect(e.replace(0, 6, with: "").isEmpty)
+    #expect(e.body == "Payload here ^c5\nOutro")
+    e.replace(0, 1, with: "p")
+    #expect(e.body == "payload here ^c5\nOutro")
+  }
+
+  @Test func commentModeOffersTheLinesThatCanTakeAComment() {
+    let (text, tracker) = LineIdTracker.load("Intro\n## Deploy ^c5\n- [ ] Ship ^t3\n\nOutro")
+    // Not the commented heading, the task or the empty line.
+    #expect(tracker.commentableLineStarts(in: text) == [0, (text as NSString).range(of: "Outro").location])
+  }
+
   @Test func thePendingAnchorFollowsEditsAndGoesWithItsLine() {
     var tracker = LineIdTracker()
     tracker.pendingAnchor = 6 // start of "Second" in "First\nSecond"

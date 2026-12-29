@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { EditorState, TransactionSpec } from "@codemirror/state";
+import { history, redo, undo } from "@codemirror/commands";
+import type { EditorState, Transaction, TransactionSpec } from "@codemirror/state";
 import { createNoteState } from "../web/src/lib/note-editor.ts";
 import { anchorCommentSpec, commentLineOf, commentTargetAt, detachCommentSpec, pendingAnchor, pendingAnchorSpec } from "../web/src/lib/note-editor-comments.ts";
 import { serializeNote } from "../web/src/lib/note-line-markers.ts";
@@ -56,4 +57,38 @@ test("where a comment being written goes follows the text typed meanwhile", () =
   assert.equal(serializeNote(state), "New first line\nIntro\nTarget line ^c8");
   state = state.update(pendingAnchorSpec(null)).state;
   assert.equal(pendingAnchor(state), null);
+});
+
+/** Runs an undo or redo command on `state`, as the editor's keys would. */
+function run(state: EditorState, command: typeof undo): EditorState {
+  let next = state;
+  assert.ok(command({ state, dispatch: (tr: Transaction) => (next = tr.state) }));
+  return next;
+}
+
+test("joining a commented line into the one above leaves its comment loose, and undo puts it back", () => {
+  let state = createNoteState("Intro\nPayload here ^c5\nOutro", [history()]);
+  // Backspace at the start of the commented line.
+  const joined = state.update({ changes: { from: lineStart(state, 2) - 1, to: lineStart(state, 2) }, userEvent: "delete.backward" }).state;
+  assert.equal(serializeNote(joined), "IntroPayload here\nOutro", "not moved to the line above");
+  assert.equal(commentLineOf(joined, 5), null);
+
+  state = run(joined, undo);
+  assert.equal(serializeNote(state), "Intro\nPayload here ^c5\nOutro");
+  state = run(state, redo);
+  assert.equal(serializeNote(state), "IntroPayload here\nOutro");
+
+  // Deleting the whole line, or the lines above it, keeps the comment on its own line.
+  state = createNoteState("Intro\nPayload here ^c5\nOutro", [history()]);
+  const above = state.update({ changes: { from: 0, to: lineStart(state, 2) } }).state;
+  assert.equal(serializeNote(above), "Payload here ^c5\nOutro");
+  const whole = state.update({ changes: { from: lineStart(state, 2) - 1, to: lineStart(state, 3) - 1 } }).state;
+  assert.equal(serializeNote(whole), "Intro\nOutro");
+  assert.equal(serializeNote(run(whole, undo)), "Intro\nPayload here ^c5\nOutro");
+  // Deleting it from its start through its line break doesn't hand the comment to the next line;
+  // editing its first characters keeps it.
+  const fromStart = state.update({ changes: { from: lineStart(state, 2), to: lineStart(state, 3) } }).state;
+  assert.equal(serializeNote(fromStart), "Intro\nOutro");
+  const typo = state.update({ changes: { from: lineStart(state, 2), to: lineStart(state, 2) + 1, insert: "p" } }).state;
+  assert.equal(serializeNote(typo), "Intro\npayload here ^c5\nOutro");
 });

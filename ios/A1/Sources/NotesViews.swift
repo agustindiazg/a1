@@ -596,6 +596,11 @@ struct NoteDetailView: View {
   /// The comment being written under its line (a popover beside its 💬), and where that 💬 is.
   @State private var inlineDraft: NewCommentDraft?
   @State private var inlineAnchor: CGRect = .zero
+  /// The popover's comment has text: only Cancelar (Esc) or saving closes it, not a tap outside.
+  @State private var inlineWritten = false
+  /// Comment mode (web: useCommentMode): the text is read-only, and a tap (click) on a line comments it.
+  @State private var commentMode = false
+  @State private var modeNotice: CommentModeNotice?
   #if os(iOS)
   @Environment(\.horizontalSizeClass) private var sizeClass
   #endif
@@ -625,10 +630,14 @@ struct NoteDetailView: View {
   }
 
   /// A 💬 in the margin of the line at `offset`, or ⌥⌘M for the cursor's (nil): opens the line's
-  /// comment, or a popover beside the 💬 to write one. A line that can't take one opens the panel.
+  /// comment, or a popover beside the 💬 to write one. A line that can't take one says which can.
   private func composeInline(at offset: Int?) {
     guard let here = editor.lineTarget(at: offset) else { return }
     if let id = here.commentId { return openComment(id) }
+    guard here.canComment else {
+      if commentMode { return modeNotice = .init(kind: .notHere) }
+      return nav.show("Las tareas, los links y las líneas vacías no llevan comentarios.")
+    }
     guard let target = editor.startCompose(at: offset), let rect = editor.pendingMarginRect() else {
       focusedComment = nil
       commentsShown.wrappedValue = true
@@ -636,6 +645,27 @@ struct NoteDetailView: View {
     }
     inlineAnchor = rect
     inlineDraft = NewCommentDraft(line: NoteCommentGroups.anchorLabel(target.text))
+  }
+
+  /// Entering comment mode shows what's already there: the docked panel opens when the note has
+  /// comments (a sheet would cover the text, so it closes). Leaving it goes back to editing.
+  private func setCommentMode(_ on: Bool) {
+    guard on != commentMode else { return }
+    commentMode = on
+    editor.commentMode = on
+    modeNotice = nil
+    guard on else { return }
+    titleFocused = false
+    if linksSheetMode {
+      linksSheet = false
+      commentsSheet = false
+    } else if !(store.noteComments[noteId] ?? []).isEmpty {
+      commentsDocked = true
+    }
+  }
+
+  private var modeBarHidden: Bool {
+    !commentMode || inlineDraft != nil || linksSheet || commentsSheet
   }
 
   var body: some View {
@@ -681,12 +711,16 @@ struct NoteDetailView: View {
             .padding(.horizontal, -NoteNSTextView.margin)
             #endif
             .popover(item: $inlineDraft, attachmentAnchor: .rect(.rect(inlineAnchor)), arrowEdge: .top) { draft in
-              CommentComposer(draft: draft, noteId: noteId, editor: editor, onDone: { inlineDraft = nil })
+              CommentComposer(draft: draft, noteId: noteId, editor: editor, onSaved: {
+                if commentMode { modeNotice = .init(kind: .saved) }
+              }, onWritten: { inlineWritten = $0 }, onDone: { inlineDraft = nil })
                 .padding(12)
                 .frame(width: 340)
                 .presentationCompactAdaptation(.popover)
+                .interactiveDismissDisabled(inlineWritten)
             }
             .onChange(of: inlineDraft?.id) { old, new in
+              inlineWritten = false
               // Dismissed without saving (a click outside): it forgets its line.
               if old != nil, new == nil { editor.cancelCompose() }
             }
@@ -695,6 +729,14 @@ struct NoteDetailView: View {
         .padding(.top, 8)
         .frame(maxWidth: 760, alignment: .leading)
         .frame(maxWidth: .infinity)
+        .overlay(alignment: .bottom) {
+          if !modeBarHidden {
+            CommentModeBar(notice: modeNotice) { setCommentMode(false) }
+              .padding(.bottom, 12)
+              .transition(.move(edge: .bottom).combined(with: .opacity))
+          }
+        }
+        .animation(.snappy, value: modeBarHidden)
       } else {
         ProgressView()
       }
@@ -719,6 +761,17 @@ struct NoteDetailView: View {
         .accessibilityLabel(commentCount > 0 ? "Comentarios (\(commentCount))" : "Comentarios")
         .accessibilityIdentifier("note.comments")
 
+        // A toolbar button beside the panels on iPad and Mac; on an iPhone, in ⋯ and the comments sheet.
+        if !linksSheetMode {
+          Button { setCommentMode(!commentMode) } label: {
+            Image(systemName: commentMode ? "plus.bubble.fill" : "plus.bubble")
+          }
+          .disabled(loaded == nil)
+          .help(commentMode ? "Volver a editar" : "Comentar una línea")
+          .accessibilityLabel(commentMode ? "Volver a editar" : "Comentar una línea")
+          .accessibilityIdentifier("note.commentMode")
+        }
+
         let linkCount = groups.count
         Button { linksShown.wrappedValue.toggle() } label: {
           HStack(spacing: 3) {
@@ -732,6 +785,10 @@ struct NoteDetailView: View {
         .accessibilityIdentifier("note.links")
 
         Menu {
+          if linksSheetMode {
+            Button(commentMode ? "Volver a editar" : "Comentar una línea", systemImage: "plus.bubble") { setCommentMode(!commentMode) }
+              .disabled(loaded == nil)
+          }
           Button("Comentar esta línea", systemImage: "text.bubble") { composeInline(at: nil) }
             .keyboardShortcut("m", modifiers: [.command, .option])
             .disabled(loaded == nil)
@@ -759,7 +816,11 @@ struct NoteDetailView: View {
       VStack(spacing: 0) {
         if linksDocked { NoteLinksPanel(noteId: noteId, groups: groups) }
         if linksDocked && commentsDocked { Divider() }
-        if commentsDocked { NoteCommentsPanel(noteId: noteId, groups: comments, editor: editor, focused: focusedComment) }
+        if commentsDocked {
+          NoteCommentsPanel(noteId: noteId, groups: comments, editor: editor, focused: focusedComment, modeOn: commentMode, enterMode: {
+            setCommentMode(true)
+          })
+        }
       }
       .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
     }
@@ -768,8 +829,19 @@ struct NoteDetailView: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
+    // The comment brought into view stands out for a moment, then reads like the others.
+    .task(id: modeNotice?.id) {
+      guard modeNotice != nil, (try? await Task.sleep(for: .seconds(2.5))) != nil else { return }
+      modeNotice = nil
+    }
+    .task(id: focusedComment) {
+      guard focusedComment != nil, (try? await Task.sleep(for: .seconds(2.5))) != nil else { return }
+      focusedComment = nil
+    }
     .sheet(isPresented: $commentsSheet, onDismiss: { focusedComment = nil }) {
-      NoteCommentsPanel(noteId: noteId, groups: comments, editor: editor, focused: focusedComment, asSheet: true) { commentsSheet = false }
+      NoteCommentsPanel(noteId: noteId, groups: comments, editor: editor, focused: focusedComment, asSheet: true, modeOn: commentMode, enterMode: {
+        setCommentMode(true)
+      }) { commentsSheet = false }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
@@ -805,6 +877,7 @@ struct NoteDetailView: View {
       if gone && loaded != nil { nav.close(note: noteId) }
     }
     .onDisappear {
+      setCommentMode(false)
       store.closeNoteComments(noteId)
       bodyRefresh?.cancel()
       let sync = self.sync
@@ -891,6 +964,11 @@ struct NoteDetailView: View {
       }
       editor.onOpenComment = { openComment($0) }
       editor.onComposeAt = { composeInline(at: $0) }
+      editor.onLeaveMode = { setCommentMode(false) }
+      editor.onTypeInMode = { modeNotice = .init(kind: .typing) }
+      editor.onCommentsLoosened = { [editor, nav] in
+        nav.show("El comentario quedó sin línea.", actionTitle: "Deshacer") { editor.undo() }
+      }
       bodyText = note.body
       loaded = note
     } catch {

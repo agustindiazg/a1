@@ -1,11 +1,13 @@
 // Comments in the note editor: a `c` marker on a line (see note-line-markers.ts), a 💬 in the left
-// margin of each commented line (and of a line that can take one, on hover), and the comment being
-// written, right under its line.
+// margin of each commented line, comment mode (a click or Enter on a line comments it), and the
+// comment being written, right under its line.
 
-import { MapMode, StateEffect, StateField, type EditorState, type Extension, type Range, type RangeSet, type TransactionSpec } from "@codemirror/state";
+import { invertedEffects } from "@codemirror/commands";
+import { MapMode, Prec, StateEffect, StateField, type EditorState, type Extension, type Range, type RangeSet, type Transaction, type TransactionSpec } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import { commentableLines, type LineId } from "../../../shared/note-lines.ts";
-import { TaskIdMarker, setTaskIds, taskIdsField } from "./note-line-markers.ts";
+import { commentMarginTheme } from "./note-editor-comment-theme.ts";
+import { TaskIdMarker, remoteLoad, restoreMarkers, setTaskIds, taskIdsField } from "./note-line-markers.ts";
 
 /** The comments that exist (not deleted), so only their lines show a 💬; set from the comments list. */
 const setKnownComments = StateEffect.define<ReadonlySet<number>>();
@@ -17,6 +19,31 @@ const knownCommentsField = StateField.define<ReadonlySet<number>>({
     return value;
   },
 });
+
+/**
+ * Comment mode: the text is read-only, the pointer is a 💬 and clicking (tapping) a line, or Enter on
+ * the cursor's, writes a comment for it. Off, the editor shows only the comments there are. On a
+ * touch screen (`touch`) the text isn't even focusable, so a tap doesn't bring up the keyboard.
+ */
+type CommentMode = { on: boolean; touch: boolean };
+
+const setCommentMode = StateEffect.define<CommentMode>();
+
+export const commentModeField = StateField.define<CommentMode>({
+  create: () => ({ on: false, touch: false }),
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setCommentMode)) return e.value;
+    return value;
+  },
+});
+
+export function commentModeSpec(on: boolean, touch = false): TransactionSpec {
+  return { effects: setCommentMode.of({ on, touch }) };
+}
+
+function inCommentMode(state: EditorState): boolean {
+  return state.field(commentModeField).on;
+}
 
 /**
  * Where a comment being written will be anchored: a position that follows edits made meanwhile, and
@@ -123,13 +150,28 @@ class ComposerWidget extends WidgetType {
   }
 }
 
-/** Marks each line for its 💬: commented, able to take a comment, the cursor's, the one being commented. */
+/**
+ * The lines without a comment that can take one, in comment mode, with the cursor's (where Enter
+ * comments) marked; outside it, only the line whose comment is being written (⌥⌘M) shows where it goes.
+ */
+function offerDecorations(state: EditorState, commented: ReadonlySet<number>, pendingLine: number | null): Range<Decoration>[] {
+  const offering = inCommentMode(state);
+  const cursorLine = state.doc.lineAt(state.selection.main.head).number;
+  const decos: Range<Decoration>[] = [];
+  for (const n of state.field(commentableField)) {
+    if (commented.has(n) || (!offering && n !== pendingLine)) continue;
+    const cls = n === pendingLine ? "cm-commentable cm-comment-pending" : offering && n === cursorLine ? "cm-commentable cm-comment-target" : "cm-commentable";
+    decos.push(Decoration.line({ class: cls }).range(state.doc.line(n).from));
+  }
+  return decos;
+}
+
+/** Marks each line for its 💬: commented, able to take a comment (in comment mode), the one being commented. */
 function commentDecorations(composerHost: HTMLElement): Extension {
-  return EditorView.decorations.compute([taskIdsField, knownCommentsField, pendingAnchorField, commentableField, "selection"], (state) => {
+  return EditorView.decorations.compute([taskIdsField, knownCommentsField, pendingAnchorField, commentableField, commentModeField, "selection"], (state) => {
     const known = state.field(knownCommentsField);
     const pending = state.field(pendingAnchorField);
     const pendingLine = pending === null ? null : state.doc.lineAt(pending.pos).number;
-    const cursorLine = state.doc.lineAt(state.selection.main.head).number;
     const decos: Range<Decoration>[] = [];
     const commented = new Set<number>();
     state.field(taskIdsField).between(0, state.doc.length, (from, _to, marker) => {
@@ -139,20 +181,44 @@ function commentDecorations(composerHost: HTMLElement): Extension {
       if (id === null || !known.has(id)) return;
       decos.push(Decoration.line({ class: "cm-comment-line", attributes: { "data-comment-id": String(id) } }).range(line.from));
     });
-    if (!state.readOnly) {
-      for (const n of state.field(commentableField)) {
-        if (commented.has(n)) continue;
-        const cls = ["cm-commentable", n === cursorLine && "cm-comment-cursor", n === pendingLine && "cm-comment-pending"].filter(Boolean).join(" ");
-        decos.push(Decoration.line({ class: cls }).range(state.doc.line(n).from));
-      }
-    }
+    decos.push(...offerDecorations(state, commented, pendingLine));
     if (pendingLine !== null && pending?.inline) decos.push(Decoration.widget({ widget: new ComposerWidget(composerHost), block: true, side: 1 }).range(state.doc.line(pendingLine).to));
     return Decoration.set(decos, true);
   });
 }
 
+function commentMarkers(state: EditorState): Map<LineId, number> {
+  const found = new Map<LineId, number>();
+  state.field(taskIdsField).between(0, state.doc.length, (from, _to, marker) => {
+    if (marker.id.startsWith("c")) found.set(marker.id, from);
+  });
+  return found;
+}
+
+/** The comments `tr` took off their line by deleting it or joining it into another, with where they were. */
+function loosenedBy(tr: Transaction): { id: LineId; pos: number }[] {
+  if (!tr.docChanged) return [];
+  const after = commentMarkers(tr.state);
+  return [...commentMarkers(tr.startState)].filter(([id]) => !after.has(id)).map(([id, pos]) => ({ id, pos }));
+}
+
+/** Undoing the edit puts the comments it took off their lines back on them. */
+const restoreOnUndo = invertedEffects.of((tr) => {
+  if (tr.effects.some((e) => e.is(setTaskIds))) return [];
+  const loosened = loosenedBy(tr);
+  return loosened.length ? [restoreMarkers.of(loosened)] : [];
+});
+
 /** The fields every note state carries for comments (see createNoteState). */
-export const commentFields: Extension = [knownCommentsField, pendingAnchorField, commentableField];
+export const commentFields: Extension = [knownCommentsField, pendingAnchorField, commentableField, commentModeField, restoreOnUndo];
+
+/** Whether `tr` was a local edit (not a load, undo or redo) that left a known comment without its line. */
+function loosensComment(tr: Transaction): boolean {
+  if (tr.annotation(remoteLoad) || tr.isUserEvent("undo") || tr.isUserEvent("redo")) return false;
+  if (tr.effects.some((e) => e.is(setTaskIds))) return false;
+  const known = tr.startState.field(knownCommentsField);
+  return loosenedBy(tr).some((m) => known.has(Number(m.id.slice(1))));
+}
 
 export type CommentEditorOptions = {
   /** The 💬 in the margin of a commented line was clicked. */
@@ -163,6 +229,12 @@ export type CommentEditorOptions = {
   onCommentLine: () => void;
   /** The cursor moved to another line, or the line changed what it can take. */
   onTargetChange: (target: CommentTarget) => void;
+  /** An edit deleted a commented line or joined it into another, so its comment is loose now. */
+  onCommentsLoosened: () => void;
+  /** A key that would edit the text was pressed in comment mode, where the text is read-only. */
+  onTypeInMode: () => void;
+  /** Tells screen readers how comment mode works, while it's on. */
+  modeDescription: string;
   /** Where the form for the comment being written is rendered; the editor puts it under its line. */
   composerHost: HTMLElement;
 };
@@ -178,6 +250,55 @@ function marginLine(event: MouseEvent): HTMLElement | null {
   return line;
 }
 
+function inComposer(event: Event): boolean {
+  return event.target instanceof Element && event.target.closest(".cm-comment-composer") !== null;
+}
+
+/** In comment mode a click on a line writes a comment for it (or opens its comment), not moves the cursor. */
+function commentModeClick(event: MouseEvent, view: EditorView, opts: CommentEditorOptions): boolean {
+  if (!inCommentMode(view.state) || inComposer(event)) return false;
+  event.preventDefault();
+  const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+  if (pos !== null) opts.onComposeAt(pos);
+  return true;
+}
+
+/** Keys that would change the text (the text is read-only in comment mode). */
+function edits(event: KeyboardEvent): boolean {
+  if (event.metaKey || event.ctrlKey) return false;
+  return event.key.length === 1 || event.key === "Backspace" || event.key === "Delete";
+}
+
+/** Comment mode on a keyboard: Enter comments the cursor's line; typing says the text is read-only. */
+const commentModeKeys = (opts: CommentEditorOptions) =>
+  Prec.highest(
+    EditorView.domEventHandlers({
+      keydown(event, view) {
+        if (!inCommentMode(view.state) || inComposer(event)) return false;
+        if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+          event.preventDefault();
+          opts.onCommentLine();
+          return true;
+        }
+        if (!edits(event)) return false;
+        event.preventDefault();
+        opts.onTypeInMode();
+        return true;
+      },
+    }),
+  );
+
+/** The editor's classes in comment mode, and what it tells screen readers. */
+function commentModeAttributes(opts: CommentEditorOptions): Extension {
+  return [
+    EditorView.editorAttributes.compute([commentModeField, pendingAnchorField], (state): Record<string, string> => {
+      if (!inCommentMode(state)) return {};
+      return { class: state.field(pendingAnchorField) ? "cm-comment-mode cm-comment-composing" : "cm-comment-mode" };
+    }),
+    EditorView.contentAttributes.compute([commentModeField], (state): Record<string, string> => (inCommentMode(state) ? { "aria-description": opts.modeDescription } : {})),
+  ];
+}
+
 /** The editor side of comments: the 💬 in the margin, its clicks, the shortcut and the cursor's target. */
 export function commentEditing(opts: CommentEditorOptions): Extension {
   let lastTarget: CommentTarget | null = null;
@@ -191,20 +312,25 @@ export function commentEditing(opts: CommentEditorOptions): Extension {
         },
       },
     ]),
+    commentModeKeys(opts),
     commentDecorations(opts.composerHost),
-    marginTheme,
+    commentMarginTheme,
+    commentModeAttributes(opts),
     EditorView.domEventHandlers({
       mousedown(event, view) {
         const line = marginLine(event);
-        if (!line) return false;
-        event.preventDefault();
-        const id = line.dataset["commentId"];
-        if (id) opts.onOpenComment(Number(id));
-        else opts.onComposeAt(view.posAtDOM(line, 0));
-        return true;
+        if (line) {
+          event.preventDefault();
+          const id = line.dataset["commentId"];
+          if (id) opts.onOpenComment(Number(id));
+          else opts.onComposeAt(view.posAtDOM(line, 0));
+          return true;
+        }
+        return commentModeClick(event, view, opts);
       },
     }),
     EditorView.updateListener.of((u) => {
+      if (u.docChanged && u.transactions.some(loosensComment)) opts.onCommentsLoosened();
       // The first update reports where the cursor starts; later ones only when the line might differ.
       if (lastTarget && !u.docChanged && !u.selectionSet && !u.transactions.some((tr) => tr.effects.some((e) => e.is(setTaskIds)))) return;
       const next = commentTargetAt(u.state, u.state.selection.main.head);
@@ -213,42 +339,3 @@ export function commentEditing(opts: CommentEditorOptions): Extension {
     }),
   ];
 }
-
-// lucide "message-square-text" and "message-square-plus", as masks so they take the tint.
-const svg = (paths: string) =>
-  `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'/%3E${paths}%3C/svg%3E")`;
-const textIcon = svg("%3Cpath d='M13 8H7'/%3E%3Cpath d='M17 12H7'/%3E");
-const plusIcon = svg("%3Cpath d='M12 7v6'/%3E%3Cpath d='M9 10h6'/%3E");
-
-const muted = "color-mix(in oklab, var(--color-muted-foreground) 70%, transparent)";
-const tint = "var(--app-tint, #2563eb)";
-
-const marginTheme = EditorView.theme({
-  ".cm-comment-line, .cm-commentable": { position: "relative" },
-  // The 💬 sits in a strip that fills the margin up to the text and the line's whole height, so
-  // the pointer never leaves the line on its way from the text to the icon.
-  ".cm-comment-line::before, .cm-commentable::before": {
-    content: '""',
-    position: "absolute",
-    left: "-36px",
-    width: "36px",
-    height: "1lh",
-    cursor: "pointer",
-    maskRepeat: "no-repeat",
-    maskSize: "16px 16px",
-    maskPosition: "10px 50%",
-  },
-  ".cm-comment-line::before": { backgroundColor: tint, opacity: "0.8", maskImage: textIcon },
-  ".cm-comment-line:hover::before": { opacity: "1" },
-  // Lines without a comment show where to add one only on hover, the margin's included (the
-  // cursor's line on touch screens, where an invisible strip would catch stray taps).
-  ".cm-commentable::before": { display: "none", backgroundColor: "transparent", maskImage: plusIcon },
-  "@media (hover: hover)": {
-    ".cm-commentable::before": { display: "block" },
-    ".cm-commentable:hover::before": { backgroundColor: muted },
-  },
-  "@media (hover: none)": { ".cm-commentable.cm-comment-cursor::before": { display: "block", backgroundColor: muted } },
-  ".cm-commentable.cm-comment-pending::before": { display: "block", backgroundColor: tint },
-  "@media (max-width: 767px)": { ".cm-comment-line::before, .cm-commentable::before": { left: "-20px", width: "20px", maskSize: "15px 15px", maskPosition: "2px 50%" } },
-  ".cm-comment-composer": { whiteSpace: "normal", fontSize: "14px", lineHeight: "1.4", padding: "6px 0 10px" },
-});

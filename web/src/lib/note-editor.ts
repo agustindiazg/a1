@@ -19,7 +19,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { withoutLineIds } from "../../../shared/note-lines.ts";
-import { commentEditing, commentFields, type CommentEditorOptions } from "./note-editor-comments.ts";
+import { commentEditing, commentFields, commentModeField, type CommentEditorOptions } from "./note-editor-comments.ts";
 import { markersFor, remoteLoad, setTaskIds, taskIdsField } from "./note-line-markers.ts";
 
 /** An editor state over `body` with only the task-id bookkeeping (for tests, and the base of the editor). */
@@ -306,8 +306,13 @@ export function createNoteEditor(opts: NoteEditorOptions): EditorView {
     ]),
     EditorView.lineWrapping,
     EditorView.contentAttributes.of({ spellcheck: "true", autocapitalize: "sentences", "aria-label": opts.placeholder }),
-    EditorState.readOnly.of(!opts.editable),
-    EditorView.editable.of(opts.editable),
+    // Comment mode leaves the text alone: a click or Enter on a line comments it. On a touch screen
+    // the text isn't focusable either, so a tap doesn't bring up the keyboard.
+    EditorState.readOnly.compute([commentModeField], (state) => !opts.editable || state.field(commentModeField).on),
+    EditorView.editable.compute([commentModeField], (state) => {
+      const mode = state.field(commentModeField);
+      return opts.editable && !(mode.on && mode.touch);
+    }),
     placeholderExt(opts.placeholder),
     commentEditing(opts),
     livePreview,

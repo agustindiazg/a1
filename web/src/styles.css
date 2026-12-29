@@ -929,6 +929,26 @@
     height: 20px;
     stroke-width: 1.85;
   }
+  /* How many there are (comments), as a small badge on the icon's corner. */
+  .ios-glass-icon-btn:has(.ios-glass-count) {
+    position: relative;
+  }
+  .ios-glass-count {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 9999px;
+    background: var(--app-tint, #2563eb);
+    color: white;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
 
   .ios-glass-circle-btn {
     display: inline-flex;
@@ -1705,4 +1725,51 @@ html[data-nav-transition^="desktop-"]::view-transition-new(page-content) {
 
 .landing-mono {
   font-family: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+/* Comment mode in the note editor (see note-editor-comments.ts): the pointer is a 💬+ over lines
+   that take a comment, a plain pointer over commented ones (a click opens theirs), "not here" over
+   the other lines. While a comment is being written only its line stands out. */
+
+.cm-editor.cm-comment-mode .cm-content {
+  cursor: default;
+  caret-color: transparent;
+}
+.cm-editor.cm-comment-mode .cm-line {
+  cursor: not-allowed;
+}
+.cm-editor.cm-comment-mode .cm-commentable {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' fill='%23111' stroke='white' stroke-width='1.5' stroke-linejoin='round'/%3E%3Cpath d='M12 7v6M9 10h6' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") 4 4, copy;
+}
+.cm-editor.cm-comment-mode .cm-comment-line {
+  cursor: pointer;
+}
+.cm-editor.cm-comment-mode .cm-comment-composer {
+  cursor: auto;
+}
+.cm-editor.cm-comment-mode.cm-comment-composing .cm-line:not(.cm-comment-pending) {
+  cursor: default;
+}
+/* No text cursor: the text can't be edited. Where Enter comments (the cursor's line, while the text
+   has the keyboard) shows as a quiet 💬+ in the margin, like the comments there are. */
+.cm-editor.cm-comment-mode .cm-cursorLayer {
+  visibility: hidden;
+}
+.cm-editor.cm-comment-mode.cm-focused:not(.cm-comment-composing) .cm-comment-target::before {
+  display: block;
+  background-color: color-mix(in oklab, var(--color-muted-foreground) 70%, transparent);
+}
+@media (hover: hover) {
+  .cm-editor.cm-comment-mode:not(.cm-comment-composing) .cm-commentable:hover,
+  .cm-editor.cm-comment-mode:not(.cm-comment-composing) .cm-comment-line:hover {
+    border-radius: 4px;
+    background-color: color-mix(in oklab, var(--app-tint, #2563eb) 14%, transparent);
+  }
+}
+/* A touch has no hover: the line answers while it's pressed. */
+@media (hover: none) {
+  .cm-editor.cm-comment-mode:not(.cm-comment-composing) .cm-commentable:active {
+    border-radius: 4px;
+    background-color: color-mix(in oklab, var(--app-tint, #2563eb) 14%, transparent);
+  }
 }

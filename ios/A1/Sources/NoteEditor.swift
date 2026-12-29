@@ -36,6 +36,20 @@ typealias TextStorageEditActions = NSTextStorageEditActions
   @ObservationIgnored var onOpenComment: (NoteCommentID) -> Void = { _ in }
   /// The 💬 in the margin of a line without a comment was tapped: write one for the line starting at that offset.
   @ObservationIgnored var onComposeAt: (Int) -> Void = { _ in }
+  /// An edit took a commented line away (joined it into another, or deleted it): its comment is loose
+  /// now. Undoing the edit puts it back.
+  @ObservationIgnored var onCommentsLoosened: () -> Void = {}
+  /// The text as of the last edit, to tell what an edit deleted (the storage only has the result).
+  @ObservationIgnored fileprivate var shownText: NSString = ""
+  /// Comment mode (web: commentModeField): the text is read-only and a tap (click) on a line, or
+  /// Return on the cursor's on the Mac, comments it. Off, the margin shows only the comments there are.
+  @ObservationIgnored var commentMode = false {
+    didSet { if commentMode != oldValue { commentModeChanged() } }
+  }
+  /// A key that would edit the text was pressed in comment mode (Mac).
+  @ObservationIgnored var onTypeInMode: () -> Void = {}
+  /// Esc in comment mode (Mac): back to editing.
+  @ObservationIgnored var onLeaveMode: () -> Void = {}
 
   /// The body as stored (with task ids), or nil before the editor exists.
   func body() -> String? {
@@ -143,9 +157,10 @@ typealias TextStorageEditActions = NSTextStorageEditActions
     focus()
   }
 
-  /// The 💬s in the margin: each commented line's, the line being commented, and `extra` (the hovered
-  /// line on the Mac, the cursor's on iOS) when it can take a comment.
-  fileprivate func marginItems(extra: Int?) -> [MarginItem] {
+  /// The 💬s in the margin: each commented line's and the line being commented's; in comment mode, a
+  /// 💬+ on `extra` (the hovered line and the cursor's on the Mac) or, with `everyLine` (iOS, no hover),
+  /// on each line that can take a comment.
+  fileprivate func marginItems(extra: [Int] = [], everyLine: Bool = false) -> [MarginItem] {
     let ns = text as NSString
     func line(_ offset: Int) -> NSRange? {
       guard offset <= ns.length else { return nil }
@@ -159,11 +174,37 @@ typealias TextStorageEditActions = NSTextStorageEditActions
       return MarginItem(kind: .comment(id), line: range)
     }
     if let pending = tracker.pendingAnchor, let range = line(pending) { items.append(MarginItem(kind: .pending, line: range)) }
-    if let extra, let range = line(extra), !items.contains(where: { $0.line.location == range.location }),
-       tracker.commentTarget(at: range.location, in: text).canComment {
+    // Writing a comment, nothing else offers to take one.
+    guard commentMode, tracker.pendingAnchor == nil else { return items }
+    let offers = Set(tracker.commentableLineStarts(in: text))
+    let shown = everyLine ? offers.sorted() : extra.compactMap { line($0)?.location }.filter(offers.contains)
+    for start in Set(shown).sorted() {
+      guard let range = line(start), !items.contains(where: { $0.line.location == range.location }) else { continue }
       items.append(MarginItem(kind: .add, line: range))
     }
     return items
+  }
+
+  /// Whether a comment is being written under a line.
+  var composing: Bool { tracker.pendingAnchor != nil }
+
+  private func commentModeChanged() {
+    #if os(iOS)
+    // A tap picks a line rather than bringing up the keyboard.
+    if commentMode, let view = textView {
+      view.resignFirstResponder()
+      view.isEditable = false
+    }
+    textView?.setNeedsLayout()
+    #else
+    guard let view = textView else { return }
+    view.isEditable = !commentMode
+    if let storage = view.textStorage { view.restyle(storage) }
+    // The keyboard goes to the text: arrows pick a line, Return comments it.
+    if commentMode { view.window?.makeFirstResponder(view) }
+    view.window?.invalidateCursorRects(for: view)
+    view.needsDisplay = true
+    #endif
   }
 
   /// Where the 💬 of the line being commented shows (the margin beside it), to put a popover there.
@@ -188,6 +229,18 @@ typealias TextStorageEditActions = NSTextStorageEditActions
     let inScroll = scroll.convert(rect, from: view)
     return scroll.isFlipped ? inScroll : CGRect(x: inScroll.minX, y: scroll.bounds.height - inScroll.maxY, width: inScroll.width, height: inScroll.height)
     #endif
+  }
+
+  /// Undoes the last edit in the text, as ⌘Z would.
+  func undo() {
+    textView?.undoManager?.undo()
+  }
+
+  /// Reports comments an edit took off their lines, unless it was an undo or redo.
+  fileprivate func loosened(_ ids: [String]) {
+    let manager = textView?.undoManager
+    guard manager?.isUndoing != true, manager?.isRedoing != true else { return }
+    if ids.contains(where: { $0.hasPrefix("c") && Int($0.dropFirst()).map(knownComments.contains) == true }) { onCommentsLoosened() }
   }
 
   private func anchorsChanged() {
@@ -428,7 +481,9 @@ struct NoteMarker: Equatable {
     // Text views edit their storage on the main thread only.
     nonisolated(unsafe) let storage = textStorage
     MainActor.assumeIsolated {
-      model.tracker.edit(location: editedRange.location, oldLength: editedRange.length - delta, newLength: editedRange.length)
+      let text = NSString(string: storage.string)
+      let dropped = model.tracker.edit(location: editedRange.location, oldLength: editedRange.length - delta, newLength: editedRange.length, old: model.shownText, new: text)
+      model.shownText = text
       #if os(macOS)
       if let view = model.textView { view.restyle(storage) } else { NoteStyle.apply(to: storage) }
       #else
@@ -437,6 +492,7 @@ struct NoteMarker: Equatable {
       if !model.loading {
         model.refreshTarget()
         model.badgesChanged()
+        model.loosened(dropped)
         onChange()
       }
     }
@@ -473,8 +529,8 @@ final class NoteTextView: UITextView {
   }
 
   private func layoutMargin() {
-    let cursorLine = isFirstResponder ? selectedRange.location : nil
-    let items = model?.marginItems(extra: cursorLine) ?? []
+    // No hover on a touch screen: in comment mode every line that can take a comment shows a 💬+.
+    let items = model?.marginItems(everyLine: true) ?? []
     while marks.count > items.count { marks.removeLast().removeFromSuperview() }
     while marks.count < items.count {
       let button = UIButton(type: .system)
@@ -596,6 +652,12 @@ struct NoteEditor: UIViewRepresentable {
       let point = g.location(in: view)
       guard let position = view.closestPosition(to: point) else { return }
       let offset = view.offset(from: view.beginningOfDocument, to: position)
+      // Comment mode: a tap on a line comments it (or opens its comment), whatever the line holds.
+      let model = storageDelegate.model
+      if model.commentMode {
+        model.onComposeAt((view.text as NSString).lineRange(for: NSRange(location: min(offset, (view.text as NSString).length), length: 0)).location)
+        return
+      }
       if let box = MarkdownStyle.checkbox(at: offset, in: view.text), let toggle = MarkdownStyle.toggled(box, in: view.text) {
         view.textStorage.replaceCharacters(in: toggle.range, with: toggle.replacement)
         UISelectionFeedbackGenerator().selectionChanged()
@@ -627,7 +689,8 @@ final class NoteNSTextView: NSTextView {
   /// The paragraph shown as raw Markdown: the one with the cursor, while editing.
   private var activeLine: NSRange?
 
-  private var isEditing: Bool { window?.firstResponder === self }
+  // Comment mode leaves the text read-only: no line shows its raw Markdown then.
+  private var isEditing: Bool { window?.firstResponder === self && isEditable }
 
   private func currentActiveLine(in storage: NSTextStorage) -> NSRange? {
     guard isEditing else { return nil }
@@ -657,6 +720,8 @@ final class NoteNSTextView: NSTextView {
     if !stillSelecting {
       refreshLive()
       model?.refreshTarget()
+      // In comment mode the cursor's line shows where Return comments.
+      if model?.commentMode == true { needsDisplay = true }
     }
   }
 
@@ -672,7 +737,19 @@ final class NoteNSTextView: NSTextView {
     return ok
   }
 
+  /// Behind the text: the line being commented, and in comment mode the hovered line that can take one.
+  private func drawLineHighlights() {
+    guard let model else { return }
+    let hovered = model.commentMode && !model.composing ? hoveredLine.flatMap { model.lineTarget(at: $0)?.canComment == true ? $0 : nil } : nil
+    for offset in [model.tracker.pendingAnchor, hovered].compactMap({ $0 }) {
+      guard let line = lineRect(at: offset) else { continue }
+      NSColor.controlAccentColor.withAlphaComponent(0.14).setFill()
+      NSBezierPath(roundedRect: NSRect(x: Self.margin - 4, y: line.minY, width: bounds.width - 2 * Self.margin + 8, height: line.height), xRadius: 4, yRadius: 4).fill()
+    }
+  }
+
   override func draw(_ dirtyRect: NSRect) {
+    drawLineHighlights()
     super.draw(dirtyRect)
     drawMargin()
     guard let window, !markers.isEmpty else { return }
@@ -725,7 +802,8 @@ final class NoteNSTextView: NSTextView {
     // The body's size, not `font`'s: that's the first character's, which hidden Markdown (a heading's
     // "## ") makes tiny, and a symbol asked for at a size ≤ 0 aborts.
     let size = NoteStyle.bodyFont.pointSize - 1
-    for item in model.marginItems(extra: hoveredLine) {
+    let cursorLine = window?.firstResponder === self ? selectedRange().location : nil
+    for item in model.marginItems(extra: [hoveredLine, cursorLine].compactMap { $0 }) {
       guard let line = lineRect(at: item.line.location) else { continue }
       let color: NSColor = item.kind == .add ? .secondaryLabelColor : .controlAccentColor
       let config = NSImage.SymbolConfiguration(pointSize: size, weight: .regular).applying(NSImage.SymbolConfiguration(paletteColors: [color]))
@@ -769,15 +847,53 @@ final class NoteNSTextView: NSTextView {
     }
   }
 
+  /// The pointer in comment mode: a 💬+ (web: the `.cm-comment-mode` cursor).
+  private static let commentCursor: NSCursor = {
+    let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold).applying(NSImage.SymbolConfiguration(paletteColors: [.white, .black]))
+    guard let image = NSImage(systemSymbolName: "plus.bubble.fill", accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return .pointingHand }
+    return NSCursor(image: image, hotSpot: NSPoint(x: 3, y: 3))
+  }()
+
   override func resetCursorRects() {
+    if model?.commentMode == true {
+      addCursorRect(visibleRect, cursor: Self.commentCursor)
+      return
+    }
     super.resetCursorRects()
     addCursorRect(NSRect(x: 0, y: 0, width: Self.margin, height: bounds.height), cursor: .arrow)
+  }
+
+  /// Comment mode on the keyboard: Return comments the cursor's line, Esc goes back to editing, and
+  /// typing (the text is read-only) says so. Arrows move the cursor as usual.
+  override func keyDown(with event: NSEvent) {
+    guard let model, model.commentMode else { return super.keyDown(with: event) }
+    let plain = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+    // Arrows and other function keys carry .function; Delete (51) and Forward Delete (117) edit too.
+    let printable = !event.modifierFlags.contains(.function) && (event.characters ?? "").unicodeScalars.contains { !CharacterSet.controlCharacters.contains($0) }
+    if plain && (event.keyCode == 36 || event.keyCode == 76) { // Return, Enter
+      model.onComposeAt(selectedRange().location)
+    } else if event.keyCode == 53 { // Esc
+      model.onLeaveMode()
+    } else if plain && (printable || event.keyCode == 51 || event.keyCode == 117) {
+      model.onTypeInMode()
+    } else {
+      super.keyDown(with: event)
+    }
   }
 
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
     if let hit = marginRects.first(where: { $0.rect.contains(point) }) {
       if case let .comment(id) = hit.item.kind { model?.onOpenComment(id) } else { model?.onComposeAt(hit.item.line.location) }
+      return
+    }
+    // Comment mode: a click on a line comments it (or opens its comment); the cursor goes there too,
+    // so arrows and Return go on from that line.
+    if let model, model.commentMode {
+      let start = (string as NSString).lineRange(for: NSRange(location: min(characterIndexForInsertion(at: point), (string as NSString).length), length: 0)).location
+      window?.makeFirstResponder(self)
+      setSelectedRange(NSRange(location: start, length: 0))
+      model.onComposeAt(start)
       return
     }
     let index = characterIndexForInsertion(at: point)

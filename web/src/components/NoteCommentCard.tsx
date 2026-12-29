@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { ClipboardCopyIcon, CornerDownRightIcon, EllipsisIcon, LinkIcon, PencilIcon, Trash2Icon, UnlinkIcon } from "lucide-react";
 import type { NoteCommentActions } from "@/components/useNoteComments";
@@ -19,21 +19,72 @@ function tooBig(body: string): boolean {
   return new TextEncoder().encode(body).length > NOTE_COMMENT_MAX_BYTES;
 }
 
-/** A textarea for a comment's Markdown, with Save and Cancel. */
-export function CommentEditor({
-  initial,
-  saveLabel,
-  onSave,
-  onCancel,
-  rows = 6,
-}: {
+const apple = typeof navigator !== "undefined" && /Mac|iP(hone|ad)/.test(navigator.userAgent);
+/** The shortcut that comments the cursor's line (see commentEditing). */
+export const COMMENT_LINE_KEYS = apple ? "⌥⌘M" : "Ctrl+Alt+M";
+const SAVE_KEYS = apple ? "⌘⏎" : "Ctrl+Enter";
+
+type CommentEditorProps = {
   initial: string;
   saveLabel: string;
   onSave: (body: string) => Promise<void>;
   onCancel: () => void;
   rows?: number;
-}) {
+  /** Names the field for screen readers. */
+  label?: string;
+  /** Shows "⌘⏎ saves · Esc cancels" (where there's room for it). */
+  showKeys?: boolean;
+  /** Bumped when something asks this comment to be saved or dropped first: it shakes and says so. */
+  nudge?: number;
+  onTextChange?: (text: string) => void;
+};
+
+/** Shakes `root` and puts the keyboard back in its field each time `nudge` goes up. */
+function useNudge(root: RefObject<HTMLDivElement | null>, nudge: number) {
+  useEffect(() => {
+    if (!nudge) return;
+    root.current?.animate([{ transform: "translateX(0)" }, { transform: "translateX(-5px)" }, { transform: "translateX(5px)" }, { transform: "translateX(0)" }], { duration: 240 });
+    root.current?.querySelector("textarea")?.focus();
+  }, [root, nudge]);
+}
+
+/** What the form says under its field: offline, finish this one first, or why saving failed. */
+function EditorNotes({ offline, nudged, error }: { offline: boolean; nudged: boolean; error: string }) {
   const locale = useLocale();
+  return (
+    <>
+      {offline && <p className="text-xs text-muted-foreground">{t("noteComments.offline", locale)}</p>}
+      {nudged && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {t("noteComments.finishFirst", locale)}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** ⌘⏎ (Ctrl+Enter) saves; Esc cancels, and goes no further (comment mode takes the next one). */
+function editorKey(event: KeyboardEvent<HTMLTextAreaElement>, save: () => Promise<void>, cancel: () => void) {
+  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();
+    void save();
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    cancel();
+  }
+}
+
+/** A textarea for a comment's Markdown, with Save and Cancel. */
+export function CommentEditor({ initial, saveLabel, onSave, onCancel, rows = 6, label, showKeys = false, nudge = 0, onTextChange }: CommentEditorProps) {
+  const locale = useLocale();
+  const root = useRef<HTMLDivElement>(null);
+  useNudge(root, nudge);
   const [draft, setDraft] = useState(initial);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -54,34 +105,28 @@ export function CommentEditor({
   }
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div ref={root} className="flex flex-col gap-1.5">
       <textarea
         autoFocus
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            void save();
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            onCancel();
-          }
+        onChange={(event) => {
+          setDraft(event.target.value);
+          onTextChange?.(event.target.value);
         }}
+        onKeyDown={(event) => editorKey(event, save, onCancel)}
         rows={rows}
         spellCheck={false}
         placeholder={t("noteComments.placeholder", locale)}
-        aria-label={t("noteComments.placeholder", locale)}
+        aria-label={label ?? t("noteComments.placeholder", locale)}
         className="min-h-16 w-full resize-y rounded-lg border border-input bg-background px-2.5 py-2 font-mono text-[16px] leading-snug outline-none placeholder:font-sans placeholder:text-muted-foreground focus:border-ring md:text-[12.5px]"
       />
-      {offline && <p className="text-xs text-muted-foreground">{t("noteComments.offline", locale)}</p>}
-      {error && (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      )}
+      <EditorNotes offline={offline} nudged={nudge > 0} error={error} />
       <div className="flex items-center justify-end gap-1.5">
+        {showKeys && (
+          <span aria-hidden="true" className="mr-auto hidden truncate text-[11.5px] text-muted-foreground [@media(hover:hover)]:block">
+            {tf("noteComments.keys", { save: SAVE_KEYS }, locale)}
+          </span>
+        )}
         <Button variant="ghost" size="sm" onClick={onCancel}>
           {t("common.cancel", locale)}
         </Button>
@@ -109,7 +154,8 @@ function CommentPreview({ body }: { body: string }) {
         className={cn(
           "overflow-x-auto break-words whitespace-pre-wrap",
           looksLikeCode(body) ? "rounded-md bg-muted/50 px-2 py-1.5 font-mono text-[12px] leading-snug" : "font-sans text-[13.5px] leading-snug",
-          long && !expanded && "max-h-48 overflow-y-hidden",
+          // Cut off with a fade, so it reads as more to come rather than the end.
+          long && !expanded && "max-h-48 overflow-y-hidden [mask-image:linear-gradient(to_bottom,black_75%,transparent)]",
         )}
       >
         {body}
@@ -235,7 +281,7 @@ export function CommentCard(props: CardProps) {
           type="button"
           onClick={() => act.reveal(comment.id)}
           title={t("noteComments.reveal", locale)}
-          className="flex min-w-0 items-center gap-1 self-start text-left text-[12px] text-muted-foreground hover:text-foreground"
+          className="flex min-w-0 max-w-full items-center gap-1 self-start text-left text-[12px] text-muted-foreground hover:text-foreground"
         >
           <CornerDownRightIcon aria-hidden="true" className="size-3 shrink-0" />
           <span className="truncate">{label || t("noteComments.emptyLine", locale)}</span>

@@ -1,7 +1,7 @@
 // Task, link and comment ids (`^t123`, `^l45`, `^c12`) kept out of the editor's text: markers on
 // their lines that follow edits, written back into the body on save.
 
-import { Annotation, MapMode, RangeSet, RangeValue, StateEffect, StateField, type EditorState, type Range } from "@codemirror/state";
+import { Annotation, MapMode, RangeSet, RangeValue, StateEffect, StateField, type EditorState, type Range, type Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { withLineIds, withoutLineIds, type LineId } from "../../../shared/note-lines.ts";
 
@@ -26,11 +26,60 @@ export class TaskIdMarker extends RangeValue {
 
 export const setTaskIds = StateEffect.define<RangeSet<TaskIdMarker>>();
 
+/** Puts back markers a change took away, at positions in the document after this transaction (an undo). */
+export const restoreMarkers = StateEffect.define<readonly { id: LineId; pos: number }[]>({
+  map: (value, mapping) =>
+    value.flatMap((m) => {
+      const pos = mapping.mapPos(m.pos, 1, MapMode.TrackDel);
+      return pos === null ? [] : [{ ...m, pos }];
+    }),
+});
+
+/**
+ * Comment markers whose line `tr` takes away: joined into the one above (Backspace at its start, or
+ * a deletion ending there), or deleted from its start through its line break. Plain mapping would
+ * move them to the line above or below; they go loose instead.
+ */
+function lostComments(markers: RangeSet<TaskIdMarker>, tr: Transaction): Set<LineId> {
+  const lost = new Set<LineId>();
+  const doc = tr.startState.doc;
+  tr.changes.iterChangedRanges((fromA, toA) => {
+    if (toA === fromA) return;
+    markers.between(fromA, toA, (pos, _to, marker) => {
+      if (!marker.id.startsWith("c")) return;
+      if (pos < toA ? doc.sliceString(pos, toA).includes("\n") : fromA < pos && !startsLine(tr, tr.changes.mapPos(pos, 1))) lost.add(marker.id);
+    });
+  });
+  return lost;
+}
+
+function startsLine(tr: Transaction, pos: number): boolean {
+  return tr.newDoc.lineAt(pos).from === pos;
+}
+
+/** The markers after `tr`'s changes: mapped, minus those of lines it deleted or joined into another. */
+function mapMarkers(markers: RangeSet<TaskIdMarker>, tr: Transaction): RangeSet<TaskIdMarker> {
+  const mapped = markers.map(tr.changes);
+  const lost = lostComments(markers, tr);
+  return lost.size === 0 ? mapped : mapped.update({ filter: (_from, _to, marker) => !lost.has(marker.id) });
+}
+
+function restore(markers: RangeSet<TaskIdMarker>, back: readonly { id: LineId; pos: number }[]): RangeSet<TaskIdMarker> {
+  const present = new Set<LineId>();
+  markers.between(0, Number.MAX_SAFE_INTEGER, (_from, _to, marker) => {
+    present.add(marker.id);
+  });
+  const add = back.filter((m) => !present.has(m.id)).map((m) => new TaskIdMarker(m.id).range(m.pos));
+  return add.length ? markers.update({ add, sort: true }) : markers;
+}
+
 export const taskIdsField = StateField.define<RangeSet<TaskIdMarker>>({
   create: () => RangeSet.empty,
   update(value, tr) {
     for (const e of tr.effects) if (e.is(setTaskIds)) return e.value;
-    return tr.docChanged ? value.map(tr.changes) : value;
+    let next = tr.docChanged ? mapMarkers(value, tr) : value;
+    for (const e of tr.effects) if (e.is(restoreMarkers)) next = restore(next, e.value);
+    return next;
   },
 });
 

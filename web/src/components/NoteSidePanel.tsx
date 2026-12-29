@@ -11,7 +11,7 @@ import { useSidebarCollapsed } from "@/lib/sidebar";
  */
 type SideMode = "split" | "overlay" | "drawer";
 
-function useSideMode(): SideMode {
+export function useSideMode(): SideMode {
   const isMobile = useIsMobile();
   const canSplit = useCanSplitDetail(useSidebarCollapsed());
   if (isMobile) return "drawer";

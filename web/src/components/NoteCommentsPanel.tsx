@@ -1,10 +1,10 @@
 import { createPortal } from "react-dom";
-import { CornerDownRightIcon, MessageSquarePlusIcon, MessageSquareTextIcon, XIcon } from "lucide-react";
-import { CommentCard, CommentEditor } from "@/components/NoteCommentCard";
+import { CornerDownRightIcon, MessageSquarePlusIcon, MessageSquareTextIcon, PencilIcon, XIcon } from "lucide-react";
+import { COMMENT_LINE_KEYS, CommentCard, CommentEditor } from "@/components/NoteCommentCard";
 import { NoteSidePanel } from "@/components/NoteSidePanel";
 import type { CommentDraft, NoteCommentActions } from "@/components/useNoteComments";
 import { buttonVariants } from "@/components/ui/button";
-import { t, tf, useLocale } from "@/lib/i18n";
+import { t, tf, useLocale, type Locale } from "@/lib/i18n";
 import { anchorLabel, type NoteCommentGroups } from "@/lib/note-comments";
 import type { CommentTarget } from "@/lib/note-editor-comments";
 import { actions } from "@/lib/store";
@@ -20,10 +20,17 @@ type PanelProps = {
   target: CommentTarget | null;
   /** The comment being written in the panel, if one is. */
   draft: CommentDraft | null;
+  /** Bumped when the comment being written is asked to be saved or dropped first. */
+  nudge: number;
   /** The comment to bring into view (its 💬 was clicked). */
   focused: number | null;
   noteId: number;
   act: NoteCommentActions;
+  /** Comment mode is on, and what turns it on (see useCommentMode). */
+  modeOn: boolean;
+  enterMode: () => void;
+  /** A touch screen: "tap", not "click". */
+  touch: boolean;
 };
 
 /** The header button that shows and hides a note's comments, with how many it has. */
@@ -53,6 +60,7 @@ export function NoteCommentsButton({
         className="ios-glass-icon-btn"
       >
         <MessageSquareTextIcon aria-hidden="true" />
+        {count > 0 && <span className="ios-glass-count">{count}</span>}
       </button>
     );
   }
@@ -61,7 +69,7 @@ export function NoteCommentsButton({
       type="button"
       aria-label={label}
       aria-expanded={open}
-      title={`${label} (${tf("noteComments.shortcut", { keys: SHORTCUT }, locale)})`}
+      title={`${label} (${tf("noteComments.shortcut", { keys: COMMENT_LINE_KEYS }, locale)})`}
       data-note-comments-toggle=""
       onClick={onToggle}
       className={cn(
@@ -77,9 +85,13 @@ export function NoteCommentsButton({
   );
 }
 
-const SHORTCUT = typeof navigator !== "undefined" && /Mac|iP(hone|ad)/.test(navigator.userAgent) ? "⌥⌘M" : "Ctrl+Alt+M";
-
 const sectionHeading = "px-2.5 pt-1 text-[11.5px] font-semibold text-muted-foreground";
+
+/** The form's name for screen readers: which line the comment goes to, when it has one. */
+function fieldLabel(line: string | null, locale: Locale): string {
+  const text = line === null ? "" : anchorLabel(line);
+  return text ? tf("noteComments.fieldFor", { line: text }, locale) : t("noteComments.placeholder", locale);
+}
 
 /** Where the comment being written in the panel goes: the cursor's line (which can be dropped), or none. */
 function DraftAnchor({ line, act }: { line: string | null; act: NoteCommentActions }) {
@@ -102,27 +114,42 @@ function DraftAnchor({ line, act }: { line: string | null; act: NoteCommentActio
   );
 }
 
-/** "Add a comment", or the form for it: for the cursor's line unless dropped. */
-function PanelCompose({ draft, act }: Pick<PanelProps, "draft" | "act">) {
+const panelAction =
+  "flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-muted-foreground hover:bg-muted/40 hover:text-foreground";
+
+/** "Comment a line" (comment mode) and "Write a comment" here, or the form for it: for the cursor's line unless dropped. */
+function PanelCompose({ draft, nudge, act, modeOn, enterMode }: Pick<PanelProps, "draft" | "nudge" | "act" | "modeOn" | "enterMode">) {
   const locale = useLocale();
   if (draft) {
     return (
       <div key={draft.opId} className="mx-0.5 flex flex-col gap-1.5 rounded-xl border border-[var(--app-pane-border)] bg-background p-2">
         <DraftAnchor line={draft.line} act={act} />
-        <CommentEditor initial="" rows={3} saveLabel={t("noteComments.add", locale)} onSave={act.create} onCancel={act.cancelCompose} />
+        <CommentEditor
+          initial=""
+          rows={3}
+          saveLabel={t("noteComments.add", locale)}
+          label={fieldLabel(draft.line, locale)}
+          nudge={nudge}
+          onSave={act.create}
+          onCancel={act.cancelCompose}
+          onTextChange={act.typed}
+        />
       </div>
     );
   }
   return (
-    <button
-      type="button"
-      onClick={act.composeInPanel}
-      data-note-comment-new=""
-      className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-muted-foreground hover:bg-muted/40 hover:text-foreground"
-    >
-      <MessageSquarePlusIcon aria-hidden="true" className="size-4 shrink-0" />
-      {t("noteComments.new", locale)}
-    </button>
+    <div className="flex flex-col">
+      {!modeOn && (
+        <button type="button" onClick={enterMode} className={cn(panelAction, "text-foreground")}>
+          <MessageSquarePlusIcon aria-hidden="true" className="size-4 shrink-0 text-[var(--app-tint,#2563eb)]" />
+          {t("noteComments.mode", locale)}
+        </button>
+      )}
+      <button type="button" onClick={act.composeInPanel} data-note-comment-new="" className={panelAction}>
+        <PencilIcon aria-hidden="true" className="size-4 shrink-0" />
+        {t("noteComments.new", locale)}
+      </button>
+    </div>
   );
 }
 
@@ -143,14 +170,20 @@ function CommentSection({ title, items, canAttach, noteId, focused, act }: { tit
   );
 }
 
-function NoteCommentsContent({ groups, failed, target, draft, focused, noteId, act }: Omit<PanelProps, "open" | "onOpenChange">) {
+/** What the panel says when the note has no comments: how to add one, or (in comment mode) to pick a line. */
+function emptyText(modeOn: boolean, touch: boolean, locale: Locale): string {
+  if (modeOn) return t("noteComments.emptyMode", locale);
+  return touch ? t("noteComments.emptyTouch", locale) : tf("noteComments.empty", { keys: COMMENT_LINE_KEYS }, locale);
+}
+
+function NoteCommentsContent({ groups, failed, target, draft, nudge, focused, noteId, act, modeOn, enterMode, touch }: Omit<PanelProps, "open" | "onOpenChange">) {
   const locale = useLocale();
   const shared = { noteId, focused, act };
   // Headings only tell comments on a line from loose ones: with no loose ones they'd be noise.
   const split = groups.loose.length > 0;
   return (
     <div className="flex min-h-0 flex-col gap-3">
-      <PanelCompose draft={draft} act={act} />
+      <PanelCompose draft={draft} nudge={nudge} act={act} modeOn={modeOn} enterMode={enterMode} />
       {failed && (
         <p role="status" className="px-2.5 text-[13px] leading-snug text-muted-foreground">
           {t("noteComments.loadError", locale)}{" "}
@@ -159,7 +192,7 @@ function NoteCommentsContent({ groups, failed, target, draft, focused, noteId, a
           </button>
         </p>
       )}
-      {groups.count === 0 && !failed && !draft && <p className="px-2.5 text-[13px] leading-snug text-muted-foreground">{t("noteComments.empty", locale)}</p>}
+      {groups.count === 0 && !failed && !draft && <p className="px-2.5 text-[13px] leading-snug text-muted-foreground">{emptyText(modeOn, touch, locale)}</p>}
       <CommentSection title={split ? t("noteComments.inText", locale) : null} items={groups.anchored} canAttach={false} {...shared} />
       <CommentSection
         title={t("noteComments.loose", locale)}
@@ -175,19 +208,36 @@ function NoteCommentsContent({ groups, failed, target, draft, focused, noteId, a
 export function NoteCommentComposer({
   host,
   opId,
+  line,
+  nudge,
   onSave,
   onCancel,
+  onTextChange,
 }: {
   host: HTMLElement;
   opId: string | null;
+  /** The text of the line it goes under. */
+  line: string | null;
+  nudge: number;
   onSave: (body: string) => Promise<void>;
   onCancel: () => void;
+  onTextChange: (text: string) => void;
 }) {
   const locale = useLocale();
   if (opId === null) return null;
   return createPortal(
     <div key={opId} className="rounded-xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] p-2 shadow-sm">
-      <CommentEditor initial="" rows={3} saveLabel={t("noteComments.add", locale)} onSave={onSave} onCancel={onCancel} />
+      <CommentEditor
+        initial=""
+        rows={3}
+        saveLabel={t("noteComments.add", locale)}
+        label={fieldLabel(line, locale)}
+        showKeys
+        nudge={nudge}
+        onSave={onSave}
+        onCancel={onCancel}
+        onTextChange={onTextChange}
+      />
     </div>,
     host,
   );

@@ -478,18 +478,111 @@ public struct LineIdTracker: Sendable {
     return (text, LineIdTracker(markers: markers))
   }
 
-  /// An edit replaced `oldLength` UTF-16 units at `location` with `newLength` units.
-  public mutating func edit(location: Int, oldLength: Int, newLength: Int) {
+  /// An edit replaced `oldLength` UTF-16 units at `location` with `newLength` units. Given the text
+  /// before (`old`) and after (`new`), a comment whose line the edit takes away (joined into the line
+  /// above, or deleted from its start through its line break) goes loose rather than moving to
+  /// another line, and comes back when the text does (undo). Returns the comment ids it took off.
+  @discardableResult
+  public mutating func edit(location: Int, oldLength: Int, newLength: Int, old: NSString? = nil, new: NSString? = nil) -> [String] {
+    let end = location + oldLength
     let delta = newLength - oldLength
+    // Texts that don't match the edit are no help.
+    var old = old
+    var new = new
+    if let o = old, let n = new, end > o.length || o.length + delta != n.length {
+      old = nil
+      new = nil
+    }
+    var dropped: [(position: Int, id: String)] = []
     markers = markers.compactMap { marker in
-      if marker.position >= location + oldLength { return (marker.position + delta, marker.id) }
-      if marker.position >= location && oldLength > 0 { return nil } // the line's first character went away
+      let pos = marker.position
+      let isComment = marker.id.hasPrefix("c")
+      if isComment, let old, let new, Self.losesLine(pos, location: location, end: end, newLength: newLength, old: old, new: new) {
+        dropped.append(marker)
+        return nil
+      }
+      if pos >= end { return (pos + delta, marker.id) }
+      if pos > location { // the deletion went across it
+        if isComment { dropped.append(marker) }
+        return nil
+      }
       return marker
     }
     if let at = pendingAnchor {
       if at >= location + oldLength { pendingAnchor = at + delta }
       else if at >= location && oldLength > 0 { pendingAnchor = nil }
     }
+    trackDrops(dropped, location: location, oldLength: oldLength, newLength: newLength, old: old, new: new)
+    return dropped.map(\.id)
+  }
+
+  /// Whether an edit replacing `location..<end` takes away the line starting at `pos`.
+  static func losesLine(_ pos: Int, location: Int, end: Int, newLength: Int, old: NSString, new: NSString) -> Bool {
+    guard end > location, pos >= location, pos <= end, pos <= old.length else { return false }
+    if pos < end { return old.substring(with: NSRange(location: pos, length: end - pos)).contains("\n") }
+    // Its line break went: it's on the line above unless the replacement ends in one.
+    let at = location + newLength
+    return pos > location && at > 0 && at <= new.length && new.character(at: at - 1) != 10
+  }
+
+  // MARK: comments put back by undo
+
+  /// The comments the latest edits took off their lines: the text they replaced, where that text
+  /// was, and where each comment was in it. When that text is back (undo, or typed again), so are they.
+  struct Drop: Sendable {
+    var at: Int
+    /// The length of what's there now in place of `removed`.
+    var inserted: Int
+    var removed: String
+    var offsets: [(offset: Int, id: String)]
+
+    /// The record after another edit, and where in `removed` the text that edit deleted went (nil
+    /// when it isn't part of it); no record when the edit cuts into it.
+    func after(location: Int, oldLength: Int, newLength: Int, deleted: String) -> (drop: Drop, deletedAt: Int?)? {
+      var next = self
+      if oldLength > 0 && location + oldLength == at { // deleting further back (Backspace again)
+        next.at = location
+        next.removed = deleted + removed
+        next.inserted += newLength
+        next.offsets = offsets.map { ($0.offset + oldLength, $0.id) }
+        return (next, 0)
+      }
+      if location >= at && location + oldLength <= at + inserted { // typing where the text went
+        next.inserted += newLength - oldLength
+        return (next, nil)
+      }
+      if oldLength > 0 && location == at + inserted { // deleting forward
+        let deletedAt = (removed as NSString).length
+        next.removed += deleted
+        next.inserted += newLength
+        return (next, deletedAt)
+      }
+      if location + oldLength <= at { next.at += newLength - oldLength } else if location < at + inserted { return nil }
+      return (next, nil)
+    }
+  }
+
+  private var lastDrop: Drop?
+
+  private mutating func trackDrops(_ dropped: [(position: Int, id: String)], location: Int, oldLength: Int, newLength: Int, old: NSString?, new: NSString?) {
+    guard let old, let new else { return lastDrop = nil }
+    let deleted = old.substring(with: NSRange(location: location, length: min(oldLength, old.length - location)))
+    let merged = lastDrop?.after(location: location, oldLength: oldLength, newLength: newLength, deleted: deleted)
+    lastDrop = merged?.drop
+    if !dropped.isEmpty {
+      let offsets = dropped.map { (offset: $0.position - location, id: $0.id) }
+      if var drop = merged?.drop, let base = merged?.deletedAt {
+        drop.offsets += offsets.map { ($0.offset + base, $0.id) }
+        lastDrop = drop
+      } else {
+        lastDrop = Drop(at: location, inserted: newLength, removed: deleted, offsets: offsets)
+      }
+    }
+    guard let drop = lastDrop, drop.at + drop.inserted <= new.length,
+      new.substring(with: NSRange(location: drop.at, length: drop.inserted)) == drop.removed else { return }
+    let present = Set(markers.map(\.id))
+    for (offset, id) in drop.offsets where !present.contains(id) { markers.append((drop.at + offset, id)) }
+    lastDrop = nil
   }
 
   /// The body to store: `text` with each id put back on the line its marker is on.
@@ -541,6 +634,14 @@ public struct LineIdTracker: Sendable {
     let commentId = id.flatMap { $0.hasPrefix("c") ? Int($0.dropFirst()) : nil }
     let free = id == nil && NoteLines.commentableLines(text).contains { $0.index == line }
     return NoteCommentTarget(line: line, text: lineText, commentId: commentId, canComment: free)
+  }
+
+  /// Where each line of `text` that can take a comment starts (it has text, no id, and isn't a
+  /// checkbox or 🔗 line): where comment mode offers one.
+  public func commentableLineStarts(in text: String) -> [Int] {
+    let starts = Self.lineStarts(text)
+    let ids = lineIds(text)
+    return NoteLines.commentableLines(text).compactMap { ids[$0.index] == nil ? starts[$0.index] : nil }
   }
 
   /// Puts comment `id` on the line at `position`, if that line can take it. False when it can't.
