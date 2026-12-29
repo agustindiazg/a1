@@ -1,17 +1,24 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { XIcon } from "lucide-react";
-import { CommentEditor, CommentMenu, CommentPreview, copyComment, editComment } from "@/components/NoteCommentCard";
+import { ClipboardCopyIcon, PencilIcon, Trash2Icon, UnlinkIcon, XIcon } from "lucide-react";
+import {
+  CommentEditor,
+  CommentPreview,
+  PinAvatar,
+  authorName,
+  copyComment,
+  editComment,
+  removeComment,
+} from "@/components/NoteCommentCard";
 import { fieldLabel } from "@/components/NoteCommentsPanel";
 import type { NoteCommentActions } from "@/components/useNoteComments";
 import { Button } from "@/components/ui/button";
-import { UserAvatar } from "@/components/ui/user-avatar";
 import { formatRelativeTime } from "@/lib/dates";
-import { t, useLocale } from "@/lib/i18n";
-import { displayNameOf, profileOf, useStore } from "@/lib/store";
+import { t, useLocale, type Locale } from "@/lib/i18n";
+import { useStore } from "@/lib/store";
 import type { NoteComment } from "../../../shared/types.ts";
 
-const cardShell =
-  "overflow-hidden rounded-xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] shadow-[0_10px_34px_rgba(0,0,0,0.16)]";
+// Raised above the text, which matters most in dark mode: an elevated surface, a rim and a deep shadow.
+const cardShell = "overflow-hidden rounded-xl border border-[var(--comment-border)] bg-[var(--app-surface-elevated)]";
 
 type FloatingProps = {
   /** The text column the cards are placed in (positioned, so they scroll with the text). */
@@ -20,12 +27,51 @@ type FloatingProps = {
   pin: string;
   /** Bumped when the text moved: measure again. */
   layout: number;
-  /** "below" the pin, its right edge at the pin's; "left" of it (a preview), or below where there's no room. */
+  /** "below" the pin (a card), or "left" of it (a preview); see `below` and `leftOf`. */
   side: "below" | "left";
   width: number;
   kind: string;
   children: ReactNode;
 };
+
+type Spot = { left: number; top: number; origin: string };
+/** The card's width and height. */
+type Size = [number, number];
+
+const clampX = (col: DOMRect, w: number, x: number) => Math.min(Math.max(x, 8), col.width - w - 8);
+
+/** Below the pin, its right edge at the pin's; left of the pins instead when it would cover another pin. */
+function below(col: DOMRect, pin: DOMRect, [w, h]: Size, others: DOMRect[]): Spot {
+  const top = pin.bottom - col.top + 8;
+  const left = clampX(col, w, pin.right - col.left - w);
+  const covers = others.some(
+    (o) =>
+      o.top - col.top < top + h &&
+      o.bottom - col.top > top &&
+      o.right - col.left > left &&
+      o.left - col.left < left + w,
+  );
+  return covers
+    ? { left: clampX(col, w, pin.left - col.left - 10 - w), top, origin: "right top" }
+    : { left, top, origin: "right top" };
+}
+
+/** Left of the pin, when that leaves the line's text clear (it ends at `textRight`); above it otherwise. */
+function leftOf(col: DOMRect, pin: DOMRect, [w, h]: Size, textRight: number): Spot {
+  const left = pin.left - col.left - w - 10;
+  if (left >= 8 && col.left + left > textRight + 8) return { left, top: pin.top - col.top - 6, origin: "right top" };
+  return { left: clampX(col, w, pin.right - col.left - w), top: pin.top - col.top - h - 8, origin: "right bottom" };
+}
+
+/** Where the text of the pin's line ends, on its rows (the pin itself aside). */
+function textRightOf(pin: Element): number {
+  const line = pin.closest(".cm-line");
+  if (!line) return 0;
+  const range = document.createRange();
+  range.selectNodeContents(line);
+  const left = pin.getBoundingClientRect().left;
+  return Math.max(0, ...[...range.getClientRects()].map((r) => r.right).filter((right) => right < left - 2));
+}
 
 /** A card beside a pin, placed (before it's painted) from where the pin is now. */
 function Floating({ column, pin, layout, side, width, kind, children }: FloatingProps) {
@@ -43,11 +89,15 @@ function Floating({ column, pin, layout, side, width, kind, children }: Floating
       const c = col.getBoundingClientRect();
       const p = target.getBoundingClientRect();
       const w = Math.min(width, c.width - 16);
-      const leftOfPin = p.left - c.left - w - 10;
-      const beside = side === "left" && leftOfPin >= 8;
       el.style.width = `${w}px`;
-      el.style.left = `${beside ? leftOfPin : Math.min(Math.max(p.right - c.left - w, 8), c.width - w - 8)}px`;
-      el.style.top = `${beside ? p.top - c.top - 6 : p.bottom - c.top + 8}px`;
+      const h = el.offsetHeight;
+      const others = [...col.querySelectorAll(".cm-comment-pin")]
+        .filter((o) => o !== target)
+        .map((o) => o.getBoundingClientRect());
+      const spot = side === "left" ? leftOf(c, p, [w, h], textRightOf(target)) : below(c, p, [w, h], others);
+      el.style.left = `${spot.left}px`;
+      el.style.top = `${spot.top}px`;
+      el.style.transformOrigin = spot.origin;
       el.style.visibility = "visible";
     }
     measure();
@@ -58,7 +108,7 @@ function Floating({ column, pin, layout, side, width, kind, children }: Floating
     <div
       ref={ref}
       data-comment-float={kind}
-      className={kind === "preview" ? "pointer-events-none absolute z-30" : "absolute z-30"}
+      className={kind === "preview" ? "comment-pop pointer-events-none absolute z-30" : "comment-pop absolute z-30"}
     >
       {children}
     </div>
@@ -68,11 +118,48 @@ function Floating({ column, pin, layout, side, width, kind, children }: Floating
 /** Who wrote it and when, with their avatar. */
 function Byline({ comment }: { comment: NoteComment }) {
   const locale = useLocale();
+  const me = useStore().user?.id ?? null;
   return (
     <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
-      <UserAvatar user={profileOf(comment.createdBy)} size="xs" className="size-5 text-[8px]" />
-      <span className="truncate font-semibold">{displayNameOf(comment.createdBy)}</span>
+      <PinAvatar userId={comment.createdBy} />
+      <span className="truncate font-semibold">{authorName(comment.createdBy, me, locale)}</span>
       <span className="shrink-0 text-muted-foreground">{formatRelativeTime(comment.updatedAt, locale)}</span>
+    </div>
+  );
+}
+
+const cardButton = "size-7 text-muted-foreground hover:text-foreground [&_svg]:size-3.5";
+
+/** One of the card's actions: an icon, named by its tooltip. */
+function CardAction({ label, onClick, danger = false, children }: { label: string; onClick: () => void; danger?: boolean; children: ReactNode }) {
+  const tone = danger ? `${cardButton} hover:bg-destructive/10 hover:text-destructive` : cardButton;
+  return (
+    <Button variant="ghost" size="icon-sm" className={tone} aria-label={label} title={label} onClick={onClick}>
+      {children}
+    </Button>
+  );
+}
+
+/**
+ * Everything a comment's card does, in one row: copy, edit, take off its line and delete. Where there's a
+ * pointer they show once it's over the card (or the keyboard is in it), so a card opened to read stays quiet.
+ */
+function CardActions({ comment, noteId, act, locale, onEdit }: { comment: NoteComment; noteId: number; act: NoteCommentActions; locale: Locale; onEdit: () => void }) {
+  return (
+    <div className="flex items-center transition-opacity duration-150 pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100">
+      <CardAction label={t("noteComments.copy", locale)} onClick={() => copyComment(comment, locale)}>
+        <ClipboardCopyIcon />
+      </CardAction>
+      <CardAction label={t("noteComments.edit", locale)} onClick={onEdit}>
+        <PencilIcon />
+      </CardAction>
+      <CardAction label={t("noteComments.detach", locale)} onClick={() => act.detach(comment.id)}>
+        <UnlinkIcon />
+      </CardAction>
+      <CardAction label={t("noteComments.delete", locale)} danger onClick={() => void removeComment(noteId, comment.id, locale)}>
+        <Trash2Icon />
+      </CardAction>
+      <span aria-hidden="true" className="mx-1 h-4 w-px bg-[var(--app-pane-border)]" />
     </div>
   );
 }
@@ -96,20 +183,24 @@ function OpenCard({
     setEditing(false);
   }
   return (
-    <div role="group" aria-label={t("noteComments.cardLabel", locale)} className={`group ${cardShell}`}>
+    <div
+      role="group"
+      aria-label={t("noteComments.cardLabel", locale)}
+      className={`group ${cardShell} shadow-[var(--comment-shadow)]`}
+    >
       <div className="flex items-center gap-1 pt-2 pr-1.5 pl-3">
         <div className="min-w-0 flex-1">
           <Byline comment={comment} />
         </div>
-        <CommentMenu
-          comment={comment}
-          label=""
-          noteId={noteId}
-          canAttach={false}
-          act={act}
-          onEdit={() => setEditing(true)}
-        />
-        <Button variant="ghost" size="icon-sm" aria-label={t("noteComments.closeCard", locale)} onClick={onClose}>
+        {!editing && <CardActions comment={comment} noteId={noteId} act={act} locale={locale} onEdit={() => setEditing(true)} />}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className={cardButton}
+          aria-label={t("noteComments.closeCard", locale)}
+          title={t("noteComments.closeCard", locale)}
+          onClick={onClose}
+        >
           <XIcon />
         </Button>
       </div>
@@ -125,16 +216,6 @@ function OpenCard({
           <CommentPreview body={comment.body} />
         )}
       </div>
-      {!editing && (
-        <div className="flex gap-1 border-t border-[var(--app-pane-border)] px-1.5 py-1.5">
-          <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
-            {t("noteComments.edit", locale)}
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => copyComment(comment, locale)}>
-            {t("noteComments.copy", locale)}
-          </Button>
-        </div>
-      )}
     </div>
   );
 }
@@ -142,9 +223,9 @@ function OpenCard({
 /** What the pointer's pin says before it's clicked: who, when and how it starts. */
 function PinPreview({ comment }: { comment: NoteComment }) {
   return (
-    <div className={`${cardShell} px-2.5 py-2 shadow-[0_4px_18px_rgba(0,0,0,0.14)]`}>
+    <div className={`${cardShell} px-2.5 py-2 shadow-[var(--comment-preview-shadow)]`}>
       <Byline comment={comment} />
-      <p className="mt-1 line-clamp-2 text-[13px] leading-snug text-foreground/85">{comment.body}</p>
+      <p className="mt-1 line-clamp-2 text-[13px] leading-[1.45] break-words text-foreground/85">{comment.body}</p>
     </div>
   );
 }
@@ -163,12 +244,12 @@ type FloatingComposerProps = {
 /** The comment being written, beside the pin of its line. */
 function Composer({ line, nudge, onSave, onCancel, onTextChange }: Omit<FloatingComposerProps, "opId">) {
   const locale = useLocale();
-  const me = useStore().user;
+  const me = useStore().user?.id ?? null;
   return (
-    <div className={`${cardShell} flex flex-col gap-2 p-2.5`}>
+    <div className={`${cardShell} flex flex-col gap-2 p-2.5 shadow-[var(--comment-shadow)]`}>
       <div className="flex items-center gap-2 text-[12.5px]">
-        <UserAvatar user={me ?? undefined} size="xs" className="size-5 text-[8px]" />
-        <span className="font-semibold">{me ? displayNameOf(me.id) : ""}</span>
+        <PinAvatar userId={me} />
+        <span className="font-semibold">{t("noteComments.you", locale)}</span>
       </div>
       <CommentEditor
         initial=""
@@ -213,7 +294,7 @@ export function NoteCommentFloats({ column, noteId, comments, act, card, modeOn,
           {...place}
           pin={`.cm-comment-pin[data-comment-id="${open.id}"]`}
           side="below"
-          width={300}
+          width={320}
           kind="card"
         >
           <OpenCard comment={open} noteId={noteId} act={act} onClose={close} />

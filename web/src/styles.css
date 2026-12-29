@@ -36,6 +36,16 @@
   --app-accent-foreground: light-dark(#0062cc, #64b0ff);
   --app-separator: light-dark(rgba(60, 60, 67, 0.12), rgba(84, 84, 88, 0.48));
 
+  /* Note comments: cards that float over the text, and the pins in its margin */
+  --comment-border: light-dark(rgba(28, 29, 36, 0.08), rgba(255, 255, 255, 0.12));
+  --comment-shadow: 0 10px 34px light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.4)), 0 2px 6px light-dark(rgba(0, 0, 0, 0.03), rgba(0, 0, 0, 0.2));
+  --comment-preview-shadow: 0 4px 18px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.32));
+  --comment-code: light-dark(#f6f6f4, #202124);
+  --comment-pin-rim: light-dark(#ffffff, #343539);
+  --comment-pin-shadow: 0 2px 5px rgba(0, 0, 0, 0.27), 0 0 0 1px light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.14));
+  /* Initials on your own pins (the tint): */
+  --comment-pin-own-ink: var(--app-tint-foreground);
+
   /* Restrained optical Liquid Glass tokens — calibrated to native iOS 26 glass */
   --glass-bg: light-dark(rgba(255, 255, 255, 0.74), rgba(28, 28, 32, 0.72));
   --glass-sheet-bg: light-dark(rgba(247, 247, 250, 0.94), rgba(28, 28, 30, 0.94));
@@ -75,6 +85,8 @@
   --app-accent-soft: light-dark(rgba(234, 179, 8, 0.18), rgba(250, 204, 21, 0.16));
   --app-accent-foreground: light-dark(#92400e, #fde047);
   --ui-ring: light-dark(#d97706, #facc15);
+  /* White doesn't read on either yellow. */
+  --comment-pin-own-ink: #1c1917;
 }
 
 :root[data-env="dev"]::before {
@@ -1760,14 +1772,10 @@ html[data-nav-transition^="desktop-"]::view-transition-new(page-content) {
 .cm-editor.cm-comment-mode.cm-focused:not(.cm-comment-composing) .cm-comment-target::before {
   display: grid;
 }
+/* The text of the line under the pointer is tinted by the editor (`.cm-comment-hover`). */
 @media (hover: hover) {
   .cm-editor.cm-comment-mode:not(.cm-comment-composing) .cm-commentable:hover::before {
     display: grid;
-  }
-  .cm-editor.cm-comment-mode:not(.cm-comment-composing) .cm-commentable:hover,
-  .cm-editor.cm-comment-mode:not(.cm-comment-composing) .cm-comment-line:hover {
-    border-radius: 4px;
-    background-color: color-mix(in oklab, var(--app-tint, #2563eb) 7%, transparent);
   }
 }
 /* A touch has no hover: the line answers while it's pressed. */
@@ -1775,5 +1783,21 @@ html[data-nav-transition^="desktop-"]::view-transition-new(page-content) {
   .cm-editor.cm-comment-mode:not(.cm-comment-composing) .cm-commentable:active {
     border-radius: 4px;
     background-color: color-mix(in oklab, var(--app-tint, #2563eb) 7%, transparent);
+  }
+}
+
+/* A comment's card (and the preview of one) grows out of its pin. */
+@keyframes comment-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+.comment-pop {
+  animation: comment-pop 120ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .comment-pop {
+    animation: none;
   }
 }

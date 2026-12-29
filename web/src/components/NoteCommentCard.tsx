@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { ClipboardCopyIcon, CornerDownRightIcon, EllipsisIcon, LinkIcon, PencilIcon, Trash2Icon, UnlinkIcon } from "lucide-react";
+import { pinFor } from "@/components/useCommentPins";
 import type { NoteCommentActions } from "@/components/useNoteComments";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
@@ -8,7 +9,7 @@ import { api } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/dates";
 import { t, tf, useLocale, type Locale } from "@/lib/i18n";
 import { copyableComment } from "@/lib/note-comments";
-import { actions, displayNameOf, useStore } from "@/lib/store";
+import { actions, displayNameOf, profileOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { NOTE_COMMENT_MAX_BYTES, type NoteComment } from "../../../shared/types.ts";
 
@@ -118,15 +119,15 @@ export function CommentEditor({ initial, saveLabel, onSave, onCancel, rows = 6, 
         spellCheck={false}
         placeholder={t("noteComments.placeholder", locale)}
         aria-label={label ?? t("noteComments.placeholder", locale)}
-        className="min-h-16 w-full resize-y rounded-lg border border-input bg-background px-2.5 py-2 font-mono text-[16px] leading-snug outline-none placeholder:font-sans placeholder:text-muted-foreground focus:border-ring md:text-[12.5px]"
+        className="min-h-16 w-full resize-y rounded-lg border border-input bg-background px-2.5 py-2 text-[16px] leading-[1.5] outline-none placeholder:text-muted-foreground focus:border-ring md:text-[13.5px]"
       />
       <EditorNotes offline={offline} nudged={nudge > 0} error={error} />
+      {showKeys && (
+        <span aria-hidden="true" className="hidden text-[11.5px] text-muted-foreground [@media(hover:hover)]:block">
+          {tf("noteComments.keys", { save: SAVE_KEYS }, locale)}
+        </span>
+      )}
       <div className="flex items-center justify-end gap-1.5">
-        {showKeys && (
-          <span aria-hidden="true" className="mr-auto hidden truncate text-[11.5px] text-muted-foreground [@media(hover:hover)]:block">
-            {tf("noteComments.keys", { save: SAVE_KEYS }, locale)}
-          </span>
-        )}
         <Button variant="ghost" size="sm" onClick={onCancel}>
           {t("common.cancel", locale)}
         </Button>
@@ -153,7 +154,7 @@ export function CommentPreview({ body }: { body: string }) {
       <pre
         className={cn(
           "overflow-x-auto break-words whitespace-pre-wrap",
-          looksLikeCode(body) ? "rounded-md bg-muted/50 px-2 py-1.5 font-mono text-[12px] leading-snug" : "font-sans text-[13.5px] leading-snug",
+          looksLikeCode(body) ? "rounded-md bg-[var(--comment-code)] px-2.5 py-2 font-mono text-[12px] leading-[1.5]" : "font-sans text-[13.5px] leading-[1.5]",
           // Cut off with a fade, so it reads as more to come rather than the end.
           long && !expanded && "max-h-48 overflow-y-hidden [mask-image:linear-gradient(to_bottom,black_75%,transparent)]",
         )}
@@ -169,7 +170,30 @@ export function CommentPreview({ body }: { body: string }) {
   );
 }
 
-async function removeComment(noteId: number, id: number, locale: Locale) {
+/** Who wrote a comment, as it reads on its card: "You" for your own. */
+export function authorName(userId: number | null, me: number | null, locale: Locale): string {
+  return userId !== null && userId === me ? t("noteComments.you", locale) : displayNameOf(userId);
+}
+
+/** An author's avatar in the colour of their pins: their photo, or their initials on it. */
+export function PinAvatar({ userId, size = 20 }: { userId: number | null; size?: 16 | 20 }) {
+  const locale = useLocale();
+  const me = useStore().user?.id ?? null;
+  const pin = pinFor(userId, me, locale, profileOf(userId));
+  return (
+    <span
+      aria-hidden="true"
+      style={{ backgroundColor: pin.color, color: pin.ink }}
+      className={cn("relative grid shrink-0 place-items-center overflow-hidden rounded-full font-bold", size === 20 ? "size-5 text-[9px]" : "size-4 text-[7.5px]")}
+    >
+      {pin.initials}
+      {pin.photo && <img src={pin.photo} alt="" className="absolute inset-0 size-full object-cover" onError={(e) => e.currentTarget.remove()} />}
+    </span>
+  );
+}
+
+/** Deletes a comment, with an undo in its toast. */
+export async function removeComment(noteId: number, id: number, locale: Locale) {
   try {
     await api("DELETE", `/api/notes/${noteId}/comments/${id}`);
     actions.invalidateNoteComments();
@@ -210,7 +234,7 @@ export function copyComment(comment: NoteComment, locale: Locale) {
 }
 
 /** Copy, edit, go to or take off its line (or attach it to the cursor's), and delete. */
-export function CommentMenu({ comment, label, noteId, canAttach, act, onEdit }: Omit<CardProps, "focused"> & { onEdit: () => void }) {
+function CommentMenu({ comment, label, noteId, canAttach, act, onEdit }: Omit<CardProps, "focused"> & { onEdit: () => void }) {
   const locale = useLocale();
   const copy = () => copyComment(comment, locale);
   return (
@@ -267,9 +291,10 @@ export function CommentCard(props: CardProps) {
   const locale = useLocale();
   const [editing, setEditing] = useState(false);
   const ref = useRef<HTMLLIElement>(null);
+  const me = useStore().user?.id ?? null;
   const by = comment.updatedVia
-    ? tf("noteComments.byVia", { name: displayNameOf(comment.updatedBy), via: comment.updatedVia }, locale)
-    : displayNameOf(comment.updatedBy);
+    ? tf("noteComments.byVia", { name: authorName(comment.updatedBy, me, locale), via: comment.updatedVia }, locale)
+    : authorName(comment.updatedBy, me, locale);
 
   useEffect(() => {
     if (focused) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -291,7 +316,7 @@ export function CommentCard(props: CardProps) {
           type="button"
           onClick={() => act.reveal(comment.id)}
           title={t("noteComments.reveal", locale)}
-          className="flex min-w-0 max-w-full items-center gap-1 self-start text-left text-[12px] text-muted-foreground hover:text-foreground"
+          className="flex min-w-0 max-w-full items-center gap-1 self-start text-left text-[12px] text-[var(--app-accent-foreground)] hover:underline"
         >
           <CornerDownRightIcon aria-hidden="true" className="size-3 shrink-0" />
           <span className="truncate">{label || t("noteComments.emptyLine", locale)}</span>
@@ -301,8 +326,10 @@ export function CommentCard(props: CardProps) {
         <CommentEditor initial={comment.body} saveLabel={t("common.save", locale)} onSave={edit} onCancel={() => setEditing(false)} />
       ) : (
         <>
-          <CommentPreview body={comment.body} />
-          <div className="-my-1 flex min-w-0 items-center gap-1">
+          {/* One on a line reads in full in its card, beside its pin: here, how it starts. */}
+          {label !== null ? <p className="line-clamp-2 text-[13px] leading-[1.45] break-words">{comment.body}</p> : <CommentPreview body={comment.body} />}
+          <div className="-my-1 flex min-w-0 items-center gap-1.5">
+            <PinAvatar userId={comment.updatedBy} size={16} />
             <p className="min-w-0 flex-1 truncate text-[11.5px] text-muted-foreground">
               {by} · {formatRelativeTime(comment.updatedAt, locale)}
             </p>

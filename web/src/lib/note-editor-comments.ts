@@ -10,8 +10,8 @@ import { commentableLines, type LineId } from "../../../shared/note-lines.ts";
 import { commentMarginTheme } from "./note-editor-comment-theme.ts";
 import { TaskIdMarker, remoteLoad, restoreMarkers, setTaskIds, taskIdsField } from "./note-line-markers.ts";
 
-/** A comment's pin: its author's initials (and photo, when they have one), their color, and its name for screen readers. */
-export type CommentPin = { initials: string; color: string; photo: string | null; label: string };
+/** A comment's pin: its author's initials (and photo, when they have one), their colour and the initials', and its name for screen readers. */
+export type CommentPin = { initials: string; color: string; ink: string; photo: string | null; label: string };
 
 /** The comments that exist (not deleted), so only their lines show a pin; set from the comments list. */
 const setKnownComments = StateEffect.define<ReadonlyMap<number, CommentPin>>();
@@ -172,12 +172,14 @@ class PinWidget extends WidgetType {
   override eq(other: PinWidget): boolean {
     const a = this.pin;
     const b = other.pin;
-    return other.id === this.id && other.open === this.open && a.initials === b.initials && a.color === b.color && a.photo === b.photo && a.label === b.label;
+    const samePin = a.initials === b.initials && a.color === b.color && a.ink === b.ink && a.photo === b.photo && a.label === b.label;
+    return other.id === this.id && other.open === this.open && samePin;
   }
   toDOM(): HTMLElement {
     const el = document.createElement("span");
     el.className = `cm-comment-pin${this.open ? " cm-comment-pin-open" : ""}${this.id === null ? " cm-comment-pin-draft" : ""}`;
     el.style.setProperty("--pin", this.pin.color);
+    el.style.setProperty("--pin-ink", this.pin.ink);
     // Drawn from an attribute, so the line's text stays the line's.
     el.dataset["initials"] = this.pin.initials;
     if (this.pin.photo) {
@@ -220,6 +222,34 @@ function offerDecorations(state: EditorState, commented: ReadonlySet<number>, pe
     decos.push(Decoration.line({ class: cls }).range(state.doc.line(n).from));
   }
   return decos;
+}
+
+/** The line under the pointer in comment mode (1-based): its text answers, like the open one's. */
+const setHoverLine = StateEffect.define<number | null>();
+
+const hoverLineField = StateField.define<number | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setHoverLine)) return e.value;
+    return tr.docChanged ? null : value;
+  },
+});
+
+/** In comment mode the text of the line under the pointer is tinted, when it takes a comment (or has one). */
+const hoverDecorations = EditorView.decorations.compute([hoverLineField, commentModeField, pendingAnchorField, commentableField], (state) => {
+  const n = state.field(hoverLineField);
+  if (n === null || n > state.doc.lines || !inCommentMode(state) || state.field(pendingAnchorField)) return Decoration.none;
+  const line = state.doc.line(n);
+  if (!line.length || !state.field(commentableField).has(n)) return Decoration.none;
+  return Decoration.set([Decoration.mark({ class: "cm-comment-hover" }).range(line.from, line.to)]);
+});
+
+/** Tracks the line under the pointer, in comment mode. */
+function trackHover(event: MouseEvent, view: EditorView): boolean {
+  const line = inCommentMode(view.state) && event.target instanceof Element ? event.target.closest(".cm-line") : null;
+  const n = line ? view.state.doc.lineAt(view.posAtDOM(line)).number : null;
+  if (n !== view.state.field(hoverLineField)) view.dispatch({ effects: setHoverLine.of(n) });
+  return false;
 }
 
 /** The line at `from` stands out (its comment is open, or being written): its text, not the whole width. */
@@ -279,7 +309,7 @@ const restoreOnUndo = invertedEffects.of((tr) => {
 });
 
 /** The fields every note state carries for comments (see createNoteState). */
-export const commentFields: Extension = [knownCommentsField, openCommentField, pendingAnchorField, commentableField, commentModeField, restoreOnUndo];
+export const commentFields: Extension = [knownCommentsField, openCommentField, hoverLineField, pendingAnchorField, commentableField, commentModeField, restoreOnUndo];
 
 /** Whether `tr` was a local edit (not a load, undo or redo) that left a known comment without its line. */
 function loosensComment(tr: Transaction): boolean {
@@ -378,7 +408,12 @@ export function commentEditing(opts: CommentEditorOptions): Extension {
     commentDecorations(opts),
     commentMarginTheme,
     commentModeAttributes(opts),
-    EditorView.domEventHandlers({ mousedown: (event, view) => commentModeClick(event, view, opts) }),
+    hoverDecorations,
+    EditorView.domEventHandlers({
+      mousedown: (event, view) => commentModeClick(event, view, opts),
+      mousemove: trackHover,
+      mouseleave: (event, view) => trackHover(event, view),
+    }),
     EditorView.updateListener.of((u) => {
       if (u.geometryChanged || u.docChanged) opts.onLayout();
     }),

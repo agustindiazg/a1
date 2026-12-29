@@ -19,7 +19,7 @@ export function CommentModeButton({ on, onToggle, className }: { on: boolean; on
       className={cn(
         buttonVariants({ variant: "ghost", size: "sm" }),
         "inline-flex size-8 items-center justify-center px-0 text-muted-foreground",
-        on && "bg-[var(--app-tint,#2563eb)] text-white hover:bg-[var(--app-tint,#2563eb)] hover:text-white",
+        on && "bg-[var(--app-tint,#2563eb)] text-[var(--app-tint-foreground,#fff)] hover:bg-[var(--app-tint,#2563eb)] hover:text-[var(--app-tint-foreground,#fff)]",
         className,
       )}
     >
@@ -67,7 +67,7 @@ export function CommentModeBar({ on, touch, notice, hidden, onDone }: BarProps) 
         ref={bar}
         role="status"
         data-comment-mode=""
-        className="pointer-events-auto flex max-w-full items-center gap-2 rounded-full border border-[var(--app-pane-border)] bg-[var(--app-surface)] py-1.5 pr-1.5 pl-3.5 text-[13px] shadow-lg"
+        className="pointer-events-auto flex max-w-full items-center gap-2 rounded-full border border-[var(--comment-border)] bg-[var(--app-surface-elevated)] py-1.5 pr-1.5 pl-3.5 text-[13px] shadow-[var(--comment-shadow)]"
       >
         {notice?.kind === "saved" ? (
           <CheckIcon aria-hidden="true" className="size-4 shrink-0 text-[var(--app-tint,#2563eb)]" />

@@ -409,7 +409,8 @@ export function NoteView({ noteId }: { noteId: number }) {
           {shown && <div className="flex flex-wrap items-center gap-2"><EntityTags variant="header" entity="notes" id={noteId} tags={shown.tags} projectId={shown.projectId} /></div>}
         </header>
 
-        <div ref={editorHost} className={cn("note-editor min-h-[40vh]", !loaded && "animate-pulse rounded-lg bg-muted/40")} />
+        {/* On a phone the comments' pins sit left of the text: it leaves them room. */}
+        <div ref={editorHost} className={cn("note-editor min-h-[40vh] max-md:pl-3", !loaded && "animate-pulse rounded-lg bg-muted/40")} />
         <CommentModeBar
           on={comments.mode.on}
           touch={isMobile}

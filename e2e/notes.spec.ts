@@ -233,3 +233,34 @@ test("in comment mode a commented line opens its card, C turns the mode on and o
   await expect(bar).toHaveCount(0);
   await expect(line).toHaveText("Staging failedc");
 });
+
+test("a comment's card shows its actions once the pointer is over it, with no menu: edit and delete from there", async ({ signedInPage: page }) => {
+  await newNote(page, "Staging failed");
+  const line = page.locator(".cm-line", { hasText: "Staging failed" });
+  const card = page.locator('[data-comment-float="card"]');
+  await page.locator("[data-comment-mode-toggle]").click();
+  await line.click();
+  await page.locator('[data-comment-float="composer"]').getByRole("textbox").fill("Timeout at 30s");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(line).toHaveAttribute("data-comment-id", /\d+/);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-comment-mode]")).toHaveCount(0);
+
+  // Opened to read, the card is quiet; over it, its actions show.
+  await page.locator(".cm-comment-pin[data-comment-id]").click();
+  const edit = card.getByRole("button", { name: "Edit" });
+  const actions = edit.locator("..");
+  await expect(actions).toHaveCSS("opacity", "0");
+  await expect(card.getByRole("button", { name: "Comment options" })).toHaveCount(0);
+  await card.hover();
+  await expect(actions).toHaveCSS("opacity", "1");
+
+  await edit.click();
+  await card.getByRole("textbox").fill("Timeout at 60s");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(card).toContainText("Timeout at 60s");
+  await card.hover();
+  await card.getByRole("button", { name: "Delete comment" }).click();
+  await expect(card).toHaveCount(0);
+  await expect(line).not.toHaveAttribute("data-comment-id", /\d+/);
+});

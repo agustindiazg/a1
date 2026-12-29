@@ -6,10 +6,18 @@ import { displayNameOf, profileOf, useStore } from "@/lib/store";
 import { initials } from "@/lib/utils";
 import { avatarUrl, type NoteComment } from "../../../shared/types.ts";
 
-// Other people's pins keep a colour of their own; yours take the app's tint.
-const PIN_COLORS = ["#0d9488", "#7c3aed", "#e11d48", "#0284c7", "#16a34a", "#ea580c"];
+// Other people's pins keep a colour of their own, each dark enough for white initials; yours take
+// the app's tint, with initials in the colour that reads on it (see --comment-pin-own-ink).
+const PIN_COLORS = ["#0f766e", "#7c3aed", "#e11d48", "#0369a1", "#15803d", "#c2410c"];
 
-/** The pin of a comment written by `userId`: their initials (or photo) and colour. */
+/** Your pins take the tint; other people's a colour of their own. */
+function pinColors(userId: number | null, me: number | null): Pick<CommentPin, "color" | "ink"> {
+  if (userId !== null && userId === me)
+    return { color: "var(--app-tint, #2563eb)", ink: "var(--comment-pin-own-ink, #fff)" };
+  return { color: PIN_COLORS[(userId ?? 0) % PIN_COLORS.length] ?? "#0f766e", ink: "#fff" };
+}
+
+/** The pin of a comment written by `userId`: their initials (or photo), colour and the colour of its initials. */
 export function pinFor(
   userId: number | null,
   me: number | null,
@@ -19,10 +27,7 @@ export function pinFor(
   const name = profile ? displayNameOf(profile.id) : displayNameOf(userId);
   return {
     initials: initials(name) || "?",
-    color:
-      userId !== null && userId === me
-        ? "var(--app-tint, #2563eb)"
-        : (PIN_COLORS[(userId ?? 0) % PIN_COLORS.length] ?? "#0d9488"),
+    ...pinColors(userId, me),
     photo: profile?.avatarVersion != null ? avatarUrl(profile.id, profile.avatarVersion) : null,
     label: tf("noteComments.pinLabel", { name }, locale),
   };
