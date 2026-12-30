@@ -1,3 +1,4 @@
+import { NativeSelect } from "@/components/ui/native-select";
 import { t, useLocale } from "@/lib/i18n";
 import type { Project } from "../../../shared/types.ts";
 
@@ -16,14 +17,14 @@ export function ContainerPicker({ value, onChange, projects, allowPrivate = true
   return (
     <label className="flex flex-col gap-2">
       <span className={fieldLabel}>{t("links.destination", locale)}</span>
-      <select
-        className="h-11 w-full min-w-0 rounded-xl border border-input bg-[var(--app-surface)] px-3 text-base md:h-9 md:rounded-lg md:text-sm"
+      <NativeSelect
+        className={fieldClass}
         value={value ?? ""}
         onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}
       >
         {allowPrivate && <option value="">{t("links.private", locale)}</option>}
         {[...projects.values()].map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-      </select>
+      </NativeSelect>
       {value !== null && <span className="text-xs text-muted-foreground">{t("links.shared", locale)}</span>}
     </label>
   );

@@ -5,13 +5,7 @@ import {
   MenuContent,
   MenuItem,
   MenuItemIcon,
-  MenuItemIndicator,
-  MenuRadioGroup,
-  MenuRadioItem,
   MenuSeparator,
-  MenuSub,
-  MenuSubContent,
-  MenuSubTrigger,
   MenuTrigger,
 } from "@ui-sdk/react/menu";
 import {
@@ -20,7 +14,6 @@ import {
   ClipboardCopyIcon,
   DownloadIcon,
   EllipsisIcon,
-  FolderInputIcon,
   LockIcon,
   MoreHorizontalIcon,
   PanelLeftOpenIcon,
@@ -31,6 +24,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { NoteIcon } from "@/components/NoteList";
+import { NoteMoveMenu } from "@/components/NoteMoveMenu";
 import { NoteLinksButton, NoteLinksPanel } from "@/components/NoteLinksPanel";
 import { CommentModeBar, CommentModeButton } from "@/components/CommentModeControls";
 import { NoteCommentFloats } from "@/components/NoteCommentFloats";
@@ -48,7 +42,7 @@ import { noteLinkGroups } from "@/lib/note-links";
 import { NoteSync, type NoteSyncStatus } from "@/lib/note-sync";
 import { useCanSplitDetail, useIsMobile } from "@/lib/media";
 import { storageGet, storageSet } from "@/lib/storage";
-import { actions, displayNameOf, getState, prefsOf, useStore } from "@/lib/store";
+import { actions, displayNameOf, getState, useStore } from "@/lib/store";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { cn } from "@/lib/utils";
 import type { Note, NoteMeta } from "../../../shared/types.ts";
@@ -237,37 +231,10 @@ export function NoteView({ noteId }: { noteId: number }) {
       ? tf("notes.editedVia", { name: displayNameOf(editor), via: shown.updatedVia, when: formatRelativeTime(shown.updatedAt, locale) }, locale)
       : tf("notes.editedBy", { name: editor === user?.id ? t("notes.you", locale) : displayNameOf(editor), when: formatRelativeTime(shown.updatedAt, locale) }, locale)
     : "";
-  const moveTargets = [...projects.values()].filter((p) => !prefsOf(p.id).archived);
 
   const menuItems = (
     <>
-      <MenuSub>
-        <MenuSubTrigger>
-          <MenuItemIcon>
-            <FolderInputIcon />
-          </MenuItemIcon>
-          {t("notes.moveTo", locale)}
-        </MenuSubTrigger>
-        <MenuSubContent>
-          <MenuRadioGroup
-            name="note-place"
-            value={shown?.projectId == null ? "private" : String(shown.projectId)}
-            onValueChange={(value) => void saveMeta({ projectId: value === "private" ? null : Number(value) })}
-          >
-            <MenuRadioItem value="private" closeOnSelect>
-              <MenuItemIndicator />
-              {t("notes.private", locale)}
-            </MenuRadioItem>
-            <MenuSeparator />
-            {moveTargets.map((p) => (
-              <MenuRadioItem key={p.id} value={String(p.id)} closeOnSelect>
-                <MenuItemIndicator />
-                {p.name}
-              </MenuRadioItem>
-            ))}
-          </MenuRadioGroup>
-        </MenuSubContent>
-      </MenuSub>
+      <NoteMoveMenu projectId={shown?.projectId ?? null} onMove={(projectId) => void saveMeta({ projectId })} />
       <MenuItem value="copy">
         <MenuItemIcon>
           <ClipboardCopyIcon />

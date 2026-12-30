@@ -2,7 +2,7 @@ import { DraftTags, EntityTags, TagPills, useTagColors } from "@/components/TagF
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { CheckIcon, ChevronRightIcon, EllipsisIcon, ExternalLinkIcon, FolderInputIcon, InfoIcon, LinkIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, EllipsisIcon, ExternalLinkIcon, FolderInputIcon, LinkIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { GroupedEntryContent, groupedEntryTargetClass } from "@/components/GroupedEntry";
 import { ContainerPicker } from "@/components/ContainerPicker";
 import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
@@ -194,35 +194,29 @@ function LinkRow({ link }: { link: SavedLink }) {
 
   return (
     <div className="ios-grouped-row flex min-w-0 items-center active:bg-muted/50 md:hover:bg-muted/40">
-      <a
-        href={link.url} target="_blank" rel="noopener noreferrer" title={link.url}
-        className={cn(groupedEntryTargetClass, "group flex-1 text-inherit no-underline")}
-      >
+      <button type="button" onClick={() => setSheet("details")} className={cn(groupedEntryTargetClass, "flex-1")}>
         <GroupedEntryContent
           icon={<LinkIcon className="size-4 text-muted-foreground" />}
           title={link.title}
           subtitle={subtitle}
           tags={<TagPills tags={link.tags} colors={colors} size="sm" className="mt-1 flex-nowrap overflow-hidden" />}
-          trailing={
-            <span className="flex items-center gap-2">
-              {/* Says it leaves the app; phones have no pointer to reveal it. */}
-              <ExternalLinkIcon aria-hidden="true" className="hidden size-3.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 md:block" />
-              {formatRelativeTime(link.createdAt, locale)}
-            </span>
-          }
+          trailing={formatRelativeTime(link.createdAt, locale)}
         />
+      </button>
+      <a
+        href={link.url} target="_blank" rel="noopener noreferrer" title={link.url} aria-label={`${t("links.open", locale)}: ${link.title}`}
+        className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "inline-flex size-10 shrink-0 items-center justify-center text-inherit md:size-8")}
+      >
+        <ExternalLinkIcon aria-hidden="true" />
       </a>
       <Menu presentation="auto" onAction={(value) => {
-        if (value === "details" || value === "move") setSheet(value);
+        if (value === "move") setSheet(value);
         if (value === "delete") void remove();
       }}>
         <MenuTrigger aria-label={t("links.options", locale)} className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "mr-2 size-10 shrink-0 md:size-8")} disabled={deleting}>
           <EllipsisIcon aria-hidden="true" />
         </MenuTrigger>
         <MenuContent align="end" collisionPadding={8}>
-          <MenuItem value="details">
-            <MenuItemIcon><InfoIcon /></MenuItemIcon>{t("links.details", locale)}
-          </MenuItem>
           <MenuItem value="move">
             <MenuItemIcon><FolderInputIcon /></MenuItemIcon>{t("notes.moveTo", locale)}
           </MenuItem>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
 import { RotateCcwIcon, XIcon } from "lucide-react";
 import { ContainerPicker, fieldClass, fieldLabel } from "@/components/ContainerPicker";
+import { NativeSelect } from "@/components/ui/native-select";
 import { DraftTags } from "@/components/TagField";
 import { Button } from "@/components/ui/button";
 import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
@@ -120,24 +121,24 @@ function Details({ draft, parsed, project, assigneeId, onChange }: {
           />
         </Field>
         <Field label={t("prio.label", locale)}>
-          <select className={fieldClass} value={draft.priority || (parsed.priority ?? 0)}
+          <NativeSelect className={fieldClass} value={draft.priority || (parsed.priority ?? 0)}
             onChange={(event) => {
               const priority = PRIORITIES[event.target.selectedIndex]?.value ?? 0;
               onChange({ priority, ...(!priority && without("priority")) });
             }}
           >
             {PRIORITIES.map(({ value, label }) => <option key={value} value={value}>{t(label, locale)}</option>)}
-          </select>
+          </NativeSelect>
         </Field>
       </div>
       {project.members.length > 1 && (
         <Field label={t("task.assignTo", locale)}>
-          <select className={fieldClass} value={assigneeId ?? ""}
+          <NativeSelect className={fieldClass} value={assigneeId ?? ""}
             onChange={({ target: { value } }) => onChange(value ? { assigneeId: Number(value) } : { assigneeId: null, ...without("assignee") })}
           >
             <option value="">{t("add.nobody", locale)}</option>
             {project.members.map((member) => <option key={member.id} value={member.id}>{displayName(member)}</option>)}
-          </select>
+          </NativeSelect>
         </Field>
       )}
       {/* A task always lives in a project, so there is no private choice. */}

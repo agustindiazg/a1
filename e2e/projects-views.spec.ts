@@ -140,6 +140,8 @@ test("a project's settings hold what its menu did, and delete it after asking", 
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await open();
   await expect(settings.getByText("Completed tasks")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 700 });
+  expect(await settings.evaluate((el) => el.scrollHeight - el.clientHeight), "fits a laptop without scrolling").toBeLessThanOrEqual(0);
   await settings.getByRole("button", { name: "Copy as Markdown" }).click();
   await expect.poll(() => page.evaluate("navigator.clipboard.readText()")).toBe("# Trip\n\n- [ ] Pack");
 

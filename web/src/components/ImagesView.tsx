@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { ExternalLinkIcon, ImageIcon, PlusIcon, SearchIcon, Trash2Icon } from "lucide-react";
 import { dropHandlers, NoteField } from "@/components/ImageComposer";
 import { ContainerPicker, fieldClass } from "@/components/ContainerPicker";
+import { NativeSelect } from "@/components/ui/native-select";
 import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { confirm } from "@/components/ui/confirm";
@@ -214,13 +215,13 @@ function Filters({ query, onQuery, place, onPlace, images }: {
           className="h-full min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:text-sm"
         />
       </label>
-      <select value={place} onChange={(event) => onPlace(event.target.value)} aria-label={t("images.filter", locale)} className={cn(fieldClass, "h-10 py-0 md:h-9 md:w-52")}>
+      <NativeSelect value={place} onChange={(event) => onPlace(event.target.value)} aria-label={t("images.filter", locale)} wrapperClassName="md:w-52" className={cn(fieldClass, "h-10 py-0 md:h-9")}>
         <option value={ALL}>{t("images.all", locale)}</option>
         {(used.has(PRIVATE) || place === PRIVATE) && <option value={PRIVATE}>{t("links.privateGroup", locale)}</option>}
         {[...projects.values()]
           .filter((project) => used.has(String(project.id)) || place === String(project.id))
           .map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-      </select>
+      </NativeSelect>
     </div>
   );
 }
