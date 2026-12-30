@@ -185,7 +185,8 @@ export function NoteView({ noteId }: { noteId: number }) {
     window.addEventListener("online", flush);
     const onVisibility = () => document.visibilityState === "hidden" && flush();
     document.addEventListener("visibilitychange", onVisibility);
-    if (!loaded.body) view.focus();
+    // Not while the title is being edited: that blur can lose the title, or send the typing into the body.
+    if (!loaded.body && document.activeElement?.id !== `note-title-${noteId}`) view.focus();
     return () => {
       window.removeEventListener("pagehide", flush);
       window.removeEventListener("online", flush);
