@@ -97,6 +97,8 @@ export type State = {
   /** Notes you can see (metadata only; an open note loads its body). */
   notes: ReadonlyMap<number, NoteMeta>;
   linkRevision: number;
+  /** Grows when any note's comments change: the open note refetches its own. */
+  noteCommentRevision: number;
   linkComposer: { projectId: number | null } | null;
   /** The note open in the note view. */
   currentNoteId: number | null;
@@ -157,6 +159,7 @@ let state: State = {
   tasks: new Map(),
   notes: new Map(),
   linkRevision: 0,
+  noteCommentRevision: 0,
   linkComposer: null,
   currentNoteId: initialRoute.kind === "note" ? initialRoute.noteId : null,
   customViews: [],
@@ -960,6 +963,7 @@ const live = new LiveSync({
     hideTask: (task) => deleting.has(task.id) || holdEcho(task),
     forgetEcho: (id) => heldEchoes.delete(id),
     invalidateLinks: () => actions.invalidateLinks(),
+    invalidateNoteComments: () => actions.invalidateNoteComments(),
     shared: (project) => toast.info(`${whoIs(project.ownerId)} shared "${project.name}" with you`),
     taskChanged: onLiveTask,
     reminder: onLiveReminder,
@@ -1029,6 +1033,7 @@ function signedOut(): void {
     tasks: new Map(),
     notes: new Map(),
     linkRevision: 0,
+    noteCommentRevision: 0,
     linkComposer: null,
     currentNoteId: null,
     customViews: [],
@@ -1325,6 +1330,10 @@ export const actions = {
 
   invalidateLinks(): void {
     set((s) => ({ linkRevision: s.linkRevision + 1 }));
+  },
+
+  invalidateNoteComments(): void {
+    set((s) => ({ noteCommentRevision: s.noteCommentRevision + 1 }));
   },
 
   openLinkComposer(projectId: number | null = null): void {

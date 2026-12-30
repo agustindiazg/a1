@@ -4,6 +4,7 @@ import { isValidDueTime, isValidIanaTimezone, isValidIsoDate, validateRecurrence
 import {
   type AVATAR_TYPES,
   NOTE_BODY_MAX_BYTES,
+  NOTE_COMMENT_MAX_BYTES,
   NOTE_TITLE_MAX,
   type NoteEdit,
   DISPLAY_NAME_MAX,
@@ -269,6 +270,17 @@ export function checkNoteSize(body: string): string {
 export function parseNoteMarkdown(value: unknown, field: string): string {
   if (typeof value !== "string") throw new HttpError(400, `${field} must be a string`);
   return checkNoteSize(value.replace(/\r\n?/g, "\n"));
+}
+
+/** A comment's Markdown: not empty, at most NOTE_COMMENT_MAX_BYTES. */
+export function parseNoteCommentBody(value: unknown, field: string): string {
+  if (typeof value !== "string") throw new HttpError(400, `${field} must be a string`);
+  const body = value.replace(/\r\n?/g, "\n");
+  if (!body.trim()) throw new HttpError(400, `${field} can't be empty`);
+  if (Buffer.byteLength(body, "utf8") > NOTE_COMMENT_MAX_BYTES) {
+    throw new HttpError(413, `The comment is too long (max ${NOTE_COMMENT_MAX_BYTES / 1024} KB)`);
+  }
+  return body;
 }
 
 export function parseNoteEdits(value: unknown): NoteEdit[] {

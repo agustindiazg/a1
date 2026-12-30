@@ -140,6 +140,8 @@ export type AccountExport = {
   projects: (Project & { myPrefs: ProjectPrefs; tasks: Task[] })[];
   /** Every note you can see (yours and those in your projects), with its Markdown body. */
   notes: Note[];
+  /** The comments of those notes. */
+  noteComments: NoteComment[];
   links: SavedLink[];
   views: CustomView[];
   /** Names only, never secrets. */
@@ -519,6 +521,8 @@ export type ServerEvents = {
   "note-removed": { noteId: number; projectId: number | null };
   /** Invalidate links; never put saved URLs in the event history. */
   "links-changed": Record<string, never>;
+  /** A note's comments changed: refetch them if the note is open. Never carries their text. */
+  "note-comments-changed": { noteId: number; projectId: number | null };
   /** The user's custom views changed (all of them, in order). Sent only to their own browser/app sessions. */
   views: { views: CustomView[] };
   /** A personal task reminder fired. Sent only to the reminder owner's connected devices. */
@@ -637,6 +641,45 @@ export type NoteRevisionInfo = {
 export type NoteRevision = NoteRevisionInfo & { body: string; icon: string | null };
 
 export type NoteSearchResult = { note: NoteMeta; snippet: string };
+
+// ---------- note comments: Markdown kept beside a note, anchored to one of its lines ----------
+
+/**
+ * A comment holds what shouldn't take up room in the note itself (a payload, a log, a draft) and is
+ * anchored to one line of it by a hidden id at the end of that line: `## Deploy ^c12` (a heading
+ * stands for its whole section). One comment per line; checkbox and 🔗 lines take none. The note's
+ * body decides the anchor: a comment whose id is on no line is loose and stays with the note (shown
+ * apart) until it's anchored again or deleted. Saving a note drops ids that aren't its comments.
+ * Comments follow their note (moved, deleted, restored with it), aren't part of its revisions, and
+ * are read and written by whoever can read and edit the note. Deleted ones stay in the trash for 24 hours.
+ *
+ * REST (writes need the `notes:write` scope on API tokens; agents use the MCP tools *_note_comment(s)):
+ *   GET    /api/notes/:id/comments                      → NoteComment[] (oldest first)
+ *   POST   /api/notes/:id/comments                      { body, clientOpId? } → NoteComment (loose until
+ *                                                       a line of the note ends in its `^c<id>`)
+ *   PATCH  /api/notes/:id/comments/:commentId           { body } → NoteComment
+ *   DELETE /api/notes/:id/comments/:commentId           soft delete, restorable for 24 hours
+ *   POST   /api/notes/:id/comments/:commentId/restore   → NoteComment
+ */
+export type NoteComment = {
+  id: number;
+  noteId: number;
+  /** Markdown. */
+  body: string;
+  createdBy: number | null;
+  updatedBy: number | null;
+  /** Name of the API token behind the last change (e.g. "Claude"), or null if it was made in the app. */
+  updatedVia: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
+
+/** Maximum size of one comment, in UTF-8 bytes. */
+export const NOTE_COMMENT_MAX_BYTES = 256 * 1024;
+/** Maximum size of all of a note's comments together, in UTF-8 bytes. */
+export const NOTE_COMMENTS_TOTAL_MAX_BYTES = 1024 * 1024;
+/** Maximum number of comments one note keeps (deleted ones in the trash not counted). */
+export const NOTE_COMMENTS_MAX = 100;
 
 export type AdminUser = {
   orphan: number;
