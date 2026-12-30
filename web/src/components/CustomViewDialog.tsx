@@ -3,12 +3,13 @@ import { Input } from "@ui-sdk/react/input";
 import { CheckIcon, LayersIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
+import { CoverPicker } from "@/components/PageCover";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { PROJECT_EMOJIS } from "@/lib/project-style";
 import { actions, prefsOf, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import { VIEW_NAME_MAX, VIEW_PROJECTS_MAX, type CustomView } from "../../../shared/types.ts";
+import { VIEW_NAME_MAX, VIEW_PROJECTS_MAX, type CustomView, type ProjectCover } from "../../../shared/types.ts";
 
 const QUICK_EMOJIS = PROJECT_EMOJIS.slice(0, 16);
 
@@ -46,6 +47,7 @@ function CustomViewForm({ view, onDone }: { view?: CustomView; onDone: () => voi
   const locale = useLocale();
   const [name, setName] = useState(view?.name ?? "");
   const [icon, setIcon] = useState<string | null>(view?.icon ?? null);
+  const [cover, setCover] = useState<ProjectCover | null>(view?.cover ?? null);
   const [picked, setPicked] = useState<number[]>(() => view?.projectIds ?? []);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -65,8 +67,8 @@ function CustomViewForm({ view, onDone }: { view?: CustomView; onDone: () => voi
     setPending(true);
     setError("");
     try {
-      if (view) await actions.updateCustomView(view.id, { name: trimmed, icon, projectIds: picked });
-      else await actions.createCustomView({ name: trimmed, icon, projectIds: picked });
+      if (view) await actions.updateCustomView(view.id, { name: trimmed, icon, cover, projectIds: picked });
+      else await actions.createCustomView({ name: trimmed, icon, cover, projectIds: picked });
       onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.saveError", locale));
@@ -112,6 +114,11 @@ function CustomViewForm({ view, onDone }: { view?: CustomView; onDone: () => voi
             </button>
           ))}
         </div>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <span aria-hidden="true" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("cover.title", locale)}</span>
+        <CoverPicker value={cover} onChange={setCover} />
       </div>
 
       <div className="flex flex-col gap-2">

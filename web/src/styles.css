@@ -1413,6 +1413,19 @@
   }
 }
 
+/* A project's or view's cover, full width above its page. On phones it runs up behind the floating bar. */
+.page-cover {
+  height: 150px;
+}
+.page-cover + .task-view {
+  padding-top: 16px;
+}
+@media (max-width: 767px) {
+  .page-cover {
+    height: calc(env(safe-area-inset-top) + 156px);
+  }
+}
+
 /* Projects home on desktop (>= 768px): the tiles and grouped project card above are styled only
    inside the mobile block, so without these the home renders as bare buttons and rows. */
 @media (min-width: 768px) {

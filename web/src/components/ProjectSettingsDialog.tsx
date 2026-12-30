@@ -6,6 +6,7 @@ import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { Select, SelectContent, SelectItem, SelectItemIndicator, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { BanIcon, CheckIcon, ChevronDownIcon, ClipboardCopyIcon, LogOutIcon, SmilePlusIcon, Trash2Icon, XIcon, type LucideIcon } from "lucide-react";
+import { CoverPicker } from "@/components/PageCover";
 import { completedModes, runProjectAction } from "@/components/ProjectMenu";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
@@ -144,6 +145,11 @@ export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }:
           </Field>
 
           <ColorPicker color={project.color} onChange={(color) => void save({ color })} />
+
+          <div className="flex flex-col gap-2">
+            <span aria-hidden="true" className="text-sm font-medium">{t("cover.title", locale)}</span>
+            <CoverPicker value={project.cover ?? null} onChange={(cover) => void save({ cover })} />
+          </div>
 
           <Field className="flex flex-col gap-2">
             <FieldLabel className="text-sm font-medium">{t("projectSettings.whoCanInvite", locale)}</FieldLabel>

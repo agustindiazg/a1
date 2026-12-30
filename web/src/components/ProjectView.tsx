@@ -54,6 +54,7 @@ import { ConnectionBadge } from "@/components/Sidebar";
 import { ProjectImages, useVisibleImages } from "@/components/ImagesView";
 import { ProjectLinks, useVisibleLinks } from "@/components/LinksView";
 import { ProjectNotes } from "@/components/NoteList";
+import { CoverIcon, PageCover } from "@/components/PageCover";
 import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
 import { TagFilterBanner } from "@/components/TagField";
 import { matchesTag, tagKey, uniqueTags } from "../../../shared/tags.ts";
@@ -443,6 +444,8 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   );
 
   return (
+    <>
+    <PageCover cover={project.cover} onChange={(cover) => void actions.updateProject(project.id, { cover }).catch(() => {})} />
     <div
       className={cn(
         "task-view mx-auto flex w-full flex-col gap-4 px-4 pt-0 pb-6 md:gap-6",
@@ -485,6 +488,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
       </div>
 
       <header className="flex flex-col gap-2">
+        {project.cover && project.icon && <CoverIcon icon={project.icon} />}
         {/* Title + desktop actions row */}
         <div className="flex items-center gap-2">
           {sidebarCollapsed && (
@@ -790,6 +794,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         {announcement}
       </p>
     </div>
+    </>
   );
 }
 

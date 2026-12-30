@@ -56,7 +56,8 @@ export function ProjectTitle({ project }: { project: Project }) {
       ref={heading} tabIndex={-1} data-list-heading
       className="flex min-w-0 flex-1 items-center gap-2 text-2xl leading-tight font-semibold tracking-[-0.03em] outline-none md:tracking-[-0.025em]"
     >
-      {(project.icon ?? project.color) && <ProjectGlyph project={project} size="lg" fallback={null} />}
+      {/* With a cover, the emoji is above, over its edge. */}
+      {(project.icon ? !project.cover : project.color) && <ProjectGlyph project={project} size="lg" fallback={null} />}
       {editing ? (
         <NameInput project={project} onDone={done} />
       ) : (

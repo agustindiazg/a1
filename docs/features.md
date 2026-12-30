@@ -18,7 +18,7 @@
 
 ## Project settings
 
-"Project settings" (the button at the end of a project's header, or the project's menu in the sidebar) has two groups, then the actions for the whole project: copy as Markdown, leave and delete. **For everyone:** name, one emoji icon and a color (both stored apart from the name), and who can invite (the owner picks "Any member" or "Only me"; switching to "Only me" replaces the invite link so old copies stop working). **Just for me:** how completed tasks show, mute, archive, push. The server uses `can` and `requireCan` to check each action against the project role, invite policy and token restrictions. Settings › Preferences also has "Open on start" (last project, Today, Upcoming or Assigned to me).
+"Project settings" (the button at the end of a project's header, or the project's menu in the sidebar) has two groups, then the actions for the whole project: copy as Markdown, leave and delete. **For everyone:** name, one emoji icon and a color (both stored apart from the name), a gradient cover for the top of its page, and who can invite (the owner picks "Any member" or "Only me"; switching to "Only me" replaces the invite link so old copies stop working). **Just for me:** how completed tasks show, mute, archive, push. The server uses `can` and `requireCan` to check each action against the project role, invite policy and token restrictions. Settings › Preferences also has "Open on start" (last project, Today, Upcoming or Assigned to me).
 
 ## Accounts and settings
 

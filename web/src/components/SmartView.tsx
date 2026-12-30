@@ -43,6 +43,7 @@ import { CustomViewDialog } from "@/components/CustomViewDialog";
 import { ProjectImages } from "@/components/ImagesView";
 import { ProjectLinks } from "@/components/LinksView";
 import { ProjectNotes } from "@/components/NoteList";
+import { CoverIcon, PageCover } from "@/components/PageCover";
 import { DueDateDialog } from "@/components/DueDateDialog";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { SortMenu } from "@/components/SortMenu";
@@ -360,6 +361,13 @@ export function SmartView({
           : t("nav.assigned", locale);
 
   return (
+    <>
+    {isCustom && customView && (
+      <PageCover
+        cover={customView.cover}
+        onChange={(cover) => void actions.updateCustomView(customView.id, { cover }).catch(() => toast.error(t("common.saveError", locale)))}
+      />
+    )}
     <div
       className={cn(
         "task-view mx-auto flex w-full flex-col gap-4 px-4 pt-0 pb-6 md:gap-6",
@@ -411,6 +419,7 @@ export function SmartView({
       </div>
 
       <header className="flex flex-col gap-1">
+        {isCustom && customView?.cover && customView.icon && <CoverIcon icon={customView.icon} />}
         {mode === "today" && (
           <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase md:hidden">
             {todaySubtitle}
@@ -438,7 +447,7 @@ export function SmartView({
               data-list-heading
               className="truncate text-2xl leading-tight font-semibold tracking-[-0.03em] outline-none md:text-2xl md:font-semibold md:tracking-[-0.025em]"
             >
-              {isCustom && customView?.icon && <span className="mr-2" aria-hidden="true">{customView.icon}</span>}
+              {isCustom && customView?.icon && !customView.cover && <span className="mr-2" aria-hidden="true">{customView.icon}</span>}
               {heading}
             </h1>
             {mode === "today" && (
@@ -871,6 +880,7 @@ export function SmartView({
       <DueDateDialog task={dueDateTask} onClose={() => setDueDateTaskId(null)} />
       {isCustom && customView && <CustomViewDialog open={editingView} onOpenChange={setEditingView} view={customView} />}
     </div>
+    </>
   );
 }
 
