@@ -99,17 +99,17 @@ test("the landing colors the browser background and restores the app colors when
   expect(appBody).not.toBe("");
 
   async function expectColors(onLanding: boolean) {
-    const tan = "rgb(243, 230, 211)";
+    const tan = "rgb(253, 247, 237)";
     await expect(html).toHaveCSS("background-color", onLanding ? tan : "rgba(0, 0, 0, 0)");
     await expect(body).toHaveCSS("background-color", onLanding ? tan : appBody);
     await expect(html).toHaveCSS("color-scheme", onLanding ? "light" : "light dark");
-    await expect(page.locator('meta[name="theme-color"][media*="light"]')).toHaveAttribute("content", onLanding ? "#f3e6d3" : "#f2f2f7");
-    await expect(page.locator('meta[name="theme-color"][media*="dark"]')).toHaveAttribute("content", onLanding ? "#f3e6d3" : "#000000");
+    await expect(page.locator('meta[name="theme-color"][media*="light"]')).toHaveAttribute("content", onLanding ? "#fdf7ed" : "#f2f2f7");
+    await expect(page.locator('meta[name="theme-color"][media*="dark"]')).toHaveAttribute("content", onLanding ? "#fdf7ed" : "#000000");
   }
 
   await page.goto("/");
-  await expect(page.locator(".landing")).toHaveCSS("background-color", "rgb(243, 230, 211)");
-  await expect(page.locator(".cover .surface")).toHaveCSS("background-color", "rgb(243, 230, 211)");
+  await expect(page.locator(".landing")).toHaveCSS("background-color", "rgb(253, 247, 237)");
+  await expect(page.locator(".cover .surface")).toHaveCSS("background-color", "rgb(253, 247, 237)");
   await expectColors(true);
 
   await page.getByRole("navigation", { name: "Site" }).getByRole("button", { name: "Sign in" }).click();

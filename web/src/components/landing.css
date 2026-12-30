@@ -24,7 +24,7 @@
 
 /* Safari tints its bars and overscroll from the document, not from the landing container. */
 html[data-landing] {
-  --landing-background: #f3e6d3;
+  --landing-background: #fdf7ed;
   background-color: var(--landing-background);
   color-scheme: light !important;
 }
