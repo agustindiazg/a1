@@ -1,0 +1,567 @@
+import A1Kit
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// "Imágenes": every picture you saved (from the share sheet, Fotos, a file or the clipboard), newest first, each
+/// at its own shape. The menu narrows it to one project or your private ones; search looks at notes and sources.
+struct ImagesListView: View {
+  private enum Filter: Hashable {
+    case all, place(ProjectID?)
+  }
+
+  @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
+  @State private var query = ""
+  @State private var filter = Filter.all
+
+  /// Projects with images, in your order.
+  private var projects: [TaskProject] {
+    let ids = Set(store.visibleImages.compactMap(\.projectId))
+    return store.orderedProjects.filter { ids.contains($0.id) }
+  }
+
+  private var shown: [SavedImage] {
+    let needle = query.trimmingCharacters(in: .whitespaces)
+    return store.visibleImages.filter { image in
+      if case let .place(id) = filter, image.projectId != id { return false }
+      return needle.isEmpty || [image.caption, image.sourceUrl].contains { $0?.localizedStandardContains(needle) == true }
+    }
+  }
+
+  var body: some View {
+    Group {
+      #if os(macOS)
+      MacPage("Imágenes", count: store.visibleImages.count) {
+        if !store.visibleImages.isEmpty { MacFilterField(text: $query, prompt: "Buscar imágenes") }
+      } content: {
+        content
+      }
+      .navigationTitle("")
+      #else
+      ScrollView {
+        // Full width even when empty: a ScrollView is as wide as its content, and the empty state sits over it.
+        content.frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 8)
+      }
+      .background(Color.a1SurfaceBackground)
+      .overlay { emptyState }
+      .navigationTitle("Imágenes")
+      .a1Searchable(text: $query, prompt: "Buscar imágenes")
+      #endif
+    }
+    .refreshable { store.reloadImages() }
+    .toolbar {
+      ToolbarItem(placement: .a1Trailing) {
+        Menu {
+          Picker("Mostrar", selection: $filter) {
+            Label("Todas", systemImage: "photo.on.rectangle").tag(Filter.all)
+            Label("Privadas", systemImage: "lock").tag(Filter.place(nil))
+            ForEach(projects) { Text($0.displayName).tag(Filter.place($0.id)) }
+          }
+          .pickerStyle(.inline)
+        } label: {
+          Image(systemName: filter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+        }
+        .menuIndicator(.hidden)
+        .help("Filtrar")
+        .accessibilityLabel("Filtrar")
+        .accessibilityIdentifier("images.filter")
+      }
+      // iPad/Mac, or pushed on Inicio when Imágenes isn't in the dock: the dock's main action makes tasks there.
+      if nav.split || !nav.dockTabs.contains(.images) {
+        ToolbarSpacer(.fixed, placement: .a1Trailing)
+        ToolbarItem(placement: .a1Trailing) {
+          Button(action: add) { Image(systemName: "plus") }
+            .a1PrimaryAction()
+            .help("Nueva imagen")
+            .accessibilityLabel("Nueva imagen")
+        }
+      }
+    }
+    // The filtered project was deleted, or its last image moved.
+    .onChange(of: store.visibleImages) { _, images in
+      if case let .place(id) = filter, !images.contains(where: { $0.projectId == id }) { filter = .all }
+    }
+  }
+
+  /// A new image starts in the project you're looking at.
+  private func add() {
+    if case let .place(id) = filter { nav.sheet = .newImage(id) } else { nav.sheet = .newImage(nil) }
+  }
+
+  @ViewBuilder private var content: some View {
+    if !shown.isEmpty {
+      ImageGrid(images: shown)
+    } else {
+      #if os(macOS)
+      emptyState.frame(maxWidth: .infinity).padding(.vertical, 64)
+      #endif
+    }
+  }
+
+  @ViewBuilder private var emptyState: some View {
+    if store.images == nil && !store.imagesFailed {
+      ProgressView()
+    } else if store.images == nil {
+      ContentUnavailableView {
+        Label("No se pudieron cargar las imágenes", systemImage: "wifi.exclamationmark")
+      } actions: {
+        Button("Reintentar") { store.reloadImages() }
+      }
+    } else if store.visibleImages.isEmpty {
+      ContentUnavailableView {
+        Label("Todavía no hay imágenes", systemImage: "photo")
+      } description: {
+        #if os(macOS)
+        Text("Guardá una imagen para vos o en un proyecto.")
+        #else
+        Text("Compartí una imagen desde cualquier app y elegí A1, o agregala desde acá.")
+        #endif
+      } actions: {
+        Button("Nueva imagen", action: add)
+      }
+    } else if shown.isEmpty {
+      ContentUnavailableView("No hay imágenes que coincidan", systemImage: "magnifyingglass")
+    }
+  }
+}
+
+/// Columns of pictures, none cropped: each goes to the shortest column, so they stay level and near their order.
+struct ImageGrid: View {
+  let images: [SavedImage]
+  @State private var width: CGFloat = 0
+
+  private struct Column: Identifiable {
+    let id: Int
+    var images: [SavedImage] = []
+    var height = 0.0
+  }
+
+  private var columns: [Column] {
+    var columns = (0..<max(2, Int(width / 210))).map { Column(id: $0) }
+    for image in images {
+      guard let i = columns.indices.min(by: { columns[$0].height < columns[$1].height }) else { break }
+      columns[i].images.append(image)
+      columns[i].height += 1 / image.aspectRatio + (image.caption == nil ? 0.05 : 0.2)
+    }
+    return columns
+  }
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 10) {
+      ForEach(columns) { column in
+        LazyVStack(spacing: 10) {
+          ForEach(column.images) { image in
+            ImageButton(image: image) {
+              VStack(alignment: .leading, spacing: 4) {
+                SavedImageView(image: image, maxPixel: 800)
+                  .aspectRatio(image.aspectRatio, contentMode: .fit)
+                  .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                if let caption = image.caption {
+                  Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(2).padding(.horizontal, 2)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    .frame(maxWidth: .infinity)
+    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+  }
+}
+
+/// A row of pictures that scrolls sideways: a project's, a view's, or the latest ones on Inicio.
+struct ImageStrip: View {
+  let images: [SavedImage]
+  /// Room at both ends, so the pictures can run to the edge of the screen as they scroll.
+  var inset: CGFloat = 0
+  private let height: CGFloat = 120
+
+  var body: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      LazyHStack(spacing: 8) {
+        ForEach(images) { image in
+          ImageButton(image: image) {
+            SavedImageView(image: image, maxPixel: 600)
+              .frame(width: height * min(image.aspectRatio, 1.6), height: height)
+              .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+          }
+        }
+      }
+      .padding(.horizontal, inset)
+    }
+    .frame(height: height)
+  }
+}
+
+/// A picture you can tap for its details, or long-press for its actions.
+private struct ImageButton<Content: View>: View {
+  @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
+  @Environment(\.openURL) private var openURL
+  let image: SavedImage
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    Button { nav.sheet = .image(image.id) } label: { content().contentShape(Rectangle()) }
+      .buttonStyle(.plain)
+      .accessibilityLabel(image.caption ?? "Imagen")
+      .accessibilityValue(image.projectId.flatMap { store.projects[$0]?.displayName } ?? "Privada")
+      .accessibilityIdentifier("image.\(image.id)")
+      .contextMenu {
+        ImageShareLink(image: image)
+        if let url = image.sourceUrl.flatMap(NoteLines.openableURL) {
+          Button("Abrir origen", systemImage: "safari") { openURL(url) }
+        }
+        MoveMenu(projectId: image.projectId) { store.moveImage(image.id, to: $0) }
+        Divider()
+        Button("Eliminar imagen", systemImage: "trash", role: .destructive) {
+          let undo = store.deleteImage(image.id)
+          nav.show("Imagen eliminada", actionTitle: "Deshacer", action: undo)
+        }
+      }
+  }
+}
+
+/// The picture itself, decoded at the size it's shown. Fills its frame; gray while it loads.
+struct SavedImageView: View {
+  @Environment(AppStore.self) private var store
+  let image: SavedImage
+  let maxPixel: Double
+  @State private var loaded: CGImage?
+  @State private var failed = false
+
+  /// Coming back online tries again what couldn't load.
+  private struct Attempt: Equatable { let id: ImageID; let online: Bool }
+
+  var body: some View {
+    Color.a1TertiaryFill
+      .overlay {
+        if let loaded {
+          Image(decorative: loaded, scale: 1).resizable().scaledToFill()
+        } else if failed {
+          Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
+        }
+      }
+      .clipped()
+      .task(id: Attempt(id: image.id, online: store.connection == .live)) {
+        guard loaded == nil else { return }
+        do {
+          loaded = try await store.imageFiles.thumbnail(for: image, maxPixel: maxPixel)
+          failed = false
+        } catch {
+          if !Task.isCancelled { failed = true }
+        }
+      }
+  }
+}
+
+/// Shares the picture (not a link to it): other people don't need an account to see it.
+struct ImageShareLink: View {
+  @Environment(AppStore.self) private var store
+  let image: SavedImage
+
+  var body: some View {
+    ShareLink(
+      item: ImageExport(image: image, files: store.imageFiles),
+      preview: SharePreview(image.caption ?? "Imagen")
+    ) {
+      Label("Compartir", systemImage: "square.and.arrow.up")
+    }
+  }
+}
+
+private struct ImageExport: Transferable {
+  let image: SavedImage
+  let files: ImageFiles
+
+  static var transferRepresentation: some TransferRepresentation {
+    DataRepresentation(exportedContentType: .jpeg) { export in
+      let data = try await export.files.data(for: export.image)
+      if export.image.contentType == "image/jpeg" { return data }
+      guard let converted = PreparedImage(data) else { throw CocoaError(.fileReadCorruptFile) }
+      return converted.data
+    }
+  }
+}
+
+/// "Nueva imagen": pick or paste one, with an optional note, and where to save it.
+struct NewImageSheet: View {
+  @Environment(AppStore.self) private var store
+  @Environment(\.dismiss) private var dismiss
+  let initialProjectId: ProjectID?
+
+  @State private var prepared: PreparedImage?
+  @State private var thumbnail: CGImage?
+  @State private var photo: PhotosPickerItem?
+  @State private var choosingFile = false
+  @State private var preparing = false
+  @State private var caption = ""
+  @State private var projectId: ProjectID?
+  @State private var busy = false
+  @State private var error: String?
+  @State private var ready = false
+  @State private var detent = PresentationDetent.medium
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          if let thumbnail {
+            Image(decorative: thumbnail, scale: 1)
+              .resizable()
+              .scaledToFit()
+              .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+              .frame(maxWidth: .infinity, maxHeight: 240)
+          }
+          let pickTitle = prepared == nil ? "Elegir de Fotos" : "Elegir otra de Fotos"
+          PhotosPicker(selection: $photo, matching: .images) {
+            Label(pickTitle, systemImage: "photo.on.rectangle")
+          }
+          .accessibilityIdentifier("image.fromPhotos")
+          Button("Elegir un archivo", systemImage: "folder") { choosingFile = true }
+          PasteButton(supportedContentTypes: [.image]) { providers in
+            if let provider = providers.first { paste(provider) }
+          }
+          if preparing { ProgressView() }
+        } footer: {
+          if let error { Text(error).foregroundStyle(.red) }
+        }
+
+        Section {
+          TextField("Nota", text: $caption, prompt: Text("Nota (opcional)"), axis: .vertical)
+            .a1PlaceholderField()
+            .lineLimit(1...4)
+          DestinationRow(title: "Guardar en", selection: $projectId)
+        } footer: {
+          if projectId != nil { Text("Visible para todos los miembros del proyecto.") }
+        }
+      }
+      .a1SheetFrame(minWidth: 440, minHeight: 420)
+      .navigationTitle("Nueva imagen")
+      .inlineNavigationTitle()
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(role: .cancel) { dismiss() } label: { SheetButtonLabel("Cancelar", systemImage: "xmark") }
+            .accessibilityLabel("Cancelar")
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button(role: .confirm, action: submit) { SheetButtonLabel("Guardar", systemImage: "checkmark", busy: busy) }
+            .disabled(busy || preparing || prepared == nil)
+            .accessibilityLabel("Guardar imagen")
+        }
+      }
+      .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.image]) { result in
+        guard case let .success(url) = result else { return }
+        prepare {
+          let scoped = url.startAccessingSecurityScopedResource()
+          defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+          return PreparedImage(contentsOf: url)
+        }
+      }
+      .onChange(of: photo) { _, item in
+        guard let item else { return }
+        photo = nil // so picking the same one again counts
+        prepare { try await item.loadTransferable(type: Data.self).flatMap { PreparedImage($0) } }
+      }
+      .onAppear {
+        guard !ready else { return }
+        ready = true
+        projectId = initialProjectId.flatMap { store.projects[$0] }?.id
+      }
+    }
+    .presentationDetents([.medium, .large], selection: $detent)
+  }
+
+  private func paste(_ provider: NSItemProvider) {
+    preparing = true
+    _ = provider.loadDataRepresentation(for: .image) { data, _ in
+      let image = data.flatMap { PreparedImage($0) }
+      Task { @MainActor in show(image) }
+    }
+  }
+
+  /// Scales the picture down off the main thread.
+  private func prepare(_ read: @escaping @Sendable () async throws -> PreparedImage?) {
+    preparing = true
+    Task {
+      show(await Task.detached { try? await read() }.value)
+    }
+  }
+
+  private func show(_ image: PreparedImage?) {
+    preparing = false
+    error = image == nil ? "No se pudo abrir esa imagen." : nil
+    guard let image else { return }
+    prepared = image
+    detent = .large // room for the picture and, below it, the note and where to save it
+    thumbnail = ImageDecoder.thumbnail(image.data, maxPixel: 900)
+  }
+
+  private func submit() {
+    guard let prepared, !busy else { return }
+    busy = true
+    error = nil
+    let note = String(caption.trimmingCharacters(in: .whitespacesAndNewlines).prefix(SavedImage.captionMax))
+    Task {
+      do {
+        try await store.addImage(prepared, caption: note.isEmpty ? nil : note, projectId: projectId)
+        dismiss()
+      } catch {
+        self.error = imageErrorMessage(error)
+        busy = false
+      }
+    }
+  }
+}
+
+/// An image's details: the picture, its note (saved when you close), where it lives, its source, share and delete.
+struct ImageDetailSheet: View {
+  @Environment(AppStore.self) private var store
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.openURL) private var openURL
+  let imageId: ImageID
+  @State private var caption = ""
+  @State private var ready = false
+  @State private var confirmDelete = false
+
+  var body: some View {
+    NavigationStack {
+      Group {
+        if let image = store.image(imageId) {
+          form(image)
+        } else {
+          ContentUnavailableView("Esta imagen ya no está disponible", systemImage: "photo")
+        }
+      }
+      .a1SheetFrame(minWidth: 520, minHeight: 600)
+      .navigationTitle("Imagen")
+      .inlineNavigationTitle()
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) {
+          Button(role: .confirm) { dismiss() } label: { SheetButtonLabel("Listo", systemImage: "checkmark") }
+            .accessibilityLabel("Listo")
+        }
+      }
+    }
+    .onAppear {
+      guard !ready else { return }
+      ready = true
+      caption = store.image(imageId)?.caption ?? ""
+    }
+    .onDisappear { store.setImageCaption(imageId, caption) }
+  }
+
+  private func form(_ image: SavedImage) -> some View {
+    Form {
+      Section {
+        SavedImageView(image: image, maxPixel: 2000)
+          .aspectRatio(CGFloat(image.width) / CGFloat(max(image.height, 1)), contentMode: .fit)
+          .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+          .frame(maxWidth: .infinity, maxHeight: 460)
+          .accessibilityElement()
+          .accessibilityLabel(image.caption ?? "Imagen")
+          .accessibilityIdentifier("image.full")
+        TextField("Nota", text: $caption, prompt: Text("Agregar una nota"), axis: .vertical)
+          .a1PlaceholderField()
+          .lineLimit(1...6)
+          .accessibilityIdentifier("image.caption")
+      }
+
+      Section {
+        DestinationRow(title: "Guardada en", selection: Binding(
+          get: { image.projectId },
+          set: { store.moveImage(image.id, to: $0) }
+        ))
+        if let url = image.sourceUrl.flatMap(NoteLines.openableURL) {
+          Button("Abrir \(image.sourceHost ?? "origen")", systemImage: "safari") { openURL(url) }
+        }
+        ImageShareLink(image: image)
+      } footer: {
+        Text(image.projectId == nil ? "Solo vos ves esta imagen." : "Visible para todos los miembros del proyecto.")
+      }
+
+      Section {
+        Button("Eliminar imagen", systemImage: "trash", role: .destructive) { confirmDelete = true }
+      }
+    }
+    .alert("Eliminar imagen", isPresented: $confirmDelete) {
+      Button("Eliminar", role: .destructive) {
+        _ = store.deleteImage(image.id)
+        dismiss()
+      }
+      Button("Cancelar", role: .cancel) {}
+    } message: {
+      Text("La imagen se eliminará para todos los que pueden verla.")
+    }
+  }
+}
+
+/// A project's images, above its tasks (iPhone/iPad list). Shows nothing until the project has one.
+struct ProjectImagesSection: View {
+  @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
+  let projectId: ProjectID
+  @Binding var collapsed: Bool
+
+  var body: some View {
+    let images = store.images(in: projectId)
+    if !images.isEmpty {
+      Section {
+        ProjectSectionHeader("Imágenes · \(images.count)", collapsed: $collapsed) {
+          Button { nav.sheet = .newImage(projectId) } label: {
+            Image(systemName: "plus")
+              .font(.subheadline.weight(.semibold))
+              .frame(width: 28, height: 24, alignment: .trailing)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.borderless)
+          .accessibilityLabel("Nueva imagen")
+        }
+        .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 4, trailing: 20))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.a1SurfaceBackground)
+
+        if !collapsed {
+          ImageStrip(images: images, inset: 20)
+            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 10, trailing: 0))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.a1SurfaceBackground)
+        }
+      }
+      .listSectionSeparator(.hidden)
+    }
+  }
+}
+
+/// macOS project page: the project's images in a strip, under its links.
+struct ProjectImagesStack: View {
+  @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
+  let projectId: ProjectID
+  @Binding var collapsed: Bool
+
+  var body: some View {
+    let images = store.images(in: projectId)
+    if !images.isEmpty {
+      VStack(alignment: .leading, spacing: 6) {
+        ProjectSectionHeader("Imágenes · \(images.count)", collapsed: $collapsed) {
+          Button { nav.sheet = .newImage(projectId) } label: {
+            Image(systemName: "plus")
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(.secondary)
+              .frame(width: 22, height: 20)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .help("Nueva imagen")
+          .accessibilityLabel("Nueva imagen")
+        }
+        .padding(.horizontal, 4)
+
+        if !collapsed { ImageStrip(images: images) }
+      }
+    }
+  }
+}

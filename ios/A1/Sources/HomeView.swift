@@ -34,6 +34,7 @@ struct HomeView: View {
       case .archived: !store.archivedProjects.isEmpty
       case .notes: !store.notes.isEmpty
       case .links: !store.visibleLinks.isEmpty
+      case .images: !store.visibleImages.isEmpty
       default: true
       }
     }
@@ -165,6 +166,18 @@ struct HomeView: View {
         }
       } header: {
         Text("Links recientes")
+      }
+    case .images:
+      let all = store.visibleImages
+      Section {
+        ImageStrip(images: Array(all.prefix(12)), inset: 12)
+          .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0))
+        Button { nav.go(.images) } label: {
+          Text("Ver todas las imágenes (\(all.count))").font(.subheadline.weight(.medium))
+        }
+        .foregroundStyle(Color.accentColor)
+      } header: {
+        Text("Imágenes recientes")
       }
     case .views:
       Section {

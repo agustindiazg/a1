@@ -24,6 +24,11 @@ public final class AppStore {
   /// The last load of `links` failed and there's nothing to show.
   public private(set) var linksFailed = false
   private var linksLoad: Task<Void, Never>?
+  /// Images you can see (private and in your projects), newest first (see AppStore+Images.swift). nil until the first load.
+  public internal(set) var images: [SavedImage]?
+  /// The last load of `images` failed and there's nothing to show.
+  public internal(set) var imagesFailed = false
+  var imagesLoad: Task<Void, Never>?
   /// Comments of the notes open now (see NoteComments.swift), loaded when a note opens.
   public internal(set) var noteComments: [NoteID: [NoteComment]] = [:]
   /// Open notes whose comments couldn't be loaded and have nothing to show.
@@ -52,8 +57,12 @@ public final class AppStore {
   private var nextTempId = -1
   private var tzSyncedUserId: UserID?
 
+  /// The pictures of `images`, kept on this device once seen.
+  public let imageFiles: ImageFiles
+
   public init(api: APIClient) {
     self.api = api
+    imageFiles = ImageFiles(api: api)
   }
 
   // MARK: derived
@@ -205,6 +214,7 @@ public final class AppStore {
             case .open:
               self.apply(try await self.api.state())
               self.reloadLinks()
+              self.reloadImages()
               self.reloadOpenNoteComments()
               self.connection = .live
               delay = .seconds(1)
@@ -255,6 +265,8 @@ public final class AppStore {
     me = nil
     projects = [:]; tasks = [:]; notes = [:]; prefs = [:]; users = [:]; lastSeen = [:]; onlineUsers = []
     linksLoad?.cancel(); links = nil; linksFailed = false
+    imagesLoad?.cancel(); images = nil; imagesFailed = false
+    Task { [imageFiles] in await imageFiles.clear() }
     noteComments = [:]; noteCommentsFailed = []
     customViews = []
     pendingCreates = [:]
@@ -1224,7 +1236,7 @@ public final class AppStore {
     if notes[note.id] != nil || note.meta.projectId == nil || projects[note.meta.projectId!] != nil { notes[note.id] = note.meta }
   }
 
-  private func fail(_ error: Error) {
+  func fail(_ error: Error) {
     if case APIError.unauthorized = error { signedOutLocally(); return }
     lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
   }
@@ -1297,6 +1309,8 @@ public final class AppStore {
       notes[noteId] = nil
     case .linksChanged:
       reloadLinks()
+    case .imagesChanged:
+      reloadImages()
     case let .noteCommentsChanged(noteId):
       if noteComments[noteId] != nil || noteCommentsFailed.contains(noteId) { Task { await loadNoteComments(noteId) } }
     case let .views(views):

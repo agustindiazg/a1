@@ -28,10 +28,11 @@ struct ProjectMenuItems: View {
           } label: { Label("Nueva nota", systemImage: "square.and.pencil") }
           Button { nav.renamingProject = projectId } label: { Label("Renombrar…", systemImage: "pencil") }
         }
+        Button { nav.sheet = .newImage(projectId) } label: { Label("Agregar imagen…", systemImage: "photo.badge.plus") }
         Menu {
           CoverMenuItems(project: project)
         } label: {
-          Label(project.cover == nil ? "Agregar portada" : "Portada", systemImage: "photo")
+          Label(project.cover == nil ? "Agregar portada" : "Portada", systemImage: "photo.artframe")
         }
         if !inProject {
           Button { nav.sheet = .projectSettings(projectId) } label: { Label("Ajustes…", systemImage: "slider.horizontal.3") }

@@ -420,6 +420,7 @@ final class A1UITests: XCTestCase {
 
     waitFor(app.navigationBars["Guardar link"], 15)
     waitFor(app.staticTexts["example.com"])
+    waitFor(app.buttons["My tasks"].firstMatch)
     app.buttons["My tasks"].firstMatch.tap()
     shot("share-02-extension")
     app.buttons["Guardar"].tap()
@@ -429,6 +430,97 @@ final class A1UITests: XCTestCase {
     let inProject = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "example.com", "My tasks")
     waitFor(app.descendants(matching: .any).matching(inProject).firstMatch)
     shot("share-03-saved")
+  }
+
+  func image(_ caption: String) -> XCUIElement {
+    app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'image.' AND label == %@", caption)).firstMatch
+  }
+
+  /// Types into the first field with this placeholder.
+  func type(_ text: String, into placeholder: String) {
+    let field = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == %@", placeholder)).firstMatch
+    waitFor(field)
+    field.tap()
+    field.typeText(text)
+  }
+
+  /// Imágenes from empty: add one of the simulator's photos, then share it to "A1" from its detail, save it with a
+  /// note, and see it arrive in the grid. Needs a server with image storage (`npm run dev:images`); skipped without it.
+  func testShareExtensionSavesImage() throws {
+    try skipOnPad()
+    signInAsGuest()
+
+    app.buttons["action.search"].tap()
+    waitFor(row("Imágenes"))
+    row("Imágenes").tap()
+    waitFor(app.staticTexts["Todavía no hay imágenes"])
+    Thread.sleep(forTimeInterval: 1) // the push
+    XCTAssertGreaterThan(app.staticTexts["Todavía no hay imágenes"].frame.width, 100, "the empty state is readable")
+    shot("images-01-empty")
+
+    app.buttons["Nueva imagen"].firstMatch.tap()
+    waitFor(app.buttons["image.fromPhotos"])
+    app.buttons["image.fromPhotos"].tap()
+    let photo = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info'")).firstMatch
+    waitFor(photo, 20)
+    photo.tap()
+    let save = app.buttons["Guardar imagen"]
+    waitFor(app.buttons["image.fromPhotos"], 15)
+    expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: save)
+    waitForExpectations(timeout: 15)
+    type("Cascada", into: "Nota (opcional)")
+    shot("images-02-new")
+    save.tap()
+    if app.staticTexts["Este servidor todavía no guarda imágenes."].waitForExistence(timeout: 3) {
+      throw XCTSkip("The server has no image storage")
+    }
+    waitFor(image("Cascada"))
+
+    image("Cascada").tap()
+    waitFor(app.navigationBars["Imagen"])
+    Thread.sleep(forTimeInterval: 1)
+    shot("images-03-detail")
+    for _ in 0..<3 where !app.buttons["Compartir"].isHittable { app.swipeUp() }
+    app.buttons["Compartir"].tap()
+
+    let a1 = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "A1")).firstMatch
+    waitFor(a1, 15)
+    a1.tap()
+    waitFor(app.navigationBars["Guardar imagen"], 15)
+    waitFor(app.descendants(matching: .any)["share.image"])
+    waitFor(app.buttons["My tasks"].firstMatch)
+    app.buttons["My tasks"].firstMatch.tap()
+    type("Desde compartir", into: "Nota (opcional)")
+    shot("images-04-extension")
+    app.buttons["Guardar"].tap()
+    XCTAssertTrue(app.navigationBars["Guardar imagen"].waitForNonExistence(timeout: 15))
+
+    app.buttons["Listo"].firstMatch.tap()
+    waitFor(image("Desde compartir"))
+    Thread.sleep(forTimeInterval: 1)
+    shot("images-05-grid")
+
+    // Deleting from the long-press menu, and undoing it.
+    image("Desde compartir").press(forDuration: 1)
+    waitFor(app.buttons["Eliminar imagen"])
+    shot("images-06-menu")
+    app.buttons["Eliminar imagen"].tap()
+    XCTAssertTrue(image("Desde compartir").waitForNonExistence(timeout: 5))
+    app.buttons["Deshacer"].tap()
+    waitFor(image("Desde compartir"))
+
+    // Inicio shows the latest ones.
+    tabBarButton("Inicio").tap()
+    waitFor(app.buttons["Ver todas las imágenes (2)"])
+    shot("images-07-home")
+
+    // The one saved in "My tasks" is on the project's page; the private one isn't.
+    for _ in 0..<4 where !row("My tasks").isHittable { app.swipeUp() }
+    row("My tasks").tap()
+    waitFor(app.buttons["Opciones del proyecto"])
+    waitFor(image("Desde compartir"))
+    XCTAssertFalse(image("Cascada").exists)
+    shot("images-08-project")
   }
 
   /// "Abrir con agente" from the ✨ on the project's top bar: the agents to open, and copying the prompt instead.

@@ -29,8 +29,9 @@ jobs:
           PORT: "3917"
           DATABASE_PATH: ":memory:"
           A1_TEST_SERVER: http://127.0.0.1:3917
+          A1_TEST_IMAGES: http://127.0.0.1:3917
         run: |
-          node server/index.ts &
+          node scripts/dev-images.ts &
           api=$!
           trap 'kill "$api" 2>/dev/null || true' EXIT
           curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused "$A1_TEST_SERVER/api/health"
