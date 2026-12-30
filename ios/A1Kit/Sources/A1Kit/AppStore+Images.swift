@@ -69,25 +69,42 @@ extension AppStore {
     }
   }
 
-  /// Shows the change at once; if the server refuses it, the image goes back to how it was.
+  /// The note that couldn't be saved the last time, to try again. It's handed over once.
+  public func takeUnsavedImageCaption(_ id: ImageID) -> String? { unsavedImageCaptions.removeValue(forKey: id) }
+
+  /// Shows the change at once; if the server refuses it, the image goes back to what the server has.
+  /// Each image's changes are sent in order, and only the last answer is shown: an older one would undo a newer change.
   @discardableResult
   private func change(_ id: ImageID, _ patch: ImagePatch, _ edit: (inout SavedImage) -> Void) -> Task<Bool, Never>? {
     guard let i = images?.firstIndex(where: { $0.id == id }), let before = images?[i] else { return nil }
-    if var edited = images?[i] {
-      edit(&edited)
-      images?[i] = edited
-    }
-    return Task {
+    var edited = before
+    edit(&edited)
+    images?[i] = edited
+    let previous = imageWrites[id]
+    let turn = UUID()
+    let task = Task { () -> Bool in
+      _ = await previous?.last.value
       do {
-        replace(try await api.updateImage(id: id, patch))
+        let saved = try await api.updateImage(id: id, patch)
+        imageWrites[id]?.confirmed = saved
+        settle(id, turn)
         return true
       } catch {
-        replace(before)
+        if imageWrites[id] != nil, let caption = patch.caption { unsavedImageCaptions[id] = caption ?? "" }
+        settle(id, turn)
         reloadImages() // someone else may have changed it meanwhile
         fail(error)
         return false
       }
     }
+    imageWrites[id] = ImageWrites(last: task, turn: turn, confirmed: previous?.confirmed ?? before)
+    return task
+  }
+
+  private func settle(_ id: ImageID, _ turn: UUID) {
+    guard let writes = imageWrites[id], writes.turn == turn else { return }
+    imageWrites[id] = nil
+    replace(writes.confirmed)
   }
 
   private func replace(_ image: SavedImage) {
@@ -124,4 +141,11 @@ extension AppStore {
       }
     }
   }
+}
+
+struct ImageWrites {
+  let last: Task<Bool, Never>
+  let turn: UUID
+  /// The image as the server last said it is.
+  var confirmed: SavedImage
 }

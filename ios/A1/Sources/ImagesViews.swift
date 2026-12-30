@@ -476,7 +476,7 @@ struct ImageDetailSheet: View {
       guard !ready else { return }
       ready = true
       openedCaption = store.image(imageId)?.caption ?? ""
-      caption = openedCaption
+      caption = store.takeUnsavedImageCaption(imageId) ?? openedCaption
     }
     .onDisappear { if caption != openedCaption { store.setImageCaption(imageId, caption) } }
   }
@@ -486,7 +486,7 @@ struct ImageDetailSheet: View {
     let (saved, sent) = (openedCaption, caption)
     guard let moved = store.moveImage(image.id, to: projectId, caption: sent == saved ? nil : sent) else { return }
     openedCaption = sent
-    Task { if await !moved.value { openedCaption = saved } }
+    Task { openedCaption = await moved.value ? sent : saved }
   }
 
   private func form(_ image: SavedImage) -> some View {

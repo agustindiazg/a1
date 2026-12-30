@@ -97,27 +97,50 @@ test("saving a note doesn't undo a move made on another device", async ({ signed
   const main = page.getByRole("main");
   await main.getByRole("combobox", { name: "Filter by place" }).selectOption(String(projectId));
   await main.getByRole("button", { name: "Plan" }).click();
-  await page.request.patch(`/api/images/${image.id}`, { data: { projectId: null } });
-  // It left the project being looked at, and the open form with it.
-  await expect(page.getByRole("dialog", { name: "Image" })).toHaveCount(0);
-
-  await main.getByRole("combobox", { name: "Filter by place" }).selectOption("all");
-  await main.getByRole("button", { name: "Plan" }).click();
   const details = page.getByRole("dialog", { name: "Image" });
-  const listed = page.waitForResponse((r) => r.url().endsWith("/api/images") && r.request().method() === "GET");
-  await page.request.patch(`/api/images/${image.id}`, { data: { projectId } });
-  await listed;
-  await expect(details.getByLabel("Save to")).toHaveValue(String(projectId)); // it says who will see the note
-  // A file dropped on the open image isn't for the page behind it.
+  await details.getByLabel("Note (optional)").fill("Plan B");
+  await expect(details.getByLabel("Save to")).toHaveValue(String(projectId));
+  await page.request.patch(`/api/images/${image.id}`, { data: { projectId: null } });
+  // It left the project being looked at, but not the open form, which says who will see the note.
+  await expect(details.getByLabel("Save to")).not.toHaveValue(String(projectId));
+  await expect(details.getByLabel("Note (optional)")).toHaveValue("Plan B");
+  // A picture dropped or pasted on the open image isn't for the page behind it.
   await page.evaluate(`(() => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File(["x"], "a.png", { type: "image/png" }));
-    document.querySelector("[role=dialog]").dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+    const init = { bubbles: true, cancelable: true };
+    const dialog = document.querySelector("[role=dialog]");
+    dialog.dispatchEvent(new DragEvent("drop", { ...init, dataTransfer }));
+    dialog.dispatchEvent(new ClipboardEvent("paste", { ...init, clipboardData: dataTransfer }));
   })()`);
   await expect(page.getByRole("dialog", { name: "New image" })).toHaveCount(0);
-  await details.getByLabel("Note (optional)").fill("Plan B");
   await details.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(main.getByRole("button", { name: "Plan B" })).toBeVisible();
+  await expect(details).toHaveCount(0);
   const [saved] = await (await page.request.get("/api/images")).json();
-  expect(saved.projectId).toBe(projectId);
+  expect([saved.projectId, saved.caption]).toEqual([null, "Plan B"]);
+});
+
+test("an open image closes when another account signs in from another tab", async ({ signedInPage: page, browser }) => {
+  const bytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40)]);
+  const reserve = { contentType: "image/png", bytes: bytes.length, width: 40, height: 30, caption: "Mine", projectId: null };
+  const { image, upload } = await (await page.request.post("/api/images", { data: reserve })).json();
+  await fetch(upload.url, { method: "PUT", headers: upload.headers, body: bytes });
+  await page.request.post(`/api/images/${image.id}/complete`);
+  await page.goto("/images");
+  const main = page.getByRole("main");
+  await main.getByRole("button", { name: "Mine" }).click();
+  const details = page.getByRole("dialog", { name: "Image" });
+  await details.getByLabel("Note (optional)").fill("My draft");
+
+  const own = await page.context().cookies();
+  const other = await browser.newContext();
+  const signup = await other.request.post(new URL("/api/signup", page.url()).href, { data: { username: `img_other_${Date.now()}`, password: "correct horse 9" } });
+  expect(signup.ok()).toBe(true);
+  await page.context().addCookies(await other.cookies());
+  await page.route("**/api/images", (route) => route.abort()); // even if the new account's images can't load
+  await page.evaluate(`document.dispatchEvent(new Event("visibilitychange"))`);
+  await expect(details).toHaveCount(0);
+  await expect(main.getByRole("button", { name: "Mine" })).toHaveCount(0);
+  await page.context().addCookies(own); // the fixture ends with the first account
+  await other.close();
 });

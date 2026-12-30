@@ -29,6 +29,10 @@ public final class AppStore {
   /// The last load of `images` failed and there's nothing to show.
   public internal(set) var imagesFailed = false
   var imagesLoad: Task<Void, Never>?
+  /// Edits of each image still on their way, sent one after the other (see `change`).
+  var imageWrites: [ImageID: ImageWrites] = [:]
+  /// Notes the server didn't take: the image's sheet offers them again when it opens.
+  var unsavedImageCaptions: [ImageID: String] = [:]
   /// Comments of the notes open now (see NoteComments.swift), loaded when a note opens.
   public internal(set) var noteComments: [NoteID: [NoteComment]] = [:]
   /// Open notes whose comments couldn't be loaded and have nothing to show.
@@ -265,7 +269,7 @@ public final class AppStore {
     me = nil
     projects = [:]; tasks = [:]; notes = [:]; prefs = [:]; users = [:]; lastSeen = [:]; onlineUsers = []
     linksLoad?.cancel(); links = nil; linksFailed = false
-    imagesLoad?.cancel(); images = nil; imagesFailed = false
+    imagesLoad?.cancel(); images = nil; imagesFailed = false; imageWrites = [:]; unsavedImageCaptions = [:]
     Task { [imageFiles] in await imageFiles.clear() }
     noteComments = [:]; noteCommentsFailed = []
     customViews = []

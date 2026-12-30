@@ -123,6 +123,18 @@ private func properties(_ data: Data) -> [CFString: Any] {
     let saved = try #require(try await store.api.images().first)
     #expect(saved.projectId == nil && saved.caption == nil && saved.ownerId == store.me?.id)
 
+    // Quick moves end where the last one says, whatever order the answers come in.
+    _ = store.moveImage(image.id, to: project.id)
+    #expect(await store.moveImage(image.id, to: nil)?.value == true)
+    #expect(store.image(image.id)?.projectId == nil)
+
+    // A note the server didn't take waits for the next time the image opens.
+    #expect(await store.moveImage(image.id, to: 999_999, caption: "Cocina")?.value == false)
+    #expect(store.images?.first?.projectId == nil && store.images?.first?.caption == nil)
+    #expect(store.takeUnsavedImageCaption(image.id) == "Cocina")
+    #expect(store.takeUnsavedImageCaption(image.id) == nil)
+    store.lastError = nil
+
     let undo = store.deleteImage(image.id)
     #expect(store.visibleImages.isEmpty)
     undo()
