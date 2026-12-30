@@ -40,3 +40,20 @@ test("a custom view has a cover too", async ({ signedInPage: page }) => {
   await page.getByRole("radio", { name: "Sand" }).click();
   await expect(cover).toHaveAccessibleName("Cover: Sand. Change cover");
 });
+
+test("on a phone, the top bar's fade stays off the cover until content scrolls beneath it", async ({ signedInPage: page }) => {
+  const id = Number(page.url().split("/").pop());
+  await page.request.patch(`/api/projects/${id}`, { data: { cover: "peach" } });
+  for (let i = 1; i <= 20; i++) await page.request.post(`/api/projects/${id}/tasks`, { data: { title: `Task ${i}` } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/projects/${id}`);
+  const cover = page.getByRole("button", { name: /^Cover:/ });
+  await expect(cover).toBeVisible();
+  const bar = page.locator(".ios-mobile-topbar");
+  await expect(bar).toHaveCSS("opacity", "0", { pseudo: "before" });
+  const scroller = page.locator(".app-main");
+  await scroller.evaluate((el) => el.scrollTo(0, 400));
+  await expect(bar).toHaveCSS("opacity", "1", { pseudo: "before" });
+  await scroller.evaluate((el) => el.scrollTo(0, 0));
+  await expect(bar).toHaveCSS("opacity", "0", { pseudo: "before" });
+});

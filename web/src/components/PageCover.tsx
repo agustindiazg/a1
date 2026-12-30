@@ -1,5 +1,5 @@
 // The gradient at the top of a project or a custom view, like in the Apple apps (ProjectCoverViews.swift).
-import type { CSSProperties } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover";
 import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import { BanIcon } from "lucide-react";
@@ -55,10 +55,21 @@ export function CoverPicker({ value, onChange, className, tileClassName }: Picke
 /** The cover across the top of the page, before its `task-view`. Clicking it changes it. */
 export function PageCover({ cover, onChange }: { cover: ProjectCover | null | undefined; onChange: (cover: ProjectCover | null) => void }) {
   const locale = useLocale();
+  const ref = useRef<HTMLButtonElement>(null);
+  const shown = Boolean(cover);
+  // On phones the floating top bar brings its fade back once the page's content reaches it (styles.css).
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(([entry]) => el.toggleAttribute("data-passed", !entry?.isIntersecting), { rootMargin: "-64px 0px 0px" });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [shown]);
   if (!cover) return null;
   return (
     <Popover>
       <PopoverTrigger
+        ref={ref}
         aria-label={`${t("cover.title", locale)}: ${t(`cover.${cover}`, locale)}. ${t("cover.change", locale)}`} title={t("cover.change", locale)}
         className="page-cover block w-full cursor-pointer rounded-none border-0 p-0 shadow-none outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" style={coverStyle(cover)}
       />
