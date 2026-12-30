@@ -309,3 +309,32 @@ test("pins on consecutive lines zigzag; from three on they fold into one, which 
   await expect(page.locator(".cm-comment-pin-open")).toHaveCount(1);
   await expect(page.locator(".cm-comment-pin[data-comment-id]")).toHaveCount(5);
 });
+
+test("a new note keeps the title typed before its text has loaded", async ({ signedInPage: page }) => {
+  // Hold back the note's content so its editor is set up only after the title was typed.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/\/api\/notes\/\d+$/, async (route) => {
+    if (route.request().method() === "GET") await held;
+    await route.continue();
+  });
+
+  await page.getByRole("button", { name: "Project options" }).click();
+  await page.getByRole("menuitem", { name: "New note" }).click();
+  await expect(page).toHaveURL(/\/notes\/\d+$/);
+  const title = page.getByRole("textbox", { name: "Untitled" });
+  await title.fill("Trip plan");
+  release();
+  const body = page.getByRole("textbox", { name: /Write something/ });
+  await expect(body).toBeVisible();
+  await expect(title).toBeFocused();
+  await body.click();
+  await body.pressSequentially("Packing\n- [ ] Passport\nSunscreen");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+
+  await page.getByRole("main").getByRole("button", { name: "My tasks", exact: true }).click();
+  await expect(pageTitle(page)).toHaveText("My tasks");
+  await expect(taskCheckbox(page, "Passport")).toBeVisible();
+  await expect(taskList(page).getByText("Trip plan").first()).toBeVisible();
+  await expect(taskList(page).getByText("Untitled", { exact: true })).toHaveCount(0);
+});

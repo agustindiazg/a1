@@ -33,7 +33,7 @@ export function CustomViewDialog({
       onOpenChange={onOpenChange}
       title={view ? t("views.editTitle", locale) : t("views.newTitle", locale)}
       closeLabel={t("common.cancel", locale)}
-      dialogClassName="max-w-md gap-5"
+      dialogClassName="max-w-md gap-4"
       footer={null}
     >
       {open && <CustomViewForm key={view?.id ?? "new"} view={view} onDone={() => onOpenChange(false)} />}
@@ -75,14 +75,14 @@ function CustomViewForm({ view, onDone }: { view?: CustomView; onDone: () => voi
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-5">
-      <div className="flex flex-col items-center gap-3.5 pt-1">
+    <form onSubmit={submit} className="flex flex-col gap-4">
+      <div className="flex flex-col items-center gap-3 pt-1">
         <div
           aria-hidden="true"
           className="flex size-16 items-center justify-center rounded-full bg-muted shadow-sm"
           style={icon ? undefined : { background: "var(--app-tint)", color: "#ffffff" }}
         >
-          {icon ? <span className="text-[30px] leading-none">{icon}</span> : <LayersIcon className="size-7 stroke-[2.2]" />}
+          {icon ? <span className="text-2xl leading-none">{icon}</span> : <LayersIcon className="size-7 stroke-[2.2]" />}
         </div>
         <Input
           autoFocus={!view}
@@ -93,7 +93,7 @@ function CustomViewForm({ view, onDone }: { view?: CustomView; onDone: () => voi
           required
           maxLength={VIEW_NAME_MAX}
           autoComplete="off"
-          className="h-11 w-full rounded-xl bg-[var(--app-surface)] text-center text-base font-semibold md:h-10 md:rounded-lg md:bg-muted/45 md:text-[15px]"
+          className="h-11 w-full rounded-xl bg-[var(--app-surface)] text-center text-base font-semibold md:h-10 md:rounded-lg md:bg-muted/45 md:text-base"
         />
         <div className="flex flex-wrap justify-center gap-1" role="group" aria-label={t("projectSettings.icon", locale)}>
           {QUICK_EMOJIS.map((emoji) => (
@@ -129,7 +129,7 @@ function CustomViewForm({ view, onDone }: { view?: CustomView; onDone: () => voi
                 className="ios-grouped-row flex min-h-[46px] w-full items-center gap-3 px-4 py-2 text-left active:bg-muted/50 md:hover:bg-muted/40"
               >
                 <ProjectGlyph project={project} size="md" />
-                <span className="min-w-0 flex-1 truncate text-[15px]">{project.name}</span>
+                <span className="min-w-0 flex-1 truncate text-base">{project.name}</span>
                 <span
                   aria-hidden="true"
                   className={cn(

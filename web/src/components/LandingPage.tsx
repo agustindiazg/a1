@@ -110,8 +110,25 @@ export function LandingPage() {
             tabIndex={-1}
             aria-labelledby={`heading-${id}`}
             onFocus={({ target, currentTarget }) => {
-              if (target !== currentTarget && target.matches(":focus-visible") && current !== id)
-                currentTarget.scrollIntoView({ behavior: "instant" });
+              if (target === currentTarget || !target.matches(":focus-visible")) return;
+              // `current` follows the scroll position, so it still names this story while an earlier
+              // scroll back to the cover is under way. Go by where the story actually is instead.
+              const reader = ref.current;
+              const offset = reader ? currentTarget.getBoundingClientRect().top - reader.getBoundingClientRect().top : 0;
+              if (current !== id || Math.abs(offset) > 1) {
+                if (reader) {
+                  // A smooth scroll still under way (for example back to the cover) carries on after a
+                  // programmatic jump and would drag the focused story away again. Taking the reader out
+                  // of layout for a moment ends it; done within this task, nothing is painted in between.
+                  const top = reader.scrollTop;
+                  const display = reader.style.display;
+                  reader.style.display = "none";
+                  reader.getBoundingClientRect();
+                  reader.style.display = display;
+                  reader.scrollTop = top;
+                  reader.scrollTo({ top: top + offset, behavior: "instant" });
+                } else currentTarget.scrollIntoView({ behavior: "instant" });
+              }
             }}
           >
             <div className="story">
@@ -216,20 +233,22 @@ function NextButton({ next }: { next: Story | undefined }) {
 
 function LandingFooter() {
   const locale = useLocale();
-  const line = "landing-mono rounded-xl bg-white/75 p-3";
+  const line = "landing-mono rounded-lg bg-white/75 p-3";
   return (
     <footer id="mcp" tabIndex={-1}>
       <div className="mx-auto flex max-w-4xl flex-col gap-3 px-6 py-12">
-        <h2 className="text-2xl font-bold">{t("landing.mcp", locale)}</h2>
+        <h2 className="text-2xl font-semibold">{t("landing.mcp", locale)}</h2>
         <CopyLine className={line} text={landingMcpUrl()} />
         <CopyLine className={line} prefix="$" text={`claude mcp add --transport http a1-todo ${landingMcpUrl()}`} />
-        <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm">
-          <span className="mr-auto">A1 Todo · {t("landing.footer.made", locale)}</span>
-          <a href={LANDING_REPO_URL}>GitHub</a>
-          <a href={`${LANDING_REPO_URL}/blob/main/LICENSE`}>{t("landing.footer.license", locale)}</a>
-          <a href={`/privacy.html#${locale}`}>{t("landing.footer.privacy", locale)}</a>
-          <a href={`/support.html#${locale}`}>{t("landing.footer.support", locale)}</a>
-          <a href="mailto:hello@cientocincostudio.com">{t("landing.footer.contact", locale)}</a>
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 text-sm">
+          <span>A1 Todo · {t("landing.footer.made", locale)}</span>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+            <a href={LANDING_REPO_URL}>GitHub</a>
+            <a href={`${LANDING_REPO_URL}/blob/main/LICENSE`}>{t("landing.footer.license", locale)}</a>
+            <a href={`/privacy.html#${locale}`}>{t("landing.footer.privacy", locale)}</a>
+            <a href={`/support.html#${locale}`}>{t("landing.footer.support", locale)}</a>
+            <a href="mailto:hello@cientocincostudio.com">{t("landing.footer.contact", locale)}</a>
+          </div>
         </div>
       </div>
     </footer>

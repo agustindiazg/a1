@@ -19,7 +19,7 @@ export function UpdateBanner() {
           aria-hidden="true"
           className={`size-4 shrink-0 text-[var(--app-tint)] ${applying ? "animate-spin" : ""}`}
         />
-        <span className="min-w-0 truncate text-[13.5px] font-medium text-foreground">
+        <span className="min-w-0 truncate text-sm font-medium text-foreground">
           {applying ? t("update.updating", locale) : t("update.available", locale)}
         </span>
         <button

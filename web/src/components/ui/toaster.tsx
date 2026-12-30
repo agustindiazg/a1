@@ -12,9 +12,9 @@ const icons = {
 } as const;
 
 const mobileIcons = {
-  success: <CircleCheckIcon aria-hidden="true" className="size-[15px] shrink-0 stroke-[2.2] text-success" />,
-  warning: <TriangleAlertIcon aria-hidden="true" className="size-[15px] shrink-0 stroke-[2.2] text-warning" />,
-  error: <OctagonXIcon aria-hidden="true" className="size-[15px] shrink-0 stroke-[2.2] text-destructive" />,
+  success: <CircleCheckIcon aria-hidden="true" className="size-4 shrink-0 stroke-[2.2] text-success" />,
+  warning: <TriangleAlertIcon aria-hidden="true" className="size-4 shrink-0 stroke-[2.2] text-warning" />,
+  error: <OctagonXIcon aria-hidden="true" className="size-4 shrink-0 stroke-[2.2] text-destructive" />,
 } as const;
 
 /**
@@ -42,7 +42,7 @@ export function Toaster() {
         ) : (
           <Toast className="items-start gap-3">
             {t.type && t.type in icons ? icons[t.type as keyof typeof icons] : null}
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
               <ToastTitle className="font-medium" />
               <ToastDescription className="text-muted-foreground" />
             </div>

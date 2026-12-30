@@ -3,7 +3,8 @@ import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { CheckIcon, ChevronRightIcon, EllipsisIcon, ExternalLinkIcon, FolderInputIcon, LinkIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
-import { GroupedCreateRow, GroupedEntryContent, groupedEntryTargetClass } from "@/components/GroupedEntry";
+import { GroupedEntryContent, groupedEntryTargetClass } from "@/components/GroupedEntry";
+import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { confirm } from "@/components/ui/confirm";
@@ -25,7 +26,7 @@ function ContainerPicker({ value, onChange, projects }: {
 }) {
   const locale = useLocale();
   return (
-    <label className="flex flex-col gap-1.5">
+    <label className="flex flex-col gap-2">
       <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("links.destination", locale)}</span>
       <select
         className="h-11 w-full min-w-0 rounded-xl border border-input bg-[var(--app-surface)] px-3 text-base md:h-9 md:rounded-lg md:text-sm"
@@ -40,7 +41,7 @@ function ContainerPicker({ value, onChange, projects }: {
   );
 }
 
-const captureInput = "w-full border-0 bg-transparent px-4 py-3 text-[17px] leading-snug text-foreground outline-none placeholder:text-muted-foreground";
+const captureInput = "w-full border-0 bg-transparent px-4 py-3 text-base leading-snug text-foreground outline-none placeholder:text-muted-foreground";
 
 function LinkEditor({ projectId, link, onClose }: { projectId: number | null; link?: SavedLink; onClose: () => void }) {
   const { projects } = useStore();
@@ -79,7 +80,7 @@ function LinkEditor({ projectId, link, onClose }: { projectId: number | null; li
     <form
       id={formId}
       onSubmit={(event) => void save(event)}
-      className={cn("flex min-h-0 flex-col gap-3.5", compactCapture && "flex-1 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-5")}
+      className={cn("flex min-h-0 flex-col gap-3", compactCapture && "flex-1 overflow-y-auto overscroll-y-contain px-4 pt-1 pb-4")}
     >
       {!link && (
         <div className="ios-grouped-card flex flex-col md:rounded-lg md:border">
@@ -108,10 +109,10 @@ function LinkEditor({ projectId, link, onClose }: { projectId: number | null; li
       <Drawer side="bottom" open dismissible={!pending} onOpenChange={(open) => { if (!open) onClose(); }}>
         <DrawerBackdrop className="bg-black/35" />
         <DrawerContent className="ios-sheet ios-capture-sheet">
-          <div className="flex shrink-0 flex-col items-center pt-2.5 pb-1.5"><DrawerHandle aria-label={sheetTitle} /></div>
-          <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-1 pb-3">
+          <div className="flex shrink-0 flex-col items-center pt-2 pb-1"><DrawerHandle aria-label={sheetTitle} /></div>
+          <div className="flex shrink-0 items-center justify-between gap-3 px-4 pt-1 pb-3">
             <DrawerClose className="ios-sheet-close" disabled={pending} aria-label={t("common.cancel", locale)}><XIcon aria-hidden="true" /></DrawerClose>
-            <DrawerTitle className="text-[17px] font-semibold tracking-[-0.015em]">{sheetTitle}</DrawerTitle>
+            <DrawerTitle className="text-base font-semibold tracking-[-0.015em]">{sheetTitle}</DrawerTitle>
             <button type="submit" form={formId} disabled={pending || !canSave} aria-label={submitLabel} className="ios-sheet-confirm"><CheckIcon aria-hidden="true" /></button>
           </div>
           {form}
@@ -128,7 +129,7 @@ function LinkEditor({ projectId, link, onClose }: { projectId: number | null; li
       description={link?.title}
       closeLabel={t("common.cancel", locale)}
       dismissible={!pending}
-      dialogClassName="max-w-md gap-5"
+      dialogClassName="max-w-md gap-4"
       footer={null}
     >
       {form}
@@ -151,16 +152,16 @@ function LinkDetails({ link, onClose, onMove }: { link: SavedLink; onClose: () =
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex min-w-0 items-center gap-3">
           <span aria-hidden="true" className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground"><LinkIcon className="size-5" /></span>
-          <h3 className="min-w-0 break-words text-[22px] leading-tight font-semibold tracking-tight">{link.title}</h3>
+          <h3 className="min-w-0 break-words text-2xl leading-tight font-semibold tracking-tight">{link.title}</h3>
         </div>
         <div className="ios-grouped-card md:rounded-lg md:border">
-          <div className="ios-grouped-row px-3.5 py-3">
+          <div className="ios-grouped-row px-3 py-3">
             <span className="text-xs font-semibold text-muted-foreground">{t("links.url", locale)}</span>
-            <p className="mt-0.5 [overflow-wrap:anywhere] text-sm">{link.url}</p>
+            <p className="mt-1 [overflow-wrap:anywhere] text-sm">{link.url}</p>
           </div>
           <button
             type="button" onClick={onMove}
-            className="ios-grouped-row flex min-h-12 w-full items-center gap-2.5 px-3.5 text-left text-sm active:bg-muted/50 md:hover:bg-muted/40"
+            className="ios-grouped-row flex min-h-12 w-full items-center gap-2 px-3 text-left text-sm active:bg-muted/50 md:hover:bg-muted/40"
           >
             {project ? <ProjectGlyph project={project} size="sm" /> : <LockIcon aria-hidden="true" className="size-4 text-muted-foreground" />}
             <span className="min-w-0 flex-1 truncate">{project?.name ?? t("links.private", locale)}</span>
@@ -227,7 +228,7 @@ function LinkRow({ link }: { link: SavedLink }) {
         if (value === "move") setSheet("move");
         if (value === "delete") void remove();
       }}>
-        <MenuTrigger aria-label={t("links.options", locale)} className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "mr-1.5 size-10 shrink-0 md:size-8")} disabled={deleting}>
+        <MenuTrigger aria-label={t("links.options", locale)} className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "mr-2 size-10 shrink-0 md:size-8")} disabled={deleting}>
           <EllipsisIcon aria-hidden="true" />
         </MenuTrigger>
         <MenuContent align="end" collisionPadding={8}>
@@ -246,12 +247,10 @@ function LinkRow({ link }: { link: SavedLink }) {
   );
 }
 
-function LinkList({ links, onCreate }: { links: SavedLink[]; onCreate?: () => void }) {
-  const locale = useLocale();
+function LinkList({ links }: { links: SavedLink[] }) {
   return (
     <div className="ios-grouped-card">
       {links.map((link) => <LinkRow key={`${link.id}:${link.projectId}`} link={link} />)}
-      {onCreate && <GroupedCreateRow label={t("links.new", locale)} onClick={onCreate} />}
     </div>
   );
 }
@@ -276,7 +275,7 @@ export function useVisibleLinks() {
   return { links: visible, projects, failed };
 }
 
-const groupHeading = "flex items-center gap-1.5 px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0";
+const groupHeading = "flex items-center gap-2 px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0";
 
 function LoadError() {
   const locale = useLocale();
@@ -302,10 +301,10 @@ export function LinksHomeView() {
   }
 
   return (
-    <div className="task-view mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-8">
+    <div className="task-view mx-auto flex w-full max-w-[960px] flex-col gap-4 px-4 pt-0 pb-6 md:gap-6 md:px-8 md:py-8">
       <div aria-hidden="true" className="ios-mobile-topbar flex items-center justify-end gap-2 md:hidden" />
       <header className="flex items-center justify-between gap-2">
-        <h1 tabIndex={-1} data-list-heading className="text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]">
+        <h1 tabIndex={-1} data-list-heading className="text-2xl leading-tight font-semibold tracking-[-0.03em] outline-none md:text-2xl md:font-semibold md:tracking-[-0.025em]">
           {t("nav.links", locale)}
         </h1>
         <Button size="sm" className="hidden md:inline-flex" onClick={() => actions.openLinkComposer()}>
@@ -319,7 +318,7 @@ export function LinksHomeView() {
           <input
             type="search" value={query} onChange={(event) => setQuery(event.target.value)}
             placeholder={t("links.search", locale)} aria-label={t("links.search", locale)}
-            className="h-full min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground md:text-[14px]"
+            className="h-full min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:text-sm"
           />
         </label>
       )}
@@ -327,13 +326,13 @@ export function LinksHomeView() {
       {failed && <LoadError />}
       {links === null && !failed && <p role="status" className="text-sm text-muted-foreground">{t("links.loading", locale)}</p>}
       {links?.length === 0 && (
-        <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
+        <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
           <LinkIcon aria-hidden="true" className="mb-1 size-10 stroke-[1.5] text-muted-foreground/70" />
-          <p className="text-[17px] font-semibold text-foreground">{t("links.none", locale)}</p>
-          <p className="max-w-xs text-[14px] text-muted-foreground">{t("links.emptyHint", locale)}</p>
+          <p className="text-base font-semibold text-foreground">{t("links.none", locale)}</p>
+          <p className="max-w-xs text-sm text-muted-foreground">{t("links.emptyHint", locale)}</p>
         </div>
       )}
-      {needle && groups.size === 0 && Boolean(links?.length) && <p className="px-1 text-[14px] text-muted-foreground">{t("links.noResults", locale)}</p>}
+      {needle && groups.size === 0 && Boolean(links?.length) && <p className="px-1 text-sm text-muted-foreground">{t("links.noResults", locale)}</p>}
       {groups.has(null) && (
         <section className="flex flex-col gap-2">
           <h2 className={groupHeading}><LockIcon aria-hidden="true" className="size-3.5" />{t("links.privateGroup", locale)}</h2>
@@ -343,7 +342,7 @@ export function LinksHomeView() {
       {[...projects.values()].filter((project) => groups.has(project.id)).map((project) => (
         <section key={project.id} className="flex flex-col gap-2">
           <h2 className={groupHeading}>
-            <button type="button" onClick={() => actions.selectProject(project.id)} className="inline-flex items-center gap-1.5 hover:text-foreground">
+            <button type="button" onClick={() => actions.selectProject(project.id)} className="inline-flex items-center gap-2 hover:text-foreground">
               {(project.icon || project.color) && <ProjectGlyph project={project} size="sm" fallback={null} />}
               {project.name}
             </button>
@@ -363,8 +362,15 @@ export function ProjectLinks({ projectIds, tag = null }: { projectIds: readonly 
   if (!inProject?.length || projectIds.length === 0) return null;
   return (
     <section className="flex flex-col gap-2" aria-label={t("nav.links", locale)}>
-      <h2 className={groupHeading}>{t("nav.links", locale)}</h2>
-      <LinkList links={inProject} onCreate={tag !== null ? undefined : () => actions.openLinkComposer(projectIds[0])} />
+      <ProjectSectionHeader
+        title={t("nav.links", locale)}
+        action={
+          tag !== null
+            ? undefined
+            : { label: t("links.new", locale), onClick: () => actions.openLinkComposer(projectIds[0]) }
+        }
+      />
+      <LinkList links={inProject} />
     </section>
   );
 }

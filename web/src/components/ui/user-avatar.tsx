@@ -4,8 +4,8 @@ import { cn, initials } from "@/lib/utils";
 import { avatarUrl, type Profile } from "../../../../shared/types.ts";
 
 const sizes = {
-  xs: "size-6 text-[0.5625rem]",
-  sm: "size-7 text-[0.625rem]",
+  xs: "size-6 text-xs",
+  sm: "size-7 text-xs",
   md: "size-8 text-xs",
   lg: "size-10 text-sm",
   xl: "size-20 text-2xl",

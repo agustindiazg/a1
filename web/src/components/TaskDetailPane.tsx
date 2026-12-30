@@ -156,7 +156,7 @@ export function TaskDetailPane() {
         <DrawerBackdrop className="bg-black/35" />
         <DrawerContent className="ios-sheet h-[84dvh] max-h-[calc(var(--visual-viewport-height,100dvh)-env(safe-area-inset-top)-12px)] overflow-hidden">
           <DrawerTitle className="sr-only">{drawerTask?.title ?? t("task.details", locale)}</DrawerTitle>
-          <div className="flex flex-col items-center bg-[var(--app-detail-header)] pt-2.5 pb-1">
+          <div className="flex flex-col items-center bg-[var(--app-detail-header)] pt-2 pb-1">
             <DrawerHandle aria-label={t("task.closeDetails", locale)} />
           </div>
           {drawerTask && drawerProject && (
@@ -176,7 +176,7 @@ export function TaskDetailPane() {
         data-task-detail="split"
         style={{ width: savedWidth ? `${savedWidth}px` : "clamp(340px, 38%, 480px)" }}
         className={cn(
-          "task-detail-pane relative flex h-full shrink-0 flex-col overflow-hidden rounded-2xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.03)]",
+          "task-detail-pane relative flex h-full shrink-0 flex-col overflow-hidden rounded-xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.03)]",
           resizing && "select-none",
         )}
       >
@@ -213,7 +213,7 @@ export function TaskDetailPane() {
       <aside
         aria-label={t("task.details", locale)}
         data-task-detail="overlay"
-        className="task-detail-pane fixed top-2.5 right-2.5 bottom-2.5 z-40 flex w-[min(420px,calc(100vw-28px))] flex-col overflow-hidden rounded-2xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] shadow-2xl"
+        className="task-detail-pane fixed top-2.5 right-2.5 bottom-2.5 z-40 flex w-[min(420px,calc(100vw-28px))] flex-col overflow-hidden rounded-xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] shadow-2xl"
       >
         <TaskDetailContent key={task.id} task={task} project={project} onClose={() => actions.selectTask(null)} />
       </aside>
@@ -448,7 +448,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Header zone: slightly tinted surface, close button, avatars/menu, large editable title, metadata pills */}
-      <div className="shrink-0 border-b border-border/75 bg-[var(--app-detail-header)] px-5 pt-3.5 pb-4 md:px-6 md:pt-4 md:pb-5">
+      <div className="shrink-0 border-b border-border/75 bg-[var(--app-detail-header)] px-4 pt-3 pb-4 md:px-6 md:pt-4 md:pb-4">
         {/* Top bar */}
         <div className="flex items-center justify-between gap-2 pb-4">
           <button
@@ -468,13 +468,13 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
                 onClick={() => actions.openDialog("share", project.id)}
                 title={accessSummary}
                 aria-label={accessSummary}
-                className="flex items-center -space-x-1.5 rounded-full transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="flex items-center -space-x-2 rounded-full transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 {project.members.slice(0, 3).map((m) => (
                   <UserAvatar key={m.id} user={m} size="xs" className="ring-2 ring-[var(--app-detail-header)]" />
                 ))}
                 {project.members.length > 3 && (
-                  <span className="inline-flex size-5 items-center justify-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground ring-2 ring-[var(--app-detail-header)]">
+                  <span className="inline-flex size-5 items-center justify-center rounded-full bg-muted text-xs font-semibold text-muted-foreground ring-2 ring-[var(--app-detail-header)]">
                     +{project.members.length - 3}
                   </span>
                 )}
@@ -525,7 +525,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
               onCheckedChange={(checked) => actions.checkTask(task.id, checked === true)}
               aria-label={task.title}
               className={cn(
-                "size-[22px] rounded-full border-muted-foreground/45 md:rounded-[6px]",
+                "size-[22px] rounded-full border-muted-foreground/45 md:rounded-sm",
                 task.priority === 1 && "cb-priority-1",
                 task.priority === 2 && "cb-priority-2",
                 task.priority === 3 && "cb-priority-3",
@@ -551,7 +551,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
             onChange={(e) => onTitleChange(e.currentTarget.value)}
             onKeyDown={onTitleKeyDown}
             className={cn(
-              "min-h-[28px] w-full resize-none overflow-hidden bg-transparent text-[20px] leading-[1.28] font-bold tracking-[-0.02em] text-foreground outline-none placeholder:text-muted-foreground/60 md:text-[21px]",
+              "min-h-[28px] w-full resize-none overflow-hidden bg-transparent text-lg leading-snug font-semibold tracking-[-0.02em] text-foreground outline-none placeholder:text-muted-foreground/60 md:text-lg",
               task.done && "text-muted-foreground line-through",
             )}
           />
@@ -590,7 +590,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
                 "task-detail-chip",
                 due || task.recurrence ? "task-detail-chip-filled" : "task-detail-chip-empty",
                 due?.tone === "overdue" && "text-destructive",
-                due?.tone === "today" && "text-[var(--app-tint)]",
+                due?.tone === "today" && "font-medium text-foreground",
               )}
             >
               <CalendarIcon aria-hidden="true" className="size-3.5 shrink-0" />
@@ -717,7 +717,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
       </div>
 
       {/* Subtasks, and the note that holds this task's context */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain bg-[var(--app-surface)] px-5 py-5 md:px-6">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain bg-[var(--app-surface)] px-4 py-4 md:px-6">
         {/* Lightweight 1-level checklist subtasks */}
         <section
           aria-label={t("subtask.heading", locale)}
@@ -726,7 +726,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
         >
           {subtaskTotal > 0 && (
             <>
-              <div className="flex items-center justify-between text-[11px] font-semibold tracking-wider text-muted-foreground/85 uppercase">
+              <div className="flex items-center justify-between text-xs font-semibold tracking-wider text-muted-foreground/85 uppercase">
                 <span>{t("subtask.heading", locale)}</span>
                 <span>{tf("subtask.progress", { done: subtaskDone, total: subtaskTotal }, locale)}</span>
               </div>
@@ -736,17 +736,17 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
                   style={{ width: `${subtaskPct}%` }}
                 />
               </div>
-              <ul className="flex flex-col gap-0.5">
+              <ul className="flex flex-col gap-1">
                 {task.subtasks.map((sub) => (
                   <li
                     key={sub.id}
-                    className="group/sub flex items-center gap-2.5 rounded-lg px-1 py-1.5 transition-colors hover:bg-muted/50"
+                    className="group/sub flex items-center gap-2 rounded-lg px-1 py-1 transition-colors hover:bg-muted/50"
                   >
                     <Checkbox
                       checked={sub.done}
                       onCheckedChange={(checked) => void actions.updateSubtask(task.id, sub.id, { done: checked === true })}
                       aria-label={sub.title}
-                      className="size-[17px] shrink-0 rounded-full md:size-4 md:rounded-[4px]"
+                      className="size-[17px] shrink-0 rounded-full md:size-4 md:rounded-sm"
                     >
                       <CheckboxIndicator />
                     </Checkbox>
@@ -771,7 +771,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
                         }
                       }}
                       className={cn(
-                        "min-w-0 flex-1 bg-transparent text-[14px] leading-snug outline-none",
+                        "min-w-0 flex-1 bg-transparent text-sm leading-snug outline-none",
                         sub.done && "text-muted-foreground line-through",
                       )}
                     />
@@ -810,7 +810,7 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
               onPaste={(e) => void onSubtaskPaste(e)}
               placeholder={t("subtask.addPlaceholder", locale)}
               aria-label={t("subtask.addPlaceholder", locale)}
-              className="min-w-0 flex-1 bg-transparent py-1 text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground/70"
+              className="min-w-0 flex-1 bg-transparent py-1 text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
             />
           </form>
         </section>
@@ -822,16 +822,18 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
             <button
               type="button"
               onClick={() => void actions.openTaskNote(task.id)}
-              className="flex w-full items-start gap-3 rounded-xl border border-border/70 bg-background/60 px-3.5 py-3 text-left transition-colors hover:bg-muted/50"
+              className="flex w-full items-start gap-3 rounded-xl border border-border/70 bg-background/60 px-3 py-3 text-left transition-colors hover:bg-muted/50"
             >
-              <span className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+              <span className="mt-1 inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
                 {note?.icon ? <span aria-hidden="true">{note.icon}</span> : <NotebookTextIcon aria-hidden="true" className="size-4" />}
               </span>
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-[14px] font-medium">{note ? note.title : t("notes.createForTask", locale)}</span>
-                <span className="line-clamp-2 text-[12.5px] text-muted-foreground">
-                  {note ? note.excerpt || t("notes.open", locale) : t("notes.createForTaskHint", locale)}
-                </span>
+                <span className="truncate text-sm font-medium">{note ? note.title : t("notes.createForTask", locale)}</span>
+                {note && (
+                  <span className="line-clamp-2 text-xs text-muted-foreground">
+                    {note.excerpt || t("notes.open", locale)}
+                  </span>
+                )}
               </span>
             </button>
           );
@@ -839,10 +841,10 @@ function TaskDetailContent({ task, project, onClose }: { task: Task; project: Pr
       </div>
 
       {/* Quiet footer: access info + created/activity metadata + quick delete */}
-      <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-border/75 bg-[var(--app-detail-header)]/65 px-5 py-3 md:px-6">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="truncate text-[12px] text-muted-foreground">{accessSummary}</span>
-          <span className="truncate text-[11px] text-muted-foreground/75">{activityLine}</span>
+      <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-border/75 bg-[var(--app-detail-header)]/65 px-4 py-3 md:px-6">
+        <div className="flex min-w-0 flex-col gap-1">
+          {shared && <span className="truncate text-xs text-muted-foreground">{accessSummary}</span>}
+          <span className="truncate text-xs text-muted-foreground">{activityLine}</span>
         </div>
         <Button
           type="button"
