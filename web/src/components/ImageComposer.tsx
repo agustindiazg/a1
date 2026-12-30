@@ -28,12 +28,12 @@ export function dropHandlers(onFile: (file: File) => void) {
   };
 }
 
-export function NoteField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function NoteField({ value, onChange, onBlur }: { value: string; onChange: (value: string) => void; onBlur?: () => void }) {
   const locale = useLocale();
   return (
     <textarea
       className={cn(fieldClass, "resize-none")} rows={2} maxLength={IMAGE_CAPTION_MAX} value={value}
-      onChange={(event) => onChange(event.target.value)}
+      onChange={(event) => onChange(event.target.value)} onBlur={onBlur}
       placeholder={t("images.note", locale)} aria-label={t("images.note", locale)}
     />
   );
