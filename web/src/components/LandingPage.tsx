@@ -110,8 +110,25 @@ export function LandingPage() {
             tabIndex={-1}
             aria-labelledby={`heading-${id}`}
             onFocus={({ target, currentTarget }) => {
-              if (target !== currentTarget && target.matches(":focus-visible") && current !== id)
-                currentTarget.scrollIntoView({ behavior: "instant" });
+              if (target === currentTarget || !target.matches(":focus-visible")) return;
+              // `current` follows the scroll position, so it still names this story while an earlier
+              // scroll back to the cover is under way. Go by where the story actually is instead.
+              const reader = ref.current;
+              const offset = reader ? currentTarget.getBoundingClientRect().top - reader.getBoundingClientRect().top : 0;
+              if (current !== id || Math.abs(offset) > 1) {
+                if (reader) {
+                  // A smooth scroll still under way (for example back to the cover) carries on after a
+                  // programmatic jump and would drag the focused story away again. Taking the reader out
+                  // of layout for a moment ends it; done within this task, nothing is painted in between.
+                  const top = reader.scrollTop;
+                  const display = reader.style.display;
+                  reader.style.display = "none";
+                  reader.getBoundingClientRect();
+                  reader.style.display = display;
+                  reader.scrollTop = top;
+                  reader.scrollTo({ top: top + offset, behavior: "instant" });
+                } else currentTarget.scrollIntoView({ behavior: "instant" });
+              }
             }}
           >
             <div className="story">
