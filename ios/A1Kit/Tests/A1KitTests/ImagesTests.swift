@@ -174,3 +174,21 @@ private func properties(_ data: Data) -> [CFString: Any] {
     #expect(SharedURL.imageSource(nil) == nil)
   }
 }
+
+@Suite struct ImageGalleryTests {
+  private func images(_ ids: ImageID...) -> [SavedImage] {
+    ids.map { SavedImage(id: $0, contentType: "image/jpeg", bytes: 1, width: 1, height: 1, createdAt: Double($0)) }
+  }
+
+  @Test func keepsItsOrderAndPlaceAsPicturesComeAndGo() {
+    func show(_ current: ImageID, _ visible: [SavedImage]) -> ([ImageID], ImageID?) {
+      let gallery = ImageGallery(images(3, 2, 1), at: current)
+      let shown = gallery.images(in: visible)
+      return (shown.map(\.id), gallery.index(in: shown).map { shown[$0].id })
+    }
+    #expect(show(2, images(4, 3, 2, 1)) == ([3, 2, 1], 2))
+    #expect(show(2, images(3, 1)) == ([3, 1], 1))
+    #expect(show(1, images(3, 2)) == ([3, 2], 2))
+    #expect(show(1, []) == ([], nil))
+  }
+}

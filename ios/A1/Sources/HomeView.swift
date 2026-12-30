@@ -170,7 +170,7 @@ struct HomeView: View {
     case .images:
       let all = store.visibleImages
       Section {
-        ImageStrip(images: Array(all.prefix(12)), inset: 12)
+        ImageStrip(images: Array(all.prefix(12)), among: all, inset: 12)
           .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0))
         Button { nav.go(.images) } label: {
           Text("Ver todas las imágenes (\(all.count))").font(.subheadline.weight(.medium))

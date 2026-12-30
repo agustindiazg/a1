@@ -268,6 +268,10 @@ test("a swipe goes to the next picture on a phone", async ({ signedInPage: page 
   await page.getByRole("main").getByRole("button", { name: "Three" }).click();
   const viewer = viewerOf(page);
   await expect(viewer.getByText("1 of 3")).toBeVisible();
+  // A touch sent while it's still opening can be lost.
+  await expect(viewer.getByRole("img", { name: "Three" })).toBeInViewport({ ratio: 0.99 });
+  await page.evaluate(`Promise.all(document.getAnimations().map((animation) => animation.finished))
+    .then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))`);
   const touch = await page.context().newCDPSession(page);
   await touch.send("Input.synthesizeScrollGesture", { x: 300, y: 400, xDistance: -250, yDistance: 0, gestureSourceType: "touch" });
   await expect(viewer.getByText("2 of 3")).toBeVisible();

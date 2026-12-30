@@ -289,10 +289,7 @@ struct CustomViewDetailView: View {
               addButton("Nueva imagen") { newImage(view) }
             }
             if !imagesCollapsed {
-              ImageStrip(images: images, inset: 20)
-                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 10, trailing: 0))
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.a1SurfaceBackground)
+              ProjectImageRows(images: images, inset: 20)
             }
           }
           .listSectionSeparator(.hidden)
@@ -463,7 +460,7 @@ struct CustomViewDetailView: View {
           }
           if !images.isEmpty {
             macCard("Imágenes · \(images.count)", collapsed: $imagesCollapsed, add: ("Nueva imagen", { newImage(view) })) {
-              ImageStrip(images: images, inset: 10).padding(.vertical, 10)
+              ProjectImageRows(images: images, inset: 10).padding(.vertical, 5)
             }
           }
 

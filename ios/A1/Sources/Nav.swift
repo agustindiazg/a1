@@ -136,7 +136,6 @@ final class Nav {
     case link(LinkID)
     /// "Nueva imagen", starting in this project (nil: private).
     case newImage(ProjectID?)
-    case image(ImageID)
     /// "Nueva vista", or editing one.
     case newView
     case editView(ViewID)
@@ -157,7 +156,6 @@ final class Nav {
       case let .newLink(id): "new-link-\(id.map(String.init) ?? "private")"
       case let .link(id): "link-\(id)"
       case let .newImage(id): "new-image-\(id.map(String.init) ?? "private")"
-      case let .image(id): "image-\(id)"
       case .newView: "new-view"
       case let .editView(id): "edit-view-\(id)"
       case let .agent(.project(id)): "agent-project-\(id)"
@@ -230,6 +228,8 @@ final class Nav {
   var searchQuery = ""
   var profilePath: [ProfileRoute] = []
   var sheet: Sheet?
+  /// The pictures open full screen.
+  var viewer: ImageGallery?
   /// A picture pasted in "+", for the "Nueva imagen" it opens.
   var pastedImage: PreparedImage?
   /// Optional prefill when opening `.capture` from Siri, Shortcuts, Quick Actions, or `a1://new`.
@@ -582,6 +582,7 @@ final class Nav {
     tab = .home; selection = .today
     selectedTaskId = nil; detailFocusField = nil
     sheet = nil
+    viewer = nil
     capturePrefill = nil
     pastedImage = nil
     projectTagFilters = [:]

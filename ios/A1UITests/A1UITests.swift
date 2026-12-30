@@ -498,10 +498,10 @@ final class A1UITests: XCTestCase {
     waitFor(image("Cascada"))
 
     image("Cascada").tap()
-    waitFor(app.navigationBars["Imagen"])
+    waitFor(app.buttons["image.details"])
+    waitFor(app.staticTexts["1 de 1"])
     Thread.sleep(forTimeInterval: 1)
-    shot("images-03-detail")
-    for _ in 0..<3 where !app.buttons["Compartir"].isHittable { app.swipeUp() }
+    shot("images-03-viewer")
     app.buttons["Compartir"].tap()
 
     let a1 = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "A1")).firstMatch
@@ -516,10 +516,11 @@ final class A1UITests: XCTestCase {
     app.buttons["Guardar"].tap()
     XCTAssertTrue(app.navigationBars["Guardar imagen"].waitForNonExistence(timeout: 15))
 
-    app.buttons["Listo"].firstMatch.tap()
+    app.buttons["Cerrar"].firstMatch.tap()
     waitFor(image("Desde compartir"))
     Thread.sleep(forTimeInterval: 1)
     shot("images-05-grid")
+    goThroughImages()
 
     // Deleting from the long-press menu, and undoing it.
     image("Desde compartir").press(forDuration: 1)
@@ -540,8 +541,108 @@ final class A1UITests: XCTestCase {
     row("My tasks").tap()
     waitFor(app.buttons["Opciones del proyecto"])
     waitFor(image("Desde compartir"))
-    XCTAssertFalse(image("Cascada").exists)
+    XCTAssertFalse(image("Cascada azul").exists)
     shot("images-08-project")
+  }
+
+  /// From the grid with "Desde compartir" and "Cascada": swipe, zoom, change the note, delete, undo and close.
+  func goThroughImages() {
+    let picture = { (caption: String) in self.app.images.matching(NSPredicate(format: "identifier == 'image.full' AND label == %@", caption)).firstMatch }
+    image("Desde compartir").tap()
+    waitFor(app.staticTexts["1 de 2"])
+    Thread.sleep(forTimeInterval: 1)
+    app.swipeLeft()
+    waitFor(app.staticTexts["2 de 2"])
+    waitFor(picture("Cascada"))
+    Thread.sleep(forTimeInterval: 1)
+    picture("Cascada").doubleTap()
+    Thread.sleep(forTimeInterval: 1)
+    shot("viewer-01-zoomed")
+    app.swipeRight(velocity: .slow) // zoomed in, this moves the picture
+    XCTAssertTrue(app.staticTexts["2 de 2"].exists)
+    picture("Cascada").doubleTap()
+    Thread.sleep(forTimeInterval: 1)
+
+    app.buttons["image.details"].tap()
+    waitFor(app.navigationBars["Detalles"])
+    let note = app.descendants(matching: .any)["image.caption"].firstMatch
+    // Selects the word: with one tap, iOS puts the cursor before it or offers corrections.
+    note.doubleTap()
+    note.typeText("Cascada azul")
+    shot("viewer-02-details")
+    app.buttons["Listo"].firstMatch.tap()
+    waitFor(picture("Cascada azul"))
+
+    app.buttons["image.details"].tap()
+    waitFor(app.buttons["Eliminar imagen"])
+    app.buttons["Eliminar imagen"].tap()
+    waitFor(app.staticTexts["1 de 1"])
+    waitFor(picture("Desde compartir"))
+    Thread.sleep(forTimeInterval: 1)
+    shot("viewer-03-deleted")
+    app.buttons["Deshacer"].firstMatch.tap()
+    waitFor(app.staticTexts["2 de 2"])
+    waitFor(picture("Cascada azul"))
+    Thread.sleep(forTimeInterval: 1)
+    shot("viewer-04-undone")
+
+    // Pulling down closes it.
+    app.swipeDown(velocity: .fast)
+    XCTAssertTrue(app.staticTexts["2 de 2"].waitForNonExistence(timeout: 5))
+    waitFor(image("Cascada azul"))
+  }
+
+  /// iPhone and iPad: a project's strip opens into a grid, and the viewer goes through that project's pictures.
+  func testProjectImages() async throws {
+    try await signInWithTasks([["title": "Pintar"]], images: ["Uno", "Dos", "Tres", "Cuatro", "Cinco"], prefix: "gal")
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    if let notNow = [app.buttons["Not Now"], springboard.buttons["Not Now"]].first(where: \.exists) { notNow.tap() }
+    waitFor(row("My tasks"))
+    try await Task.sleep(for: .seconds(1)) // signing in is still settling on iPad
+    row("My tasks").tap()
+    waitFor(app.buttons["Ver todas (5)"])
+    try await Task.sleep(for: .seconds(1))
+    let layout = UIDevice.current.userInterfaceIdiom == .pad ? "pad" : "phone"
+    shot("gallery-\(layout)-01-strip")
+    app.buttons["Ver todas (5)"].tap()
+    waitFor(app.buttons["Ver menos"])
+    waitFor(image("Uno"))
+    try await Task.sleep(for: .seconds(1))
+    shot("gallery-\(layout)-02-grid")
+    image("Tres").tap()
+    waitFor(app.staticTexts["3 de 5"])
+    try await Task.sleep(for: .seconds(1))
+    shot("gallery-\(layout)-03-viewer")
+    app.swipeLeft()
+    waitFor(app.staticTexts["4 de 5"])
+    if app.buttons["Imagen anterior"].exists {
+      app.buttons["Imagen anterior"].tap()
+      waitFor(app.staticTexts["3 de 5"])
+      try await Task.sleep(for: .seconds(1))
+      for (key, position) in [(XCUIKeyboardKey.rightArrow, 4), (.leftArrow, 3), (.rightArrow, 4)] {
+        app.typeKey(key, modifierFlags: [])
+        waitFor(app.staticTexts["\(position) de 5"])
+      }
+    }
+    try await Task.sleep(for: .seconds(1))
+    app.buttons["image.details"].tap()
+    waitFor(app.buttons["Eliminar imagen"])
+    try await Task.sleep(for: .seconds(1))
+    shot("gallery-\(layout)-04-details")
+    app.buttons["Listo"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Eliminar imagen"].waitForNonExistence(timeout: 5))
+    if layout == "pad" {
+      try await Task.sleep(for: .seconds(1))
+      app.typeKey(.leftArrow, modifierFlags: []) // the keys work again after the details
+      waitFor(app.staticTexts["3 de 5"])
+    }
+    app.buttons["Cerrar"].firstMatch.tap() // Escape closes it too, but the simulator doesn't pass it on from a test
+    XCTAssertTrue(app.buttons["image.details"].waitForNonExistence(timeout: 5))
+    waitFor(app.buttons["Ver menos"])
+    try await Task.sleep(for: .seconds(1))
+    shot("gallery-\(layout)-05-closed")
+    app.buttons["Ver menos"].tap()
+    waitFor(app.buttons["Ver todas (5)"])
   }
 
   /// A picture copied in another app (with its page's address, as Safari does) is pasted into "Nueva imagen".
@@ -895,7 +996,7 @@ final class A1UITests: XCTestCase {
 
   /// Signs up a new user over HTTP with `seed` tasks in their first project (`dueDate` as a day offset from
   /// today, e.g. "+0"), then signs in to the app as them.
-  func signInWithTasks(_ seed: [[String: String]], prefix: String) async throws {
+  func signInWithTasks(_ seed: [[String: String]], images: [String] = [], prefix: String) async throws {
     let username = "\(prefix)_\(UUID().uuidString.prefix(8).lowercased())"
     let password = "correct horse"
     let laptop = URLSession(configuration: .ephemeral)
@@ -912,6 +1013,7 @@ final class A1UITests: XCTestCase {
       }
       try await post(laptop, "/api/projects/\(projectId)/tasks", body)
     }
+    for (i, caption) in images.enumerated() { try await saveImage(laptop, caption, number: i, in: projectId) }
 
     waitFor(app.textFields["Usuario"])
     app.textFields["Usuario"].tap()
@@ -921,6 +1023,40 @@ final class A1UITests: XCTestCase {
     app.buttons["Iniciar sesión"].tap()
     waitFor(row("Próximos"))
     try await Task.sleep(for: .seconds(4))
+  }
+
+  /// Saves a drawn picture from another device. Skips the test if the server has no image storage.
+  func saveImage(_ device: URLSession, _ caption: String, number: Int, in projectId: Int) async throws {
+    let size = number % 2 == 0 ? CGSize(width: 900, height: 600) : CGSize(width: 500, height: 1000)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let bytes = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.8) { context in
+      UIColor(hue: CGFloat(number) / 8, saturation: 0.6, brightness: 0.8, alpha: 1).setFill()
+      context.fill(CGRect(origin: .zero, size: size))
+      UIColor.white.setFill()
+      context.fill(CGRect(x: 40, y: 40, width: 120, height: 120))
+    }
+    func json(_ path: String, _ body: [String: Any]) async throws -> (Int, [String: Any]) {
+      var request = URLRequest(url: server.appending(path: path))
+      request.httpMethod = "POST"
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      request.httpBody = try JSONSerialization.data(withJSONObject: body)
+      let (data, response) = try await device.data(for: request)
+      return ((response as! HTTPURLResponse).statusCode, try JSONSerialization.jsonObject(with: data) as! [String: Any])
+    }
+    let (status, reserved) = try await json("/api/images", [
+      "contentType": "image/jpeg", "bytes": bytes.count, "width": Int(size.width), "height": Int(size.height),
+      "caption": caption, "projectId": projectId,
+    ])
+    if status == 503 { throw XCTSkip("The server has no image storage") }
+    XCTAssertEqual(status, 201)
+    let upload = reserved["upload"] as! [String: Any]
+    var put = URLRequest(url: URL(string: upload["url"] as! String)!)
+    put.httpMethod = "PUT"
+    for (name, value) in upload["headers"] as! [String: String] { put.setValue(value, forHTTPHeaderField: name) }
+    _ = try await URLSession.shared.upload(for: put, from: bytes)
+    let done = try await json("/api/images/\((reserved["image"] as! [String: Any])["id"] as! Int)/complete", [:])
+    XCTAssertEqual(done.0, 200)
   }
 
   /// Opens Próximos from Inicio (dismissing iOS's "Not Now" prompts on the way).
