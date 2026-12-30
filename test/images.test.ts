@@ -1,5 +1,6 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -211,6 +212,32 @@ test("a request can look at one picture, and many requests take turns", async ()
     }),
   );
   assert.deepEqual(new Set(many), new Set([200]));
+});
+
+test("a picture's turn lasts until its work is done, even if the reader left", async () => {
+  const { withPictureSlot } = await import("../server/picture-slots.ts");
+  const gone = () => Object.assign(new EventEmitter(), { destroyed: false, destroy: () => undefined });
+  let running = 0;
+  let most = 0;
+  const finish: (() => void)[] = [];
+  const jobs = Array.from({ length: 5 }, () => {
+    const res = gone();
+    return withPictureSlot(res, async () => {
+      most = Math.max(most, ++running);
+      res.emit("close");
+      await new Promise<void>((resolve) => finish.push(resolve));
+      running--;
+    });
+  });
+  while (finish.length < 3) await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(finish.length, 3, "closing the connection doesn't let a fourth in");
+  while (running > 0) {
+    finish.shift()?.();
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.deepEqual(await Promise.all(jobs), Array(5).fill(true));
+  assert.equal(most, 3);
 });
 
 test("refuses bad input, and bytes that aren't what was announced", async () => {

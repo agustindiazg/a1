@@ -15,6 +15,7 @@ struct ShareView: View {
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
             Button(role: .cancel) { model.cancel() } label: { Image(systemName: "xmark") }
+              .disabled(model.phase == .saving)
               .accessibilityLabel("Cancelar")
           }
           if model.context != nil, model.url != nil || model.image != nil {

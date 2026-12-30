@@ -500,7 +500,7 @@ struct ImageDetailSheet: View {
       Section {
         DestinationRow(title: "Guardada en", selection: Binding(
           get: { image.projectId },
-          set: { store.moveImage(image.id, to: $0) }
+          set: { store.moveImage(image.id, to: $0, caption: caption == openedCaption ? nil : caption) }
         ))
         if let url = image.sourceUrl.flatMap(NoteLines.openableURL) {
           Button("Abrir \(image.sourceHost ?? "origen")", systemImage: "safari") { openURL(url) }

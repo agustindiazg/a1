@@ -71,13 +71,15 @@ function ImageDetails({ image, onClose }: { image: SavedImage; onClose: () => vo
   const { projects } = useStore();
   const locale = useLocale();
   const formId = useId();
-  // Compared with what was opened, not the live image: saving a note must not undo a move made on another device.
-  const [opened] = useState(image);
-  const [caption, setCaption] = useState(image.caption ?? "");
-  const [destination, setDestination] = useState(image.projectId);
+  // Only what you touched is a draft. The rest follows the image, so a move made on another device shows here
+  // (who will see the note) and saving doesn't undo it.
+  const [draftCaption, setCaption] = useState<string | null>(null);
+  const [draftPlace, setPlace] = useState<{ projectId: number | null } | null>(null);
+  const caption = draftCaption ?? image.caption ?? "";
+  const destination = draftPlace ? draftPlace.projectId : image.projectId;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const changes = changesTo(opened, caption.trim() || null, destination);
+  const changes = changesTo(image, caption.trim() || null, destination);
   const changed = Object.keys(changes).length > 0;
 
   async function run(work: () => Promise<unknown>) {
@@ -123,8 +125,8 @@ function ImageDetails({ image, onClose }: { image: SavedImage; onClose: () => vo
         }}
       >
         <NoteField value={caption} onChange={setCaption} />
-        <ContainerPicker value={destination} onChange={setDestination} projects={projects} />
-        {destination === null && opened.projectId !== null && <p className="text-xs text-muted-foreground">{t("images.movePrivate", locale)}</p>}
+        <ContainerPicker value={destination} onChange={(projectId) => setPlace({ projectId })} projects={projects} />
+        {destination === null && image.projectId !== null && <p className="text-xs text-muted-foreground">{t("images.movePrivate", locale)}</p>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </form>
       <div className="flex flex-wrap items-center gap-2">
@@ -147,6 +149,7 @@ function ImageGrid({ images, strip = false }: { images: SavedImage[]; strip?: bo
   const locale = useLocale();
   const [openId, setOpenId] = useState<number | null>(null);
   const open = images.find((image) => image.id === openId);
+  if (openId !== null && !open) setOpenId(null); // gone from here: it shouldn't pop up again if it comes back
   return (
     <>
       <ul className={cn("flex gap-2 md:gap-3", strip ? "overflow-x-auto p-1 [--row:8rem]" : "flex-wrap [--row:9rem] md:[--row:13rem]")}>

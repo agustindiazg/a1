@@ -82,6 +82,7 @@ const q = {
   purgeUnfinished: db.prepare("DELETE FROM images WHERE ready = 0 AND created_at < ?"),
   doomed: db.prepare("SELECT storage_key FROM image_deletions WHERE queued_at < ? ORDER BY queued_at LIMIT 200"),
   forgetDoomed: db.prepare("DELETE FROM image_deletions WHERE storage_key = ?"),
+  postponeDoomed: db.prepare("UPDATE image_deletions SET queued_at = ? WHERE storage_key = ?"),
 };
 
 export function toSavedImage(row: ImageRow): SavedImage {
@@ -363,7 +364,10 @@ export async function sweepStoredImages(): Promise<void> {
     const failures: unknown[] = [];
     for (const { storage_key: key } of due) {
       if (failures.length === MAX_SWEEP_FAILURES) break;
-      await deleteStored(key).catch((err: unknown) => failures.push(err));
+      await deleteStored(key).catch((err: unknown) => {
+        failures.push(err);
+        q.postponeDoomed.run(Date.now(), key); // to the back of the queue, so it can't hold up the others
+      });
     }
     if (failures.length > 0) throw new AggregateError(failures, "Some images are still in storage");
   } finally {

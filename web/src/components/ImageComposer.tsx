@@ -95,6 +95,21 @@ function PasteButton({ busy, onFile }: { busy: boolean; onFile: (file: File) => 
   );
 }
 
+/** A file dropped beside the form would make the browser leave the app to open it. */
+function useStrayDrops() {
+  useEffect(() => {
+    const ignore = (event: globalThis.DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    };
+    window.addEventListener("dragover", ignore);
+    window.addEventListener("drop", ignore);
+    return () => {
+      window.removeEventListener("dragover", ignore);
+      window.removeEventListener("drop", ignore);
+    };
+  }, []);
+}
+
 type Preparing = { picture: PreparedImage | null; preview: string | null; problem: string };
 const NOT_READY: Preparing = { picture: null, preview: null, problem: "" };
 
@@ -143,6 +158,7 @@ function ImageComposer({ projectId, initialFile, onClose }: { projectId: number 
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
   }, [pending]);
+  useStrayDrops();
 
   const canSave = picture !== null && (destination === null || projects.has(destination));
 

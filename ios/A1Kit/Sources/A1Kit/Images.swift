@@ -155,6 +155,7 @@ private enum ImageStorage {
     config.httpCookieStorage = nil
     config.httpShouldSetCookies = false
     config.urlCache = nil // `ImageFiles` keeps them
+    config.timeoutIntervalForResource = 120 // a form waits for it
     return URLSession(configuration: config)
   }()
 

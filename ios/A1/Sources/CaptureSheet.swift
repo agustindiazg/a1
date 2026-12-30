@@ -308,6 +308,7 @@ struct CaptureSheet: View {
           pasting = true
           PreparedImage.load(from: provider) { image in
             pasting = false
+            guard case .capture = nav.sheet else { return } // closed meanwhile
             pasteFailed = image == nil
             guard let image else { return }
             nav.pastedImage = image

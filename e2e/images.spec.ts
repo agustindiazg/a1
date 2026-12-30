@@ -107,6 +107,7 @@ test("saving a note doesn't undo a move made on another device", async ({ signed
   const listed = page.waitForResponse((r) => r.url().endsWith("/api/images") && r.request().method() === "GET");
   await page.request.patch(`/api/images/${image.id}`, { data: { projectId } });
   await listed;
+  await expect(details.getByLabel("Save to")).toHaveValue(String(projectId)); // it says who will see the note
   await details.getByLabel("Note (optional)").fill("Plan B");
   await details.getByRole("button", { name: "Save", exact: true }).click();
   await expect(main.getByRole("button", { name: "Plan B" })).toBeVisible();

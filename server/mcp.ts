@@ -4,7 +4,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash } from "node:crypto";
 import { escapeHtml } from "./http.ts";
-import { holdPictureSlot } from "./picture-slots.ts";
+import { withPictureSlot } from "./picture-slots.ts";
 import { pickTaskUpdate, type NewTaskInput, type TaskUpdateInput } from "./task-input.ts";
 import {
   PROJECT_COLORS,
@@ -3453,6 +3453,31 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** Answers one JSON-RPC message, or a batch of them. */
+async function answerMessages(
+  parsed: unknown,
+  handle: (message: unknown) => Promise<JsonRpcResponse | null>,
+  send: (status: number, body?: unknown) => void,
+): Promise<void> {
+  if (Array.isArray(parsed)) {
+    if (parsed.length === 0) {
+      return send(400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
+    }
+    const responses: JsonRpcResponse[] = [];
+    for (const item of parsed) {
+      const reply = await handle(item);
+      if (reply !== null) responses.push(reply);
+    }
+    if (responses.length === 0) return send(202);
+    return send(200, responses);
+  }
+
+  const reply = await handle(parsed);
+  if (reply === null) return send(202);
+  const isInvalidRequest = "error" in reply && reply.error.code === -32600;
+  return send(isInvalidRequest ? 400 : 200, reply);
+}
+
 export async function dispatchMcpRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -3533,28 +3558,17 @@ export async function dispatchMcpRequest(
       const message = "Look at one image per request: send each view_image on its own";
       return sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message } }, respHeaders);
     }
-    if (pictures === 1 && !(await holdPictureSlot(res))) {
+    const answer = () =>
+      answerMessages(
+        parsed,
+        (message) => handleMessage(message, user, svc, opts),
+        (status, body) => sendJson(res, status, body, respHeaders),
+      );
+    if (pictures === 0) return await answer();
+    if (!(await withPictureSlot(res, answer))) {
       const error = { code: -32029, message: "Too many images are being looked at. Try again in a moment" };
       return sendJson(res, 429, { jsonrpc: "2.0", id: null, error }, { ...respHeaders, "Retry-After": "5" });
     }
-
-    if (Array.isArray(parsed)) {
-      if (parsed.length === 0) {
-        return sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } }, respHeaders);
-      }
-      const responses: JsonRpcResponse[] = [];
-      for (const item of parsed) {
-        const reply = await handleMessage(item, user, svc, opts);
-        if (reply !== null) responses.push(reply);
-      }
-      if (responses.length === 0) return sendJson(res, 202, undefined, respHeaders);
-      return sendJson(res, 200, responses, respHeaders);
-    }
-
-    const reply = await handleMessage(parsed, user, svc, opts);
-    if (reply === null) return sendJson(res, 202, undefined, respHeaders);
-    const isInvalidRequest = "error" in reply && reply.error.code === -32600;
-    return sendJson(res, isInvalidRequest ? 400 : 200, reply, respHeaders);
   } catch (err) {
     if (err instanceof McpHttpAbort) {
       return sendJson(res, err.status, err.rpcBody, { ...respHeaders, ...err.headers });

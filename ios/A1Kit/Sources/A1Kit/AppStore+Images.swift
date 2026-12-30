@@ -17,9 +17,9 @@ extension AppStore {
     }
   }
 
-  /// Images in projects you still have, plus your private ones.
+  /// Images in projects you still have, plus your private ones (never those of an account that signed out here).
   public var visibleImages: [SavedImage] {
-    (images ?? []).filter { image in image.projectId.map { projects[$0] != nil } ?? true }
+    (images ?? []).filter { image in image.projectId.map { projects[$0] != nil } ?? (image.ownerId == me?.id) }
   }
 
   /// One project's images, or your private ones (`projectId` nil).
@@ -51,13 +51,19 @@ extension AppStore {
     change(id, ImagePatch(caption: .some(caption))) { $0.caption = caption }
   }
 
-  /// Moves an image to a project, or makes it private (`projectId` nil).
-  public func moveImage(_ id: ImageID, to projectId: ProjectID?) {
+  /// Moves an image to a project, or makes it private (`projectId` nil). A note you were editing goes in the same
+  /// request, so the people there never see the one you replaced.
+  public func moveImage(_ id: ImageID, to projectId: ProjectID?, caption draft: String? = nil) {
     guard let image = image(id), image.projectId != projectId else { return }
     let owner = projectId == nil ? me?.id : nil
-    change(id, ImagePatch(projectId: .some(projectId))) {
+    var patch = ImagePatch(projectId: .some(projectId))
+    let note = draft.map(SavedImage.clippedCaption)
+    let caption = note?.isEmpty == true ? nil : note
+    if draft != nil { patch.caption = .some(caption) }
+    change(id, patch) {
       $0.projectId = projectId
       $0.ownerId = owner
+      if draft != nil { $0.caption = caption }
     }
   }
 

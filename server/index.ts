@@ -3217,7 +3217,6 @@ function toMcpLinks(rows: LinkRow[]): McpLink[] {
   }));
 }
 
-/** Lowercase without accents, for matching typed words against titles and URLs. */
 function toMcpImage(r: ImageRow): McpImage {
   return {
     id: r.id,
@@ -3231,6 +3230,7 @@ function toMcpImage(r: ImageRow): McpImage {
   };
 }
 
+/** Lowercase without accents, for matching typed words against titles and URLs. */
 function foldForSearch(value: string): string {
   return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }

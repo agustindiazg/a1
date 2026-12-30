@@ -1,19 +1,22 @@
 // view_image answers carry a whole picture, several times over in memory while they're built and sent.
 // Few are handled at a time, so a burst of them can't use up the server's memory.
-import type { ServerResponse } from "node:http";
+
+/** The part of a ServerResponse used here. */
+type Reader = { readonly destroyed: boolean; destroy(): unknown; once(event: "close", done: () => void): unknown };
 
 const MAX_AT_ONCE = 3;
 const MAX_WAITING = 40;
-const WAIT_MS = 20_000;
-/** A reader this slow is cut off, so it can't keep a slot. */
-const SEND_MS = 60_000;
+const WAIT_MS = 45_000;
+/** A reader this slow is cut off, so it can't keep a slot. Shorter than WAIT_MS: whoever waits gets a turn. */
+const SEND_MS = 30_000;
 
 let busy = 0;
 const waiting: ((granted: boolean) => void)[] = [];
 
 function release(): void {
   const next = waiting.shift();
-  if (next) next(true); // the slot passes on
+  if (next)
+    next(true); // the slot passes on
   else busy--;
 }
 
@@ -36,17 +39,23 @@ function acquire(): Promise<boolean> {
   });
 }
 
-/** Waits for a turn and keeps it until `res` has been sent or dropped. False: too busy, or nobody is there anymore. */
-export async function holdPictureSlot(res: ServerResponse): Promise<boolean> {
+/**
+ * Runs `work`, which builds and sends a picture on `res`, when its turn comes. The turn ends when both the work is done
+ * and `res` is closed: a dropped connection doesn't stop a download from storage. False: too busy, and nothing ran.
+ */
+export async function withPictureSlot(res: Reader, work: () => Promise<void>): Promise<boolean> {
   if (!(await acquire())) return false;
-  if (res.destroyed) {
-    release();
-    return false;
-  }
+  const closed = new Promise<void>((resolve) => {
+    if (res.destroyed) resolve();
+    else res.once("close", resolve);
+  });
   const cutOff = setTimeout(() => res.destroy(), SEND_MS);
-  res.once("close", () => {
+  try {
+    if (!res.destroyed) await work();
+    await closed;
+  } finally {
     clearTimeout(cutOff);
     release();
-  });
+  }
   return true;
 }

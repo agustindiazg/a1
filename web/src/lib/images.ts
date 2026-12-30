@@ -5,6 +5,7 @@ import { IMAGE_MAX_BYTES, type ImageUpload, type SavedImage } from "../../../sha
 const LONG_SIDE = 2000;
 /** Long enough for 4 MB on a slow phone; a dead connection gives the form back. */
 const UPLOAD_TIMEOUT_MS = 120_000;
+const ANSWER_TIMEOUT_MS = 30_000;
 const JPEG_QUALITIES = [0.85, 0.7, 0.5];
 
 /** The picture can't be read as an image here (another kind of file, or a format the browser lacks). */
@@ -69,13 +70,10 @@ export async function uploadImage(
   picture: PreparedImage,
   details: { caption: string | null; sourceUrl: string | null; projectId: number | null },
 ): Promise<SavedImage> {
-  const { image, upload } = await api<ImageUpload>("POST", "/api/images", {
-    contentType: picture.blob.type,
-    bytes: picture.blob.size,
-    width: picture.width,
-    height: picture.height,
-    ...details,
-  });
+  const { type: contentType, size: bytes } = picture.blob;
+  const reservation = { contentType, bytes, width: picture.width, height: picture.height, ...details };
+  const soon = () => ({ signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS) });
+  const { image, upload } = await api<ImageUpload>("POST", "/api/images", reservation, soon());
   // Another origin, and the URL is already signed: no cookies and only the signed headers.
   const sent = await fetch(upload.url, {
     method: upload.method,
@@ -86,7 +84,7 @@ export async function uploadImage(
   });
   // 412: the bytes are already there, from a request the browser repeated by itself.
   if (!sent.ok && sent.status !== 412) throw new Error(`Storage refused the image (${sent.status})`);
-  const complete = () => api<SavedImage>("POST", `/api/images/${image.id}/complete`);
+  const complete = () => api<SavedImage>("POST", `/api/images/${image.id}/complete`, undefined, soon());
   // Safe to repeat: a lost answer or a storage hiccup shouldn't send the bytes again.
   return complete().catch((error: unknown) => {
     if (error instanceof ApiRequestError && error.status !== 502) throw error;
