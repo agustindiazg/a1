@@ -99,11 +99,11 @@ export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }:
       description={tf("projectSettings.desc", { name: project.name }, locale)}
       closeLabel={t("projectSettings.done", locale)}
       initialFocus={matchMedia("(pointer: coarse)").matches ? "content" : undefined}
-      dialogClassName="gap-5"
+      dialogClassName="gap-4"
     >
 
         <Group id={`${ids}-everyone`} title={t("projectSettings.forEveryone", locale)} hint={t("projectSettings.forEveryoneHint", locale)}>
-          <Field name="name" invalid={Boolean(nameError)} className="flex flex-col gap-1.5">
+          <Field name="name" invalid={Boolean(nameError)} className="flex flex-col gap-2">
             <FieldLabel className="text-sm font-medium">{t("projectSettings.name", locale)}</FieldLabel>
             <Input
               value={name}
@@ -126,7 +126,7 @@ export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }:
             )}
           </Field>
 
-          <Field name="description" className="flex flex-col gap-1.5">
+          <Field name="description" className="flex flex-col gap-2">
             <FieldLabel className="text-sm font-medium">{t("projectSettings.description", locale)}</FieldLabel>
             <textarea
               value={description}
@@ -135,7 +135,7 @@ export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }:
               rows={2}
               maxLength={PROJECT_DESCRIPTION_MAX_LENGTH}
               placeholder={t("projectSettings.descriptionPlaceholder", locale)}
-              className="min-h-[60px] w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-base shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:text-sm"
+              className="min-h-[60px] w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-base shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 sm:text-sm"
             />
           </Field>
 
@@ -206,8 +206,8 @@ export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }:
 function Group({ id, title, hint, children }: { id: string; title: string; hint: string; children: ReactNode }) {
   return (
     <section aria-labelledby={id} className="flex flex-col gap-4">
-      <div className="flex flex-col gap-0.5 border-b pb-2">
-        <h3 id={id} className="text-[0.6875rem] font-semibold tracking-wide text-muted-foreground uppercase">
+      <div className="flex flex-col gap-1 border-b pb-2">
+        <h3 id={id} className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
           {title}
         </h3>
         <p className="text-xs text-muted-foreground">{hint}</p>
@@ -219,11 +219,11 @@ function Group({ id, title, hint, children }: { id: string; title: string; hint:
 
 function PolicyOption({ value, label, hint }: { value: InvitePolicy; label: string; hint: string }) {
   return (
-    <Field className="flex-row items-start gap-2.5">
-      <Radio value={value} className="mt-0.5">
+    <Field className="flex-row items-start gap-2">
+      <Radio value={value} className="mt-1">
         <RadioIndicator />
       </Radio>
-      <div className="flex flex-col gap-0.5">
+      <div className="flex flex-col gap-1">
         <FieldLabel className="text-sm">{label}</FieldLabel>
         <FieldDescription className="text-xs text-muted-foreground">{hint}</FieldDescription>
       </div>
@@ -253,7 +253,7 @@ function IconPicker({ icon, onChange }: { icon: string | null; onChange: (icon: 
   }
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-2">
       <span id={labelId} className="text-sm font-medium">
         {t("projectSettings.icon", locale)}
       </span>
@@ -268,7 +268,7 @@ function IconPicker({ icon, onChange }: { icon: string | null; onChange: (icon: 
         >
           <PopoverTrigger
             aria-labelledby={`${labelId} ${labelId}-value`}
-            className={buttonVariants({ variant: "outline", className: "h-9 min-w-24 justify-start gap-2 px-2.5" })}
+            className={buttonVariants({ variant: "outline", className: "h-9 min-w-24 justify-start gap-2 px-3" })}
           >
             {icon ? (
               <span aria-hidden="true" className="text-lg leading-none">
@@ -284,7 +284,7 @@ function IconPicker({ icon, onChange }: { icon: string | null; onChange: (icon: 
           </PopoverTrigger>
           <PopoverContent align="start" collisionPadding={8} className="flex w-[min(19rem,calc(100vw-2rem))] flex-col gap-3 p-3">
             <PopoverTitle className="text-sm font-medium">{t("projectSettings.chooseIcon", locale)}</PopoverTitle>
-            <div className="grid grid-cols-8 gap-0.5">
+            <div className="grid grid-cols-8 gap-1">
               {PROJECT_EMOJIS.map((emoji) => (
                 <button
                   key={emoji}
@@ -292,7 +292,7 @@ function IconPicker({ icon, onChange }: { icon: string | null; onChange: (icon: 
                   aria-pressed={emoji === icon}
                   onClick={() => pick(emoji)}
                   className={cn(
-                    "flex aspect-square items-center justify-center rounded-md text-xl leading-none outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring",
+                    "flex aspect-square items-center justify-center rounded-md text-xl leading-none outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
                     emoji === icon && "bg-muted ring-1 ring-border",
                   )}
                 >
@@ -300,9 +300,9 @@ function IconPicker({ icon, onChange }: { icon: string | null; onChange: (icon: 
                 </button>
               ))}
             </div>
-            <Field invalid={Boolean(typedError)} className="flex flex-col gap-1.5">
+            <Field invalid={Boolean(typedError)} className="flex flex-col gap-2">
               <FieldLabel className="text-xs text-muted-foreground">{t("projectSettings.pasteEmoji", locale)}</FieldLabel>
-              <div className="flex gap-1.5">
+              <div className="flex gap-2">
                 <Input
                   value={typed}
                   onChange={(e) => (setTyped(e.currentTarget.value), setTypedError(""))}
@@ -345,7 +345,7 @@ function ColorPicker({ color, onChange }: { color: ProjectColor | null; onChange
   const locale = useLocale();
   const current = color ? t(projectColorKey[color], locale) : t("projectSettings.noColor", locale);
   const swatch =
-    "size-8 rounded-full border-transparent outline-none ring-offset-2 ring-offset-background focus-visible:ring-[3px] focus-visible:ring-ring data-checked:ring-2 data-checked:ring-foreground";
+    "size-8 rounded-full border-transparent outline-none ring-offset-2 ring-offset-background focus-visible:ring-2 focus-visible:ring-ring data-checked:ring-2 data-checked:ring-foreground";
   return (
     <Field className="flex flex-col gap-2">
       <FieldLabel className="text-sm font-medium">
@@ -358,7 +358,7 @@ function ColorPicker({ color, onChange }: { color: ProjectColor | null; onChange
           const next = value === "none" || value === null ? null : (value);
           if (next !== color) onChange(next);
         }}
-        className="flex flex-row flex-wrap gap-2.5"
+        className="flex flex-row flex-wrap gap-2"
       >
         <Radio value="none" aria-label={t("projectSettings.noColor", locale)} title={t("projectSettings.noColor", locale)} className={cn(swatch, "border-input bg-background text-muted-foreground")}>
           <BanIcon aria-hidden="true" className="size-4" />
@@ -393,7 +393,7 @@ function CompletedSelect({ project }: { project: Project }) {
     ...completedModes.map((m) => ({ value: m.value, label: t(m.labelKey, locale) })),
   ];
   return (
-    <Field className="flex flex-col gap-1.5">
+    <Field className="flex flex-col gap-2">
       <FieldLabel className="text-sm font-medium">{t("project.completedTasks", locale)}</FieldLabel>
       <Select
         items={items}
@@ -423,8 +423,8 @@ function CompletedSelect({ project }: { project: Project }) {
 
 function SwitchRow({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: () => void }) {
   return (
-    <Field className="flex-row items-center justify-between gap-4 px-3 py-2.5">
-      <div className="flex flex-col gap-0.5">
+    <Field className="flex-row items-center justify-between gap-4 px-3 py-2">
+      <div className="flex flex-col gap-1">
         <FieldLabel className="text-sm">{label}</FieldLabel>
         {hint && <FieldDescription className="text-xs text-muted-foreground">{hint}</FieldDescription>}
       </div>

@@ -63,7 +63,7 @@ export function TagPills({ tags, colors, size, className }: { tags?: readonly st
 export function TagLabels({ tags, projectId }: { tags?: readonly string[]; projectId: number | null }) {
   const colors = useTagColors(projectId);
   if (!tags?.length) return null;
-  return <TagPills tags={tags} colors={colors} className="gap-1.5" />;
+  return <TagPills tags={tags} colors={colors} className="gap-2" />;
 }
 
 function TagTrigger({ variant, tags, colors }: { variant: TagVariant; tags: readonly string[]; colors: TagColors | undefined }) {
@@ -75,13 +75,13 @@ function TagTrigger({ variant, tags, colors }: { variant: TagVariant; tags: read
     return (
       <MenuTrigger
         aria-label={label}
-        className="flex h-auto min-h-[50px] w-full items-center justify-between gap-3 rounded-none border-0 bg-transparent px-4 py-2.5 text-left font-normal whitespace-normal shadow-none hover:bg-transparent active:bg-muted/40 md:hover:bg-muted/40"
+        className="flex h-auto min-h-[50px] w-full items-center justify-between gap-3 rounded-none border-0 bg-transparent px-4 py-2 text-left font-normal whitespace-normal shadow-none hover:bg-transparent active:bg-muted/40 md:hover:bg-muted/40"
       >
-        <span className="inline-flex shrink-0 items-center gap-2 text-[15px] text-muted-foreground">
+        <span className="inline-flex shrink-0 items-center gap-2 text-base text-muted-foreground">
           <TagIcon aria-hidden="true" className="size-4" />
           {t("tags.label", locale)}
         </span>
-        <span className="flex min-w-0 items-center gap-2 text-[15px] font-medium text-foreground">
+        <span className="flex min-w-0 items-center gap-2 text-base font-medium text-foreground">
           {tags.length ? (
             <TagPills tags={tags} colors={colors} className="flex-nowrap justify-end overflow-hidden" />
           ) : (
@@ -273,7 +273,7 @@ export function TagColorsDialog({ open, onOpenChange, projectId, tags }: { open:
           const custom = key in pending ? pending[key] ?? undefined : saved?.[key];
           const current = custom ?? tagColor(tag, undefined);
           return (
-            <li key={key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-lg px-1 py-1.5">
+            <li key={key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg px-1 py-1">
               <TagPill tag={tag} color={current} className="max-w-[45%]" />
               <TagSwatches label={tf("tags.colorOf", { tag }, locale)} current={current} onPick={(color) => void pick(tag, color)}>
                 <button
@@ -282,7 +282,7 @@ export function TagColorsDialog({ open, onOpenChange, projectId, tags }: { open:
                   aria-label={tf("tags.colorReset", { tag }, locale)}
                   title={t("tags.colorDefault", locale)}
                   onClick={() => void pick(tag, null)}
-                  className="ml-0.5 inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:text-foreground disabled:opacity-30"
+                  className="ml-1 inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:text-foreground disabled:opacity-30"
                 >
                   <RotateCcwIcon aria-hidden="true" className="size-3.5" />
                 </button>
@@ -447,7 +447,7 @@ export function TagFilterItems({ tags, active, colorsOf }: { tags: readonly stri
   if (!tags.length) return null;
   return (
     <MenuGroup>
-      <MenuGroupLabel className="text-[0.6875rem] font-medium tracking-wide uppercase">{t("tags.filter", locale)}</MenuGroupLabel>
+      <MenuGroupLabel className="text-xs font-medium tracking-wide uppercase">{t("tags.filter", locale)}</MenuGroupLabel>
       {tags.map((tag) => {
         const key = tagKey(tag);
         return (
@@ -486,7 +486,7 @@ export function TagFilterMenu({ tags, active, onChange, className }: { tags: rea
         className={className ?? buttonVariants({
           variant: active ? "outline" : "ghost",
           size: active ? "sm" : "icon-sm",
-          className: active ? "h-8 gap-1.5 text-xs" : "text-muted-foreground",
+          className: active ? "h-8 gap-2 text-xs" : "text-muted-foreground",
         })}
       >
         <ListFilterIcon aria-hidden="true" className="size-3.5" />
@@ -506,8 +506,8 @@ export function TagFilterBanner({ tags, active, onClear, projectId }: { tags: re
   const tag = active === null ? undefined : tags.find((value) => tagKey(value) === active);
   if (!tag) return null;
   return (
-    <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--app-surface)] px-3.5 py-2 text-xs md:rounded-lg md:border md:bg-muted/40">
-      <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
+    <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--app-surface)] px-3 py-2 text-xs md:rounded-lg md:border md:bg-muted/40">
+      <span className="inline-flex min-w-0 items-center gap-2 text-muted-foreground">
         <TagIcon aria-hidden="true" className="size-3.5 shrink-0" />
         <span className="shrink-0">{t("tags.showing", locale)}</span>
         <TagPill tag={tag} color={tagColor(tag, colors)} size="sm" className="min-w-0" />

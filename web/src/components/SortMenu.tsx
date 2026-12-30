@@ -74,7 +74,7 @@ export function SortMenu({
           buttonVariants({
             variant: quiet ? "ghost" : "outline",
             size: quiet ? "icon-sm" : "sm",
-            className: quiet ? "text-muted-foreground" : "h-8 gap-1.5 text-xs",
+            className: quiet ? "text-muted-foreground" : "h-8 gap-2 text-xs",
           })
         }
       >

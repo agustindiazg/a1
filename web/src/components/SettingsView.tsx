@@ -36,7 +36,7 @@ import {
   ShieldIcon,
   SlidersHorizontalIcon,
   SmartphoneIcon,
-  SparklesIcon,
+  BotIcon,
   SunIcon,
   TabletIcon,
   Trash2Icon,
@@ -86,7 +86,7 @@ const sectionIcons: Record<SettingsSection, LucideIcon> = {
   account: ShieldIcon,
   devices: LaptopIcon,
   notifications: BellIcon,
-  ai: SparklesIcon,
+  ai: BotIcon,
   tokens: KeyRoundIcon,
   preferences: SlidersHorizontalIcon,
   help: CircleHelpIcon,
@@ -161,7 +161,7 @@ export function SettingsView() {
                   goToSection(section);
                 }}
                 className={cn(
-                  "flex h-8 items-center gap-2 rounded-lg px-2.5 text-sm whitespace-nowrap text-muted-foreground no-underline transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset",
+                  "flex h-8 items-center gap-2 rounded-lg px-3 text-sm whitespace-nowrap text-muted-foreground no-underline transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                   active && "sidebar-nav-active",
                   section === "danger" && "lg:mt-2",
                 )}
@@ -177,7 +177,7 @@ export function SettingsView() {
   );
 
   return (
-    <div className="task-view mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 pt-0 pb-10 md:gap-6 md:px-8 md:py-10">
+    <div className="task-view mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 pt-0 pb-8 md:gap-6 md:px-8 md:py-8">
       {/* Mobile: fixed floating Liquid Glass < Profile back pill */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
         <button
@@ -207,13 +207,13 @@ export function SettingsView() {
         <h1
           tabIndex={-1}
           data-settings-heading
-          className="text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+          className="text-2xl leading-tight font-semibold tracking-[-0.03em] outline-none md:text-2xl md:font-semibold md:tracking-[-0.025em]"
         >
           {t("settings.title", locale)}
         </h1>
       </header>
 
-      <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:items-start lg:gap-8">
+      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:items-start lg:gap-8">
         {sectionNav("sticky top-10 hidden lg:block")}
 
         <div className="flex min-w-0 flex-col gap-6">
@@ -258,9 +258,9 @@ export function SettingsView() {
             <button
               type="button"
               onClick={() => (user.guest ? setGuestSignOutOpen(true) : void actions.signOut())}
-              className="flex min-h-[50px] w-full items-center justify-center gap-2 px-4 py-3 text-[16px] font-medium text-destructive active:bg-muted/50"
+              className="flex min-h-[50px] w-full items-center justify-center gap-2 px-4 py-3 text-base font-medium text-destructive active:bg-muted/50"
             >
-              <LogOutIcon aria-hidden="true" className="size-4.5" />
+              <LogOutIcon aria-hidden="true" className="size-4" />
               <span>{t("account.signOut", locale)}</span>
             </button>
           </div>
@@ -270,24 +270,24 @@ export function SettingsView() {
       <Drawer side="bottom" open={guestSignOutOpen} onOpenChange={setGuestSignOutOpen}>
         <DrawerBackdrop className="bg-black/35" />
         <DrawerContent className="ios-sheet ios-modal-sheet">
-          <div className="flex flex-col items-center pt-2.5 pb-1.5">
+          <div className="flex flex-col items-center pt-2 pb-1">
             <DrawerHandle aria-label={t("common.cancel", locale)} />
           </div>
-          <div className="flex flex-col gap-4 px-5 pt-2 pb-6">
-            <div className="flex flex-col gap-1.5 text-center">
-              <DrawerTitle className="text-[18px] font-semibold tracking-tight">{t("guest.signOutTitle", locale)}</DrawerTitle>
-              <DrawerDescription className="text-[14px] leading-relaxed text-muted-foreground">
+          <div className="flex flex-col gap-4 px-4 pt-2 pb-6">
+            <div className="flex flex-col gap-2 text-center">
+              <DrawerTitle className="text-lg font-semibold tracking-tight">{t("guest.signOutTitle", locale)}</DrawerTitle>
+              <DrawerDescription className="text-sm leading-relaxed text-muted-foreground">
                 {tf("guest.signOutBody", { name: `@${user.username}` }, locale)}
               </DrawerDescription>
             </div>
-            <div className="flex flex-col gap-2.5 pt-1">
+            <div className="flex flex-col gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => {
                   setGuestSignOutOpen(false);
                   actions.openSettings("account");
                 }}
-                className={buttonVariants({ variant: "default", className: "h-12 w-full rounded-2xl text-[16px] font-semibold" })}
+                className={buttonVariants({ variant: "default", className: "h-12 w-full rounded-xl text-base font-semibold" })}
               >
                 {t("guest.saveAccount", locale)}
               </button>
@@ -297,11 +297,11 @@ export function SettingsView() {
                   setGuestSignOutOpen(false);
                   void actions.signOut();
                 }}
-                className={buttonVariants({ variant: "destructive", className: "h-12 w-full rounded-2xl text-[16px] font-semibold" })}
+                className={buttonVariants({ variant: "destructive", className: "h-12 w-full rounded-xl text-base font-semibold" })}
               >
                 {t("guest.signOutAnyway", locale)}
               </button>
-              <DrawerClose className={buttonVariants({ variant: "secondary", className: "h-12 w-full rounded-2xl text-[16px] font-medium" })}>
+              <DrawerClose className={buttonVariants({ variant: "secondary", className: "h-12 w-full rounded-xl text-base font-medium" })}>
                 {t("common.cancel", locale)}
               </DrawerClose>
             </div>
@@ -329,18 +329,18 @@ function SettingsCard({
   return (
     <section id={sectionId(section)} aria-labelledby={headingId} className="flex flex-col gap-2">
       {/* Mobile: iOS inset grouped section header above the card; Desktop: header inside bordered card */}
-      <div className="flex flex-col gap-0.5 px-2 md:hidden">
+      <div className="flex flex-col gap-1 px-2 md:hidden">
         <h2
           id={headingId}
           tabIndex={-1}
           className={cn(
-            "text-[12px] font-semibold tracking-wide uppercase outline-none",
+            "text-xs font-semibold tracking-wide uppercase outline-none",
             danger ? "text-destructive" : "text-muted-foreground",
           )}
         >
           {title}
         </h2>
-        <p className="text-[13px] leading-snug text-muted-foreground/85">{description}</p>
+        <p className="text-sm leading-snug text-muted-foreground/85">{description}</p>
       </div>
 
       <div
@@ -349,7 +349,7 @@ function SettingsCard({
           danger && "md:border-destructive/40",
         )}
       >
-        <div className="mb-5 hidden flex-col gap-1 md:flex">
+        <div className="mb-4 hidden flex-col gap-1 md:flex">
           <h2 tabIndex={-1} className={cn("text-base font-semibold outline-none", danger && "text-destructive")}>
             {title}
           </h2>
@@ -473,7 +473,7 @@ function ProfileSection({ me }: { me: Me }) {
               autoCapitalize="none"
               spellCheck={false}
               maxLength={USERNAME_MAX}
-              className="h-9 w-full pl-7 text-base sm:text-sm"
+              className="h-9 w-full pl-6 text-base sm:text-sm"
             />
           </div>
           <FieldDescription className="text-xs text-muted-foreground">
@@ -689,7 +689,7 @@ function CropDialog({
                     <span>{t("cropper.zoom", locale)}</span>
                     <ImageCropperZoom aria-label={t("cropper.zoom", locale)} className="min-w-0 flex-1 accent-primary" />
                   </label>
-                  <ImageCropperRotate className={buttonVariants({ variant: "outline", size: "sm", className: "inline-flex shrink-0 flex-row items-center gap-1.5" })}>
+                  <ImageCropperRotate className={buttonVariants({ variant: "outline", size: "sm", className: "inline-flex shrink-0 flex-row items-center gap-2" })}>
                     <RotateCwIcon aria-hidden="true" />
                     {t("cropper.rotate", locale)}
                   </ImageCropperRotate>
@@ -807,7 +807,7 @@ function EmailForm({ me }: { me: Me }) {
         </p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" variant="outline" disabled={!changed || saving} focusableWhenDisabled>
+        <Button type="submit" disabled={!changed || saving} focusableWhenDisabled>
           {t("account.saveEmail", locale)}
         </Button>
         <SaveStatus message={status} />
@@ -952,7 +952,7 @@ function PasswordForm({ onChanged }: { onChanged: () => void }) {
         </p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" variant="outline" disabled={saving} focusableWhenDisabled>
+        <Button type="submit" disabled={saving} focusableWhenDisabled>
           {t("account.changePassword", locale)}
         </Button>
         <SaveStatus message={status} />
@@ -968,7 +968,7 @@ function GuestUpgradeSection() {
       {/* This section turns into the regular Account section; land on its heading. */}
       <GuestUpgradeForm onSaved={() => goToSection("account")} />
       <div className="flex flex-col gap-2 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-1">
           <span className="text-sm font-medium">{t("guestSave.existing", locale)}</span>
           <span className="text-xs text-muted-foreground">{t("guestSave.existingHint", locale)}</span>
         </div>
@@ -1082,10 +1082,10 @@ function DevicesSection({ version }: { version: number }) {
           const label = deviceLabel(s.userAgent);
           const signedIn = new Date(s.createdAt).toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
           return (
-            <li key={s.id} className="flex items-center gap-3 px-3 py-2.5">
+            <li key={s.id} className="flex items-center gap-3 px-3 py-2">
               <Icon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
               <div className="flex min-w-0 flex-1 flex-col">
-                <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-medium">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
                   <span className="truncate">{label}</span>
                   {s.current && <Badge variant="secondary">{t("devices.thisDevice", locale)}</Badge>}
                 </span>
@@ -1188,7 +1188,7 @@ function NotificationsSection() {
           <SwitchThumb />
         </Switch>
       </label>
-      <div id={descriptionId} className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+      <div id={descriptionId} className="flex flex-col gap-2 text-xs text-muted-foreground">
         {note && (
           <p role={status === "denied" ? "alert" : undefined} className={cn(status === "denied" && "text-destructive")}>
             {note}
@@ -1232,12 +1232,12 @@ function PreferencesSection() {
   const locale = useLocale();
   const defaultCompleted = user?.defaultCompleted ?? DEFAULT_COMPLETED_MODE;
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       <PreferenceRow label={t("account.theme", locale)}>
         <SegmentedControl value={theme} onValueChange={(v) => v && actions.setTheme(v)}>
           <SegmentedControlIndicator />
           {themes.map(({ value, key, icon: Icon }) => (
-            <SegmentedControlItem key={value} value={value} className="gap-1.5">
+            <SegmentedControlItem key={value} value={value} className="gap-2">
               <Icon aria-hidden="true" className="size-3.5" />
               {t(key, locale)}
             </SegmentedControlItem>
@@ -1324,7 +1324,7 @@ function PreferencesSection() {
 function PreferenceRow({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <Field className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex flex-col gap-0.5">
+      <div className="flex flex-col gap-1">
         <FieldLabel className="text-sm font-medium">{label}</FieldLabel>
         {hint && <FieldDescription className="text-xs text-muted-foreground">{hint}</FieldDescription>}
       </div>
@@ -1348,7 +1348,7 @@ function HelpSection() {
   return (
     <ul className="flex flex-col divide-y rounded-lg border">
       <li className="hidden flex-col gap-2 px-3 py-3 md:flex sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-1">
           <span className="text-sm font-medium">{t("account.shortcuts", locale)}</span>
           <span className="text-xs text-muted-foreground">{t("help.shortcutsHint", locale)}</span>
         </div>
@@ -1361,11 +1361,11 @@ function HelpSection() {
         >
           <KeyboardIcon aria-hidden="true" />
           {t("help.viewShortcuts", locale)}
-          <kbd className="ml-1 rounded border bg-muted px-1 py-0.5 font-mono text-[0.625rem] text-muted-foreground">?</kbd>
+          <kbd className="ml-1 rounded border bg-muted px-1 py-1 font-mono text-xs text-muted-foreground">?</kbd>
         </Button>
       </li>
       <li className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-1">
           <span className="text-sm font-medium">{t("update.versionLabel", locale)}</span>
           <span className="text-xs text-muted-foreground">{tf("update.versionHint", { id: buildId }, locale)}</span>
         </div>
@@ -1407,7 +1407,7 @@ function DangerSection() {
     <>
       <ul className="flex flex-col divide-y rounded-lg border">
         <li className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-col gap-0.5">
+          <div className="flex flex-col gap-1">
             <span className="text-sm font-medium">{t("danger.export", locale)}</span>
             <span className="text-xs text-muted-foreground">{t("danger.exportHint", locale)}</span>
           </div>
@@ -1424,7 +1424,7 @@ function DangerSection() {
           </Button>
         </li>
         <li className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-col gap-0.5">
+          <div className="flex flex-col gap-1">
             <span className="text-sm font-medium">{t("danger.delete", locale)}</span>
             <span className="text-xs text-muted-foreground">{t("danger.deleteHint", locale)}</span>
           </div>

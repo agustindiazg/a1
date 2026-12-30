@@ -228,7 +228,7 @@ export function SearchView() {
   }, [query, projects, tasks, hasSharedProject, theme, density, locale, es, user]);
 
   return (
-    <div className="task-view mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 pt-0 pb-6 md:gap-6 md:px-10 md:py-8">
+    <div className="task-view mx-auto flex w-full max-w-[960px] flex-col gap-4 px-4 pt-0 pb-6 md:gap-6 md:px-8 md:py-8">
       {/* Sticky iOS 26 top bar: back to Home since Search opens from Home's top-right magnifying glass */}
       <div className="ios-mobile-topbar flex items-center justify-between gap-2 md:hidden">
         <button
@@ -250,13 +250,13 @@ export function SearchView() {
         <h1
           tabIndex={-1}
           data-list-heading
-          className="text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+          className="text-2xl leading-tight font-semibold tracking-[-0.03em] outline-none md:text-2xl md:font-semibold md:tracking-[-0.025em]"
         >
           {t("nav.searchShort", locale)}
         </h1>
 
         <div className="ios-search-field md:rounded-lg md:border md:bg-muted/50">
-          <SearchIcon aria-hidden="true" className="size-4.5 shrink-0 text-muted-foreground" />
+          <SearchIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <input
             ref={inputRef}
             type="search"
@@ -283,12 +283,12 @@ export function SearchView() {
       </header>
 
       {sections.length === 0 ? (
-        <p className="py-12 text-center text-[15px] text-muted-foreground">{t("search.empty", locale)}</p>
+        <p className="py-12 text-center text-base text-muted-foreground">{t("search.empty", locale)}</p>
       ) : (
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-4">
           {sections.map((section) => (
             <section key={section.key} aria-label={section.title} className="flex flex-col gap-2">
-              <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
+              <h2 className="px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
                 {section.title}
               </h2>
               <div className="ios-grouped-card md:rounded-none md:bg-transparent">
@@ -300,18 +300,18 @@ export function SearchView() {
                       type="button"
                       onClick={item.run}
                       className={cn(
-                        "ios-grouped-row flex min-h-[48px] w-full items-center gap-3 px-3.5 py-2.5 text-left active:bg-muted/60 md:rounded-lg md:px-2 md:hover:bg-muted/50",
+                        "ios-grouped-row flex min-h-[48px] w-full items-center gap-3 px-3 py-2 text-left active:bg-muted/60 md:rounded-lg md:px-2 md:hover:bg-muted/50",
                         item.dim && "text-muted-foreground",
                       )}
                     >
                       <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-muted/70 text-muted-foreground">
                         {item.glyph ?? <Icon aria-hidden="true" className="size-4" />}
                       </span>
-                      <span className={cn("min-w-0 flex-1 truncate text-[16px] md:text-[14.5px]", item.group === "tasks" && item.dim && "line-through")}>
+                      <span className={cn("min-w-0 flex-1 truncate text-base md:text-sm", item.group === "tasks" && item.dim && "line-through")}>
                         {item.label}
                       </span>
                       {item.meta && (
-                        <span className="flex max-w-[38%] shrink-0 items-center gap-1 text-[13px] text-muted-foreground">
+                        <span className="flex max-w-[38%] shrink-0 items-center gap-1 text-sm text-muted-foreground">
                           {item.metaGlyph}
                           <span className="truncate">{item.meta}</span>
                         </span>

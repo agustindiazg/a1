@@ -57,6 +57,7 @@
     flex-shrink: 0;
     width: 1.18em;
     height: 1.18em;
+    stroke-width: 1.75;
   }
   .chapter,
   footer {
@@ -237,9 +238,6 @@
     min-width: 100%;
     white-space: normal;
     z-index: 1;
-  }
-  .start .try:focus-visible {
-    outline-color: #2474ef;
   }
   .start .try:hover {
     filter: brightness(1.2);
@@ -684,7 +682,7 @@
     border-radius: 99px;
     font-size: 1.35cqw;
     font-weight: 700;
-    background: #264bed;
+    background: var(--act);
     color: white;
   }
   .claim[aria-pressed="true"] {
@@ -724,7 +722,7 @@
     top: 43.2%;
     width: 38.5%;
     background: #fffefa;
-    padding: 1.85cqw 2cqw 0.82cqw;
+    padding: 1.85cqw 2cqw;
     box-shadow:
       0 0 0 0.1cqw #462a1817,
       0 0.2cqw 0.35cqw #38241320,
@@ -848,17 +846,8 @@
   .checkmark {
     border-radius: 50%;
   }
-  .trip .claim[aria-pressed="false"] {
-    background: #22624f;
-  }
   .build .notes {
     padding-top: 0.38em;
-  }
-  .example-label {
-    text-align: center;
-    font-size: max(11px, 0.8em);
-    color: #70605a;
-    margin: 0.25em auto;
   }
   @media (hover: hover) {
     .task:hover i {
@@ -999,7 +988,7 @@
       right: 5.4%;
       top: 50%;
       font-size: 3.85cqw;
-      padding: 4.4cqw 4.7cqw 1.8cqw;
+      padding: 4.4cqw 4.7cqw;
       border-radius: 4.4cqw;
     }
     .pic {

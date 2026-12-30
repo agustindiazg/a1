@@ -120,7 +120,6 @@ export function LandingStory({ story }: { story: Story }) {
         <div className="panel">
           <ExamplePanel story={story} example={example} update={update} />
         </div>
-        <p className="example-label">{t("landing.example", locale)}</p>
       </section>
     </>
   );

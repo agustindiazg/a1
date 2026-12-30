@@ -90,12 +90,12 @@ export function CreateProjectDialog({ open, onOpenChange, onCreated }: Props) {
       onOpenChange={handleOpenChange}
       title={t("nav.newProject", locale)}
       closeLabel={t("common.cancel", locale)}
-      dialogClassName="max-w-md gap-5"
+      dialogClassName="max-w-md gap-4"
       footer={null}
     >
-      <form key={String(open)} onSubmit={handleSubmit} className="flex flex-col gap-5">
+      <form key={String(open)} onSubmit={handleSubmit} className="flex flex-col gap-4">
         {/* Hero live preview + centered project name */}
-        <div className="flex flex-col items-center gap-3.5 pt-1">
+        <div className="flex flex-col items-center gap-3 pt-1">
           <div
             aria-hidden="true"
             className="flex size-16 items-center justify-center rounded-full shadow-sm transition-colors duration-150"
@@ -108,7 +108,7 @@ export function CreateProjectDialog({ open, onOpenChange, onCreated }: Props) {
             }
           >
             {icon ? (
-              <span className="text-[30px] leading-none">{icon}</span>
+              <span className="text-2xl leading-none">{icon}</span>
             ) : (
               <ListIcon className="size-7 stroke-[2.2]" />
             )}
@@ -123,7 +123,7 @@ export function CreateProjectDialog({ open, onOpenChange, onCreated }: Props) {
             required
             maxLength={100}
             autoComplete="off"
-            className="h-11 w-full rounded-xl bg-[var(--app-surface)] text-center text-base font-semibold md:h-10 md:rounded-lg md:bg-muted/45 md:text-[15px]"
+            className="h-11 w-full rounded-xl bg-[var(--app-surface)] text-center text-base font-semibold md:h-10 md:rounded-lg md:bg-muted/45 md:text-base"
           />
         </div>
 
@@ -132,7 +132,7 @@ export function CreateProjectDialog({ open, onOpenChange, onCreated }: Props) {
           <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             {t("projectSettings.color", locale)}
           </span>
-          <div className="flex items-center justify-between gap-1.5 rounded-xl bg-[var(--app-surface)] p-2.5 md:rounded-lg md:border md:bg-muted/25">
+          <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--app-surface)] p-3 md:rounded-lg md:border md:bg-muted/25">
             <button
               type="button"
               aria-label={t("projectSettings.noColor", locale)}
@@ -173,7 +173,7 @@ export function CreateProjectDialog({ open, onOpenChange, onCreated }: Props) {
             {t("projectSettings.icon", locale)}
           </span>
           <div className="flex flex-col gap-3 rounded-xl bg-[var(--app-surface)] p-3 md:rounded-lg md:border md:bg-muted/25">
-            <div className="grid grid-cols-8 gap-1.5">
+            <div className="grid grid-cols-8 gap-2">
               {QUICK_EMOJIS.map((emoji) => {
                 const selected = icon === emoji;
                 return (
@@ -199,7 +199,7 @@ export function CreateProjectDialog({ open, onOpenChange, onCreated }: Props) {
               })}
             </div>
 
-            <div className="flex items-center gap-2 border-t pt-2.5">
+            <div className="flex items-center gap-2 border-t pt-2">
               <span className="text-xs text-muted-foreground">{t("projectSettings.otherEmoji", locale)}</span>
               <Input
                 value={customEmoji}

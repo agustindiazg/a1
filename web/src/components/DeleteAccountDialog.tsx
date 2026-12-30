@@ -115,12 +115,12 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 
       <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
         {guest ? (
-          <label className="flex items-start gap-2.5 text-sm font-medium">
+          <label className="flex items-start gap-2 text-sm font-medium">
             <Checkbox
               ref={checkbox}
               checked={understood}
               onCheckedChange={(checked) => setUnderstood(checked === true)}
-              className="mt-0.5 size-4 shrink-0 rounded-[0.25rem]"
+              className="mt-1 size-4 shrink-0 rounded-[0.25rem]"
             >
               <CheckboxIndicator />
             </Checkbox>
@@ -203,14 +203,14 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
       >
         <DrawerBackdrop className="bg-black/35" />
         <DrawerContent initialFocus="content" className="ios-sheet ios-modal-sheet">
-          <div className="flex flex-col items-center pt-2.5 pb-1.5">
+          <div className="flex flex-col items-center pt-2 pb-1">
             <DrawerHandle aria-label={t("common.cancel", locale)} />
           </div>
-          <div className="flex flex-col gap-1 px-5 pt-1 pb-3">
-            <DrawerTitle className="text-[20px] leading-snug font-bold tracking-[-0.02em]">{t("danger.deleteTitle", locale)}</DrawerTitle>
-            <DrawerDescription className="mt-1 text-[13px] leading-snug text-muted-foreground">{t("danger.deleteIntro", locale)}</DrawerDescription>
+          <div className="flex flex-col gap-1 px-4 pt-1 pb-3">
+            <DrawerTitle className="text-lg leading-snug font-semibold tracking-[-0.02em]">{t("danger.deleteTitle", locale)}</DrawerTitle>
+            <DrawerDescription className="mt-1 text-sm leading-snug text-muted-foreground">{t("danger.deleteIntro", locale)}</DrawerDescription>
           </div>
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-6">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-y-contain px-4 pt-1 pb-6">
             {formBody}
           </div>
         </DrawerContent>
@@ -276,10 +276,10 @@ function PreviewSummary({ preview, onRetry }: { preview: Preview; onRetry: () =>
   return (
     <div className="flex flex-col gap-3 rounded-lg border bg-muted/40 p-3 text-sm">
       {transfers.length > 0 && (
-        <ul aria-label={t("danger.transfersLabel", locale)} className="flex flex-col gap-1.5">
+        <ul aria-label={t("danger.transfersLabel", locale)} className="flex flex-col gap-2">
           {transfers.map((tr) => (
             <li key={tr.projectId} className="flex items-start gap-2">
-              <UserAvatar user={tr.to} size="xs" className="-mt-0.5" />
+              <UserAvatar user={tr.to} size="xs" className="-mt-1" />
               <span className="min-w-0 break-words">
                 {fill(t("danger.transfer", locale), {
                   project: <strong className="font-semibold">{tr.projectName}</strong>,
@@ -293,7 +293,7 @@ function PreviewSummary({ preview, onRetry }: { preview: Preview; onRetry: () =>
       {deletes.length > 0 && (
         <Group heading="danger.deletesHeading">
           {deletes.map((d) => (
-            <li key={d.projectId} className="flex flex-wrap items-baseline gap-x-1.5">
+            <li key={d.projectId} className="flex flex-wrap items-baseline gap-x-2">
               <strong className="min-w-0 font-semibold break-words">{d.projectName}</strong>
               <span className="text-muted-foreground">· {taskCount(d.taskCount)}</span>
             </li>
@@ -322,11 +322,11 @@ function Group({ heading, children }: { heading: I18nKey; children: ReactNode })
   const locale = useLocale();
   const id = `delete-preview-${heading}`;
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-1.5">
+    <section aria-labelledby={id} className="flex flex-col gap-2">
       <h3 id={id} className="font-medium">
         {t(heading, locale)}
       </h3>
-      <ul className="flex flex-col gap-1.5 pl-1">{children}</ul>
+      <ul className="flex flex-col gap-2 pl-1">{children}</ul>
     </section>
   );
 }
