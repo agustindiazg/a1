@@ -1,5 +1,6 @@
 import { FileTextIcon } from "lucide-react";
-import { GroupedCreateRow, GroupedEntryContent, groupedEntryTargetClass } from "@/components/GroupedEntry";
+import { GroupedEntryContent, groupedEntryTargetClass } from "@/components/GroupedEntry";
+import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
 import { formatRelativeTime } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
 import { actions, useStore } from "@/lib/store";
@@ -45,29 +46,19 @@ function NoteRow({ note, snippet }: { note: NoteMeta; snippet?: string }) {
   );
 }
 
-/** A card of note rows, optionally with a "New note" row at the end. */
-export function NoteList({
-  notes,
-  snippets,
-  onCreate,
-}: {
-  notes: readonly NoteMeta[];
-  snippets?: ReadonlyMap<number, string>;
-  onCreate?: () => void;
-}) {
-  const locale = useLocale();
-  if (notes.length === 0 && !onCreate) return null;
+/** A card of note rows. */
+export function NoteList({ notes, snippets }: { notes: readonly NoteMeta[]; snippets?: ReadonlyMap<number, string> }) {
+  if (notes.length === 0) return null;
   return (
     <div className="ios-grouped-card">
       {notes.map((n) => (
         <NoteRow key={n.id} note={n} snippet={snippets?.get(n.id)} />
       ))}
-      {onCreate && <GroupedCreateRow label={t("notes.new", locale)} onClick={onCreate} />}
     </div>
   );
 }
 
-/** The notes of one project, above its tasks. Shows nothing until the project has a note. */
+/** Shows nothing until the project has a note. */
 /** The notes of a project, or of all the projects a custom view joins (new ones go in the first). */
 export function ProjectNotes({ projectIds, tag = null }: { projectIds: readonly number[]; tag?: string | null }) {
   const { notes } = useStore();
@@ -78,8 +69,15 @@ export function ProjectNotes({ projectIds, tag = null }: { projectIds: readonly 
   if (inProject.length === 0 || projectIds.length === 0) return null;
   return (
     <section className="flex flex-col gap-2" aria-label={t("nav.notes", locale)}>
-      <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">{t("nav.notes", locale)}</h2>
-      <NoteList notes={inProject} onCreate={tag !== null ? undefined : () => void actions.createNote(projectIds[0]!)} />
+      <ProjectSectionHeader
+        title={t("nav.notes", locale)}
+        action={
+          tag === null
+            ? { label: t("notes.new", locale), onClick: () => void actions.createNote(projectIds[0]!) }
+            : undefined
+        }
+      />
+      <NoteList notes={inProject} />
     </section>
   );
 }

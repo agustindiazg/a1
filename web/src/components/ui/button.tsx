@@ -3,20 +3,20 @@ import { Button as ButtonPrimitive } from "@ui-sdk/react/button";
 import { cn } from "@/lib/utils";
 
 // ui-sdk's web.css already draws an outlined button for every button-like slot
-// (buttons, dialog/menu/popover triggers, closes). Variants layer shadcn's looks on top,
+// (buttons, dialog/menu/popover triggers, closes). Variants layer A1's tokens on top,
 // so `buttonVariants()` works on any of those parts, not just <Button>.
 const variants = {
-  default: "border-primary bg-primary text-primary-foreground hover:bg-primary/90",
-  outline: "shadow-xs",
-  secondary: "border-transparent bg-muted hover:bg-muted/70",
-  ghost: "border-transparent bg-transparent shadow-none hover:bg-muted",
-  destructive: "border-transparent bg-destructive text-white hover:bg-destructive/90",
+  default: "border-primary bg-primary text-primary-foreground hover:bg-primary/90 active:bg-primary/85",
+  outline: "border-input bg-background text-foreground shadow-none hover:bg-muted active:bg-muted/80",
+  secondary: "border-transparent bg-muted text-foreground hover:bg-muted/80",
+  ghost: "border-transparent bg-transparent text-foreground shadow-none hover:bg-muted",
+  destructive: "border-transparent bg-destructive text-white hover:bg-destructive/90 active:bg-destructive/85",
 } as const;
 
 const sizes = {
-  default: "h-9 px-4",
-  sm: "h-8 px-3 text-[0.8125rem]",
-  lg: "h-10 px-6",
+  default: "h-9 px-4 text-sm",
+  sm: "h-8 px-3 text-xs",
+  lg: "h-10 px-6 text-sm",
   icon: "size-9 p-0",
   "icon-sm": "size-8 p-0",
 } as const;
@@ -30,7 +30,7 @@ export function buttonVariants({
   className,
 }: { variant?: ButtonVariant; size?: ButtonSize; className?: string } = {}): string {
   return cn(
-    "app-button rounded-md transition-[color,background-color,box-shadow] focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50 data-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
+    "app-button rounded-md font-medium transition-[color,background-color,border-color,opacity] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-45 data-disabled:pointer-events-none data-disabled:opacity-45 [&_svg]:size-4 [&_svg]:shrink-0",
     variants[variant],
     sizes[size],
     className,

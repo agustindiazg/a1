@@ -73,7 +73,7 @@ export function AuthScreen({ initialMode = "login" }: { initialMode?: "login" | 
           A1 Todo
         </button>
       )}
-      <Card className="m-auto w-full max-w-sm rounded-2xl border-border/60 bg-[var(--app-surface)] shadow-sm">
+      <Card className="m-auto w-full max-w-sm rounded-xl border-border/60 bg-[var(--app-surface)] shadow-sm">
         <CardHeader className="items-center text-center">
           <img src={APP_ICON_URL} alt="" className="mb-2 size-10" />
           <CardTitle className="text-xl tracking-tight">{signup ? t("auth.createAccount", locale) : t("auth.welcome", locale)}</CardTitle>
@@ -81,7 +81,7 @@ export function AuthScreen({ initialMode = "login" }: { initialMode?: "login" | 
         </CardHeader>
         <CardContent>
           {invite && (
-            <div className="mb-4 flex items-center gap-2.5 rounded-lg border bg-muted/50 px-3 py-2 text-xs">
+            <div className="mb-4 flex items-center gap-2 rounded-lg border bg-muted/50 px-3 py-2 text-xs">
               <UsersIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
               <p className="min-w-0 text-muted-foreground">
                 Sign in or create an account to join <span className="font-medium text-foreground">“{invite.projectName}”</span>{" "}
@@ -116,11 +116,11 @@ export function AuthScreen({ initialMode = "login" }: { initialMode?: "login" | 
                 role="alert"
                 className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/8 px-3 py-2 text-sm text-destructive"
               >
-                <CircleAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                <CircleAlertIcon aria-hidden="true" className="mt-0 size-4 shrink-0" />
                 <span>{error}</span>
               </p>
             )}
-            <Button type="submit" disabled={pending || guestPending} focusableWhenDisabled className="h-10 w-full rounded-xl md:h-9 md:rounded-md">
+            <Button type="submit" disabled={pending || guestPending} focusableWhenDisabled className="h-10 w-full rounded-md">
               {signup ? t("auth.createAccountBtn", locale) : t("auth.signIn", locale)}
             </Button>
           </form>
@@ -131,7 +131,7 @@ export function AuthScreen({ initialMode = "login" }: { initialMode?: "login" | 
           </div>
           <Button
             variant="outline"
-            className="h-10 w-full rounded-xl md:h-9 md:rounded-md"
+            className="h-10 w-full rounded-md"
             pendingAnnouncement="Creating guest account"
             disabled={guestPending || pending}
             focusableWhenDisabled
@@ -140,7 +140,7 @@ export function AuthScreen({ initialMode = "login" }: { initialMode?: "login" | 
             <UserRoundIcon />
             {t("auth.tryGuest", locale)}
           </Button>
-          <p className="mt-1.5 text-center text-xs text-muted-foreground">{t("auth.guestNote", locale)}</p>
+          
           <p className="mt-4 text-center text-sm text-muted-foreground">
             {signup ? (locale === "es" ? "¿Ya tenés una cuenta?" : "Already have an account?") : locale === "es" ? "¿Primera vez acá?" : "New here?"}{" "}
             <button

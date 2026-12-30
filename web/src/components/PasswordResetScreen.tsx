@@ -113,7 +113,7 @@ function ResetCard({ title, description, outcome, children }: { title: string; d
   const locale = useLocale();
   return (
     <main className="relative flex h-full flex-col overflow-y-auto overscroll-y-contain touch-pan-y bg-[var(--app-canvas)] p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] [-webkit-overflow-scrolling:touch]">
-      <Card className="m-auto w-full max-w-sm rounded-2xl border-border/60 bg-[var(--app-surface)] shadow-sm">
+      <Card className="m-auto w-full max-w-sm rounded-xl border-border/60 bg-[var(--app-surface)] shadow-sm">
         <CardHeader className="items-center text-center">
           <img src={APP_ICON_URL} alt="" className="mb-2 size-10" />
           <CardTitle className="text-xl tracking-tight">{title}</CardTitle>
@@ -138,7 +138,7 @@ function Notice({ kind, children }: { kind: "error" | "done"; children: ReactNod
   const tone = kind === "error" ? "border-destructive/25 bg-destructive/8 text-destructive" : "border-border bg-muted/50 text-foreground";
   return (
     <p role={kind === "error" ? "alert" : "status"} className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${tone}`}>
-      <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+      <Icon aria-hidden="true" className="mt-1 size-4 shrink-0" />
       <span>{children}</span>
     </p>
   );

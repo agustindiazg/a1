@@ -48,17 +48,17 @@ export function ShortcutsDialog() {
     >
       <div className="flex flex-col gap-4">
         {groups.map((g) => (
-          <section key={g.title} className="flex flex-col gap-1.5">
+          <section key={g.title} className="flex flex-col gap-2">
             <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{g.title}</h3>
             <ul className="ios-grouped-card divide-y text-sm md:rounded-lg md:border md:bg-transparent">
               {g.items.map((item) => (
-                <li key={item.label} className="flex items-center justify-between gap-3 px-3 py-2 md:py-1.5">
+                <li key={item.label} className="flex items-center justify-between gap-3 px-3 py-2 md:py-1">
                   <span>{item.label}</span>
                   <span className="flex items-center gap-1">
                     {item.keys.map((k) => (
                       <kbd
                         key={k}
-                        className="rounded border bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground"
+                        className="rounded border bg-muted px-2 py-1 font-mono text-xs text-muted-foreground"
                       >
                         {k}
                       </kbd>

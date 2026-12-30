@@ -68,10 +68,10 @@ export function NoteSidePanel({ kind, title, closeLabel, open, onOpenChange, chi
       <Drawer side="bottom" open={open} onOpenChange={onOpenChange}>
         <DrawerBackdrop className="bg-black/35" />
         <DrawerContent className="ios-sheet max-h-[80dvh]">
-          <div className="flex shrink-0 flex-col items-center pt-2.5 pb-1.5">
+          <div className="flex shrink-0 flex-col items-center pt-2 pb-1">
             <DrawerHandle aria-label={closeLabel} />
           </div>
-          <DrawerTitle className="shrink-0 px-5 pt-1 pb-3 text-[20px] leading-snug font-bold tracking-[-0.02em]">
+          <DrawerTitle className="shrink-0 px-4 pt-1 pb-3 text-lg leading-snug font-semibold tracking-[-0.02em]">
             {title}
           </DrawerTitle>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-3 pb-6">{children}</div>
@@ -85,10 +85,10 @@ export function NoteSidePanel({ kind, title, closeLabel, open, onOpenChange, chi
     <aside
       aria-label={title}
       {...{ [`data-note-${kind}`]: mode }}
-      className="flex min-h-0 shrink flex-col overflow-hidden rounded-2xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.03)] data-[note-comments=overlay]:shadow-2xl data-[note-links=overlay]:shadow-2xl"
+      className="flex min-h-0 shrink flex-col overflow-hidden rounded-xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.03)] data-[note-comments=overlay]:shadow-2xl data-[note-links=overlay]:shadow-2xl"
     >
       <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3 pb-2">
-        <h2 className="text-[13px] font-semibold">{title}</h2>
+        <h2 className="text-sm font-semibold">{title}</h2>
         <Button variant="ghost" size="icon-sm" aria-label={closeLabel} onClick={() => onOpenChange(false)}>
           <XIcon />
         </Button>

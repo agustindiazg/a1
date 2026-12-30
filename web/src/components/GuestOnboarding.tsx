@@ -11,7 +11,7 @@ type Section = { title: I18nKey; body: I18nKey; example: ReactNode };
 
 function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="inline-flex min-w-6 justify-center rounded-md border bg-[var(--app-surface)] px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
+    <kbd className="inline-flex min-w-6 justify-center rounded-md border bg-[var(--app-surface)] px-2 py-1 font-mono text-xs text-muted-foreground">
       {children}
     </kbd>
   );
@@ -20,7 +20,7 @@ function Kbd({ children }: { children: ReactNode }) {
 /** A static stand-in for a task row, so an example looks like the app rather than a bullet. */
 function TaskRowMock({ children }: { children: ReactNode }) {
   return (
-    <div className="flex max-w-sm items-center gap-3 rounded-lg border bg-[var(--app-surface)] px-3 py-2.5 text-sm">
+    <div className="flex max-w-sm items-center gap-3 rounded-lg border bg-[var(--app-surface)] px-3 py-2 text-sm">
       <span aria-hidden="true" className="size-4 shrink-0 rounded-full border-[1.5px] border-muted-foreground/50" />
       <span className="min-w-0 truncate">{children}</span>
     </div>
@@ -52,13 +52,13 @@ function OnboardingShell({
 }) {
   return (
     <main className="flex h-full flex-col bg-[var(--app-canvas)]">
-      <header className="shrink-0 px-5 pt-[max(2rem,env(safe-area-inset-top))] md:px-10 md:pt-16">
+      <header className="shrink-0 px-4 pt-[max(2rem,env(safe-area-inset-top))] md:px-8 md:pt-12">
         <div className="mx-auto w-full max-w-2xl">{heading}</div>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain touch-pan-y px-5 [-webkit-overflow-scrolling:touch] [mask-image:linear-gradient(to_bottom,transparent,black_1.5rem,black_calc(100%-1.5rem),transparent)] md:px-10">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain touch-pan-y px-4 [-webkit-overflow-scrolling:touch] [mask-image:linear-gradient(to_bottom,transparent,black_1.5rem,black_calc(100%-1.5rem),transparent)] md:px-8">
         <div className="mx-auto w-full max-w-2xl py-6 md:py-8">{children}</div>
       </div>
-      <footer className="shrink-0 border-t bg-[var(--app-canvas)] px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:px-10 md:py-5">
+      <footer className="shrink-0 border-t bg-[var(--app-canvas)] px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:px-8 md:py-4">
         <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-4">{footer}</div>
       </footer>
     </main>
@@ -69,8 +69,8 @@ function Heading({ title, children }: { title: string; children: ReactNode }) {
   return (
     <>
       <img src={APP_ICON_URL} alt="" className="size-8 md:size-9" />
-      <h1 className="mt-6 text-[1.75rem] leading-tight font-semibold tracking-[-0.025em] md:mt-8 md:text-4xl">{title}</h1>
-      <p className="mt-3 max-w-lg text-[0.9375rem] leading-relaxed text-muted-foreground">{children}</p>
+      <h1 className="mt-6 text-2xl leading-tight font-semibold tracking-[-0.025em] md:mt-8 md:text-4xl">{title}</h1>
+      <p className="mt-3 max-w-lg text-base leading-relaxed text-muted-foreground">{children}</p>
     </>
   );
 }
@@ -158,7 +158,7 @@ function FeaturesStep({ onContinue }: { onContinue: () => void }) {
       body: "onboard.aiBody",
       example: (
         <div className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1.5 border-l-2 pl-3 text-sm text-foreground/80">
+          <div className="flex flex-col gap-2 border-l-2 pl-3 text-sm text-foreground/80">
             <p>“{t("onboard.aiPrompt1", locale)}”</p>
             <p>“{t("onboard.aiPrompt2", locale)}”</p>
           </div>
@@ -178,7 +178,7 @@ function FeaturesStep({ onContinue }: { onContinue: () => void }) {
       footer={
         <>
           <StepCount n={1} />
-          <Button autoFocus onClick={onContinue} className="h-11 gap-2 rounded-xl px-6 text-[0.9375rem]">
+          <Button autoFocus onClick={onContinue} className="h-11 gap-2 rounded-xl px-6 text-base">
             {t("onboard.continue", locale)}
             <ArrowRightIcon aria-hidden="true" className="size-4" />
           </Button>
@@ -187,13 +187,13 @@ function FeaturesStep({ onContinue }: { onContinue: () => void }) {
     >
       <ol className="divide-y border-y">
         {sections.map(({ title, body, example }, i) => (
-          <li key={title} className="grid gap-x-6 gap-y-2 py-7 md:grid-cols-[2.5rem_1fr] md:py-8">
-            <span aria-hidden="true" className="pt-0.5 font-mono text-xs text-muted-foreground tabular-nums">
+          <li key={title} className="grid gap-x-6 gap-y-2 py-6 md:grid-cols-[2.5rem_1fr] md:py-8">
+            <span aria-hidden="true" className="pt-1 font-mono text-xs text-muted-foreground tabular-nums">
               {String(i + 1).padStart(2, "0")}
             </span>
             <div>
-              <h2 className="text-[1.0625rem] font-semibold tracking-tight">{t(title, locale)}</h2>
-              <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-muted-foreground">{t(body, locale)}</p>
+              <h2 className="text-base font-semibold tracking-tight">{t(title, locale)}</h2>
+              <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">{t(body, locale)}</p>
               <div className="mt-4">{example}</div>
             </div>
           </li>
@@ -231,7 +231,7 @@ function ClaimStep() {
               form={formId}
               disabled={saving}
               focusableWhenDisabled
-              className="h-11 gap-2 rounded-xl px-6 text-[0.9375rem]"
+              className="h-11 gap-2 rounded-xl px-6 text-base"
             >
               {t("onboard.claimSubmit", locale)}
               <ArrowRightIcon aria-hidden="true" className="size-4" />

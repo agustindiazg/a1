@@ -89,22 +89,22 @@ export function AiAssistantsSection() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3.5 text-xs">
+      <div className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3 text-xs">
         <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+          <div className="flex items-center gap-2 text-sm font-medium text-foreground">
             <SparklesIcon className="size-4 text-primary" />
             <span>{t("ai.urlLabel", locale)}</span>
           </div>
           <p className="leading-relaxed text-muted-foreground">{t("ai.urlNote", locale)}</p>
         </div>
 
-        <div className="flex items-center gap-2 rounded-md border bg-background px-2.5 py-1.5 font-mono text-xs">
+        <div className="flex items-center gap-2 rounded-md border bg-background px-3 py-1 font-mono text-xs">
           <span className="min-w-0 flex-1 truncate select-all">{mcpUrl}</span>
           <Button
             type="button"
             variant="secondary"
             size="sm"
-            className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
+            className="h-7 shrink-0 gap-2 px-3 text-xs"
             onClick={() => void copy(mcpUrl, t("tokens.mcpUrlCopied"))}
           >
             <CopyIcon className="size-3.5" />
@@ -113,7 +113,7 @@ export function AiAssistantsSection() {
         </div>
 
         {isLocalhost && (
-          <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+          <p className="rounded-md border border-[var(--warning)]/30 bg-[var(--warning)]/10 px-3 py-2 text-xs leading-relaxed text-foreground">
             {t("ai.localhostHint", locale)}
           </p>
         )}
@@ -124,7 +124,7 @@ export function AiAssistantsSection() {
             <SegmentedControl
               value={guideClient}
               onValueChange={(v) => v && setGuideClient(v)}
-              className="text-[11px]"
+              className="text-xs"
             >
               <SegmentedControlIndicator />
               <SegmentedControlItem value="claude">Claude</SegmentedControlItem>
@@ -140,12 +140,12 @@ export function AiAssistantsSection() {
           </ol>
         </div>
 
-        <div className="flex flex-col gap-1.5 border-t pt-2.5">
-          <span className="flex items-center gap-1.5 font-medium text-foreground">
+        <div className="flex flex-col gap-2 border-t pt-2">
+          <span className="flex items-center gap-2 font-medium text-foreground">
             <TerminalIcon className="size-3.5 text-muted-foreground" />
             {t("ai.claudeCodeLabel", locale)}
           </span>
-          <div className="flex items-center gap-2 rounded-md border bg-background px-2.5 py-1.5 font-mono text-[11px]">
+          <div className="flex items-center gap-2 rounded-md border bg-background px-3 py-1 font-mono text-xs">
             <span className="min-w-0 flex-1 truncate select-all">{claudeCodeOAuthCmd}</span>
             <Button
               type="button"
@@ -159,11 +159,11 @@ export function AiAssistantsSection() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-muted-foreground">
           <button
             type="button"
             onClick={() => void copy(readonlyUrl, t("ai.readonlyUrlCopied"))}
-            className="inline-flex items-center gap-1.5 rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
+            className="inline-flex items-center gap-2 rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <EyeIcon className="size-3.5" />
             {t("ai.readonlyUrlLabel", locale)}
@@ -173,7 +173,7 @@ export function AiAssistantsSection() {
             <button
               type="button"
               onClick={() => actions.openSettings("tokens")}
-              className="rounded-sm font-medium text-foreground underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
+              className="rounded-sm font-medium text-foreground underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {t("ai.goToTokens", locale)}
             </button>
@@ -202,7 +202,7 @@ export function AiAssistantsSection() {
             {oauthApps.map((app) => {
               const projectLabel = formatProjectRestriction(app.allowedProjectIds);
               return (
-                <li key={app.familyId} className="flex items-start gap-3 px-3 py-2.5 text-sm">
+                <li key={app.familyId} className="flex items-start gap-3 px-3 py-2 text-sm">
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <p className="truncate font-medium">{app.clientName}</p>
                     <p className="truncate text-xs text-muted-foreground">
@@ -211,14 +211,14 @@ export function AiAssistantsSection() {
                         : t("tokens.neverUsed", locale)}{" "}
                       · {tf("tokens.expiresOn", { date: formatDate(app.expiresAt) }, locale)}
                     </p>
-                    <div className="flex flex-wrap gap-1 pt-0.5">
+                    <div className="flex flex-wrap gap-1 pt-1">
                       {app.scopes.map((scope) => (
-                        <Badge key={scope} variant="secondary" className="font-mono text-[11px]">
+                        <Badge key={scope} variant="secondary" className="font-mono text-xs">
                           {scope}
                         </Badge>
                       ))}
                       {projectLabel && (
-                        <Badge variant="outline" className="text-[11px]">
+                        <Badge variant="outline" className="text-xs">
                           {projectLabel}
                         </Badge>
                       )}

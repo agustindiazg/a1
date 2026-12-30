@@ -107,7 +107,7 @@ export function GuestUpgradeForm({ onSaved, onSavingChange, id, hideSubmit, clas
             autoCapitalize="none"
             spellCheck={false}
             maxLength={USERNAME_MAX}
-            className="h-9 w-full pl-7 text-base sm:text-sm"
+            className="h-9 w-full pl-6 text-base sm:text-sm"
           />
         </div>
         {usernameError && (

@@ -117,7 +117,7 @@ export function ProjectMenuItems({ project }: { project: Project }) {
             value={override ?? "default"}
             onValueChange={(value) => void actions.setProjectPrefs(project.id, { completed: value === "default" ? null : (value) })}
           >
-            <MenuGroupLabel className="text-[0.6875rem] font-medium tracking-wide uppercase">
+            <MenuGroupLabel className="text-xs font-medium tracking-wide uppercase">
               {t("completed.onlyYou", locale)}
             </MenuGroupLabel>
             <MenuRadioItem value="default" closeOnSelect>
