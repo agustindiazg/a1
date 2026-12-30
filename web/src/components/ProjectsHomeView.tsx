@@ -18,6 +18,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
+import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
 import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { CustomViewDialog } from "@/components/CustomViewDialog";
@@ -194,9 +195,10 @@ export function ProjectsHomeView() {
 
       {/* My views: pages joining several projects */}
       <section className="flex flex-col gap-2">
-        <h2 className="px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
-          {t("views.section", locale)}
-        </h2>
+        <ProjectSectionHeader
+          accent title={t("views.section", locale)}
+          action={customViews.length > 0 ? { label: t("views.new", locale), onClick: () => setCreatingView(true) } : undefined}
+        />
         <div className="ios-grouped-card">
           {customViews.map((v) => {
             const names = v.projectIds.map((id) => projects.get(id)?.name).filter(Boolean).join(" · ");
@@ -223,24 +225,27 @@ export function ProjectsHomeView() {
               </button>
             );
           })}
-          <button
-            type="button"
-            onClick={() => setCreatingView(true)}
-            className="ios-grouped-row flex min-h-[52px] w-full items-center gap-3 px-3 py-2 text-left text-base font-semibold text-[var(--app-tint)] active:bg-muted/50"
-          >
-            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--app-accent-soft)] text-[var(--app-tint)]">
-              <PlusIcon aria-hidden="true" className="size-4 stroke-[2.35]" />
-            </span>
-            <span>{t("views.new", locale)}</span>
-          </button>
+          {customViews.length === 0 && (
+            <button
+              type="button"
+              onClick={() => setCreatingView(true)}
+              className="ios-grouped-row flex min-h-[52px] w-full items-center gap-3 px-3 py-2 text-left text-base font-semibold text-[var(--app-tint)] active:bg-muted/50"
+            >
+              <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--app-accent-soft)] text-[var(--app-tint)]">
+                <PlusIcon aria-hidden="true" className="size-4 stroke-[2.35]" />
+              </span>
+              <span>{t("views.new", locale)}</span>
+            </button>
+          )}
         </div>
       </section>
 
-      {/* My projects inset grouped card + dedicated New Project CTA */}
+      {/* Creating is in each header, in sight however long the list is; with nothing listed yet, it is a labeled row. */}
       <section className="flex flex-col gap-2">
-        <h2 className="px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">
-          {t("projects.myProjects", locale)}
-        </h2>
+        <ProjectSectionHeader
+          accent title={t("projects.myProjects", locale)}
+          action={activeProjects.length > 0 ? { label: t("nav.newProject", locale), onClick: () => setCreatingProject(true) } : undefined}
+        />
         {activeProjects.length > 0 && (
           <div className="ios-grouped-card">
             {activeProjects.map((l) => (
@@ -257,18 +262,20 @@ export function ProjectsHomeView() {
           </div>
         )}
 
-        <div className="ios-grouped-card">
-          <button
-            type="button"
-            onClick={() => setCreatingProject(true)}
-            className="flex min-h-[52px] w-full items-center gap-3 px-3 py-2 text-left text-base font-semibold text-[var(--app-tint)] active:bg-muted/50"
-          >
-            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--app-accent-soft)] text-[var(--app-tint)]">
-              <PlusIcon aria-hidden="true" className="size-4 stroke-[2.35]" />
-            </span>
-            <span>{t("nav.newProject", locale)}</span>
-          </button>
-        </div>
+        {activeProjects.length === 0 && (
+          <div className="ios-grouped-card">
+            <button
+              type="button"
+              onClick={() => setCreatingProject(true)}
+              className="flex min-h-[52px] w-full items-center gap-3 px-3 py-2 text-left text-base font-semibold text-[var(--app-tint)] active:bg-muted/50"
+            >
+              <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--app-accent-soft)] text-[var(--app-tint)]">
+                <PlusIcon aria-hidden="true" className="size-4 stroke-[2.35]" />
+              </span>
+              <span>{t("nav.newProject", locale)}</span>
+            </button>
+          </div>
+        )}
       </section>
 
       {/* Archived projects */}

@@ -155,3 +155,15 @@ test("a project's settings hold what its menu did, and delete it after asking", 
   await expect(pageTitle(page)).toHaveText("My tasks");
   await expect(sidebar(page).getByRole("button", { name: "Trip", exact: true })).toHaveCount(0);
 });
+
+test("on a phone with many projects, the home's header creates another without scrolling", async ({ signedInPage: page }) => {
+  for (let i = 1; i <= 12; i++) await page.request.post("/api/projects", { data: { name: `Project ${i}` } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/projects");
+  await expect(page.getByRole("main").getByRole("button", { name: "Project 12", exact: true })).toBeAttached();
+  const create = page.getByRole("main").getByRole("button", { name: "New project" });
+  await expect(create).toHaveCount(1);
+  await expect(create).toBeInViewport();
+  await create.click();
+  await expect(page.getByRole("dialog", { name: "New project" })).toBeVisible();
+});
