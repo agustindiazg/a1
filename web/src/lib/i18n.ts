@@ -39,6 +39,7 @@ const dict = {
   en: {
     "nav.notes": "Notes",
     "nav.links": "Links",
+    "project.tasks": "Tasks",
     "links.new": "New link",
     "tags.label": "Tags",
     "tags.none": "None",
@@ -48,7 +49,6 @@ const dict = {
     "tags.create": "Create",
     "tags.clear": "Remove tags",
     "tags.invalid": "Write a tag name",
-    "tags.tasks": "Tasks",
     "tags.remove": "Remove tag {tag}",
     "tags.placeholder": "Write a tag…",
     "tags.error": "Couldn't update tags",
@@ -756,6 +756,7 @@ const dict = {
   es: {
     "nav.notes": "Notas",
     "nav.links": "Links",
+    "project.tasks": "Tareas",
     "links.new": "Nuevo link",
     "tags.label": "Tags",
     "tags.none": "Ninguno",
@@ -765,7 +766,6 @@ const dict = {
     "tags.create": "Crear",
     "tags.clear": "Quitar tags",
     "tags.invalid": "Escribí un nombre para el tag",
-    "tags.tasks": "Tareas",
     "tags.remove": "Quitar tag {tag}",
     "tags.placeholder": "Escribí un tag…",
     "tags.error": "No se pudieron actualizar los tags",

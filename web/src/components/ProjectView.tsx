@@ -11,6 +11,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Input } from "@ui-sdk/react/input";
 import {
@@ -61,6 +62,7 @@ import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { ProjectLinks, useVisibleLinks } from "@/components/LinksView";
 import { ProjectNotes } from "@/components/NoteList";
+import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
 import { TagFilterBanner } from "@/components/TagField";
 import { matchesTag, tagKey, uniqueTags } from "../../../shared/tags.ts";
 import { TaskItem } from "@/components/TaskItem";
@@ -116,6 +118,17 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   const shared = project.members.length > 1;
   const compact = density === "compact";
   const addInput = useRef<HTMLInputElement>(null);
+  const [mobileAddOpen, setMobileAddOpen] = useState(false);
+
+  function startTask() {
+    const input = addInput.current;
+    // Phones hide the quick-add input until it is requested.
+    if (input && input.getClientRects().length === 0) {
+      flushSync(() => setMobileAddOpen(true));
+    }
+    addInput.current?.focus();
+  }
+
   const [draft, setDraft] = useState("");
   const [draftDue, setDraftDue] = useState<string | null>(null);
   const [dismissedTokens, setDismissedTokens] = useState<ReadonlySet<QuickTokenKind>>(() => new Set());
@@ -657,185 +670,192 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         <div className="flex flex-col gap-3" {...focusFix}>
           {all.some((task) => matchesTag(task, activeTag)) ? (
             <section className="flex flex-col gap-2">
-              <h2 className="px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">{t("tags.tasks", locale)}</h2>
-              <TaskCard label={t("tags.tasks", locale)}>{all.filter((task) => matchesTag(task, activeTag)).map((task) => renderRow(task))}</TaskCard>
+              <ProjectSectionHeader title={t("project.tasks", locale)} />
+              <TaskCard label={t("project.tasks", locale)}>{all.filter((task) => matchesTag(task, activeTag)).map((task) => renderRow(task))}</TaskCard>
             </section>
           ) : !shownNotes.length && !shownLinks.length ? (
             <p role="status" className="py-6 text-center text-sm text-muted-foreground">{t("tags.empty", locale)}</p>
           ) : null}
         </div>
-      ) : <>
-
-      {/* Desktop-only inline composer (mobile uses the floating circular + button so capture is never duplicated) */}
-      <div className="hidden flex-col gap-2 md:flex">
-        <form onSubmit={addTask} className="relative">
-          <PlusIcon
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            ref={addInput}
-            name="title"
-            value={draft}
-            onChange={(e) => {
-              setDraft(e.currentTarget.value);
-              if (dismissedTokens.size > 0) setDismissedTokens(new Set());
-            }}
-            onPaste={onPaste}
-            placeholder={shared ? t("task.addPlaceholderShared", locale) : t("task.addPlaceholder", locale)}
-            aria-label={t("task.new", locale)}
-            maxLength={500}
-            autoComplete="off"
-            className={cn(
-              "h-10 w-full rounded-lg border-border/80 bg-[var(--app-canvas)] pl-8 pr-12 text-sm shadow-none transition-colors focus-visible:bg-background",
-              draft.trim() && "pr-24",
-            )}
-          />
-          <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1">
-            <Menu
-              onAction={(v) => {
-                if (v === "today") setDraftDue(todayIso());
-                else if (v === "tomorrow") setDraftDue(addDaysIso(1));
-                else if (v === "next-week") setDraftDue(addDaysIso(7));
-                else if (v === "clear") setDraftDue(null);
-              }}
-            >
-              <MenuTrigger
-                aria-label={draftDue ? `${t("task.dueDate", locale)}: ${formatDueDate(draftDue, locale).label}` : t("task.dueDate", locale)}
-                className={buttonVariants({
-                  variant: "ghost",
-                  size: "icon-sm",
-                  className: cn("size-7", draftDue ? "text-[var(--app-tint)]" : "text-muted-foreground"),
-                })}
-              >
-                <CalendarIcon />
-              </MenuTrigger>
-              <MenuContent align="end" collisionPadding={8}>
-                <MenuItem value="today">{t("task.dueToday", locale)}</MenuItem>
-                <MenuItem value="tomorrow">{t("task.dueTomorrow", locale)}</MenuItem>
-                <MenuItem value="next-week">{t("task.dueNextWeek", locale)}</MenuItem>
-                {draftDue && (
-                  <>
-                    <MenuSeparator />
-                    <MenuItem value="clear">{t("task.dueClear", locale)}</MenuItem>
-                  </>
+      ) : (
+      <section className="flex flex-col gap-2" aria-label={t("project.tasks", locale)}>
+        <ProjectSectionHeader
+          title={t("project.tasks", locale)}
+          action={{ label: t("task.new", locale), onClick: startTask }}
+        />
+        <div className="flex flex-col gap-4 md:gap-6">
+          {/* Inline composer: shown by default on desktop, and on phones when requested from the section header. */}
+          <div className={cn("flex-col gap-2 md:flex", mobileAddOpen ? "flex" : "hidden")}>
+            <form onSubmit={addTask} className="relative">
+              <PlusIcon
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+              />
+              <Input
+                ref={addInput}
+                name="title"
+                value={draft}
+                onChange={(e) => {
+                  setDraft(e.currentTarget.value);
+                  if (dismissedTokens.size > 0) setDismissedTokens(new Set());
+                }}
+                onPaste={onPaste}
+                placeholder={shared ? t("task.addPlaceholderShared", locale) : t("task.addPlaceholder", locale)}
+                aria-label={t("task.new", locale)}
+                maxLength={500}
+                autoComplete="off"
+                className={cn(
+                  "h-10 w-full rounded-lg border-border/80 bg-[var(--app-canvas)] pl-8 pr-12 text-sm shadow-none transition-colors focus-visible:bg-background",
+                  draft.trim() && "pr-24",
                 )}
-              </MenuContent>
-            </Menu>
-            {draft.trim() && (
-              <Button type="submit" size="sm" className="h-7 px-3 text-xs">
-                {t("task.add", locale)}
-              </Button>
-            )}
-          </div>
-        </form>
-
-        {(draftDue || parsedDraft.tokens.length > 0) && (
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            {draftDue && (
-              <span className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-3 py-1 text-foreground">
-                <CalendarIcon aria-hidden="true" className="size-3" />
-                {formatDueDate(draftDue, locale).label}
-                <button
-                  type="button"
-                  aria-label={t("task.dueClear", locale)}
-                  onClick={() => setDraftDue(null)}
-                  className="ml-1 rounded hover:text-destructive"
+              />
+              <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1">
+                <Menu
+                  onAction={(v) => {
+                    if (v === "today") setDraftDue(todayIso());
+                    else if (v === "tomorrow") setDraftDue(addDaysIso(1));
+                    else if (v === "next-week") setDraftDue(addDaysIso(7));
+                    else if (v === "clear") setDraftDue(null);
+                  }}
                 >
-                  <XIcon className="size-3" />
-                </button>
-              </span>
-            )}
-            {parsedDraft.tokens.map((tok) => {
-              if (tok.kind === "date" && draftDue) return null;
-              const Icon =
-                tok.kind === "date"
-                  ? CalendarIcon
-                  : tok.kind === "time"
-                    ? ClockIcon
-                    : tok.kind === "reminder"
-                      ? BellIcon
-                      : tok.kind === "recurrence"
-                        ? RepeatIcon
-                        : tok.kind === "priority"
-                          ? FlagIcon
-                          : UserCheckIcon;
-              const toneCls =
-                tok.kind === "priority"
-                  ? parsedDraft.priority === 3
-                    ? "border-[var(--project-red)]/35 bg-[var(--project-red)]/10 text-[var(--project-red)]"
-                    : parsedDraft.priority === 2
-                      ? "border-[var(--project-orange)]/35 bg-[var(--project-orange)]/10 text-[var(--project-orange)]"
-                      : "border-[var(--project-blue)]/35 bg-[var(--project-blue)]/10 text-[var(--project-blue)]"
-                  : "border-border bg-muted/45 text-foreground";
-              return (
-                <span key={tok.kind} className={cn("inline-flex items-center gap-1 rounded-full border px-3 py-1 font-medium", toneCls)}>
-                  <Icon aria-hidden="true" className="size-3" />
-                  <span>{tok.label}</span>
-                  <button
-                    type="button"
-                    aria-label={`${t("task.clear", locale)} ${tok.raw}`}
-                    onClick={() => setDismissedTokens((cur) => new Set(cur).add(tok.kind))}
-                    className="ml-1 rounded opacity-70 hover:opacity-100"
+                  <MenuTrigger
+                    aria-label={draftDue ? `${t("task.dueDate", locale)}: ${formatDueDate(draftDue, locale).label}` : t("task.dueDate", locale)}
+                    className={buttonVariants({
+                      variant: "ghost",
+                      size: "icon-sm",
+                      className: cn("size-7", draftDue ? "text-[var(--app-tint)]" : "text-muted-foreground"),
+                    })}
                   >
-                    <XIcon className="size-3" />
-                  </button>
-                </span>
-              );
-            })}
-          </div>
-        )}
+                    <CalendarIcon />
+                  </MenuTrigger>
+                  <MenuContent align="end" collisionPadding={8}>
+                    <MenuItem value="today">{t("task.dueToday", locale)}</MenuItem>
+                    <MenuItem value="tomorrow">{t("task.dueTomorrow", locale)}</MenuItem>
+                    <MenuItem value="next-week">{t("task.dueNextWeek", locale)}</MenuItem>
+                    {draftDue && (
+                      <>
+                        <MenuSeparator />
+                        <MenuItem value="clear">{t("task.dueClear", locale)}</MenuItem>
+                      </>
+                    )}
+                  </MenuContent>
+                </Menu>
+                {draft.trim() && (
+                  <Button type="submit" size="sm" className="h-7 px-3 text-xs">
+                    {t("task.add", locale)}
+                  </Button>
+                )}
+              </div>
+            </form>
 
-        {completedMatch && (
-          <div className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
-            <span className="truncate">{tf("task.alreadyCompleted", { title: completedMatch.title }, locale)}</span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-7 shrink-0 px-2 text-xs text-foreground"
-              onClick={() => {
-                actions.checkTask(completedMatch.id, false);
-                setDraft("");
-                addInput.current?.focus();
-              }}
-            >
-              <RotateCcwIcon className="size-3.5" />
-              {t("task.restore", locale)}
-            </Button>
-          </div>
-        )}
-      </div>
+            {(draftDue || parsedDraft.tokens.length > 0) && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                {draftDue && (
+                  <span className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-3 py-1 text-foreground">
+                    <CalendarIcon aria-hidden="true" className="size-3" />
+                    {formatDueDate(draftDue, locale).label}
+                    <button
+                      type="button"
+                      aria-label={t("task.dueClear", locale)}
+                      onClick={() => setDraftDue(null)}
+                      className="ml-1 rounded hover:text-destructive"
+                    >
+                      <XIcon className="size-3" />
+                    </button>
+                  </span>
+                )}
+                {parsedDraft.tokens.map((tok) => {
+                  if (tok.kind === "date" && draftDue) return null;
+                  const Icon =
+                    tok.kind === "date"
+                      ? CalendarIcon
+                      : tok.kind === "time"
+                        ? ClockIcon
+                        : tok.kind === "reminder"
+                          ? BellIcon
+                          : tok.kind === "recurrence"
+                            ? RepeatIcon
+                            : tok.kind === "priority"
+                              ? FlagIcon
+                              : UserCheckIcon;
+                  const toneCls =
+                    tok.kind === "priority"
+                      ? parsedDraft.priority === 3
+                        ? "border-[var(--project-red)]/35 bg-[var(--project-red)]/10 text-[var(--project-red)]"
+                        : parsedDraft.priority === 2
+                          ? "border-[var(--project-orange)]/35 bg-[var(--project-orange)]/10 text-[var(--project-orange)]"
+                          : "border-[var(--project-blue)]/35 bg-[var(--project-blue)]/10 text-[var(--project-blue)]"
+                      : "border-border bg-muted/45 text-foreground";
+                  return (
+                    <span key={tok.kind} className={cn("inline-flex items-center gap-1 rounded-full border px-3 py-1 font-medium", toneCls)}>
+                      <Icon aria-hidden="true" className="size-3" />
+                      <span>{tok.label}</span>
+                      <button
+                        type="button"
+                        aria-label={`${t("task.clear", locale)} ${tok.raw}`}
+                        onClick={() => setDismissedTokens((cur) => new Set(cur).add(tok.kind))}
+                        className="ml-1 rounded opacity-70 hover:opacity-100"
+                      >
+                        <XIcon className="size-3" />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
 
-      <div className="flex flex-col gap-6" {...focusFix}>
-        {all.length === 0 ? (
-          <div className="flex flex-col items-center gap-1 py-12 text-center">
-            <p className="text-base font-medium text-foreground">
-              {activeFilter !== null
-                ? tf("people.noneAssigned", { name: displayNameOf(activeFilter, t("common.deletedUser", locale)) }, locale)
-                : t("task.empty", locale)}
-            </p>
-            {activeFilter === null && <p className="text-sm text-muted-foreground">{t("task.emptyHint", locale)}</p>}
+            {completedMatch && (
+              <div className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
+                <span className="truncate">{tf("task.alreadyCompleted", { title: completedMatch.title }, locale)}</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 shrink-0 px-2 text-xs text-foreground"
+                  onClick={() => {
+                    actions.checkTask(completedMatch.id, false);
+                    setDraft("");
+                    addInput.current?.focus();
+                  }}
+                >
+                  <RotateCcwIcon className="size-3.5" />
+                  {t("task.restore", locale)}
+                </Button>
+              </div>
+            )}
           </div>
-        ) : (
-          <>
-            {mainRows.length > 0 ? (
-              <TaskCard label="Tasks">
-                {mainRows.map((task) => renderRow(task, mainRows))}
-              </TaskCard>
+
+          <div className="flex flex-col gap-6" {...focusFix}>
+            {all.length === 0 ? (
+              <div className="flex flex-col items-center gap-1 py-12 text-center">
+                <p className="text-base font-medium text-foreground">
+                  {activeFilter !== null
+                    ? tf("people.noneAssigned", { name: displayNameOf(activeFilter, t("common.deletedUser", locale)) }, locale)
+                    : t("task.empty", locale)}
+                </p>
+                {activeFilter === null && <p className="text-sm text-muted-foreground">{t("task.emptyHint", locale)}</p>}
+              </div>
             ) : (
-              <p className="py-6 text-center text-base text-muted-foreground">{t("task.allDone", locale)}</p>
+              <>
+                {mainRows.length > 0 ? (
+                  <TaskCard label="Tasks">
+                    {mainRows.map((task) => renderRow(task, mainRows))}
+                  </TaskCard>
+                ) : (
+                  <p className="py-6 text-center text-base text-muted-foreground">{t("task.allDone", locale)}</p>
+                )}
+                {done.length > 0 && (
+                  <CompletedSection open={expanded} onOpenChange={toggleCompleted} count={done.length} onClear={() => void clearCompleted()}>
+                    {done.map((task) => renderRow(task, done))}
+                  </CompletedSection>
+                )}
+              </>
             )}
-            {done.length > 0 && (
-              <CompletedSection open={expanded} onOpenChange={toggleCompleted} count={done.length} onClear={() => void clearCompleted()}>
-                {done.map((task) => renderRow(task, done))}
-              </CompletedSection>
-            )}
-          </>
-        )}
-      </div>
+          </div>
 
-      </>}
+        </div>
+      </section>
+      )}
 
       <Menu
         controller={taskMenu}

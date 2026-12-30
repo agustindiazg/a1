@@ -3,7 +3,8 @@ import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { CheckIcon, ChevronRightIcon, EllipsisIcon, ExternalLinkIcon, FolderInputIcon, LinkIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
-import { GroupedCreateRow, GroupedEntryContent, groupedEntryTargetClass } from "@/components/GroupedEntry";
+import { GroupedEntryContent, groupedEntryTargetClass } from "@/components/GroupedEntry";
+import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { confirm } from "@/components/ui/confirm";
@@ -246,12 +247,10 @@ function LinkRow({ link }: { link: SavedLink }) {
   );
 }
 
-function LinkList({ links, onCreate }: { links: SavedLink[]; onCreate?: () => void }) {
-  const locale = useLocale();
+function LinkList({ links }: { links: SavedLink[] }) {
   return (
     <div className="ios-grouped-card">
       {links.map((link) => <LinkRow key={`${link.id}:${link.projectId}`} link={link} />)}
-      {onCreate && <GroupedCreateRow label={t("links.new", locale)} onClick={onCreate} />}
     </div>
   );
 }
@@ -363,8 +362,15 @@ export function ProjectLinks({ projectIds, tag = null }: { projectIds: readonly 
   if (!inProject?.length || projectIds.length === 0) return null;
   return (
     <section className="flex flex-col gap-2" aria-label={t("nav.links", locale)}>
-      <h2 className={groupHeading}>{t("nav.links", locale)}</h2>
-      <LinkList links={inProject} onCreate={tag !== null ? undefined : () => actions.openLinkComposer(projectIds[0])} />
+      <ProjectSectionHeader
+        title={t("nav.links", locale)}
+        action={
+          tag !== null
+            ? undefined
+            : { label: t("links.new", locale), onClick: () => actions.openLinkComposer(projectIds[0]) }
+        }
+      />
+      <LinkList links={inProject} />
     </section>
   );
 }
