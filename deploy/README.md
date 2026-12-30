@@ -118,9 +118,7 @@ database don't include them.
 1. In Cloudflare, create a bucket. Keep public access off.
 2. Create an R2 API token with **Object Read & Write**, limited to that bucket.
 3. Add the bucket's settings to `/srv/a1/.env` (see [env.example](env.example)) and run `docker compose up -d`.
-4. For the dev environment, put the same four lines in `/srv/a1/dev/.env`. It can share the bucket: dev writes and
-   deletes only under `dev/`, production only under `images/`.
-5. For uploads from a browser, allow the site's origin in the bucket's CORS policy. Apple apps don't need it.
+4. For uploads from a browser, allow the site's origin in the bucket's CORS policy. Apple apps don't need it.
 
 ```json
 [{ "AllowedOrigins": ["https://todo.example.com"], "AllowedMethods": ["PUT"], "AllowedHeaders": ["Content-Type", "Cache-Control"], "MaxAgeSeconds": 3600 }]
