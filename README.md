@@ -7,7 +7,7 @@ iPhone, iPad and Mac. Share a project with a link, check off a task on your phon
 sees it live. Connect Claude, Cursor, Codex or ChatGPT over MCP and they read and write the same
 projects your team uses.
 
-[Try it](https://a1.cientocincostudio.com) (no sign-up: choose **Open the app** to start as a guest) ·
+[Try it](https://a1.cientocincostudio.com) (no sign-up: choose **Try A1** to start as a guest) ·
 [Run your own](#run-your-own-server) · [Contribute](CONTRIBUTING.md)
 
 <img src="web/public/og-image.png" width="720" alt="A1 Todo: the MCP command and a task list shared by a person and two AI agents">

@@ -69,6 +69,15 @@
         "response": "null"
       }
     ],
+    "DELETE /api/notes/:id/comments/:id": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "ok": "boolean"
+        }
+      }
+    ],
     "DELETE /api/oauth/apps/:id": [
       {
         "status": 204,
@@ -339,6 +348,24 @@
           "updatedBy": "number",
           "updatedVia": "null"
         }
+      }
+    ],
+    "GET /api/notes/:id/comments": [
+      {
+        "status": 200,
+        "request": null,
+        "response": [
+          {
+            "body": "string",
+            "createdAt": "number",
+            "createdBy": "number",
+            "id": "number",
+            "noteId": "number",
+            "updatedAt": "number",
+            "updatedBy": "number",
+            "updatedVia": "null"
+          }
+        ]
       }
     ],
     "GET /api/notes/search": [
@@ -883,6 +910,24 @@
           "projectId": "number",
           "revision": "number",
           "title": "string",
+          "updatedAt": "number",
+          "updatedBy": "number",
+          "updatedVia": "null"
+        }
+      }
+    ],
+    "PATCH /api/notes/:id/comments/:id": [
+      {
+        "status": 200,
+        "request": {
+          "body": "string"
+        },
+        "response": {
+          "body": "string",
+          "createdAt": "number",
+          "createdBy": "number",
+          "id": "number",
+          "noteId": "number",
           "updatedAt": "number",
           "updatedBy": "number",
           "updatedVia": "null"
@@ -1618,6 +1663,41 @@
           "projectId": "null",
           "revision": "number",
           "title": "string",
+          "updatedAt": "number",
+          "updatedBy": "number",
+          "updatedVia": "null"
+        }
+      }
+    ],
+    "POST /api/notes/:id/comments": [
+      {
+        "status": 201,
+        "request": {
+          "body": "string",
+          "clientOpId": "string"
+        },
+        "response": {
+          "body": "string",
+          "createdAt": "number",
+          "createdBy": "number",
+          "id": "number",
+          "noteId": "number",
+          "updatedAt": "number",
+          "updatedBy": "number",
+          "updatedVia": "null"
+        }
+      }
+    ],
+    "POST /api/notes/:id/comments/:id/restore": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "body": "string",
+          "createdAt": "number",
+          "createdBy": "number",
+          "id": "number",
+          "noteId": "number",
           "updatedAt": "number",
           "updatedBy": "number",
           "updatedVia": "null"
@@ -2471,6 +2551,10 @@
         "updatedBy": "number",
         "updatedVia": "null"
       }
+    },
+    "note-comments-changed": {
+      "noteId": "number",
+      "projectId": "number"
     },
     "note-removed": {
       "noteId": "number",

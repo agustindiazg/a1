@@ -1,15 +1,14 @@
 import { useState } from "react";
-import { CircleAlertIcon, UserRoundIcon } from "lucide-react";
+import { ArrowRight, CircleAlertIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authErrorMessage } from "@/lib/account-errors";
 import { t, useLocale } from "@/lib/i18n";
 import { actions } from "@/lib/store";
-import { cn } from "@/lib/utils";
 
 export const LANDING_REPO_URL = "https://github.com/agustindiazg/a1";
 
 /** The guest button: one click creates a guest account and opens the app. */
-export function GuestButton({ className, buttonClassName }: { className?: string; buttonClassName?: string }) {
+export function GuestButton() {
   const locale = useLocale();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -26,17 +25,17 @@ export function GuestButton({ className, buttonClassName }: { className?: string
   }
 
   return (
-    <div className={cn("flex flex-col gap-2", className)}>
+    <div className="guest">
       <Button
         size="lg"
-        className={buttonClassName}
+        className="try"
         pendingAnnouncement={t("landing.tryGuestPending", locale)}
         disabled={pending}
         focusableWhenDisabled
         onClick={() => void onGuest()}
       >
-        <UserRoundIcon />
         {t("landing.tryGuest", locale)}
+        <ArrowRight aria-hidden="true" />
       </Button>
       {error && (
         <p role="alert" className="flex items-start gap-2 rounded-lg bg-white px-3 py-2 text-sm text-destructive">

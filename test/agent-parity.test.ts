@@ -23,7 +23,13 @@ const API_RESOURCES: Record<string, Coverage> = {
   tasks: { tools: ["get_task", "get_tasks", "search_tasks", "add_tasks", "update_task", "update_tasks", "delete_task", "delete_tasks", "restore_task"] },
   subtasks: { tools: ["update_task"] },
   reminders: { tools: ["update_task"] },
-  notes: { tools: ["list_notes", "get_note", "search_notes", "create_note", "edit_note", "append_to_note", "replace_note", "update_note", "delete_note", "restore_note", "get_note_history", "revert_note"] },
+  notes: {
+    tools: [
+      "list_notes", "get_note", "search_notes", "create_note", "edit_note", "append_to_note", "replace_note", "update_note", "delete_note", "restore_note",
+      "get_note_history", "revert_note",
+      "list_note_comments", "add_note_comment", "update_note_comment", "delete_note_comment", "restore_note_comment",
+    ],
+  },
   links: { tools: ["list_links", "save_links", "update_link", "delete_link", "restore_link"] },
   users: { tools: ["list_people"] },
   "tag-suggestions": { tools: ["list_tags"] },
@@ -48,6 +54,7 @@ const EXPORTED_DATA: Record<string, Coverage> = {
   account: { tools: ["whoami"] },
   projects: { tools: ["list_projects", "get_tasks"] },
   notes: { tools: ["list_notes", "get_note"] },
+  noteComments: { tools: ["list_note_comments"] },
   links: { tools: ["list_links"] },
   views: API_RESOURCES["views"]!,
   apiTokens: API_RESOURCES["tokens"]!,
