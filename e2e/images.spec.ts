@@ -261,6 +261,17 @@ test("the viewer keeps to the pictures the search found", async ({ signedInPage:
   await expect(viewerOf(page).getByRole("img", { name: "Red chair" })).toBeInViewport({ ratio: 0.99 });
 });
 
+/** A finger's own events: Chromium's ready-made scroll gesture moves nothing on Linux, where CI runs. */
+async function swipeLeft(page: Page) {
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 320, y: 400 }] });
+  for (let x = 295; x >= 70; x -= 25) {
+    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: 400 }] });
+  }
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
 test("a swipe goes to the next picture on a phone", async ({ signedInPage: page }) => {
   await saveImages(page, ["One", "Two", "Three"], null);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -268,12 +279,7 @@ test("a swipe goes to the next picture on a phone", async ({ signedInPage: page 
   await page.getByRole("main").getByRole("button", { name: "Three" }).click();
   const viewer = viewerOf(page);
   await expect(viewer.getByText("1 of 3")).toBeVisible();
-  // A touch sent while it's still opening can be lost.
-  await expect(viewer.getByRole("img", { name: "Three" })).toBeInViewport({ ratio: 0.99 });
-  await page.evaluate(`Promise.all(document.getAnimations().map((animation) => animation.finished))
-    .then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))`);
-  const touch = await page.context().newCDPSession(page);
-  await touch.send("Input.synthesizeScrollGesture", { x: 300, y: 400, xDistance: -250, yDistance: 0, gestureSourceType: "touch" });
+  await swipeLeft(page);
   await expect(viewer.getByText("2 of 3")).toBeVisible();
   await expect(viewer.getByRole("img", { name: "Two" })).toBeInViewport({ ratio: 0.99 });
 
