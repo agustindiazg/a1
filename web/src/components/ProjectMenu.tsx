@@ -43,7 +43,7 @@ export const completedModes: { value: CompletedMode; labelKey: I18nKey; shortKey
   { value: "hide", labelKey: "completed.hide", shortKey: "completed.hideShort" },
 ];
 
-/** The actions for one project. Used by the project header's ⋯ menu and the sidebar's context menu. */
+/** The actions for one project, where it is listed (the sidebar, the projects home). Inside it, they are in its header and settings. */
 export function ProjectMenuItems({ project }: { project: Project }) {
   const { user, tasks } = useStore(); // also re-renders when prefs change
   const locale = useLocale();
@@ -58,8 +58,13 @@ export function ProjectMenuItems({ project }: { project: Project }) {
   const ariaValue = override ? short : tf("completed.useDefault", { mode: defaultShort }, locale);
   const isOwner = project.ownerId === user?.id;
   const shared = project.members.length > 1;
+  let hasTasks = false;
   let doneCount = 0;
-  for (const tk of tasks.values()) if (tk.projectId === project.id && tk.done && tk.id > 0) doneCount++;
+  for (const tk of tasks.values()) {
+    if (tk.projectId !== project.id) continue;
+    hasTasks = true;
+    if (tk.done && tk.id > 0) doneCount++;
+  }
 
   return (
     <>
@@ -101,44 +106,46 @@ export function ProjectMenuItems({ project }: { project: Project }) {
         </MenuItemIcon>
         {t("project.copyMarkdown", locale)}
       </MenuItem>
-      <MenuSeparator />
-      <MenuSub>
-        {/* The value text is aria-hidden so typeahead matches "Completed tasks" only; aria-label keeps it for screen readers. */}
-        <MenuSubTrigger aria-label={`${t("project.completedTasks", locale)}: ${ariaValue}`} className="after:hidden">
-          <MenuItemIcon>
-            <ListChecksIcon />
-          </MenuItemIcon>
-          {t("project.completedTasks", locale)}
-          <span aria-hidden="true" className="ml-auto pl-4 text-xs text-muted-foreground">
-            {short}
-          </span>
-          <MenuItemIcon mirror className="text-muted-foreground">
-            <ChevronRightIcon />
-          </MenuItemIcon>
-        </MenuSubTrigger>
-        <MenuSubContent collisionPadding={8}>
-          <MenuRadioGroup
-            name="completed"
-            value={override ?? "default"}
-            onValueChange={(value) => void actions.setProjectPrefs(project.id, { completed: value === "default" ? null : (value) })}
-          >
-            <MenuGroupLabel className="text-xs font-medium tracking-wide uppercase">
-              {t("completed.onlyYou", locale)}
-            </MenuGroupLabel>
-            <MenuRadioItem value="default" closeOnSelect>
-              <MenuItemIndicator />
-              {tf("completed.useDefault", { mode: defaultShort }, locale)}
-            </MenuRadioItem>
-            <MenuSeparator />
-            {completedModes.map((m) => (
-              <MenuRadioItem key={m.value} value={m.value} closeOnSelect>
+      {(hasTasks || shared) && <MenuSeparator />}
+      {hasTasks && (
+        <MenuSub>
+          {/* The value text is aria-hidden so typeahead matches "Completed tasks" only; aria-label keeps it for screen readers. */}
+          <MenuSubTrigger aria-label={`${t("project.completedTasks", locale)}: ${ariaValue}`} className="after:hidden">
+            <MenuItemIcon>
+              <ListChecksIcon />
+            </MenuItemIcon>
+            {t("project.completedTasks", locale)}
+            <span aria-hidden="true" className="ml-auto pl-4 text-xs text-muted-foreground">
+              {short}
+            </span>
+            <MenuItemIcon mirror className="text-muted-foreground">
+              <ChevronRightIcon />
+            </MenuItemIcon>
+          </MenuSubTrigger>
+          <MenuSubContent collisionPadding={8}>
+            <MenuRadioGroup
+              name="completed"
+              value={override ?? "default"}
+              onValueChange={(value) => void actions.setProjectPrefs(project.id, { completed: value === "default" ? null : (value) })}
+            >
+              <MenuGroupLabel className="text-xs font-medium tracking-wide uppercase">
+                {t("completed.onlyYou", locale)}
+              </MenuGroupLabel>
+              <MenuRadioItem value="default" closeOnSelect>
                 <MenuItemIndicator />
-                {t(m.labelKey, locale)}
+                {tf("completed.useDefault", { mode: defaultShort }, locale)}
               </MenuRadioItem>
-            ))}
-          </MenuRadioGroup>
-        </MenuSubContent>
-      </MenuSub>
+              <MenuSeparator />
+              {completedModes.map((m) => (
+                <MenuRadioItem key={m.value} value={m.value} closeOnSelect>
+                  <MenuItemIndicator />
+                  {t(m.labelKey, locale)}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </MenuSubContent>
+        </MenuSub>
+      )}
       {doneCount > 0 && (
         <>
           <MenuItem value="uncheck-all">

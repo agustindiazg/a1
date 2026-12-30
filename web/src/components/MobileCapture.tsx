@@ -56,7 +56,8 @@ export function MobileCapture({ userId }: { userId: number }) {
   const [tags, setTags] = useState<string[]>([]);
   const sending = useRef(false);
 
-  const available = [...projects.values()].filter((l) => !prefsOf(l.id).archived);
+  // An archived project still takes tasks while you are in it.
+  const available = [...projects.values()].filter((l) => !prefsOf(l.id).archived || (view === "project" && l.id === currentProjectId));
   // In a custom view, its first project (the one listed first when it was set up).
   const viewProjectIds = view === "custom-view" ? (customViews.find((v) => v.id === currentCustomViewId)?.projectIds ?? []) : [];
   const defaultProject =

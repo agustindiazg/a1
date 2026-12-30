@@ -39,7 +39,16 @@ final class A1UITests: XCTestCase {
     app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
   }
 
-  /// Signs in as a new guest and skips the welcome (covered by testGuestOnboardingSkip). Saving the
+  /// Signs in to a new account whose "My tasks" holds three tasks, in this order.
+  func signInWithStarterTasks() async throws {
+    // New tasks go on top, so the last one added comes first.
+    try await signInWithTasks([["title": "Share a project"], ["title": "Right-click (or long-press)"], ["title": "Check me off ✓"]], prefix: "start")
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    if let notNow = [app.buttons["Not Now"], springboard.buttons["Not Now"]].first(where: \.exists) { notNow.tap() }
+    waitFor(row("My tasks"))
+  }
+
+  /// Signs in as a new guest, skips the welcome (covered by testGuestOnboardingSkip) and creates "My tasks". Saving the
   /// account from the welcome isn't tested here: in the simulator, iOS's "strong password" AutoFill
   /// takes over the new-password field (see testLiveSyncFromAnotherDevice).
   func signInAsGuest() {
@@ -48,6 +57,18 @@ final class A1UITests: XCTestCase {
     app.buttons["onboarding.continue"].tap()
     waitFor(app.buttons["onboarding.skip"])
     app.buttons["onboarding.skip"].tap()
+    waitFor(row("Nuevo proyecto"))
+    row("Nuevo proyecto").tap()
+    let name = app.textFields["Nombre del proyecto"]
+    waitFor(name)
+    name.tap()
+    name.typeText("My tasks")
+    app.buttons["Crear proyecto"].tap()
+    XCTAssertTrue(name.waitForNonExistence(timeout: 5))
+    // Creating a project can open it: go back to Inicio on iPhone.
+    if UIDevice.current.userInterfaceIdiom != .pad, !row("Nuevo proyecto").waitForExistence(timeout: 2) {
+      app.navigationBars.buttons.element(boundBy: 0).tap()
+    }
     waitFor(row("My tasks"))
     Thread.sleep(forTimeInterval: 1) // let the sign-in transition settle before tapping rows
   }
@@ -250,9 +271,9 @@ final class A1UITests: XCTestCase {
   }
 
   /// "+" → "Nota": a quick note in the project on screen, then "Privada" when there's no project on screen.
-  func testNoteFromPlus() throws {
+  func testNoteFromPlus() async throws {
     try skipOnPad()
-    signInAsGuest()
+    try await signInWithStarterTasks()
 
     row("My tasks").tap()
     waitFor(row("Check me off ✓"))
@@ -279,9 +300,9 @@ final class A1UITests: XCTestCase {
     shot("32-capture-note-private")
   }
 
-  func testGuestFlow() throws {
+  func testGuestFlow() async throws {
     try skipOnPad()
-    signInAsGuest()
+    try await signInWithStarterTasks()
     shot("01-projects-home")
 
     row("My tasks").tap()
@@ -477,10 +498,10 @@ final class A1UITests: XCTestCase {
     waitFor(image("Cascada"))
 
     image("Cascada").tap()
-    waitFor(app.navigationBars["Imagen"])
+    waitFor(app.buttons["image.details"])
+    waitFor(app.staticTexts["1 de 1"])
     Thread.sleep(forTimeInterval: 1)
-    shot("images-03-detail")
-    for _ in 0..<3 where !app.buttons["Compartir"].isHittable { app.swipeUp() }
+    shot("images-03-viewer")
     app.buttons["Compartir"].tap()
 
     let a1 = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "A1")).firstMatch
@@ -495,10 +516,11 @@ final class A1UITests: XCTestCase {
     app.buttons["Guardar"].tap()
     XCTAssertTrue(app.navigationBars["Guardar imagen"].waitForNonExistence(timeout: 15))
 
-    app.buttons["Listo"].firstMatch.tap()
+    app.buttons["Cerrar"].firstMatch.tap()
     waitFor(image("Desde compartir"))
     Thread.sleep(forTimeInterval: 1)
     shot("images-05-grid")
+    goThroughImages()
 
     // Deleting from the long-press menu, and undoing it.
     image("Desde compartir").press(forDuration: 1)
@@ -519,8 +541,154 @@ final class A1UITests: XCTestCase {
     row("My tasks").tap()
     waitFor(app.buttons["Opciones del proyecto"])
     waitFor(image("Desde compartir"))
-    XCTAssertFalse(image("Cascada").exists)
+    XCTAssertFalse(image("Cascada azul").exists)
     shot("images-08-project")
+  }
+
+  /// From the grid with "Desde compartir" and "Cascada": swipe, zoom, change the note, delete, undo and close.
+  func goThroughImages() {
+    let picture = { (caption: String) in self.app.images.matching(NSPredicate(format: "identifier == 'image.full' AND label == %@", caption)).firstMatch }
+    image("Desde compartir").tap()
+    waitFor(app.staticTexts["1 de 2"])
+    Thread.sleep(forTimeInterval: 1)
+    app.swipeLeft()
+    waitFor(app.staticTexts["2 de 2"])
+    waitFor(picture("Cascada"))
+    Thread.sleep(forTimeInterval: 1)
+    picture("Cascada").doubleTap()
+    Thread.sleep(forTimeInterval: 1)
+    shot("viewer-01-zoomed")
+    app.swipeRight(velocity: .slow) // zoomed in, this moves the picture
+    XCTAssertTrue(app.staticTexts["2 de 2"].exists)
+    picture("Cascada").doubleTap()
+    Thread.sleep(forTimeInterval: 1)
+
+    app.buttons["image.details"].tap()
+    waitFor(app.navigationBars["Detalles"])
+    let note = app.descendants(matching: .any)["image.caption"].firstMatch
+    // Selects the word: with one tap, iOS puts the cursor before it or offers corrections.
+    note.doubleTap()
+    note.typeText("Cascada azul")
+    shot("viewer-02-details")
+    app.buttons["Listo"].firstMatch.tap()
+    waitFor(picture("Cascada azul"))
+
+    app.buttons["image.details"].tap()
+    waitFor(app.buttons["Eliminar imagen"])
+    app.buttons["Eliminar imagen"].tap()
+    waitFor(app.staticTexts["1 de 1"])
+    waitFor(picture("Desde compartir"))
+    Thread.sleep(forTimeInterval: 1)
+    shot("viewer-03-deleted")
+    app.buttons["Deshacer"].firstMatch.tap()
+    waitFor(app.staticTexts["2 de 2"])
+    waitFor(picture("Cascada azul"))
+    Thread.sleep(forTimeInterval: 1)
+    shot("viewer-04-undone")
+
+    // Pulling down closes it.
+    app.swipeDown(velocity: .fast)
+    XCTAssertTrue(app.staticTexts["2 de 2"].waitForNonExistence(timeout: 5))
+    waitFor(image("Cascada azul"))
+  }
+
+  /// iPhone and iPad: a project's strip opens into a grid, and the viewer goes through that project's pictures.
+  func testProjectImages() async throws {
+    try await signInWithTasks([["title": "Pintar"]], images: ["Uno", "Dos", "Tres", "Cuatro", "Cinco"], prefix: "gal")
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    if let notNow = [app.buttons["Not Now"], springboard.buttons["Not Now"]].first(where: \.exists) { notNow.tap() }
+    waitFor(row("My tasks"))
+    try await Task.sleep(for: .seconds(1)) // signing in is still settling on iPad
+    row("My tasks").tap()
+    waitFor(app.buttons["Ver todas (5)"])
+    try await Task.sleep(for: .seconds(1))
+    let layout = UIDevice.current.userInterfaceIdiom == .pad ? "pad" : "phone"
+    shot("gallery-\(layout)-01-strip")
+    app.buttons["Ver todas (5)"].tap()
+    waitFor(app.buttons["Ver menos"])
+    waitFor(image("Uno"))
+    try await Task.sleep(for: .seconds(1))
+    shot("gallery-\(layout)-02-grid")
+    image("Tres").tap()
+    waitFor(app.staticTexts["3 de 5"])
+    try await Task.sleep(for: .seconds(1))
+    shot("gallery-\(layout)-03-viewer")
+    app.swipeLeft()
+    waitFor(app.staticTexts["4 de 5"])
+    if app.buttons["Imagen anterior"].exists {
+      app.buttons["Imagen anterior"].tap()
+      waitFor(app.staticTexts["3 de 5"])
+      try await Task.sleep(for: .seconds(1))
+      for (key, position) in [(XCUIKeyboardKey.rightArrow, 4), (.leftArrow, 3), (.rightArrow, 4)] {
+        app.typeKey(key, modifierFlags: [])
+        waitFor(app.staticTexts["\(position) de 5"])
+      }
+    }
+    try await Task.sleep(for: .seconds(1))
+    app.buttons["image.details"].tap()
+    waitFor(app.buttons["Eliminar imagen"])
+    try await Task.sleep(for: .seconds(1))
+    shot("gallery-\(layout)-04-details")
+    app.buttons["Listo"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Eliminar imagen"].waitForNonExistence(timeout: 5))
+    if layout == "pad" {
+      try await Task.sleep(for: .seconds(1))
+      app.typeKey(.leftArrow, modifierFlags: []) // the keys work again after the details
+      waitFor(app.staticTexts["3 de 5"])
+    }
+    app.buttons["Cerrar"].firstMatch.tap() // Escape closes it too, but the simulator doesn't pass it on from a test
+    XCTAssertTrue(app.buttons["image.details"].waitForNonExistence(timeout: 5))
+    waitFor(app.buttons["Ver menos"])
+    try await Task.sleep(for: .seconds(1))
+    shot("gallery-\(layout)-05-closed")
+    app.buttons["Ver menos"].tap()
+    waitFor(app.buttons["Ver todas (5)"])
+  }
+
+  /// iPhone and iPad: an empty project offers all it can hold, and so does "+", which on Inicio is beside the titles.
+  func testAddToEmptyProject() throws {
+    signInAsGuest()
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    let layout = pad ? "pad" : "phone"
+    if !pad {
+      shot("add-phone-01-home")
+      app.buttons["Nuevo proyecto"].firstMatch.tap()
+      waitFor(app.textFields["Nombre del proyecto"])
+      app.buttons["Cancelar"].firstMatch.tap()
+      XCTAssertTrue(app.textFields["Nombre del proyecto"].waitForNonExistence(timeout: 5))
+      Thread.sleep(forTimeInterval: 1)
+    }
+    row("My tasks").tap()
+    for title in ["Tarea", "Nota", "Link", "Imagen"] { waitFor(app.buttons["empty.\(title)"]) }
+    Thread.sleep(forTimeInterval: 1)
+    shot("add-\(layout)-02-empty")
+
+    app.buttons["empty.Link"].tap()
+    waitFor(app.navigationBars["Nuevo link"])
+    app.buttons["Cancelar"].firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["Nuevo link"].waitForNonExistence(timeout: 5))
+    app.buttons["empty.Imagen"].tap()
+    waitFor(app.buttons["image.fromPhotos"])
+    app.buttons["Cancelar"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["image.fromPhotos"].waitForNonExistence(timeout: 5))
+
+    // The task's form becomes the image's and back, with what was typed.
+    app.buttons["empty.Tarea"].tap()
+    let kinds = app.descendants(matching: .any)["capture.kind"].firstMatch
+    waitFor(kinds)
+    app.typeText("Comprar pintura")
+    kinds.buttons["Imagen"].tap()
+    waitFor(app.buttons["image.fromPhotos"])
+    XCTAssertTrue(row("Guardar en").label.contains("My tasks"))
+    Thread.sleep(forTimeInterval: 1)
+    shot("add-\(layout)-03-image")
+    kinds.buttons["Tarea"].tap()
+    waitFor(app.textFields["Título"].exists ? app.textFields["Título"] : app.textFields["¿Qué querés hacer?"])
+    app.typeText(" azul")
+    shot("add-\(layout)-04-task")
+    app.buttons["Agregar"].tap()
+    waitFor(row("Comprar pintura azul"))
+    XCTAssertFalse(app.buttons["empty.Tarea"].exists)
   }
 
   /// A picture copied in another app (with its page's address, as Safari does) is pasted into "Nueva imagen".
@@ -587,9 +755,9 @@ final class A1UITests: XCTestCase {
 
   /// "Abrir con agente" from the ✨ on the project's top bar: the agents to open, and copying the prompt instead.
   /// Opening an agent leaves the app, so the test stops at the sheet.
-  func testOpenWithAgent() throws {
+  func testOpenWithAgent() async throws {
     try skipOnPad()
-    signInAsGuest()
+    try await signInWithStarterTasks()
     row("My tasks").tap()
     waitFor(row("Check me off ✓"))
     waitFor(app.buttons["action.agent"])
@@ -609,9 +777,9 @@ final class A1UITests: XCTestCase {
   }
 
   /// Manual order: long-press a task and drag it to another place in the project.
-  func testReorderTasks() throws {
+  func testReorderTasks() async throws {
     try skipOnPad()
-    signInAsGuest()
+    try await signInWithStarterTasks()
     row("My tasks").tap()
     let titles = ["Check me off ✓", "Right-click (or long-press)", "Share a project"]
     for t in titles { waitFor(row(t)) }
@@ -623,7 +791,7 @@ final class A1UITests: XCTestCase {
     let last = row(before[2]), first = row(before[0])
     last.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
       .press(forDuration: 0.8, thenDragTo: first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
-    Thread.sleep(forTimeInterval: 1)
+    try await Task.sleep(for: .seconds(1))
     shot("reorder-02-after")
     let after = order()
     XCTAssertEqual(after, [before[2], before[0], before[1]])
@@ -633,14 +801,14 @@ final class A1UITests: XCTestCase {
     waitFor(row("My tasks"))
     row("My tasks").tap()
     for t in titles { waitFor(row(t)) }
-    Thread.sleep(forTimeInterval: 1)
+    try await Task.sleep(for: .seconds(1))
     XCTAssertEqual(order(), after)
   }
 
   /// Selection mode: pick two tasks, drag one of them and the other comes along; then the bar's Orden.
-  func testReorderSeveralTasks() throws {
+  func testReorderSeveralTasks() async throws {
     try skipOnPad()
-    signInAsGuest()
+    try await signInWithStarterTasks()
     row("My tasks").tap()
     let titles = ["Check me off ✓", "Right-click (or long-press)", "Share a project"]
     for t in titles { waitFor(row(t)) }
@@ -666,14 +834,14 @@ final class A1UITests: XCTestCase {
       forDuration: 0.5, thenDragTo: handle(before[0], dy: -row(before[0]).frame.height * 0.3),
       withVelocity: .slow, thenHoldForDuration: 0.5
     )
-    Thread.sleep(forTimeInterval: 1.5)
+    try await Task.sleep(for: .seconds(1.5))
     shot("multi-02-dragged")
     XCTAssertEqual(order(), [before[1], before[2], before[0]])
 
     // Orden ▸ Al final puts them back at the bottom, still picked.
     app.buttons["Orden"].tap()
     app.buttons["Al final"].tap()
-    Thread.sleep(forTimeInterval: 1)
+    try await Task.sleep(for: .seconds(1))
     XCTAssertEqual(order(), before)
     XCTAssertTrue(app.staticTexts["2 seleccionadas"].exists)
 
@@ -682,9 +850,9 @@ final class A1UITests: XCTestCase {
   }
 
   /// Selection mode's Tags: a new tag lands on every picked task; one only some have is offered to the rest.
-  func testTagSeveralTasks() throws {
+  func testTagSeveralTasks() async throws {
     try skipOnPad()
-    signInAsGuest()
+    try await signInWithStarterTasks()
     row("My tasks").tap()
     let titles = ["Check me off ✓", "Right-click (or long-press)", "Share a project"]
     for t in titles { waitFor(row(t)) }
@@ -752,7 +920,7 @@ final class A1UITests: XCTestCase {
     XCTAssertFalse(app.buttons["onboarding.save"].isEnabled, "nothing typed yet")
     shot("onboarding-2-claim")
     app.buttons["onboarding.skip"].tap()
-    waitFor(row("My tasks"))
+    waitFor(row("Nuevo proyecto"))
   }
 
   func testProfileTab() throws {
@@ -779,7 +947,7 @@ final class A1UITests: XCTestCase {
     shot("p-01-sidebar-today")
 
     row("My tasks").tap()
-    waitFor(row("Check me off ✓"))
+    waitFor(app.buttons["action.newTask"])
     shot("p-02-project")
 
     app.buttons["action.newTask"].tap()
@@ -874,7 +1042,7 @@ final class A1UITests: XCTestCase {
 
   /// Signs up a new user over HTTP with `seed` tasks in their first project (`dueDate` as a day offset from
   /// today, e.g. "+0"), then signs in to the app as them.
-  func signInWithTasks(_ seed: [[String: String]], prefix: String) async throws {
+  func signInWithTasks(_ seed: [[String: String]], images: [String] = [], prefix: String) async throws {
     let username = "\(prefix)_\(UUID().uuidString.prefix(8).lowercased())"
     let password = "correct horse"
     let laptop = URLSession(configuration: .ephemeral)
@@ -891,6 +1059,7 @@ final class A1UITests: XCTestCase {
       }
       try await post(laptop, "/api/projects/\(projectId)/tasks", body)
     }
+    for (i, caption) in images.enumerated() { try await saveImage(laptop, caption, number: i, in: projectId) }
 
     waitFor(app.textFields["Usuario"])
     app.textFields["Usuario"].tap()
@@ -900,6 +1069,40 @@ final class A1UITests: XCTestCase {
     app.buttons["Iniciar sesión"].tap()
     waitFor(row("Próximos"))
     try await Task.sleep(for: .seconds(4))
+  }
+
+  /// Saves a drawn picture from another device. Skips the test if the server has no image storage.
+  func saveImage(_ device: URLSession, _ caption: String, number: Int, in projectId: Int) async throws {
+    let size = number % 2 == 0 ? CGSize(width: 900, height: 600) : CGSize(width: 500, height: 1000)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let bytes = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.8) { context in
+      UIColor(hue: CGFloat(number) / 8, saturation: 0.6, brightness: 0.8, alpha: 1).setFill()
+      context.fill(CGRect(origin: .zero, size: size))
+      UIColor.white.setFill()
+      context.fill(CGRect(x: 40, y: 40, width: 120, height: 120))
+    }
+    func json(_ path: String, _ body: [String: Any]) async throws -> (Int, [String: Any]) {
+      var request = URLRequest(url: server.appending(path: path))
+      request.httpMethod = "POST"
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      request.httpBody = try JSONSerialization.data(withJSONObject: body)
+      let (data, response) = try await device.data(for: request)
+      return ((response as! HTTPURLResponse).statusCode, try JSONSerialization.jsonObject(with: data) as! [String: Any])
+    }
+    let (status, reserved) = try await json("/api/images", [
+      "contentType": "image/jpeg", "bytes": bytes.count, "width": Int(size.width), "height": Int(size.height),
+      "caption": caption, "projectId": projectId,
+    ])
+    if status == 503 { throw XCTSkip("The server has no image storage") }
+    XCTAssertEqual(status, 201)
+    let upload = reserved["upload"] as! [String: Any]
+    var put = URLRequest(url: URL(string: upload["url"] as! String)!)
+    put.httpMethod = "PUT"
+    for (name, value) in upload["headers"] as! [String: String] { put.setValue(value, forHTTPHeaderField: name) }
+    _ = try await URLSession.shared.upload(for: put, from: bytes)
+    let done = try await json("/api/images/\((reserved["image"] as! [String: Any])["id"] as! Int)/complete", [:])
+    XCTAssertEqual(done.0, 200)
   }
 
   /// Opens Próximos from Inicio (dismissing iOS's "Not Now" prompts on the way).
@@ -1094,10 +1297,10 @@ final class A1UITests: XCTestCase {
   }
 
   /// The title offers tags once there are any. A task added with "+" stays in the filtered list.
-  func testProjectTagFilter() throws {
+  func testProjectTagFilter() async throws {
     let pad = UIDevice.current.userInterfaceIdiom == .pad
     if pad { XCUIDevice.shared.orientation = .landscapeLeft }
-    signInAsGuest()
+    try await signInWithStarterTasks()
     row("My tasks").tap()
     waitFor(row("Check me off ✓"))
     let filter = app.buttons["tags.filter"]
@@ -1163,9 +1366,9 @@ final class A1UITests: XCTestCase {
   /// "Nuevo tag…" from a task's sheet opens once and applies the tag. It used to drop and come back when
   /// the on-screen keyboard pushed the Tags row out of the task's form (its sheet hung from that row).
   /// The simulator here types with the Mac's keyboard, so this guards the flow rather than that exact case.
-  func testNewTagOpensOnce() throws {
+  func testNewTagOpensOnce() async throws {
     try skipOnPad()
-    signInAsGuest()
+    try await signInWithStarterTasks()
     row("My tasks").tap()
     waitFor(row("Check me off ✓"))
     row("Check me off ✓").tap()
@@ -1178,7 +1381,7 @@ final class A1UITests: XCTestCase {
     for i in 0..<20 {
       shot("newtag-\(String(format: "%02d", i))")
       if !app.navigationBars["Nuevo tag"].exists { missing.append(i) }
-      Thread.sleep(forTimeInterval: 0.1)
+      try await Task.sleep(for: .seconds(0.1))
     }
     let firstSeen = (0..<20).first { !missing.contains($0) } ?? 20
     XCTAssertTrue(missing.allSatisfy { $0 < firstSeen }, "Nuevo tag left the screen after opening: \(missing)")

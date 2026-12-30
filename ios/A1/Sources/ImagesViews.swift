@@ -129,6 +129,7 @@ struct ImagesListView: View {
 /// Columns of pictures, none cropped: each goes to the shortest column, so they stay level and near their order.
 struct ImageGrid: View {
   let images: [SavedImage]
+  @State private var source = UUID()
   @State private var width: CGFloat = 0
 
   private struct Column: Identifiable {
@@ -152,7 +153,7 @@ struct ImageGrid: View {
       ForEach(columns) { column in
         LazyVStack(spacing: 10) {
           ForEach(column.images) { image in
-            ImageButton(image: image) {
+            ImageButton(image: image, among: images, source: source) {
               VStack(alignment: .leading, spacing: 4) {
                 SavedImageView(image: image, maxPixel: 800)
                   .aspectRatio(image.aspectRatio, contentMode: .fit)
@@ -174,15 +175,18 @@ struct ImageGrid: View {
 /// A row of pictures that scrolls sideways: a project's, a view's, or the latest ones on Inicio.
 struct ImageStrip: View {
   let images: [SavedImage]
+  /// What the viewer goes through, when there is more than the strip shows.
+  var among: [SavedImage]?
   /// Room at both ends, so the pictures can run to the edge of the screen as they scroll.
   var inset: CGFloat = 0
+  @State private var source = UUID()
   private let height: CGFloat = 120
 
   var body: some View {
     ScrollView(.horizontal, showsIndicators: false) {
       LazyHStack(spacing: 8) {
         ForEach(images) { image in
-          ImageButton(image: image) {
+          ImageButton(image: image, among: among ?? images, source: source) {
             SavedImageView(image: image, maxPixel: 600)
               .frame(width: height * min(image.aspectRatio, 1.6), height: height)
               .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -195,17 +199,22 @@ struct ImageStrip: View {
   }
 }
 
-/// A picture you can tap for its details, or long-press for its actions.
+/// A picture you can tap to see it whole, or long-press for its actions.
 private struct ImageButton<Content: View>: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   @Environment(\.openURL) private var openURL
+  @Environment(\.imageZoom) private var zoom
   let image: SavedImage
+  /// The viewer goes through these.
+  let among: [SavedImage]
+  let source: UUID
   @ViewBuilder let content: () -> Content
 
   var body: some View {
-    Button { nav.sheet = .image(image.id) } label: { content().contentShape(Rectangle()) }
+    Button { nav.viewer = ImageGallery(among, at: image.id, from: source) } label: { content().contentShape(Rectangle()) }
       .buttonStyle(.plain)
+      .modifier(ZoomSource(id: ImageTileID(source: source, image: image.id), namespace: zoom))
       .accessibilityLabel(image.caption ?? "Imagen")
       .accessibilityValue(image.projectId.flatMap { store.projects[$0]?.displayName } ?? "Privada")
       .accessibilityIdentifier("image.\(image.id)")
@@ -221,6 +230,76 @@ private struct ImageButton<Content: View>: View {
           nav.show("Imagen eliminada", actionTitle: "Deshacer", action: undo)
         }
       }
+  }
+}
+
+private struct ZoomSource: ViewModifier {
+  let id: ImageTileID
+  let namespace: Namespace.ID?
+
+  func body(content: Content) -> some View {
+    if let namespace { content.matchedTransitionSource(id: id, in: namespace) } else { content }
+  }
+}
+
+/// A project's or a view's pictures: a strip that "Ver todas" opens into a grid. Its parts are rows of their own, for a
+/// `List` (which loads only the ones on screen) or a stack.
+struct ProjectImageRows: View {
+  let images: [SavedImage]
+  var inset: CGFloat = 0
+  @State private var all = false
+  @State private var perRow = 3
+  @State private var source = UUID()
+
+  /// With more than these, the strip offers to show them all.
+  private static let enough = 3
+  private let spacing: CGFloat = 4
+
+  var body: some View {
+    let many = images.count > Self.enough
+    Group {
+      if all && many {
+        ForEach(Array(stride(from: 0, to: images.count, by: perRow)), id: \.self) { start in
+          HStack(spacing: spacing) {
+            ForEach(0..<perRow, id: \.self) { column in
+              if images.indices.contains(start + column) { tile(images[start + column]) } else { Color.clear.aspectRatio(1, contentMode: .fit) }
+            }
+          }
+          .padding(.horizontal, inset)
+          .listRowInsets(EdgeInsets(top: start == 0 ? 6 : spacing, leading: 0, bottom: 0, trailing: 0))
+        }
+      } else {
+        ImageStrip(images: images, inset: inset)
+          .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: many ? 0 : 10, trailing: 0))
+      }
+      if many {
+        Button {
+          withAnimation(.easeInOut(duration: 0.2)) { all.toggle() }
+        } label: {
+          Text(all ? "Ver menos" : "Ver todas (\(images.count))")
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(Color.accentColor)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, max(inset, 4))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { perRow = max(3, Int($0 / 150)) }
+        .listRowInsets(EdgeInsets())
+      }
+    }
+    .listRowSeparator(.hidden)
+    .listRowBackground(Color.a1SurfaceBackground)
+  }
+
+  private func tile(_ image: SavedImage) -> some View {
+    ImageButton(image: image, among: images, source: source) {
+      Color.clear
+        .aspectRatio(1, contentMode: .fit)
+        .overlay { SavedImageView(image: image, maxPixel: 600) }
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
   }
 }
 
@@ -302,6 +381,8 @@ struct NewImageSheet: View {
   @Environment(Nav.self) private var nav
   @Environment(\.dismiss) private var dismiss
   let initialProjectId: ProjectID?
+  /// From "+": what else can be created instead.
+  var kind: Binding<CaptureSheet.Kind>?
 
   @State private var prepared: PreparedImage?
   @State private var thumbnail: CGImage?
@@ -320,6 +401,17 @@ struct NewImageSheet: View {
   var body: some View {
     NavigationStack {
       Form {
+        #if os(macOS)
+        if let kind {
+          Section {
+            HStack {
+              Spacer(minLength: 0)
+              CaptureKindPicker(kind: kind).labelsHidden()
+              Spacer(minLength: 0)
+            }
+          }
+        }
+        #endif
         Section {
           if let thumbnail {
             Image(decorative: thumbnail, scale: 1)
@@ -362,6 +454,11 @@ struct NewImageSheet: View {
             .disabled(busy)
             .accessibilityLabel("Cancelar")
         }
+        #if os(iOS)
+        if let kind {
+          ToolbarItem(placement: .principal) { CaptureKindPicker(kind: kind).disabled(busy) }
+        }
+        #endif
         ToolbarItem(placement: .confirmationAction) {
           Button(role: .confirm, action: submit) { SheetButtonLabel("Guardar", systemImage: "checkmark", busy: busy) }
             .disabled(busy || preparing || prepared == nil)
@@ -441,17 +538,18 @@ struct NewImageSheet: View {
   }
 }
 
-/// An image's details: the picture, its note (saved when you close), where it lives, its source, share and delete.
+/// The details of the image in the viewer: its note (saved when you close), where it lives, its source and delete.
 struct ImageDetailSheet: View {
   @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
   let imageId: ImageID
+  let onDelete: () -> Void
   @State private var caption = ""
   /// The note as it was on opening: closing saves only what you changed, not over someone else's edit.
   @State private var openedCaption = ""
   @State private var ready = false
-  @State private var confirmDelete = false
 
   var body: some View {
     NavigationStack {
@@ -462,8 +560,8 @@ struct ImageDetailSheet: View {
           ContentUnavailableView("Esta imagen ya no está disponible", systemImage: "photo")
         }
       }
-      .a1SheetFrame(minWidth: 520, minHeight: 600)
-      .navigationTitle("Imagen")
+      .a1SheetFrame(minWidth: 380, minHeight: 290)
+      .navigationTitle("Detalles")
       .inlineNavigationTitle()
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
@@ -478,6 +576,10 @@ struct ImageDetailSheet: View {
       openedCaption = store.image(imageId)?.caption ?? ""
       caption = store.takeUnsavedImageCaption(imageId) ?? openedCaption
     }
+    #if os(iOS)
+    .frame(minWidth: nav.split ? 380 : nil, minHeight: nav.split ? 400 : nil) // a popover is as big as its content
+    .presentationDetents([.medium, .large])
+    #endif
     .onDisappear { if caption != openedCaption { store.setImageCaption(imageId, caption) } }
   }
 
@@ -492,13 +594,6 @@ struct ImageDetailSheet: View {
   private func form(_ image: SavedImage) -> some View {
     Form {
       Section {
-        SavedImageView(image: image, maxPixel: 2000)
-          .aspectRatio(CGFloat(image.width) / CGFloat(max(image.height, 1)), contentMode: .fit)
-          .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-          .frame(maxWidth: .infinity, maxHeight: 460)
-          .accessibilityElement()
-          .accessibilityLabel(image.caption ?? "Imagen")
-          .accessibilityIdentifier("image.full")
         TextField("Nota", text: $caption, prompt: Text("Agregar una nota"), axis: .vertical)
           .a1PlaceholderField()
           .lineLimit(1...6)
@@ -513,23 +608,15 @@ struct ImageDetailSheet: View {
         if let url = image.sourceUrl.flatMap(NoteLines.openableURL) {
           Button("Abrir \(image.sourceHost ?? "origen")", systemImage: "safari") { openURL(url) }
         }
-        ImageShareLink(image: image)
       } footer: {
         Text(image.projectId == nil ? "Solo vos ves esta imagen." : "Visible para todos los miembros del proyecto.")
       }
 
       Section {
-        Button("Eliminar imagen", systemImage: "trash", role: .destructive) { confirmDelete = true }
+        Button(role: .destructive, action: onDelete) {
+          Label("Eliminar imagen", systemImage: "trash").foregroundStyle(.red) // the icon too
+        }
       }
-    }
-    .alert("Eliminar imagen", isPresented: $confirmDelete) {
-      Button("Eliminar", role: .destructive) {
-        _ = store.deleteImage(image.id)
-        dismiss()
-      }
-      Button("Cancelar", role: .cancel) {}
-    } message: {
-      Text("La imagen se eliminará para todos los que pueden verla.")
     }
   }
 }
@@ -560,10 +647,7 @@ struct ProjectImagesSection: View {
         .listRowBackground(Color.a1SurfaceBackground)
 
         if !collapsed {
-          ImageStrip(images: images, inset: 20)
-            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 10, trailing: 0))
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.a1SurfaceBackground)
+          ProjectImageRows(images: images, inset: 20)
         }
       }
       .listSectionSeparator(.hidden)
@@ -596,7 +680,7 @@ struct ProjectImagesStack: View {
         }
         .padding(.horizontal, 4)
 
-        if !collapsed { ImageStrip(images: images) }
+        if !collapsed { ProjectImageRows(images: images) }
       }
     }
   }

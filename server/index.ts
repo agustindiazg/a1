@@ -781,12 +781,7 @@ publicRoute("POST", "/api/signup", async (req, res) => {
 
 // One-click guest account: a random guest_xxxxxxxx user with no password, signed in right away.
 // It's a normal user otherwise (can share, be invited), so it can be upgraded in place (POST /api/me/upgrade).
-const WELCOME_TASKS = [
-  "Check me off ✓",
-  "Right-click (or long-press) a project in the sidebar for options",
-  "Share a project: open it and press Share",
-];
-
+// It starts without projects.
 publicRoute("POST", "/api/guest", (req, res) => {
   checkRateLimit(`guest:ip:${clientIp(req)}`, 20, 60 * 60_000);
   const userId = tx(() => {
@@ -798,13 +793,6 @@ publicRoute("POST", "/api/guest", (req, res) => {
       .prepare("INSERT INTO users (id, username, password_hash, is_guest, default_completed, created_at) VALUES (?, ?, '', 1, ?, ?)")
       .run(nextUserId(), username, DEFAULT_COMPLETED_MODE, now);
     return Number(lastInsertRowid);
-  });
-  const projectId = createProject(userId, starterProject);
-  const insert = db.prepare("INSERT INTO tasks (project_id, title, position, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)");
-  const base = Date.now();
-  WELCOME_TASKS.forEach((title, i) => {
-    const ts = base - i;
-    insert.run(projectId, title, ts, userId, ts, ts);
   });
   startSession(req, res, userId);
 });

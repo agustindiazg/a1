@@ -1,6 +1,9 @@
-import { FileTextIcon } from "lucide-react";
+import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
+import { EllipsisIcon, FileTextIcon, Trash2Icon } from "lucide-react";
 import { GroupedEntryContent, groupedEntryTargetClass } from "@/components/GroupedEntry";
+import { NoteMoveMenu } from "@/components/NoteMoveMenu";
 import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
+import { buttonVariants } from "@/components/ui/button";
 import { formatRelativeTime } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
 import { actions, useStore } from "@/lib/store";
@@ -29,20 +32,33 @@ function NoteRow({ note, snippet }: { note: NoteMeta; snippet?: string }) {
   const colors = useTagColors(note.projectId);
   const preview = snippet ?? note.excerpt;
   return (
-    <button
-      type="button"
-      onClick={() => actions.openNote(note.id)}
-      className={cn("ios-grouped-row active:bg-muted/50 md:hover:bg-muted/40", groupedEntryTargetClass)}
-    >
-      <GroupedEntryContent
-        icon={<NoteIcon note={note} className="size-4" />}
-        title={note.title}
-        subtitle={preview}
-        tags={<TagPills tags={note.tags} colors={colors} size="sm" className="mt-1 flex-nowrap overflow-hidden" />}
-        trailing={formatRelativeTime(note.updatedAt, locale)}
-        chevron
-      />
-    </button>
+    <div className="ios-grouped-row flex min-w-0 items-center active:bg-muted/50 md:hover:bg-muted/40">
+      <button type="button" onClick={() => actions.openNote(note.id)} className={cn(groupedEntryTargetClass, "flex-1")}>
+        <GroupedEntryContent
+          icon={<NoteIcon note={note} className="size-4" />}
+          title={note.title}
+          subtitle={preview}
+          tags={<TagPills tags={note.tags} colors={colors} size="sm" className="mt-1 flex-nowrap overflow-hidden" />}
+          trailing={formatRelativeTime(note.updatedAt, locale)}
+        />
+      </button>
+      {/* Deleting doesn't ask first, like in the note itself: the notice that follows can undo it. */}
+      <Menu presentation="auto" onAction={(value) => value === "delete" && void actions.deleteNote(note.id)}>
+        <MenuTrigger aria-label={t("notes.options", locale)} className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "mr-2 size-10 shrink-0 md:size-8")}>
+          <EllipsisIcon aria-hidden="true" />
+        </MenuTrigger>
+        <MenuContent align="end" collisionPadding={8}>
+          <NoteMoveMenu projectId={note.projectId} onMove={(projectId) => void actions.updateNoteMeta(note.id, { projectId })} />
+          <MenuSeparator />
+          <MenuItem value="delete" destructive>
+            <MenuItemIcon>
+              <Trash2Icon />
+            </MenuItemIcon>
+            {t("notes.delete", locale)}
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+    </div>
   );
 }
 

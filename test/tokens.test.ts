@@ -17,7 +17,7 @@ import {
   type Task,
   type TokenScope,
 } from "../shared/types.ts";
-import { type Client, asToken, client, newAccount, PW, startServer, type TestServer } from "./helpers.ts";
+import { type Client, asToken, client, newAccount, newGuest, PW, startServer, type TestServer } from "./helpers.ts";
 import type { ImageUpload, SavedImage } from "../shared/images.ts";
 import { startFakeStorage } from "./fake-storage.ts";
 
@@ -490,10 +490,7 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
 });
 
 test("guest accounts: can create tokens for tasks, but tokens cannot upgrade or hijack the account", async () => {
-  const g = client(BASE);
-  assert.equal((await g("POST", "/api/guest")).status, 200);
-  const { body: snap } = await g<Snapshot>("GET", "/api/state");
-  const projectId = snap.projects[0]!.id;
+  const { c: g, projectId } = await newGuest(BASE);
 
   const tok = await createToken(g, "Guest assistant", { scopes: [...TOKEN_SCOPE_PRESETS.full] });
   assert.equal((await bearerFetch(tok.secret, "GET", "/api/me")).status, 200);

@@ -74,7 +74,7 @@ private struct OnboardingFeaturesStep: View {
         title: "En vivo, en todos tus dispositivos",
         detail: "Lo que cambiás aparece al instante en tu iPhone, tu compu y para todos los del proyecto. Si perdés conexión, se pone al día apenas volvés.",
         example: AnyView(
-          Text("Te dejamos un proyecto “My tasks” con un par de tareas para probar.")
+          Text("Creá tu primer proyecto y sumale tareas, notas, links e imágenes.")
             .font(.subheadline)
             .foregroundStyle(.primary.opacity(0.8))
         )

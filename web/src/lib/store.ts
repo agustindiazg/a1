@@ -49,6 +49,7 @@ import {
   type InvitePreview,
   type Project,
   type ProjectPrefs,
+  type ProjectCover,
   type ProjectUpdate,
   type Me,
   type MeUpdate,
@@ -1322,14 +1323,14 @@ export const actions = {
   },
 
   /** Creates a view and opens it. Throws so the dialog can show why. */
-  async createCustomView(input: { name: string; icon: string | null; projectIds: number[] }): Promise<CustomView> {
+  async createCustomView(input: { name: string; icon: string | null; cover: ProjectCover | null; projectIds: number[] }): Promise<CustomView> {
     const view = await api<CustomView>("POST", "/api/views", input);
     set((s) => ({ customViews: [...s.customViews.filter((v) => v.id !== view.id), view] }));
     actions.selectCustomView(view.id);
     return view;
   },
 
-  async updateCustomView(id: number, patch: { name?: string; icon?: string | null; projectIds?: number[] }): Promise<void> {
+  async updateCustomView(id: number, patch: { name?: string; icon?: string | null; cover?: ProjectCover | null; projectIds?: number[] }): Promise<void> {
     const view = await api<CustomView>("PATCH", `/api/views/${id}`, patch);
     set((s) => ({ customViews: s.customViews.map((v) => (v.id === id ? view : v)) }));
   },

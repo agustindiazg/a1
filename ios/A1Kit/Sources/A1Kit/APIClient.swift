@@ -96,7 +96,7 @@ public final class APIClient: Sendable {
     try await sendIgnoringBody("POST", "/api/signup", body: ["username": username, "password": password])
   }
 
-  /// One-tap guest account (random `guest_xxxxxxxx`, a few starter tasks), signed in right away.
+  /// One-tap guest account (random `guest_xxxxxxxx`, no projects yet), signed in right away.
   public func guest() async throws {
     try await sendIgnoringBody("POST", "/api/guest", body: [String: String]())
   }

@@ -2,12 +2,13 @@ import A1Kit
 import SwiftUI
 import UserNotifications
 
-/// "Nueva tarea" (web: MobileCapture): × | Tarea · Nota · Link | ✓, title, then List, Date chips,
+/// "Nueva tarea" (web: MobileCapture): × | Tarea · Nota · Link · Imagen | ✓, title, then List, Date chips,
 /// "Asignar a" for shared projects, and Tags. "Link" saves a URL (the same fields as "Nuevo link"). Starts on the project on screen, and with today's date from "Hoy".
 /// With a picture copied, a row on top pastes it into "Nueva imagen" (iPhone and iPad).
 /// "Nota" turns the same sheet into a quick note: title, text and project (or none: private).
+/// "Imagen" shows the "Nueva imagen" form in its place.
 struct CaptureSheet: View {
-  enum Kind: Hashable { case task, note, link }
+  enum Kind: Hashable { case task, note, link, image }
 
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -55,20 +56,43 @@ struct CaptureSheet: View {
   }
 
   var body: some View {
+    Group {
+      if kind == .image {
+        NewImageSheet(initialProjectId: here, kind: $kind)
+      } else {
+        form
+      }
+    }
+    .onChange(of: nav.capturePrefill) { _, prefill in
+      guard let prefill else { return }
+      nav.capturePrefill = nil
+      projectId = prefill.projectId ?? store.inboxProjectId ?? projectId
+      applyKind(prefill)
+      if let t = prefill.title { title = t }
+      if let d = prefill.dueDate { date = d }
+      titleFocused = true
+    }
+    .onChange(of: kind) { _, next in
+      // Coming from "Imagen", the fields aren't on screen until after this update.
+      Task { if next == .link { linkURLFocused = true } else if next != .image { titleFocused = true } }
+    }
+  }
+
+  private var form: some View {
     let available = store.orderedProjects
     let selected = projectId.flatMap { store.projects[$0] } ?? available.first
     let shared = (selected?.members.count ?? 0) > 1
     let today = DueDates.today(), tomorrow = DueDates.addingDays(1)
     let isCustom = date != nil && date != today && date != tomorrow
 
-    NavigationStack {
+    return NavigationStack {
       Form {
         #if os(macOS)
         Section {
           // In a stack so the form doesn't keep an empty label column to its left.
           HStack {
             Spacer(minLength: 0)
-            kindPicker.labelsHidden()
+            CaptureKindPicker(kind: $kind).labelsHidden()
             Spacer(minLength: 0)
           }
         }
@@ -200,7 +224,7 @@ struct CaptureSheet: View {
             .accessibilityLabel("Cancelar")
         }
         #if os(iOS)
-        ToolbarItem(placement: .principal) { kindPicker }
+        ToolbarItem(placement: .principal) { CaptureKindPicker(kind: $kind) }
         #endif
         ToolbarItem(placement: .confirmationAction) {
           Button(role: .confirm) {
@@ -208,6 +232,7 @@ struct CaptureSheet: View {
             case .task: submit()
             case .note: submitNote()
             case .link: submitLink()
+            case .image: break // has its own form
             }
           } label: {
             SheetButtonLabel("Agregar", systemImage: "checkmark", busy: linkBusy)
@@ -254,19 +279,7 @@ struct CaptureSheet: View {
       .onChange(of: projectId) { old, _ in nav.removeInheritedTag(from: old, tags: &tags) }
       .onChange(of: noteProjectId) { old, _ in nav.removeInheritedTag(from: old, tags: &noteTags) }
       .onChange(of: linkProjectId) { old, _ in nav.removeInheritedTag(from: old, tags: &linkTags) }
-      .onChange(of: nav.capturePrefill) { _, prefill in
-        guard let prefill else { return }
-        nav.capturePrefill = nil
-        projectId = prefill.projectId ?? store.inboxProjectId ?? projectId
-        applyKind(prefill)
-        if let t = prefill.title { title = t }
-        if let d = prefill.dueDate { date = d }
-        titleFocused = true
-      }
       .onChange(of: title) { _, t in if kind != .link { UserDefaults.standard.set(t, forKey: draftKey) } }
-      .onChange(of: kind) { _, next in
-        if next == .link { linkURLFocused = true } else { titleFocused = true }
-      }
       .onChange(of: noteBody) { _, t in UserDefaults.standard.set(t, forKey: noteDraftKey) }
     }
     .presentationDetents([.medium, .large])
@@ -419,19 +432,6 @@ struct CaptureSheet: View {
     }
   }
 
-  /// "Tarea | Nota | Link": in the top bar on iPhone and iPad (like Calendar's "Evento | Recordatorio"),
-  /// first in the form on Mac.
-  private var kindPicker: some View {
-    Picker("Crear", selection: $kind) {
-      Text("Tarea").tag(Kind.task)
-      Text("Nota").tag(Kind.note)
-      Text("Link").tag(Kind.link)
-    }
-    .pickerStyle(.segmented)
-    .frame(width: 250) // roomy segments, not hugging the labels
-    .accessibilityIdentifier("capture.kind")
-  }
-
   /// The note's project, or "Privada" (no project).
   private var noteProjectSection: some View {
     Section {
@@ -462,6 +462,7 @@ struct CaptureSheet: View {
     case .task: title.trimmingCharacters(in: .whitespaces).isEmpty || selected == nil
     case .note: !canSubmitNote
     case .link: linkBusy || normalizedLinkURL(linkURL).isEmpty
+    case .image: true
     }
   }
 
@@ -545,6 +546,24 @@ struct CaptureSheet: View {
 
   private func shortDate(_ iso: String) -> String {
     DueDates.date(iso)?.formatted(.dateTime.day().month(.abbreviated).locale(.app)) ?? iso
+  }
+}
+
+/// "Tarea | Nota | Link | Imagen": in the top bar on iPhone and iPad (like Calendar's "Evento | Recordatorio"),
+/// first in the form on Mac.
+struct CaptureKindPicker: View {
+  @Binding var kind: CaptureSheet.Kind
+
+  var body: some View {
+    Picker("Crear", selection: $kind) {
+      Text("Tarea").tag(CaptureSheet.Kind.task)
+      Text("Nota").tag(CaptureSheet.Kind.note)
+      Text("Link").tag(CaptureSheet.Kind.link)
+      Text("Imagen").tag(CaptureSheet.Kind.image)
+    }
+    .pickerStyle(.segmented)
+    .frame(width: 250) // roomy segments, not hugging the labels
+    .accessibilityIdentifier("capture.kind")
   }
 }
 

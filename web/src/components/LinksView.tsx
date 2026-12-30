@@ -4,6 +4,7 @@ import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, Drawe
 import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { CheckIcon, ChevronRightIcon, EllipsisIcon, ExternalLinkIcon, FolderInputIcon, LinkIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { GroupedEntryContent, groupedEntryTargetClass } from "@/components/GroupedEntry";
+import { ContainerPicker } from "@/components/ContainerPicker";
 import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -17,29 +18,7 @@ import { useIsMobile } from "@/lib/media";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { matchesTag } from "../../../shared/tags.ts";
-import type { Project, SavedLink } from "../../../shared/types.ts";
-
-export function ContainerPicker({ value, onChange, projects }: {
-  value: number | null;
-  onChange: (value: number | null) => void;
-  projects: ReadonlyMap<number, Project>;
-}) {
-  const locale = useLocale();
-  return (
-    <label className="flex flex-col gap-2">
-      <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("links.destination", locale)}</span>
-      <select
-        className="h-11 w-full min-w-0 rounded-xl border border-input bg-[var(--app-surface)] px-3 text-base md:h-9 md:rounded-lg md:text-sm"
-        value={value ?? ""}
-        onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}
-      >
-        <option value="">{t("links.private", locale)}</option>
-        {[...projects.values()].map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-      </select>
-      {value !== null && <span className="text-xs text-muted-foreground">{t("links.shared", locale)}</span>}
-    </label>
-  );
-}
+import type { SavedLink } from "../../../shared/types.ts";
 
 const captureInput = "w-full border-0 bg-transparent px-4 py-3 text-base leading-snug text-foreground outline-none placeholder:text-muted-foreground";
 
@@ -224,8 +203,14 @@ function LinkRow({ link }: { link: SavedLink }) {
           trailing={formatRelativeTime(link.createdAt, locale)}
         />
       </button>
+      <a
+        href={link.url} target="_blank" rel="noopener noreferrer" title={link.url} aria-label={`${t("links.open", locale)}: ${link.title}`}
+        className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "inline-flex size-10 shrink-0 items-center justify-center text-inherit md:size-8")}
+      >
+        <ExternalLinkIcon aria-hidden="true" />
+      </a>
       <Menu presentation="auto" onAction={(value) => {
-        if (value === "move") setSheet("move");
+        if (value === "move") setSheet(value);
         if (value === "delete") void remove();
       }}>
         <MenuTrigger aria-label={t("links.options", locale)} className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "mr-2 size-10 shrink-0 md:size-8")} disabled={deleting}>

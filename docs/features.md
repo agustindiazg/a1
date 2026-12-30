@@ -11,13 +11,14 @@
 
 - `POST /api/guest` creates a normal user with `is_guest = 1` and no password (`password_hash = ""`), so password login always fails for it. The session cookie is the only way in (30 days).
 - The `guest_` username prefix (and `guest.` / `guest-`) is reserved: sign-up and renames reject it.
+- Guests start without projects. Signing up creates an empty "My tasks".
 - Guests can share projects and be invited like anyone else.
 - Signing out of a guest account asks for confirmation, because the account can't be signed into again. Its first option is "Save account".
 - **Saving a guest account** (`POST /api/me/upgrade`, Settings › Account) sets a username, password and optional email on the same user row and clears `is_guest`, so its projects, tasks and shares stay.
 
 ## Project settings
 
-"Project settings" (project menu) has two groups. **For everyone:** name, one emoji icon and a color (both stored apart from the name), and who can invite (the owner picks "Any member" or "Only me"; switching to "Only me" replaces the invite link so old copies stop working). **Just for me:** how completed tasks show, mute, archive, push. The server uses `can` and `requireCan` to check each action against the project role, invite policy and token restrictions. Settings › Preferences also has "Open on start" (last project, Today, Upcoming or Assigned to me).
+"Project settings" (the button at the end of a project's header, or the project's menu in the sidebar) has two groups, then the actions for the whole project: copy as Markdown, leave and delete. **For everyone:** name, one emoji icon and a color (both stored apart from the name), a gradient cover for the top of its page, and who can invite (the owner picks "Any member" or "Only me"; switching to "Only me" replaces the invite link so old copies stop working). **Just for me:** how completed tasks show, mute, archive, push. The server uses `can` and `requireCan` to check each action against the project role, invite policy and token restrictions. Settings › Preferences also has "Open on start" (last project, Today, Upcoming or Assigned to me).
 
 ## Accounts and settings
 
@@ -31,7 +32,7 @@
 
 ## Data model
 
-Users belong to projects through `project_members`, including the default "My tasks" project.
+Users belong to projects through `project_members`, including the "My tasks" project created at sign-up.
 Projects have an owner. Tasks belong to a project and record who created and completed them. When an API token or MCP connection creates or completes a task, its name is kept too (`createdVia`, `completedVia`), so the task reads "Done by Claude" even though the agent acts as you. Reopening a task clears `completedVia`, and the web app shows a toast when an agent completes one of your tasks.
 Notes and links can also be private. See [the SQLite schema and migrations](../server/db.ts)
 and [the shared API types](../shared/types.ts) for the full model.
@@ -63,8 +64,8 @@ Use **Links** or **New link** in the desktop command palette, or **A1** in any i
 Pictures saved privately or in a project, with an optional caption and the page they came from. They follow the same rules as links: private ones are only yours, project ones are visible to members, project editors can caption, move or delete them, and deleted ones stay in the trash for 24 hours. The web and the iPhone, iPad and Mac apps have them.
 
 - **Storage:** the bytes live in a private Cloudflare R2 bucket, not in SQLite or its backups ([setup](../deploy/README.md#image-storage)). The app reserves an image (`POST /api/images`), uploads it straight to R2 with a signed URL that lasts 10 minutes, then calls `/complete`. The server reads back the size and first bytes, and only then shows the image to others. `GET /api/images/:id/file` checks access and redirects to a signed URL that works for up to an hour.
-- **Adding:** on iPhone and iPad, share a picture from any app to A1 (it takes images as well as links), or use **Nueva imagen** (Fotos, a file or the clipboard), also on the Mac. With a picture copied, the **+** on iPhone and iPad offers to paste it. On the web, choose a file, drop it or paste it in **Imágenes** (on a phone, with **Pegar imagen**). The app scales the picture down to about 2000 px, saves it as JPEG and leaves out its metadata, location included. Without a connection it isn't queued: the form stays open to try again.
-- **Where:** **Imágenes** (a grid, filtered by project), and a strip in each project and custom view. The Apple apps also have **Imágenes recientes** on Inicio, and it can be one of the two tabs you choose for the dock.
+- **Adding:** on iPhone and iPad, share a picture from any app to A1 (it takes images as well as links), or use **Nueva imagen** (Fotos, a file or the clipboard), also on the Mac and under **Imagen** in the **+**. With a picture copied, the **+** on iPhone and iPad offers to paste it. On the web, choose a file, drop it or paste it in **Imágenes** (on a phone, with **Pegar imagen**). The app scales the picture down to about 2000 px, saves it as JPEG and leaves out its metadata, location included. Without a connection it isn't queued: the form stays open to try again.
+- **Where:** **Imágenes** (a grid, filtered by project), and a strip in each project and custom view. **Ver todas** opens the strip into a grid. A picture opens full screen (a large sheet on the Mac), where you go through the ones you were looking at: swipe, or use the arrow keys or buttons on larger screens. **Detalles** opens over the picture to change its note, move it or delete it. On the Apple apps you can also zoom in (pinch or double tap), and pull down to close on iPhone and iPad. The Apple apps also have **Imágenes recientes** on Inicio, and it can be one of the two tabs you choose for the dock.
 - **Limits:** JPEG, PNG or WebP up to 4 MB, 500 MB per person (50 MB for guests) and 9 GB in total. Images in the trash count until they're purged.
 - **Cleanup:** a database trigger queues the bytes of every image that's gone for good, including those of deleted projects and accounts. An hourly job deletes them from R2.
 - **Agents:** `list_images`, `view_image` (returns the picture itself), `update_image`, `delete_image` and `restore_image`. Agents can't add images.

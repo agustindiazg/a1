@@ -921,9 +921,25 @@
     z-index: 30;
     margin-inline: 0;
     padding: calc(env(safe-area-inset-top) + 4px) 16px 8px;
-    background: linear-gradient(to bottom, var(--app-edge-fade) 0%, var(--app-edge-fade-mid) 74%, transparent 100%);
     pointer-events: none;
     touch-action: none;
+  }
+  /* The fade keeps content that scrolls beneath the bar from competing with its buttons. */
+  .ios-mobile-topbar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(to bottom, var(--app-edge-fade) 0%, var(--app-edge-fade-mid) 74%, transparent 100%);
+    transition: opacity 180ms ease;
+  }
+  /* Over a cover there is nothing to hide: the fade and the heavy shadows would only dirty its colors. */
+  .page-cover:not([data-passed]) + .task-view .ios-mobile-topbar {
+    --glass-shadow-far: rgba(0, 0, 0, 0.1);
+    --glass-shadow-near: rgba(0, 0, 0, 0.08);
+  }
+  .page-cover:not([data-passed]) + .task-view .ios-mobile-topbar::before {
+    opacity: 0;
   }
   .ios-mobile-topbar > * {
     pointer-events: auto;
@@ -1410,6 +1426,19 @@
   }
   html[data-nav-fallback="tab"] .task-view {
     animation: ios-tab-in 150ms ease-out both;
+  }
+}
+
+/* A project's or view's cover, full width above its page. On phones it runs up behind the floating bar. */
+.page-cover {
+  height: 150px;
+}
+.page-cover + .task-view {
+  padding-top: 16px;
+}
+@media (max-width: 767px) {
+  .page-cover {
+    height: calc(env(safe-area-inset-top) + 156px);
   }
 }
 

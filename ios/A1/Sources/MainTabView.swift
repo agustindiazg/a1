@@ -277,11 +277,13 @@ struct AppPresentations: ViewModifier {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   @State private var renameText = ""
+  @Namespace private var imageZoom
 
   func body(content: Content) -> some View {
     @Bindable var nav = nav
     content
       .hostsTagSheets()
+      .environment(\.imageZoom, imageZoom)
       // Above the bottom dock, so it never covers the back button or the top actions.
       .overlay(alignment: .bottom) {
         if FloatingSessionPill.needed(split: nav.split) {
@@ -302,7 +304,6 @@ struct AppPresentations: ViewModifier {
           case let .newLink(projectId): NewLinkSheet(initialProjectId: projectId)
           case let .link(id): LinkDetailSheet(linkId: id)
           case let .newImage(projectId): NewImageSheet(initialProjectId: projectId)
-          case let .image(id): ImageDetailSheet(imageId: id)
           case .newView: CustomViewSheet(viewId: nil)
           case let .editView(id): CustomViewSheet(viewId: id)
           case let .agent(target): AgentSheet(target: target)
@@ -312,6 +313,13 @@ struct AppPresentations: ViewModifier {
         .hostsTagSheets()
         .presentationSizing(.form) // iPad: a centered form, not a full page
       }
+      #if os(macOS)
+      .sheet(item: $nav.viewer) { ImageViewer(gallery: $0) }
+      #else
+      .fullScreenCover(item: $nav.viewer) { ImageViewer(gallery: $0).environment(\.imageZoom, imageZoom) }
+      #endif
+      // Something else to show (a session's notification was tapped): it can't open over the pictures.
+      .onChange(of: nav.sheet?.id) { _, id in if id != nil { nav.viewer = nil } }
       // An alert, not a confirmationDialog: since iOS 26 that one is a popover pointing at its source,
       // and from the app root it floats mid-screen with no Cancel button.
       .alert(confirmTitle, isPresented: confirmPresented, presenting: nav.confirm) { confirm in

@@ -1,4 +1,4 @@
-import { expect, newTaskBox, pageTitle, reload, sidebar, test } from "./support.ts";
+import { expect, pageTitle, reload, sidebar, test } from "./support.ts";
 
 test("sign up, sign out, reject a wrong password, sign in, and stay signed in after a reload", async ({ page, account }) => {
   await page.goto("/login");
@@ -23,10 +23,10 @@ test("sign up, sign out, reject a wrong password, sign in, and stay signed in af
   await page.getByLabel("Password", { exact: true }).fill(account.password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/projects\/\d+$/);
-  await expect(newTaskBox(page)).toBeVisible();
+  await expect(pageTitle(page)).toHaveText("My tasks");
 
   await reload(page);
-  await expect(newTaskBox(page)).toBeVisible();
+  await expect(pageTitle(page)).toHaveText("My tasks");
   await expect(page.getByText(account.username)).toBeVisible();
 });
 
@@ -36,7 +36,7 @@ test("sign-up rejects a password shorter than 8 characters", async ({ page, acco
   await page.getByLabel("Password", { exact: true }).fill("short");
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page).toHaveURL(/\/signup$/);
-  await expect(newTaskBox(page)).toHaveCount(0);
+  await expect(sidebar(page)).toHaveCount(0);
 });
 
 test("the landing page opens sign-in, Back returns to it, and it switches to Spanish", async ({ page }) => {

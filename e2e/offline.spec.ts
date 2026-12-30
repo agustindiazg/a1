@@ -1,4 +1,4 @@
-import { expect, newTaskBox, reload, taskCheckbox, test, waitUntilLive } from "./support.ts";
+import { expect, newTaskBox, openTaskBox, reload, taskCheckbox, test, waitUntilLive } from "./support.ts";
 
 test("a task created and checked offline syncs once with its server id after reconnecting", async ({
   signedInPage: page,
@@ -18,7 +18,7 @@ test("a task created and checked offline syncs once with its server id after rec
   await page.context().setOffline(true);
   try {
     await expect(status).toBeVisible();
-    await newTaskBox(page).fill("Pack charger");
+    await (await openTaskBox(page)).fill("Pack charger");
     await newTaskBox(page).press("Enter");
     await expect(status).toHaveText("Offline · 1");
     await taskCheckbox(page, "Pack charger").check();

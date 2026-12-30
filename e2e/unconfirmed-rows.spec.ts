@@ -1,7 +1,7 @@
 // Rows made on this device (a task or subtask just added) have a temporary id until the server answers.
 // These tests hold the server's answer back for a second and a half to act in that window.
 import type { Page } from "@playwright/test";
-import { expect, newTaskBox, reload, taskCheckbox, taskList, test, waitUntilLive } from "./support.ts";
+import { expect, newTaskBox, openTaskBox, reload, taskCheckbox, taskList, test, waitUntilLive } from "./support.ts";
 
 const SLOW_MS = 1500;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -29,7 +29,7 @@ const liveBadge = (page: Page) => page.getByRole("status").filter({ hasText: /Li
 
 test("a task whose answer is still on its way does not come back as a ghost after a reload", async ({ signedInPage: page }) => {
   await delayResponse(page, /\/api\/projects\/\d+\/tasks$/);
-  await newTaskBox(page).fill("Ghost me");
+  await (await openTaskBox(page)).fill("Ghost me");
   await newTaskBox(page).press("Enter");
   // (The server told this device about the task before answering, so the row may be listed twice for now.)
   await expect(taskCheckbox(page, "Ghost me").first()).toBeVisible();
@@ -46,7 +46,7 @@ test("a task whose answer is still on its way does not come back as a ghost afte
 
 test("checking a task before the server has confirmed it is sent once it is, with no offline badge", async ({ signedInPage: page }) => {
   await delayRequest(page, /\/api\/projects\/\d+\/tasks$/);
-  await newTaskBox(page).fill("Plan trip");
+  await (await openTaskBox(page)).fill("Plan trip");
   await newTaskBox(page).press("Enter");
   await taskCheckbox(page, "Plan trip").check();
   await expect(taskCheckbox(page, "Plan trip")).toBeChecked();
@@ -62,7 +62,7 @@ test("checking a task before the server has confirmed it is sent once it is, wit
 });
 
 test("a subtask checked before the server has confirmed it is saved, and completes its task", async ({ signedInPage: page }) => {
-  await newTaskBox(page).fill("Pack");
+  await (await openTaskBox(page)).fill("Pack");
   await newTaskBox(page).press("Enter");
   await expect(taskCheckbox(page, "Pack")).toHaveCount(1);
   await waitUntilLive(page);

@@ -8,7 +8,7 @@ import {
   EXPORT_FORMAT, GUEST_INACTIVE_DAYS,
   type AccountExport, type ApiToken, type DeletionPreview, type Project, type Snapshot, type Task,
 } from "../shared/types.ts";
-import { type Client, asToken, client, newAccount, PW, startServer, subscribe, type TestServer } from "./helpers.ts";
+import { type Client, asToken, client, newAccount, newGuest, PW, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 // A file database (not :memory:) so tests can check what's left on disk after a deletion.
 const dir = mkdtempSync(join(tmpdir(), "a1-lifecycle-"));
@@ -33,13 +33,6 @@ async function login(username: string) {
   const c = client(BASE);
   assert.equal((await c("POST", "/api/login", { username, password: PW })).status, 200);
   return c;
-}
-
-async function guest(base: string) {
-  const c = client(base);
-  assert.equal((await c("POST", "/api/guest")).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, projectId: body.projects[0]!.id, username: body.user.username };
 }
 
 async function newToken(c: Client, name = "cli") {
@@ -223,7 +216,7 @@ test("DELETE /api/me: wrong or missing password is 403 and keeps the account; gu
   assert.equal((await bearer(tok.secret, "GET", "/api/me/deletion-preview")).status, 403);
   assert.equal((await alice.c("GET", "/api/me")).status, 200);
 
-  const g = await guest(BASE);
+  const g = await newGuest(BASE);
   const del = await g.c("DELETE", "/api/me");
   assert.equal(del.status, 204);
   assert.equal((await g.c("GET", "/api/me")).status, 401);
@@ -293,10 +286,11 @@ test("inactive guests are cleaned up at startup; recent guests stay; their share
   let s = await startServer(file);
   try {
     const alice = await signup(s.base, "gc_alice");
-    const old = await guest(s.base);
-    const oldSolo = await guest(s.base);
-    const recent = await guest(s.base);
+    const old = await newGuest(s.base);
+    const oldSolo = await newGuest(s.base);
+    const recent = await newGuest(s.base);
     await old.c("POST", `/api/projects/${old.projectId}/members`, { userId: alice.id });
+    await old.c("POST", `/api/projects/${old.projectId}/tasks`, { title: "Left behind" });
     await s.stop();
 
     const longAgo = Date.now() - (GUEST_INACTIVE_DAYS + 1) * 864e5;
@@ -317,7 +311,7 @@ test("inactive guests are cleaned up at startup; recent guests stay; their share
     assert.ok(inherited, "the inactive guest's shared project stays");
     assert.equal(inherited.ownerId, alice.id);
     assert.deepEqual(inherited.members.map((m) => m.id), [alice.id]);
-    assert.ok(state.tasks.some((t) => t.projectId === old.projectId && t.createdBy === null), "welcome tasks stay, creator nulled");
+    assert.ok(state.tasks.some((t) => t.projectId === old.projectId && t.createdBy === null), "their tasks stay, creator nulled");
 
     const r = client(s.base);
     r.cookie = recent.c.cookie;

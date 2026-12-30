@@ -1,17 +1,15 @@
 import type { ReactNode } from "react";
-import { ChevronRightIcon } from "lucide-react";
 
 /** Body shared by note and link rows; the caller supplies its native button or anchor. */
 export const groupedEntryTargetClass = "flex min-h-[56px] w-full min-w-0 items-center gap-3 px-3 py-2 text-left";
 
-export function GroupedEntryContent({ icon, title, subtitle, tags, trailing, chevron = false }: {
+export function GroupedEntryContent({ icon, title, subtitle, tags, trailing }: {
   icon: ReactNode;
   title: string;
   subtitle?: string;
   /** A line under the subtitle (the item's tag pills). */
   tags?: ReactNode;
   trailing?: ReactNode;
-  chevron?: boolean;
 }) {
   return (
     <>
@@ -22,7 +20,6 @@ export function GroupedEntryContent({ icon, title, subtitle, tags, trailing, che
         {tags}
       </span>
       {trailing && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{trailing}</span>}
-      {chevron && <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/45 md:hidden" />}
     </>
   );
 }

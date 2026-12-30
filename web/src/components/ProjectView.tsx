@@ -1,19 +1,16 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type ClipboardEvent,
   type FocusEvent,
-  type FormEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
 } from "react";
-import { flushSync } from "react-dom";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
-import { Input } from "@ui-sdk/react/input";
 import {
   createMenuController,
   Menu,
@@ -24,60 +21,54 @@ import {
   MenuSub,
   MenuSubContent,
   MenuSubTrigger,
-  MenuTrigger,
 } from "@ui-sdk/react/menu";
 import {
-  BellIcon,
   CalendarIcon,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  ClockIcon,
-  EllipsisIcon,
   FileTextIcon,
   FlagIcon,
   FolderInputIcon,
-  MoreHorizontalIcon,
   PanelLeftOpenIcon,
   PanelRightIcon,
   PencilIcon,
-  PlusIcon,
-  RepeatIcon,
-  RotateCcwIcon,
+  SettingsIcon,
   ShareIcon,
   Trash2Icon,
   UserCheckIcon,
   UserPlusIcon,
   XIcon,
 } from "lucide-react";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toaster";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { DueDateDialog } from "@/components/DueDateDialog";
+import { ProjectTitle } from "@/components/ProjectTitle";
+import { AddMenu, EmptyProject } from "@/components/ProjectAdd";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
-import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
 import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
-import { ProjectImages } from "@/components/ImagesView";
+import { ProjectImages, useVisibleImages } from "@/components/ImagesView";
 import { ProjectLinks, useVisibleLinks } from "@/components/LinksView";
 import { ProjectNotes } from "@/components/NoteList";
+import { CoverIcon, PageCover } from "@/components/PageCover";
 import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
 import { TagFilterBanner } from "@/components/TagField";
 import { matchesTag, tagKey, uniqueTags } from "../../../shared/tags.ts";
+import { TaskComposer } from "@/components/TaskComposer";
 import { TaskItem } from "@/components/TaskItem";
-import { addDaysIso, formatDueDate, localTimezone, todayIso } from "@/lib/dates";
+import { addDaysIso, todayIso } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { projectColorVar } from "@/lib/project-style";
-import { useCanSplitDetail } from "@/lib/media";
-import { ensurePushSubscription } from "@/lib/push";
+import { useCanSplitDetail, useIsMobile } from "@/lib/media";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
 import { storageGet, storageSet } from "@/lib/storage";
 import { compareBySort } from "@/lib/task-sort";
 import { actions, completedModeOf, displayName, displayNameOf, getState, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import { parseQuickInput, type QuickTokenKind } from "../../../shared/quick-parse.ts";
 import type { CompletedMode, Project, ProjectSortMode, Task, TaskPriority } from "../../../shared/types.ts";
 
 const INLINE_DURATION = 24 * 60 * 60 * 1000;
@@ -87,17 +78,6 @@ const modeAnnouncement: Record<CompletedMode, string> = {
   inline: "Completed tasks: crossed out in place",
   hide: "Completed tasks: hidden",
 };
-
-/** Parse pasted multi-line text (plain projects, bullets, markdown checklists) into individual titles. */
-function parsePastedLines(raw: string): string[] {
-  if (!raw.includes("\n")) return [];
-  const items = raw
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^\s*(?:[-*•]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/, "").trim())
-    .filter(Boolean)
-    .map((line) => line.slice(0, 500));
-  return items.length >= 2 ? items.slice(0, 50) : [];
-}
 
 function positionForInsert(orderedDesc: Task[], draggedId: number, insertIndex: number): number {
   const rest = orderedDesc.filter((task) => task.id !== draggedId);
@@ -110,7 +90,7 @@ function positionForInsert(orderedDesc: Task[], draggedId: number, insertIndex: 
 }
 
 export function ProjectView({ project, onOpenProjects }: { project: Project; onOpenProjects: () => void }) {
-  const { projects, tasks, notes, user, onlineUsers, flashing, settling, density, smartCapture, status, pendingOps, selectedTaskId, quickActions } = useStore();
+  const { projects, tasks, notes, user, onlineUsers, flashing, settling, density, status, pendingOps, selectedTaskId, quickActions } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
   const canSplit = useCanSplitDetail(sidebarCollapsed);
@@ -118,21 +98,9 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   const mode = completedModeOf(project.id);
   const shared = project.members.length > 1;
   const compact = density === "compact";
-  const addInput = useRef<HTMLInputElement>(null);
-  const [mobileAddOpen, setMobileAddOpen] = useState(false);
+  const isMobile = useIsMobile();
+  const hasTasks = useMemo(() => [...tasks.values()].some((task) => task.projectId === project.id), [tasks, project.id]);
 
-  function startTask() {
-    const input = addInput.current;
-    // Phones hide the quick-add input until it is requested.
-    if (input && input.getClientRects().length === 0) {
-      flushSync(() => setMobileAddOpen(true));
-    }
-    addInput.current?.focus();
-  }
-
-  const [draft, setDraft] = useState("");
-  const [draftDue, setDraftDue] = useState<string | null>(null);
-  const [dismissedTokens, setDismissedTokens] = useState<ReadonlySet<QuickTokenKind>>(() => new Set());
   const sortKey = `projectSort:${project.id}`;
   const [sortMode, setSortMode] = useState<ProjectSortMode>(() => {
     const saved = storageGet(sortKey);
@@ -140,7 +108,13 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   });
   const [assigneeFilter, setAssigneeFilter] = useState<number | null>(null);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
-  const { links } = useVisibleLinks();
+  const startTask = useCallback(() => {
+    setTagFilter(null); // the new task may not have the tag
+    if (isMobile) setAssigneeFilter(null); // the phone's form doesn't assign it to the person filtered by
+    actions.setCaptureOpen(true);
+  }, [isMobile]);
+  const { links, failed: linksFailed } = useVisibleLinks();
+  const { images, failed: imagesFailed } = useVisibleImages();
   const projectLinks = useMemo(() => (links ?? []).filter((link) => link.projectId === project.id), [links, project.id]);
   const projectNotes = useMemo(() => [...notes.values()].filter((note) => note.projectId === project.id), [notes, project.id]);
   const filterTags = useMemo(() => uniqueTags([
@@ -148,6 +122,10 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
     ...projectNotes.flatMap((note) => note.tags ?? []),
     ...projectLinks.flatMap((link) => link.tags ?? []),
   ]).sort((a, b) => a.localeCompare(b, locale)), [tasks, projectNotes, projectLinks, project.id, locale]);
+  // Links and images load on their own: don't call the project empty before they arrive.
+  const isEmpty =
+    !hasTasks && projectNotes.length === 0 && projectLinks.length === 0 && (links !== null || linksFailed) &&
+    (images !== null || imagesFailed) && !images?.some((image) => image.projectId === project.id);
   const activeTag = tagFilter !== null && filterTags.some((tag) => tagKey(tag) === tagFilter) ? tagFilter : null;
   const shownNotes = projectNotes.filter((note) => matchesTag(note, activeTag));
   const shownLinks = projectLinks.filter((link) => matchesTag(link, activeTag));
@@ -184,7 +162,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   // Clear assignee filter if the filtered member leaves the project.
   const activeFilter = assigneeFilter !== null && project.members.some((m) => m.id === assigneeFilter) ? assigneeFilter : null;
 
-  // Keyboard shortcut: `n` or `c` focuses the "Add a task" input when not typing.
+  // Keyboard shortcut: `n` or `c` opens the new-task form when not typing.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const s = getState();
@@ -197,12 +175,12 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
       if (event.key === "n" || event.key === "c") {
         event.preventDefault();
-        addInput.current?.focus();
+        startTask();
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [startTask]);
 
   function changeSortMode(next: ProjectSortMode) {
     setSortMode(next);
@@ -247,25 +225,6 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
 
   const otherProjects = useMemo(() => [...projects.values()].filter((l) => l.id !== project.id), [projects, project.id]);
 
-  const parsedDraft = useMemo(
-    () =>
-      parseQuickInput(draft, {
-        members: project.members,
-        todayIso: todayIso(),
-        locale,
-        dismissed: dismissedTokens,
-        enableSmartTokens: smartCapture,
-      }),
-    [draft, project.members, locale, dismissedTokens, smartCapture],
-  );
-
-  // If the user is typing something already sitting in Completed (e.g. groceries), offer 1-tap restore.
-  const completedMatch = useMemo(() => {
-    const q = parsedDraft.title.toLowerCase();
-    if (!q) return null;
-    return done.find((task) => task.title.toLowerCase() === q) ?? null;
-  }, [parsedDraft.title, done]);
-
   const sharedSubtitle = useMemo(() => {
     if (!shared) return null;
     const peers = project.members.filter((m) => m.id !== user?.id);
@@ -285,53 +244,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
     setAnnouncement(modeAnnouncement[mode]);
   }, [mode]);
 
-  const focusFix = useFocusFixup(addInput);
-
-  async function addTask(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const parsed = parsedDraft;
-    if (!parsed.title) return;
-    const raw = draft;
-    const due = draftDue ?? parsed.dueDate;
-    const dueTime = due ? parsed.dueTime : null;
-    const reminderOffset = parsed.reminderOffsetMinutes ?? (dueTime ? 0 : null);
-    const dueTz = due && (dueTime || reminderOffset !== null) ? localTimezone() : null;
-    const reminders = due && reminderOffset !== null ? [{ offsetMinutes: reminderOffset }] : undefined;
-    const assignedTo = parsed.assignee?.id ?? activeFilter;
-    const priority = parsed.priority ?? 0;
-    const recurrence = parsed.recurrence;
-    if (reminders) void ensurePushSubscription().catch(() => {});
-    setDraft("");
-    setDraftDue(null);
-    setDismissedTokens(new Set());
-    const ok = await actions.addTask(project.id, parsed.title, {
-      dueDate: due,
-      dueTime,
-      dueTz,
-      priority,
-      recurrence,
-      reminders,
-      assignedTo,
-    });
-    // Restore the typed text if the request failed and the user hasn't started typing again.
-    if (!ok) {
-      setDraft((cur) => (cur === "" ? raw : cur));
-      setDraftDue((cur) => cur ?? due);
-    }
-  }
-
-  async function onPaste(event: ClipboardEvent<HTMLInputElement>) {
-    const raw = event.clipboardData.getData("text");
-    const items = parsePastedLines(raw);
-    if (items.length < 2) return;
-    event.preventDefault();
-    try {
-      const count = await actions.addTasksBulk(project.id, items);
-      toast.success(`Added ${count} tasks`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Couldn't add pasted tasks");
-    }
-  }
+  const focusFix = useFocusFixup();
 
   async function clearCompleted() {
     const count = [...tasks.values()].filter(task => task.projectId === project.id && task.done).length;
@@ -531,6 +444,8 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   );
 
   return (
+    <>
+    <PageCover cover={project.cover} onChange={(cover) => void actions.updateProject(project.id, { cover }).catch(() => {})} />
     <div
       className={cn(
         "task-view mx-auto flex w-full flex-col gap-4 px-4 pt-0 pb-6 md:gap-6",
@@ -549,10 +464,12 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         </button>
 
         <div className="ios-glass-cluster liquid-glass">
-          <SortMenu
-            value={sortMode} onChange={changeSortMode} iconOnly triggerClassName="ios-glass-icon-btn"
-            tags={filterTags} activeTag={activeTag} onTagChange={setTagFilter} tagPlace={project.id}
-          />
+          {(hasTasks || filterTags.length > 0) && (
+            <SortMenu
+              value={sortMode} onChange={changeSortMode} iconOnly triggerClassName="ios-glass-icon-btn" tagsOnly={!hasTasks}
+              tags={filterTags} activeTag={activeTag} onTagChange={setTagFilter} tagPlace={project.id}
+            />
+          )}
           <button
             type="button"
             className="ios-glass-icon-btn"
@@ -561,18 +478,17 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
           >
             <ShareIcon aria-hidden="true" />
           </button>
-          <Menu presentation="auto" onAction={(value) => void runProjectAction(project, value)}>
-            <MenuTrigger aria-label="Project options" className="ios-glass-icon-btn">
-              <EllipsisIcon aria-hidden="true" />
-            </MenuTrigger>
-            <MenuContent align="end" collisionPadding={8}>
-              <ProjectMenuItems project={project} />
-            </MenuContent>
-          </Menu>
+          <button
+            type="button" className="ios-glass-icon-btn" aria-label={t("projectSettings.title", locale)}
+            onClick={() => actions.openDialog("settings", project.id)}
+          >
+            <SettingsIcon aria-hidden="true" />
+          </button>
         </div>
       </div>
 
       <header className="flex flex-col gap-2">
+        {project.cover && project.icon && <CoverIcon icon={project.icon} />}
         {/* Title + desktop actions row */}
         <div className="flex items-center gap-2">
           {sidebarCollapsed && (
@@ -588,30 +504,27 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
               <PanelLeftOpenIcon />
             </Button>
           )}
-          <h1
-            tabIndex={-1}
-            data-list-heading
-            className="flex min-w-0 flex-1 items-center gap-2 text-2xl leading-tight font-semibold tracking-[-0.03em] outline-none md:text-2xl md:font-semibold md:tracking-[-0.025em]"
-          >
-            {(project.icon || project.color) && <ProjectGlyph project={project} size="lg" fallback={null} />}
-            <span className="truncate">{project.name}</span>
-          </h1>
+          <ProjectTitle project={project} />
 
           {/* Desktop-only header controls */}
           <div className="hidden items-center gap-2 md:flex">
-            <SortMenu value={sortMode} onChange={changeSortMode} tags={filterTags} activeTag={activeTag} onTagChange={setTagFilter} tagPlace={project.id} />
+            {(hasTasks || filterTags.length > 0) && (
+              <SortMenu
+                value={sortMode} onChange={changeSortMode} tagsOnly={!hasTasks}
+                tags={filterTags} activeTag={activeTag} onTagChange={setTagFilter} tagPlace={project.id}
+              />
+            )}
             <Button variant="outline" size="sm" onClick={() => actions.openDialog("share", project.id)}>
               <UserPlusIcon />
               <span>{t("project.share", locale)}</span>
             </Button>
-            <Menu presentation="auto" onAction={(value) => void runProjectAction(project, value)}>
-              <MenuTrigger aria-label="Project options" className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
-                <MoreHorizontalIcon />
-              </MenuTrigger>
-              <MenuContent align="end" collisionPadding={8}>
-                <ProjectMenuItems project={project} />
-              </MenuContent>
-            </Menu>
+            <AddMenu project={project} onTask={startTask} />
+            <Button
+              variant="ghost" size="icon-sm" aria-label={t("projectSettings.title", locale)} title={t("projectSettings.title", locale)}
+              onClick={() => actions.openDialog("settings", project.id)}
+            >
+              <SettingsIcon />
+            </Button>
           </div>
         </div>
 
@@ -679,164 +592,17 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
             <p role="status" className="py-6 text-center text-sm text-muted-foreground">{t("tags.empty", locale)}</p>
           ) : null}
         </div>
-      ) : (
+      ) : hasTasks ? (
       <section className="flex flex-col gap-2" aria-label={t("project.tasks", locale)}>
         <ProjectSectionHeader
           title={t("project.tasks", locale)}
           action={{ label: t("task.new", locale), onClick: startTask }}
         />
-        <div className="flex flex-col gap-4 md:gap-6">
-          {/* Inline composer: shown by default on desktop, and on phones when requested from the section header. */}
-          <div className={cn("flex-col gap-2 md:flex", mobileAddOpen ? "flex" : "hidden")}>
-            <form onSubmit={addTask} className="relative">
-              <PlusIcon
-                aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-              />
-              <Input
-                ref={addInput}
-                name="title"
-                value={draft}
-                onChange={(e) => {
-                  setDraft(e.currentTarget.value);
-                  if (dismissedTokens.size > 0) setDismissedTokens(new Set());
-                }}
-                onPaste={onPaste}
-                placeholder={shared ? t("task.addPlaceholderShared", locale) : t("task.addPlaceholder", locale)}
-                aria-label={t("task.new", locale)}
-                maxLength={500}
-                autoComplete="off"
-                className={cn(
-                  "h-10 w-full rounded-lg border-border/80 bg-[var(--app-canvas)] pl-8 pr-12 text-sm shadow-none transition-colors focus-visible:bg-background",
-                  draft.trim() && "pr-24",
-                )}
-              />
-              <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1">
-                <Menu
-                  onAction={(v) => {
-                    if (v === "today") setDraftDue(todayIso());
-                    else if (v === "tomorrow") setDraftDue(addDaysIso(1));
-                    else if (v === "next-week") setDraftDue(addDaysIso(7));
-                    else if (v === "clear") setDraftDue(null);
-                  }}
-                >
-                  <MenuTrigger
-                    aria-label={draftDue ? `${t("task.dueDate", locale)}: ${formatDueDate(draftDue, locale).label}` : t("task.dueDate", locale)}
-                    className={buttonVariants({
-                      variant: "ghost",
-                      size: "icon-sm",
-                      className: cn("size-7", draftDue ? "text-[var(--app-tint)]" : "text-muted-foreground"),
-                    })}
-                  >
-                    <CalendarIcon />
-                  </MenuTrigger>
-                  <MenuContent align="end" collisionPadding={8}>
-                    <MenuItem value="today">{t("task.dueToday", locale)}</MenuItem>
-                    <MenuItem value="tomorrow">{t("task.dueTomorrow", locale)}</MenuItem>
-                    <MenuItem value="next-week">{t("task.dueNextWeek", locale)}</MenuItem>
-                    {draftDue && (
-                      <>
-                        <MenuSeparator />
-                        <MenuItem value="clear">{t("task.dueClear", locale)}</MenuItem>
-                      </>
-                    )}
-                  </MenuContent>
-                </Menu>
-                {draft.trim() && (
-                  <Button type="submit" size="sm" className="h-7 px-3 text-xs">
-                    {t("task.add", locale)}
-                  </Button>
-                )}
-              </div>
-            </form>
-
-            {(draftDue || parsedDraft.tokens.length > 0) && (
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                {draftDue && (
-                  <span className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-3 py-1 text-foreground">
-                    <CalendarIcon aria-hidden="true" className="size-3" />
-                    {formatDueDate(draftDue, locale).label}
-                    <button
-                      type="button"
-                      aria-label={t("task.dueClear", locale)}
-                      onClick={() => setDraftDue(null)}
-                      className="ml-1 rounded hover:text-destructive"
-                    >
-                      <XIcon className="size-3" />
-                    </button>
-                  </span>
-                )}
-                {parsedDraft.tokens.map((tok) => {
-                  if (tok.kind === "date" && draftDue) return null;
-                  const Icon =
-                    tok.kind === "date"
-                      ? CalendarIcon
-                      : tok.kind === "time"
-                        ? ClockIcon
-                        : tok.kind === "reminder"
-                          ? BellIcon
-                          : tok.kind === "recurrence"
-                            ? RepeatIcon
-                            : tok.kind === "priority"
-                              ? FlagIcon
-                              : UserCheckIcon;
-                  const toneCls =
-                    tok.kind === "priority"
-                      ? parsedDraft.priority === 3
-                        ? "border-[var(--project-red)]/35 bg-[var(--project-red)]/10 text-[var(--project-red)]"
-                        : parsedDraft.priority === 2
-                          ? "border-[var(--project-orange)]/35 bg-[var(--project-orange)]/10 text-[var(--project-orange)]"
-                          : "border-[var(--project-blue)]/35 bg-[var(--project-blue)]/10 text-[var(--project-blue)]"
-                      : "border-border bg-muted/45 text-foreground";
-                  return (
-                    <span key={tok.kind} className={cn("inline-flex items-center gap-1 rounded-full border px-3 py-1 font-medium", toneCls)}>
-                      <Icon aria-hidden="true" className="size-3" />
-                      <span>{tok.label}</span>
-                      <button
-                        type="button"
-                        aria-label={`${t("task.clear", locale)} ${tok.raw}`}
-                        onClick={() => setDismissedTokens((cur) => new Set(cur).add(tok.kind))}
-                        className="ml-1 rounded opacity-70 hover:opacity-100"
-                      >
-                        <XIcon className="size-3" />
-                      </button>
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-
-            {completedMatch && (
-              <div className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
-                <span className="truncate">{tf("task.alreadyCompleted", { title: completedMatch.title }, locale)}</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 shrink-0 px-2 text-xs text-foreground"
-                  onClick={() => {
-                    actions.checkTask(completedMatch.id, false);
-                    setDraft("");
-                    addInput.current?.focus();
-                  }}
-                >
-                  <RotateCcwIcon className="size-3.5" />
-                  {t("task.restore", locale)}
-                </Button>
-              </div>
-            )}
-          </div>
-
           <div className="flex flex-col gap-6" {...focusFix}>
             {all.length === 0 ? (
-              <div className="flex flex-col items-center gap-1 py-12 text-center">
-                <p className="text-base font-medium text-foreground">
-                  {activeFilter !== null
-                    ? tf("people.noneAssigned", { name: displayNameOf(activeFilter, t("common.deletedUser", locale)) }, locale)
-                    : t("task.empty", locale)}
-                </p>
-                {activeFilter === null && <p className="text-sm text-muted-foreground">{t("task.emptyHint", locale)}</p>}
-              </div>
+              <p className="py-12 text-center text-base font-medium text-foreground">
+                {tf("people.noneAssigned", { name: displayNameOf(activeFilter, t("common.deletedUser", locale)) }, locale)}
+              </p>
             ) : (
               <>
                 {mainRows.length > 0 ? (
@@ -847,17 +613,21 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
                   <p className="py-6 text-center text-base text-muted-foreground">{t("task.allDone", locale)}</p>
                 )}
                 {done.length > 0 && (
-                  <CompletedSection open={expanded} onOpenChange={toggleCompleted} count={done.length} onClear={() => void clearCompleted()}>
+                  <CompletedSection
+                    open={expanded} onOpenChange={toggleCompleted} count={done.length}
+                    onUncheck={activeFilter === null ? () => void actions.uncheckAll(project.id) : undefined}
+                    onClear={() => void clearCompleted()}
+                  >
                     {done.map((task) => renderRow(task, done))}
                   </CompletedSection>
                 )}
               </>
             )}
           </div>
-
-        </div>
       </section>
-      )}
+      ) : isEmpty ? (
+        <EmptyProject project={project} onTask={startTask} />
+      ) : null}
 
       <Menu
         controller={taskMenu}
@@ -1017,12 +787,14 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         </MenuContent>
       </Menu>
 
+      {!isMobile && <TaskComposer project={project} defaultAssignee={activeFilter} />}
       <DueDateDialog task={dueDateTask} onClose={() => setDueDateTaskId(null)} />
 
       <p className="sr-only" aria-live="polite">
         {announcement}
       </p>
     </div>
+    </>
   );
 }
 
@@ -1047,11 +819,13 @@ function TaskCard({
 }
 
 function CompletedSection({
-  open, onOpenChange, count, onClear, children,
+  open, onOpenChange, count, onUncheck, onClear, children,
 }: {
   open: boolean;
   onOpenChange: (next: boolean) => void;
   count: number;
+  /** Reopens every completed task of the project, so it isn't offered while only some are shown. */
+  onUncheck?: () => void;
   onClear: () => void;
   children: ReactNode;
 }) {
@@ -1065,13 +839,12 @@ function CompletedSection({
             {t("task.completed", locale)} · {count}
           </span>
         </CollapsibleTrigger>
-        <button
-          type="button"
-          className="text-sm font-medium text-muted-foreground hover:text-destructive md:text-xs"
-          onClick={onClear}
-        >
-          {t("task.clear", locale)}
-        </button>
+        <div className="flex items-center gap-5 text-sm font-medium text-muted-foreground md:text-xs">
+          {onUncheck && (
+            <button type="button" className="py-1 hover:text-foreground" onClick={onUncheck}>{t("project.uncheckAll", locale)}</button>
+          )}
+          <button type="button" className="py-1 hover:text-destructive" onClick={onClear}>{t("task.clear", locale)}</button>
+        </div>
       </div>
       <CollapsiblePanel>
         <TaskCard label={t("task.completed", locale)} className="mt-2">
@@ -1086,10 +859,10 @@ type FocusedRow = { row: HTMLElement; project: HTMLElement; index: number };
 
 /**
  * When the focused task row leaves the DOM (checked into another section, hidden, removed by
- * someone else), focus the next row, else the previous one, else the "Add a task" input.
+ * someone else), focus the next row, else the previous one, else the project's heading.
  * Spread the returned handlers on the element around the task projects.
  */
-function useFocusFixup(fallback: RefObject<HTMLInputElement | null>) {
+function useFocusFixup() {
   const focused = useRef<FocusedRow | null>(null);
 
   useLayoutEffect(() => {
@@ -1098,7 +871,7 @@ function useFocusFixup(fallback: RefObject<HTMLInputElement | null>) {
     focused.current = null;
     if (document.activeElement && document.activeElement !== document.body) return;
     const rows = f.project.isConnected ? [...f.project.querySelectorAll<HTMLElement>(":scope > li[data-task-id]")] : [];
-    (rows[f.index] ?? rows[f.index - 1] ?? fallback.current)?.focus();
+    (rows[f.index] ?? rows[f.index - 1] ?? document.querySelector<HTMLElement>("[data-list-heading]"))?.focus();
   });
 
   return {

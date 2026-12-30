@@ -41,6 +41,21 @@ export async function readCopiedImage(): Promise<File | null> {
   return null;
 }
 
+export const imageFileUrl = (image: SavedImage) => `/api/images/${image.id}/file`;
+
+/**
+ * What a viewer opened on `ids` shows now: the pictures still there, in the order they had, so one added
+ * meanwhile doesn't move you. If the one you were on is gone, the next takes its place, or else the one before.
+ */
+export function gallery<T extends { id: number }>(ids: readonly number[], currentId: number, visible: readonly T[]): { images: T[]; current: T | null } {
+  const byId = new Map(visible.map((image) => [image.id, image]));
+  const present = (some: readonly number[]) => some.flatMap((id) => byId.get(id) ?? []);
+  const at = ids.indexOf(currentId);
+  const before = present(ids.slice(0, at));
+  const after = present(ids.slice(at));
+  return { images: [...before, ...after], current: after[0] ?? before.at(-1) ?? null };
+}
+
 /** Scales a picture down and redraws it as JPEG, which also leaves out its metadata (location included). */
 export async function prepareImage(file: Blob): Promise<PreparedImage> {
   const bitmap = await createImageBitmap(file).catch(() => {

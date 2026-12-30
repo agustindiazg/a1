@@ -46,7 +46,8 @@ export function NotesHomeView() {
   }, [notes, projects]);
 
   const searching = results !== null;
-  const searchNotes = (results ?? []).map((r) => notes.get(r.note.id) ?? r.note);
+  // From the store, so a note deleted from its row leaves the results too.
+  const searchNotes = (results ?? []).flatMap((r) => notes.get(r.note.id) ?? []);
   const snippets = new Map((results ?? []).map((r) => [r.note.id, r.snippet]));
 
   return (

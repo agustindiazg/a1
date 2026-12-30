@@ -3,6 +3,7 @@ import { BellIcon, CalendarIcon, ClockIcon, RepeatIcon, XIcon } from "lucide-rea
 import { DueCalendar } from "@/components/DueCalendar";
 import { Button } from "@/components/ui/button";
 import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
+import { NativeSelect } from "@/components/ui/native-select";
 import { addDaysIso, localTimezone, todayIso } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
 import { ensurePushSubscription } from "@/lib/push";
@@ -362,7 +363,7 @@ export function DueDateDialog({ task, onClose }: Props) {
                 onChange={(e) => setCustomInterval(Math.max(1, Number(e.currentTarget.value) || 1))}
                 className="h-8 w-16 rounded-md border bg-background px-2 text-center text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
-              <select
+              <NativeSelect
                 value={customFreq}
                 onChange={(e) => setCustomFreq(e.currentTarget.value as RecurrenceFreq)}
                 className="h-8 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -371,7 +372,7 @@ export function DueDateDialog({ task, onClose }: Props) {
                 <option value="weekly">{t("repeat.unitWeeks", locale)}</option>
                 <option value="monthly">{t("repeat.unitMonths", locale)}</option>
                 <option value="yearly">{t("repeat.unitYears", locale)}</option>
-              </select>
+              </NativeSelect>
             </div>
           )}
 

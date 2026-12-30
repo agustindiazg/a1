@@ -1,7 +1,7 @@
 // Shared helpers for end-to-end tests: start a real server, cookie-jar clients, SSE subscriptions.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import type { ServerEventName, ServerEvents, Snapshot } from "../shared/types.ts";
+import type { Me, Project, ServerEventName, ServerEvents, Snapshot } from "../shared/types.ts";
 
 export const PW = "password123";
 
@@ -68,6 +68,17 @@ export async function newAccount(base: string, username: string, userAgent?: str
   const project = body.projects[0];
   if (!project) throw new Error(`signup ${username}: no starter project`);
   return { c, id: body.user.id, username, projectId: project.id };
+}
+
+/** Starts a guest account, which has no projects, and creates its first one. */
+export async function newGuest(base: string) {
+  const c = client(base);
+  const res = await c("POST", "/api/guest");
+  if (res.status !== 200) throw new Error(`guest: ${res.status} ${JSON.stringify(res.body)}`);
+  const project = await c<Project>("POST", "/api/projects", { name: "Guest project" });
+  if (project.status !== 201) throw new Error(`guest project: ${project.status} ${JSON.stringify(project.body)}`);
+  const { body } = await c<Me>("GET", "/api/me");
+  return { c, id: body.id, projectId: project.body.id, username: body.username };
 }
 
 /** Raw fetch as an API token (JSON body when given). */

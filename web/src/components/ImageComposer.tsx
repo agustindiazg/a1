@@ -1,6 +1,6 @@
 import { useEffect, useState, type DragEvent, type FormEvent } from "react";
 import { ClipboardPasteIcon, ImagePlusIcon } from "lucide-react";
-import { ContainerPicker } from "@/components/LinksView";
+import { ContainerPicker, fieldClass } from "@/components/ContainerPicker";
 import { Button } from "@/components/ui/button";
 import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { toast } from "@/components/ui/toaster";
@@ -10,9 +10,6 @@ import { canPasteImage, imageFileIn, prepareImage, readCopiedImage, UnreadableIm
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { IMAGE_CAPTION_MAX } from "../../../shared/images.ts";
-
-export const fieldClass =
-  "w-full min-w-0 rounded-xl border border-input bg-[var(--app-surface)] px-3 py-2 text-base outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring md:rounded-lg md:text-sm";
 
 /** Accepts a picture dropped from the computer or another page; leaves other drags alone. */
 export function dropHandlers(onFile: (file: File) => void) {
@@ -31,12 +28,12 @@ export function dropHandlers(onFile: (file: File) => void) {
   };
 }
 
-export function NoteField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function NoteField({ value, onChange, onBlur }: { value: string; onChange: (value: string) => void; onBlur?: () => void }) {
   const locale = useLocale();
   return (
     <textarea
       className={cn(fieldClass, "resize-none")} rows={2} maxLength={IMAGE_CAPTION_MAX} value={value}
-      onChange={(event) => onChange(event.target.value)}
+      onChange={(event) => onChange(event.target.value)} onBlur={onBlur}
       placeholder={t("images.note", locale)} aria-label={t("images.note", locale)}
     />
   );
