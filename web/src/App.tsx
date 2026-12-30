@@ -7,6 +7,7 @@ import { SignedOutScreen } from "@/components/SignedOutScreen";
 import { CommandPalette } from "@/components/CommandPalette";
 import { JoinScreen } from "@/components/JoinScreen";
 import { ProjectsHomeView } from "@/components/ProjectsHomeView";
+import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { MobileCapture } from "@/components/MobileCapture";
 import { AddFab } from "@/components/ProjectAdd";
 import { ProjectView } from "@/components/ProjectView";
@@ -51,6 +52,7 @@ export function App() {
   const locale = useLocale();
   const isMobile = useIsMobile();
   const sidebarCollapsed = useSidebarCollapsed();
+  const [creatingProject, setCreatingProject] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -118,7 +120,7 @@ export function App() {
   const inProfileStack = view === "admin" || view === "profile" || view === "settings";
   const hasActiveProject = [...projects.values()].some((l) => !prefsOf(l.id).archived);
   const showMobileDock = view !== "note";
-  const mobileActionKind = inProfileStack ? "settings" : view === "notes" ? "note" : view === "links" ? "link" : view === "images" ? "image" : "task";
+  const mobileActionKind = inProfileStack ? "settings" : view === "notes" ? "note" : view === "links" ? "link" : view === "images" ? "image" : hasActiveProject ? "task" : "project";
 
   return (
     <>
@@ -253,20 +255,19 @@ export function App() {
                 {view === "project" && project ? <AddFab project={project} /> : (
                 <button
                   type="button"
-                  disabled={mobileActionKind === "task" && !hasActiveProject}
                   aria-label={
                     mobileActionKind === "settings"
                       ? t("settings.title", locale)
                       : mobileActionKind === "note"
                         ? t("notes.new", locale)
-                        : mobileActionKind === "link" ? t("links.new", locale) : mobileActionKind === "image" ? t("images.new", locale) : t("task.new", locale)
+                        : mobileActionKind === "link" ? t("links.new", locale) : mobileActionKind === "image" ? t("images.new", locale) : mobileActionKind === "project" ? t("nav.newProject", locale) : t("task.new", locale)
                   }
                   onClick={() =>
                     mobileActionKind === "settings"
                       ? actions.openSettings()
                       : mobileActionKind === "note"
                         ? void actions.createNote(null)
-                        : mobileActionKind === "link" ? actions.openLinkComposer() : mobileActionKind === "image" ? actions.openImageComposer() : actions.setCaptureOpen(true)
+                        : mobileActionKind === "link" ? actions.openLinkComposer() : mobileActionKind === "image" ? actions.openImageComposer() : mobileActionKind === "project" ? setCreatingProject(true) : actions.setCaptureOpen(true)
                   }
                   className="mobile-glass-fab liquid-glass"
                 >
@@ -286,6 +287,7 @@ export function App() {
       )}
       {isMobile && user && !onboardingOpen && <MobileCapture key={user.id} userId={user.id} />}
       <ProjectDialogs />
+      {user && <CreateProjectDialog open={creatingProject} onOpenChange={setCreatingProject} />}
       {user && <LinkComposerDialog />}
       {user && <ImageComposerDialog />}
       {!isMobile && <CommandPalette />}

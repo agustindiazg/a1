@@ -147,13 +147,13 @@ import Testing
     }
   }
 
-  @Test func guestSignInLoadsStarterTasks() async throws {
+  @Test func guestStartsWithoutProjects() async throws {
     let phone = device()
     try await phone.continueAsGuest()
     #expect(phone.phase == .ready)
     #expect(phone.me?.guest == true)
-    let inbox = try #require(phone.inboxProjectId)
-    #expect(phone.openTasks(in: inbox).count == 3)
+    #expect(phone.projects.isEmpty)
+    #expect(phone.inboxProjectId == nil)
     await phone.logout()
     #expect(phone.phase == .signedOut)
   }
@@ -268,6 +268,12 @@ import Testing
 
     let api = APIClient(baseURL: base, configuration: .ephemeral)
     try await api.guest()
+
+    // A new guest has no project to add to.
+    await #expect(throws: QuickAddError.noProjectAvailable) {
+      try await api.quickAddTask(title: "Sin proyecto")
+    }
+    _ = try await api.createProject(name: "My tasks")
 
     await #expect(throws: QuickAddError.emptyTitle) {
       try await api.quickAddTask(title: "   \n ")

@@ -169,8 +169,7 @@ test("guest accounts: one click, real user, can't be logged into with a password
   const { body: state } = await guest<Snapshot>("GET", "/api/state");
   assert.equal(state.user.guest, true);
   assert.match(state.user.username, /^guest_[0-9a-f]{8}$/);
-  assert.equal(state.projects[0]?.name, "My tasks");
-  assert.ok(state.tasks.length > 0, "guest starts with welcome tasks");
+  assert.deepEqual([state.projects, state.tasks], [[], []], "a guest starts from scratch");
 
   // Two guests never collide.
   const other = client();
@@ -187,8 +186,9 @@ test("guest accounts: one click, real user, can't be logged into with a password
   assert.equal((await anon("POST", "/api/signup", { username: "guest_12345678", password: "password123" })).status, 400);
 
   // Guests are normal users otherwise: they can be found and invited.
-  await guest("POST", `/api/projects/${state.projects[0].id}/members`, { username: otherName });
-  assert.equal((await other<Snapshot>("GET", "/api/state")).body.projects.length, 2);
+  const { body: shared } = await guest<Project>("POST", "/api/projects", { name: "Shared" });
+  await guest("POST", `/api/projects/${shared.id}/members`, { username: otherName });
+  assert.deepEqual((await other<Snapshot>("GET", "/api/state")).body.projects.map((p) => p.id), [shared.id]);
 
   // A regular account reports guest: false.
   const reg = client();

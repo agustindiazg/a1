@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { AVATAR_MAX_BYTES, type Project, type Me, type SessionInfo, type Snapshot, type Task, type UserSearchResponse } from "../shared/types.ts";
-import { client, newAccount, PW, startServer, subscribe, type TestServer } from "./helpers.ts";
+import { client, newAccount, newGuest, PW, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 let BASE = "";
@@ -20,12 +20,7 @@ async function login(username: string, password = PW, ua?: string) {
   return { c, status: r.status };
 }
 
-async function guest() {
-  const c = client(BASE);
-  assert.equal((await c("POST", "/api/guest")).status, 200);
-  const { body } = await c<Snapshot>("GET", "/api/state");
-  return { c, id: body.user.id, projectId: body.projects[0]!.id, username: body.user.username };
-}
+const guest = () => newGuest(BASE);
 
 const PNG = (extra = 16) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array<number>(extra).fill(7)]);
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);

@@ -10,7 +10,7 @@ import {
   type Snapshot,
   type TokenScope,
 } from "../shared/types.ts";
-import { type Client, client, newAccount, PW, startServer, subscribe, type TestServer } from "./helpers.ts";
+import { type Client, client, newAccount, newGuest, PW, startServer, subscribe, type TestServer } from "./helpers.ts";
 
 let srv: TestServer;
 let BASE = "";
@@ -671,9 +671,7 @@ test("MCP per-token write rate limit returns 429 with Retry-After while reads an
 });
 
 test("guest accounts can use MCP with their own API token", async () => {
-  const g = client(BASE);
-  assert.equal((await g("POST", "/api/guest")).status, 200);
-  const projectId = (await g<Snapshot>("GET", "/api/state")).body.projects[0]!.id;
+  const { c: g, projectId } = await newGuest(BASE);
   const tok = await createToken(g, "Cursor", TOKEN_SCOPE_PRESETS.tasks);
 
   const who = await callTool<{ user: { guest: boolean } }>(tok.secret, "whoami");
@@ -689,14 +687,11 @@ test("guest accounts can use MCP with their own API token", async () => {
 });
 
 test("a task completed over MCP records which connection completed it, until it is reopened", async () => {
-  const g = client(BASE);
-  assert.equal((await g("POST", "/api/guest")).status, 200);
-  const [project] = (await g<Snapshot>("GET", "/api/state")).body.projects;
-  assert.ok(project);
+  const { c: g, projectId } = await newGuest(BASE);
   const tok = await createToken(g, "Claude Code", TOKEN_SCOPE_PRESETS.tasks);
   type ViaTask = { id: number; done: boolean; completedVia: string | null };
 
-  const added = await callTool<{ tasks: ViaTask[] }>(tok.secret, "add_tasks", { projectId: project.id, tasks: [{ title: "Ship it" }] });
+  const added = await callTool<{ tasks: ViaTask[] }>(tok.secret, "add_tasks", { projectId, tasks: [{ title: "Ship it" }] });
   const [task] = added.data.tasks;
   assert.ok(task);
   assert.equal(task.completedVia, null);

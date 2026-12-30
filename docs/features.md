@@ -11,6 +11,7 @@
 
 - `POST /api/guest` creates a normal user with `is_guest = 1` and no password (`password_hash = ""`), so password login always fails for it. The session cookie is the only way in (30 days).
 - The `guest_` username prefix (and `guest.` / `guest-`) is reserved: sign-up and renames reject it.
+- Guests start without projects. Signing up creates an empty "My tasks".
 - Guests can share projects and be invited like anyone else.
 - Signing out of a guest account asks for confirmation, because the account can't be signed into again. Its first option is "Save account".
 - **Saving a guest account** (`POST /api/me/upgrade`, Settings › Account) sets a username, password and optional email on the same user row and clears `is_guest`, so its projects, tasks and shares stay.
@@ -31,7 +32,7 @@
 
 ## Data model
 
-Users belong to projects through `project_members`, including the default "My tasks" project.
+Users belong to projects through `project_members`, including the "My tasks" project created at sign-up.
 Projects have an owner. Tasks belong to a project and record who created and completed them. When an API token or MCP connection creates or completes a task, its name is kept too (`createdVia`, `completedVia`), so the task reads "Done by Claude" even though the agent acts as you. Reopening a task clears `completedVia`, and the web app shows a toast when an agent completes one of your tasks.
 Notes and links can also be private. See [the SQLite schema and migrations](../server/db.ts)
 and [the shared API types](../shared/types.ts) for the full model.

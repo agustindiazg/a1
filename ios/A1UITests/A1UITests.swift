@@ -39,7 +39,16 @@ final class A1UITests: XCTestCase {
     app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
   }
 
-  /// Signs in as a new guest and skips the welcome (covered by testGuestOnboardingSkip). Saving the
+  /// Signs in to a new account whose "My tasks" holds three tasks, in this order.
+  func signInWithStarterTasks() async throws {
+    // New tasks go on top, so the last one added comes first.
+    try await signInWithTasks([["title": "Share a project"], ["title": "Right-click (or long-press)"], ["title": "Check me off ✓"]], prefix: "start")
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    if let notNow = [app.buttons["Not Now"], springboard.buttons["Not Now"]].first(where: \.exists) { notNow.tap() }
+    waitFor(row("My tasks"))
+  }
+
+  /// Signs in as a new guest, skips the welcome (covered by testGuestOnboardingSkip) and creates "My tasks". Saving the
   /// account from the welcome isn't tested here: in the simulator, iOS's "strong password" AutoFill
   /// takes over the new-password field (see testLiveSyncFromAnotherDevice).
   func signInAsGuest() {
@@ -48,6 +57,18 @@ final class A1UITests: XCTestCase {
     app.buttons["onboarding.continue"].tap()
     waitFor(app.buttons["onboarding.skip"])
     app.buttons["onboarding.skip"].tap()
+    waitFor(row("Nuevo proyecto"))
+    row("Nuevo proyecto").tap()
+    let name = app.textFields["Nombre del proyecto"]
+    waitFor(name)
+    name.tap()
+    name.typeText("My tasks")
+    app.buttons["Crear proyecto"].tap()
+    XCTAssertTrue(name.waitForNonExistence(timeout: 5))
+    // Creating a project can open it: go back to Inicio on iPhone.
+    if UIDevice.current.userInterfaceIdiom != .pad, !row("Nuevo proyecto").waitForExistence(timeout: 2) {
+      app.navigationBars.buttons.element(boundBy: 0).tap()
+    }
     waitFor(row("My tasks"))
     Thread.sleep(forTimeInterval: 1) // let the sign-in transition settle before tapping rows
   }
@@ -250,9 +271,9 @@ final class A1UITests: XCTestCase {
   }
 
   /// "+" → "Nota": a quick note in the project on screen, then "Privada" when there's no project on screen.
-  func testNoteFromPlus() throws {
+  func testNoteFromPlus() async throws {
     try skipOnPad()
-    signInAsGuest()
+    try await signInWithStarterTasks()
 
     row("My tasks").tap()
     waitFor(row("Check me off ✓"))
@@ -279,9 +300,9 @@ final class A1UITests: XCTestCase {
     shot("32-capture-note-private")
   }
 
-  func testGuestFlow() throws {
+  func testGuestFlow() async throws {
     try skipOnPad()
-    signInAsGuest()
+    try await signInWithStarterTasks()
     shot("01-projects-home")
 
     row("My tasks").tap()
@@ -587,9 +608,9 @@ final class A1UITests: XCTestCase {
 
   /// "Abrir con agente" from the ✨ on the project's top bar: the agents to open, and copying the prompt instead.
   /// Opening an agent leaves the app, so the test stops at the sheet.
-  func testOpenWithAgent() throws {
+  func testOpenWithAgent() async throws {
     try skipOnPad()
-    signInAsGuest()
+    try await signInWithStarterTasks()
     row("My tasks").tap()
     waitFor(row("Check me off ✓"))
     waitFor(app.buttons["action.agent"])
@@ -609,9 +630,9 @@ final class A1UITests: XCTestCase {
   }
 
   /// Manual order: long-press a task and drag it to another place in the project.
-  func testReorderTasks() throws {
+  func testReorderTasks() async throws {
     try skipOnPad()
-    signInAsGuest()
+    try await signInWithStarterTasks()
     row("My tasks").tap()
     let titles = ["Check me off ✓", "Right-click (or long-press)", "Share a project"]
     for t in titles { waitFor(row(t)) }
@@ -623,7 +644,7 @@ final class A1UITests: XCTestCase {
     let last = row(before[2]), first = row(before[0])
     last.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
       .press(forDuration: 0.8, thenDragTo: first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
-    Thread.sleep(forTimeInterval: 1)
+    try await Task.sleep(for: .seconds(1))
     shot("reorder-02-after")
     let after = order()
     XCTAssertEqual(after, [before[2], before[0], before[1]])
@@ -633,14 +654,14 @@ final class A1UITests: XCTestCase {
     waitFor(row("My tasks"))
     row("My tasks").tap()
     for t in titles { waitFor(row(t)) }
-    Thread.sleep(forTimeInterval: 1)
+    try await Task.sleep(for: .seconds(1))
     XCTAssertEqual(order(), after)
   }
 
   /// Selection mode: pick two tasks, drag one of them and the other comes along; then the bar's Orden.
-  func testReorderSeveralTasks() throws {
+  func testReorderSeveralTasks() async throws {
     try skipOnPad()
-    signInAsGuest()
+    try await signInWithStarterTasks()
     row("My tasks").tap()
     let titles = ["Check me off ✓", "Right-click (or long-press)", "Share a project"]
     for t in titles { waitFor(row(t)) }
@@ -666,14 +687,14 @@ final class A1UITests: XCTestCase {
       forDuration: 0.5, thenDragTo: handle(before[0], dy: -row(before[0]).frame.height * 0.3),
       withVelocity: .slow, thenHoldForDuration: 0.5
     )
-    Thread.sleep(forTimeInterval: 1.5)
+    try await Task.sleep(for: .seconds(1.5))
     shot("multi-02-dragged")
     XCTAssertEqual(order(), [before[1], before[2], before[0]])
 
     // Orden ▸ Al final puts them back at the bottom, still picked.
     app.buttons["Orden"].tap()
     app.buttons["Al final"].tap()
-    Thread.sleep(forTimeInterval: 1)
+    try await Task.sleep(for: .seconds(1))
     XCTAssertEqual(order(), before)
     XCTAssertTrue(app.staticTexts["2 seleccionadas"].exists)
 
@@ -682,9 +703,9 @@ final class A1UITests: XCTestCase {
   }
 
   /// Selection mode's Tags: a new tag lands on every picked task; one only some have is offered to the rest.
-  func testTagSeveralTasks() throws {
+  func testTagSeveralTasks() async throws {
     try skipOnPad()
-    signInAsGuest()
+    try await signInWithStarterTasks()
     row("My tasks").tap()
     let titles = ["Check me off ✓", "Right-click (or long-press)", "Share a project"]
     for t in titles { waitFor(row(t)) }
@@ -752,7 +773,7 @@ final class A1UITests: XCTestCase {
     XCTAssertFalse(app.buttons["onboarding.save"].isEnabled, "nothing typed yet")
     shot("onboarding-2-claim")
     app.buttons["onboarding.skip"].tap()
-    waitFor(row("My tasks"))
+    waitFor(row("Nuevo proyecto"))
   }
 
   func testProfileTab() throws {
@@ -779,7 +800,7 @@ final class A1UITests: XCTestCase {
     shot("p-01-sidebar-today")
 
     row("My tasks").tap()
-    waitFor(row("Check me off ✓"))
+    waitFor(app.buttons["action.newTask"])
     shot("p-02-project")
 
     app.buttons["action.newTask"].tap()
@@ -1094,10 +1115,10 @@ final class A1UITests: XCTestCase {
   }
 
   /// The title offers tags once there are any. A task added with "+" stays in the filtered list.
-  func testProjectTagFilter() throws {
+  func testProjectTagFilter() async throws {
     let pad = UIDevice.current.userInterfaceIdiom == .pad
     if pad { XCUIDevice.shared.orientation = .landscapeLeft }
-    signInAsGuest()
+    try await signInWithStarterTasks()
     row("My tasks").tap()
     waitFor(row("Check me off ✓"))
     let filter = app.buttons["tags.filter"]
@@ -1163,9 +1184,9 @@ final class A1UITests: XCTestCase {
   /// "Nuevo tag…" from a task's sheet opens once and applies the tag. It used to drop and come back when
   /// the on-screen keyboard pushed the Tags row out of the task's form (its sheet hung from that row).
   /// The simulator here types with the Mac's keyboard, so this guards the flow rather than that exact case.
-  func testNewTagOpensOnce() throws {
+  func testNewTagOpensOnce() async throws {
     try skipOnPad()
-    signInAsGuest()
+    try await signInWithStarterTasks()
     row("My tasks").tap()
     waitFor(row("Check me off ✓"))
     row("Check me off ✓").tap()
@@ -1178,7 +1199,7 @@ final class A1UITests: XCTestCase {
     for i in 0..<20 {
       shot("newtag-\(String(format: "%02d", i))")
       if !app.navigationBars["Nuevo tag"].exists { missing.append(i) }
-      Thread.sleep(forTimeInterval: 0.1)
+      try await Task.sleep(for: .seconds(0.1))
     }
     let firstSeen = (0..<20).first { !missing.contains($0) } ?? 20
     XCTAssertTrue(missing.allSatisfy { $0 < firstSeen }, "Nuevo tag left the screen after opening: \(missing)")
