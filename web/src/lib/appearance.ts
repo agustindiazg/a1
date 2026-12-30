@@ -18,6 +18,28 @@ export function savedDensity(): Density {
   return storageGet(DENSITY_KEY) === "compact" ? "compact" : "comfortable";
 }
 
+let appThemeColors: Map<HTMLMetaElement, string> | null = null;
+
+function landingThemeColor(): string {
+  return getComputedStyle(document.documentElement).getPropertyValue("--landing-background").trim();
+}
+
+/** Give the browser chrome the landing's background, then put back the app's colors. */
+export function enterLandingTheme(): () => void {
+  const root = document.documentElement;
+  const metas = [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')];
+  const previous = new Map(metas.map((meta) => [meta, meta.content]));
+  appThemeColors = previous;
+  root.dataset["landing"] = "";
+  const color = landingThemeColor();
+  for (const meta of metas) meta.content = color;
+  return () => {
+    delete root.dataset["landing"];
+    for (const [meta, content] of previous) meta.content = content;
+    appThemeColors = null;
+  };
+}
+
 const desktopThemeColor = { light: "#ffffff", dark: "#161719" } as const;
 const mobileThemeColor = { light: "#f2f2f7", dark: "#000000" } as const;
 
@@ -38,7 +60,11 @@ export function applyTheme(theme: Theme): void {
   const colors = matchMedia("(max-width: 767px)").matches ? mobileThemeColor : desktopThemeColor;
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
     const scheme = meta.media.includes("dark") ? "dark" : "light";
-    meta.content = colors[theme === "system" ? scheme : theme];
+    const color = colors[theme === "system" ? scheme : theme];
+    if (appThemeColors) {
+      appThemeColors.set(meta, color);
+      meta.content = landingThemeColor();
+    } else meta.content = color;
   }
    getComputedStyle(root).color; // apply the new colors while transitions are off
   requestAnimationFrame(() => freeze.remove());

@@ -86,3 +86,40 @@ test("the four examples are interactive and make no account or project writes", 
   await expect(bbq.getByRole("button", { name: "Comprar hielo" })).toHaveAttribute("aria-pressed", "false");
   expect(writes).toEqual([]);
 });
+
+test("the landing colors the browser background and restores the app colors when leaving", async ({ page, account }) => {
+  await page.setViewportSize({ width: 393, height: 659 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const html = page.locator("html");
+  const body = page.locator("body");
+
+  await page.goto("/login");
+  await expect(page.getByLabel("Username")).toBeVisible();
+  const appBody = await body.evaluate((el) => el.ownerDocument.defaultView?.getComputedStyle(el).backgroundColor ?? "");
+  expect(appBody).not.toBe("");
+
+  async function expectColors(onLanding: boolean) {
+    const tan = "rgb(253, 247, 237)";
+    await expect(html).toHaveCSS("background-color", onLanding ? tan : "rgba(0, 0, 0, 0)");
+    await expect(body).toHaveCSS("background-color", onLanding ? tan : appBody);
+    await expect(html).toHaveCSS("color-scheme", onLanding ? "light" : "light dark");
+    await expect(page.locator('meta[name="theme-color"][media*="light"]')).toHaveAttribute("content", onLanding ? "#fdf7ed" : "#f2f2f7");
+    await expect(page.locator('meta[name="theme-color"][media*="dark"]')).toHaveAttribute("content", onLanding ? "#fdf7ed" : "#000000");
+  }
+
+  await page.goto("/");
+  await expect(page.locator(".landing")).toHaveCSS("background-color", "rgb(253, 247, 237)");
+  await expect(page.locator(".cover .surface")).toHaveCSS("background-color", "rgb(253, 247, 237)");
+  await expectColors(true);
+
+  await page.getByRole("navigation", { name: "Site" }).getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expectColors(false);
+  await page.goBack();
+  await expectColors(true);
+
+  expect((await page.request.post("/api/signup", { data: account })).status()).toBe(200);
+  await page.goto("/");
+  await expect(page.locator(".app-shell")).toBeVisible();
+  await expectColors(false);
+});

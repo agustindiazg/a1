@@ -22,6 +22,17 @@
   font-display: swap;
 }
 
+/* Safari tints its bars and overscroll from the document, not from the landing container. */
+html[data-landing] {
+  --landing-background: #fdf7ed;
+  background-color: var(--landing-background);
+  color-scheme: light !important;
+}
+html[data-landing] body {
+  background-color: var(--landing-background);
+  color-scheme: light;
+}
+
 .landing {
   --pic: url(/landing/lake.jpg);
   height: 100%;
@@ -30,7 +41,7 @@
   overflow-anchor: none;
   container: reader / size;
   color-scheme: light;
-  background: #fff6e1;
+  background: var(--landing-background);
   color: #311d1e;
   font:
     400 16px/1.25 DM,
@@ -476,7 +487,7 @@
   }
   /* Cover and postcards */
   .cover .surface {
-    background: #fff6e1;
+    background: var(--landing-background);
   }
   .cover .surface:before {
     content: "";
