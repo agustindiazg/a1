@@ -26,7 +26,7 @@ function useVisibleImages() {
   useEffect(() => {
     const controller = new AbortController();
     api<SavedImage[]>("GET", "/api/images", undefined, { signal: controller.signal })
-      .then((result) => { 
+      .then((result) => {
         if (controller.signal.aborted) return;
         setImages(result);
         setFailed(false);
