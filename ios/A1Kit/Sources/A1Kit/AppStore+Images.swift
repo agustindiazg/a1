@@ -53,14 +53,16 @@ extension AppStore {
 
   /// Moves an image to a project, or makes it private (`projectId` nil). A note you were editing goes in the same
   /// request, so the people there never see the one you replaced.
-  public func moveImage(_ id: ImageID, to projectId: ProjectID?, caption draft: String? = nil) {
-    guard let image = image(id), image.projectId != projectId else { return }
+  /// The task says whether the server accepted it. Nil: it was already there, and nothing was sent.
+  @discardableResult
+  public func moveImage(_ id: ImageID, to projectId: ProjectID?, caption draft: String? = nil) -> Task<Bool, Never>? {
+    guard let image = image(id), image.projectId != projectId else { return nil }
     let owner = projectId == nil ? me?.id : nil
     var patch = ImagePatch(projectId: .some(projectId))
     let note = draft.map(SavedImage.clippedCaption)
     let caption = note?.isEmpty == true ? nil : note
     if draft != nil { patch.caption = .some(caption) }
-    change(id, patch) {
+    return change(id, patch) {
       $0.projectId = projectId
       $0.ownerId = owner
       if draft != nil { $0.caption = caption }
@@ -68,19 +70,22 @@ extension AppStore {
   }
 
   /// Shows the change at once; if the server refuses it, the image goes back to how it was.
-  private func change(_ id: ImageID, _ patch: ImagePatch, _ edit: (inout SavedImage) -> Void) {
-    guard let i = images?.firstIndex(where: { $0.id == id }), let before = images?[i] else { return }
+  @discardableResult
+  private func change(_ id: ImageID, _ patch: ImagePatch, _ edit: (inout SavedImage) -> Void) -> Task<Bool, Never>? {
+    guard let i = images?.firstIndex(where: { $0.id == id }), let before = images?[i] else { return nil }
     if var edited = images?[i] {
       edit(&edited)
       images?[i] = edited
     }
-    Task {
+    return Task {
       do {
         replace(try await api.updateImage(id: id, patch))
+        return true
       } catch {
         replace(before)
         reloadImages() // someone else may have changed it meanwhile
         fail(error)
+        return false
       }
     }
   }

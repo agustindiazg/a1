@@ -68,6 +68,7 @@ export type PageApi = {
     snoozeReminder(reminderId: number, minutes?: number): Promise<void>;
     deleteTask(id: number): Promise<void>;
     restoreTask(id: number): Promise<void>;
+    openImageComposer(projectId: number | null, file: File | null): void;
   };
   getState(): State;
   shownToasts(): readonly ShownToast[];

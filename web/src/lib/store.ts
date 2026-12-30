@@ -867,6 +867,12 @@ function isSubtaskAnswer(res: unknown): res is SubtaskAnswer {
 /** The start view a cached snapshot applied, so the server's snapshot can correct it. */
 let startViewFromCache: StartView | null = null;
 
+/** Another account signed in from another tab: a half-filled form belongs to the previous one. */
+function formsFor(userId: number, s: State): Pick<State, "linkComposer" | "imageComposer"> {
+  const sameUser = s.user?.id === userId;
+  return { linkComposer: sameUser ? s.linkComposer : null, imageComposer: sameUser ? s.imageComposer : null };
+}
+
 function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {}): void {
   const entities = snapshotEntities(snap);
   const { projects } = entities;
@@ -901,6 +907,7 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
     return {
       phase: "ready",
       ...entities,
+      ...formsFor(snap.user.id, s),
       tasks,
       currentNoteId: route.kind === "note" ? route.noteId : s.currentNoteId,
       currentCustomViewId: route.kind === "custom-view" ? route.viewId : s.currentCustomViewId,

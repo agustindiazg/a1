@@ -20,7 +20,7 @@ function release(): void {
   else busy--;
 }
 
-function acquire(): Promise<boolean> {
+function acquire(res: Reader): Promise<boolean> {
   if (busy < MAX_AT_ONCE) {
     busy++;
     return Promise.resolve(true);
@@ -31,20 +31,25 @@ function acquire(): Promise<boolean> {
       clearTimeout(timer);
       resolve(granted);
     };
-    const timer = setTimeout(() => {
-      waiting.splice(waiting.indexOf(turn), 1);
-      resolve(false);
-    }, WAIT_MS);
+    const leave = () => {
+      const place = waiting.indexOf(turn);
+      if (place === -1) return; // already had its turn
+      waiting.splice(place, 1);
+      turn(false);
+    };
+    const timer = setTimeout(leave, WAIT_MS);
     waiting.push(turn);
+    res.once("close", leave); // a reader who left doesn't take a place in the queue
   });
 }
 
 /**
  * Runs `work`, which builds and sends a picture on `res`, when its turn comes. The turn ends when both the work is done
- * and `res` is closed: a dropped connection doesn't stop a download from storage. False: too busy, and nothing ran.
+ * and `res` is closed: a dropped connection doesn't stop a download from storage. False: too busy, or the reader
+ * left while waiting, and nothing ran.
  */
 export async function withPictureSlot(res: Reader, work: () => Promise<void>): Promise<boolean> {
-  if (!(await acquire())) return false;
+  if (!(await acquire(res))) return false;
   const closed = new Promise<void>((resolve) => {
     if (res.destroyed) resolve();
     else res.once("close", resolve);

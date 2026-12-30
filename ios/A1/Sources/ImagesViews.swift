@@ -481,6 +481,14 @@ struct ImageDetailSheet: View {
     .onDisappear { if caption != openedCaption { store.setImageCaption(imageId, caption) } }
   }
 
+  /// The note goes with the move, so closing doesn't send it again over what someone else wrote meanwhile.
+  private func move(_ image: SavedImage, to projectId: ProjectID?) {
+    let (saved, sent) = (openedCaption, caption)
+    guard let moved = store.moveImage(image.id, to: projectId, caption: sent == saved ? nil : sent) else { return }
+    openedCaption = sent
+    Task { if await !moved.value { openedCaption = saved } }
+  }
+
   private func form(_ image: SavedImage) -> some View {
     Form {
       Section {
@@ -500,7 +508,7 @@ struct ImageDetailSheet: View {
       Section {
         DestinationRow(title: "Guardada en", selection: Binding(
           get: { image.projectId },
-          set: { store.moveImage(image.id, to: $0, caption: caption == openedCaption ? nil : caption) }
+          set: { move(image, to: $0) }
         ))
         if let url = image.sourceUrl.flatMap(NoteLines.openableURL) {
           Button("Abrir \(image.sourceHost ?? "origen")", systemImage: "safari") { openURL(url) }

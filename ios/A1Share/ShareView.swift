@@ -29,6 +29,7 @@ struct ShareView: View {
           }
         }
     }
+    .interactiveDismissDisabled(model.phase == .saving)
   }
 
   @ViewBuilder private var content: some View {

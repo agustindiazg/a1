@@ -240,6 +240,23 @@ test("a picture's turn lasts until its work is done, even if the reader left", a
   assert.equal(most, 3);
 });
 
+test("a reader who leaves the queue frees their place in it", async () => {
+  const { withPictureSlot } = await import("../server/picture-slots.ts");
+  const reader = () => Object.assign(new EventEmitter(), { destroyed: false, destroy: () => undefined });
+  const active = Array.from({ length: 3 }, reader);
+  const running = active.map((res) => withPictureSlot(res, async () => undefined));
+  const left = Array.from({ length: 40 }, reader);
+  const gone = left.map((res) => withPictureSlot(res, async () => assert.fail("nobody is there to see it")));
+  assert.equal(await withPictureSlot(reader(), async () => undefined), false, "the queue is full");
+  for (const res of left) res.emit("close");
+  assert.deepEqual(new Set(await Promise.all(gone)), new Set([false]));
+  const late = reader();
+  const served = withPictureSlot(late, async () => void late.emit("close"));
+  for (const res of active) res.emit("close");
+  assert.equal(await served, true);
+  await Promise.all(running);
+});
+
 test("refuses bad input, and bytes that aren't what was announced", async () => {
   const { c } = await newAccount(server.base, "img_checks");
   const cases: [Record<string, unknown>, number][] = [

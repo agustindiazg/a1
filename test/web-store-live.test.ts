@@ -102,6 +102,22 @@ test("the active stream signs out on 401 and ignores an older in-flight refresh"
   assert.equal(world.inFlight.length, 0);
 });
 
+test("a form left open doesn't pass to another account that signed in from another tab", async () => {
+  const { world, api, page } = await livePage();
+  for (const [userId, kept] of [[1, true], [2, false]] as const) {
+    api.actions.openImageComposer(1, new File(["x"], "mine.png", { type: "image/png" }));
+    page.docEvents.dispatchEvent(new Event("visibilitychange"));
+    await world.settle();
+    const req = world.inFlight.find((sent) => sent.path === "/api/state");
+    assert.ok(req);
+    const snapshot = world.server.snapshot();
+    req.reply = { status: 200, body: { ...snapshot, user: { ...snapshot.user, id: userId } } };
+    await world.serveAll();
+    assert.equal(api.getState().user?.id, userId);
+    assert.equal(api.getState().imageComposer !== null, kept);
+  }
+});
+
 test("resuming during reconnect waits for offline writes before fetching the snapshot", async () => {
   const { world, api, page } = await livePage();
   await world.goOffline();

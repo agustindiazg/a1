@@ -108,6 +108,13 @@ test("saving a note doesn't undo a move made on another device", async ({ signed
   await page.request.patch(`/api/images/${image.id}`, { data: { projectId } });
   await listed;
   await expect(details.getByLabel("Save to")).toHaveValue(String(projectId)); // it says who will see the note
+  // A file dropped on the open image isn't for the page behind it.
+  await page.evaluate(`(() => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(["x"], "a.png", { type: "image/png" }));
+    document.querySelector("[role=dialog]").dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+  })()`);
+  await expect(page.getByRole("dialog", { name: "New image" })).toHaveCount(0);
   await details.getByLabel("Note (optional)").fill("Plan B");
   await details.getByRole("button", { name: "Save", exact: true }).click();
   await expect(main.getByRole("button", { name: "Plan B" })).toBeVisible();

@@ -583,6 +583,7 @@ final class Nav {
     selectedTaskId = nil; detailFocusField = nil
     sheet = nil
     capturePrefill = nil
+    pastedImage = nil
     projectTagFilters = [:]
     guestOnboarding = false
     admin = false

@@ -172,7 +172,12 @@ function ImageGrid({ images, strip = false }: { images: SavedImage[]; strip?: bo
         {/* Takes the rest of the last row, so a few pictures don't blow up to fill it. */}
         {!strip && <li aria-hidden="true" className="h-0 grow-[999]" />}
       </ul>
-      {open && <ImageDetails key={open.id} image={open} onClose={() => setOpenId(null)} />}
+      {open && (
+        // A file dropped on the open image isn't for the page behind it.
+        <div className="contents" {...dropHandlers(() => undefined)}>
+          <ImageDetails key={open.id} image={open} onClose={() => setOpenId(null)} />
+        </div>
+      )}
     </>
   );
 }
