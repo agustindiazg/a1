@@ -112,7 +112,7 @@ export function OAuthConsentScreen() {
     <div className="flex min-h-full items-center justify-center bg-[var(--app-bg)] p-4">
       <Card className="w-full max-w-md shadow-sm">
         {loading ? (
-          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+          <CardContent className="py-8 text-center text-sm text-muted-foreground">
             {t("common.loading", locale)}
           </CardContent>
         ) : !preview ? (
@@ -132,7 +132,7 @@ export function OAuthConsentScreen() {
           </>
         ) : (
           <>
-            <CardHeader className="gap-1.5">
+            <CardHeader className="gap-2">
               <div className="flex items-center gap-2">
                 <ShieldCheckIcon className="size-5 text-primary" />
                 <CardTitle className="text-lg">{tf("oauth.title", { name: preview.clientName }, locale)}</CardTitle>
@@ -142,7 +142,7 @@ export function OAuthConsentScreen() {
                 {tf("oauth.subtitle", { username: user?.username ?? "" }, locale)}
               </CardDescription>
               <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted-foreground">
-                <Badge variant="outline" className="font-mono text-[11px]">
+                <Badge variant="outline" className="font-mono text-xs">
                   {tf("oauth.redirectNote", { host: preview.redirectHost }, locale)}
                 </Badge>
                 {preview.clientUri && (
@@ -159,7 +159,7 @@ export function OAuthConsentScreen() {
               </div>
             </CardHeader>
 
-            <CardContent className="flex flex-col gap-5">
+            <CardContent className="flex flex-col gap-4">
               <div className="flex flex-col gap-2">
                 <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                   {t("oauth.permissions", locale)}
@@ -172,20 +172,20 @@ export function OAuthConsentScreen() {
                     return (
                       <label
                         key={scope}
-                        className="flex cursor-pointer items-start gap-3 px-3 py-2.5 text-sm has-disabled:cursor-default has-disabled:opacity-75"
+                        className="flex cursor-pointer items-start gap-3 px-3 py-2 text-sm has-disabled:cursor-default has-disabled:opacity-75"
                       >
                         <Checkbox
                           checked={checked}
                           disabled={locked}
                           onCheckedChange={(value) => setScopeChecked(scope, value === true)}
-                          className="mt-0.5 size-4 shrink-0 rounded-[0.25rem]"
+                          className="mt-1 size-4 shrink-0 rounded-[0.25rem]"
                         >
                           <CheckboxIndicator />
                         </Checkbox>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <span className="font-medium">{t(meta.label, locale)}</span>
-                            <Badge variant="secondary" className="font-mono text-[10px]">
+                            <Badge variant="secondary" className="font-mono text-xs">
                               {scope}
                             </Badge>
                           </div>
@@ -210,11 +210,11 @@ export function OAuthConsentScreen() {
                     </SegmentedControl>
                   </div>
                   {projectMode === "selected" && (
-                    <div className="flex flex-col gap-1.5">
+                    <div className="flex flex-col gap-2">
                       <p className="text-xs text-muted-foreground">{t("tokens.projectsSelectHint", locale)}</p>
                       <div className="max-h-40 divide-y overflow-y-auto rounded-lg border">
                         {allProjects.map((l) => (
-                          <label key={l.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm">
+                          <label key={l.id} className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm">
                             <Checkbox
                               checked={selectedProjectIds.has(l.id)}
                               onCheckedChange={(value) => setProjectChecked(l.id, value === true)}

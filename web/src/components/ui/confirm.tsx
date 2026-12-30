@@ -69,23 +69,23 @@ export function ConfirmDialog() {
       <Drawer side="bottom" open={open} onOpenChange={(next) => !next && settle(false)}>
         <DrawerBackdrop className="bg-black/35" />
         <DrawerContent className="ios-sheet ios-modal-sheet">
-          <div className="flex flex-col items-center pt-2.5 pb-1.5">
+          <div className="flex flex-col items-center pt-2 pb-1">
             <DrawerHandle aria-label={t("common.cancel", locale)} />
           </div>
-          <div className="flex flex-col gap-4 px-5 pt-2 pb-6">
-            <div className="flex flex-col gap-1.5 text-center">
-              <DrawerTitle className="text-[18px] font-semibold tracking-tight">{payload?.title}</DrawerTitle>
-              <DrawerDescription className="text-[14px] leading-relaxed text-muted-foreground">
+          <div className="flex flex-col gap-4 px-4 pt-2 pb-6">
+            <div className="flex flex-col gap-2 text-center">
+              <DrawerTitle className="text-lg font-semibold tracking-tight">{payload?.title}</DrawerTitle>
+              <DrawerDescription className="text-sm leading-relaxed text-muted-foreground">
                 {payload?.description}
               </DrawerDescription>
             </div>
-            <div className="flex flex-col gap-2.5 pt-1">
+            <div className="flex flex-col gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => settle(true)}
                 className={buttonVariants({
                   variant: payload?.destructive ? "destructive" : "default",
-                  className: "h-12 w-full rounded-2xl text-[16px] font-semibold",
+                  className: "h-12 w-full rounded-xl text-base font-semibold",
                 })}
               >
                 {payload?.action}
@@ -93,7 +93,7 @@ export function ConfirmDialog() {
               <DrawerClose
                 className={buttonVariants({
                   variant: "secondary",
-                  className: "h-12 w-full rounded-2xl text-[16px] font-medium",
+                  className: "h-12 w-full rounded-xl text-base font-medium",
                 })}
               >
                 {t("common.cancel", locale)}

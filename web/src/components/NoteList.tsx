@@ -1,4 +1,4 @@
-import { FileTextIcon } from "lucide-react";
+import { FileTextIcon, PlusIcon } from "lucide-react";
 import { GroupedCreateRow, GroupedEntryContent, groupedEntryTargetClass } from "@/components/GroupedEntry";
 import { formatRelativeTime } from "@/lib/dates";
 import { t, useLocale } from "@/lib/i18n";
@@ -78,8 +78,21 @@ export function ProjectNotes({ projectIds, tag = null }: { projectIds: readonly 
   if (inProject.length === 0 || projectIds.length === 0) return null;
   return (
     <section className="flex flex-col gap-2" aria-label={t("nav.notes", locale)}>
-      <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">{t("nav.notes", locale)}</h2>
-      <NoteList notes={inProject} onCreate={tag !== null ? undefined : () => void actions.createNote(projectIds[0]!)} />
+      <div className="flex items-center justify-between px-2 md:px-0">
+        <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{t("nav.notes", locale)}</h2>
+        {tag === null && (
+          <button
+            type="button"
+            aria-label={t("notes.new", locale)}
+            title={t("notes.new", locale)}
+            onClick={() => void actions.createNote(projectIds[0]!)}
+            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <PlusIcon aria-hidden="true" className="size-3.5" />
+          </button>
+        )}
+      </div>
+      <NoteList notes={inProject} />
     </section>
   );
 }

@@ -191,7 +191,7 @@ export function ApiTokensSection() {
   const now = Date.now();
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       <form onSubmit={onCreate} className="flex flex-col gap-4">
         <Field>
           <FieldLabel className="text-sm font-medium">{t("tokens.nameLabel", locale)}</FieldLabel>
@@ -233,13 +233,13 @@ export function ApiTokensSection() {
               </SegmentedControl>
             </div>
             {projectMode === "selected" && (
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-2">
                 <FieldDescription className="text-xs text-muted-foreground">
                   {t("tokens.projectsSelectHint", locale)}
                 </FieldDescription>
                 <div className="max-h-36 divide-y overflow-y-auto rounded-lg border">
                   {allProjects.map((l) => (
-                    <label key={l.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm">
+                    <label key={l.id} className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm">
                       <Checkbox
                         checked={selectedProjectIds.has(l.id)}
                         onCheckedChange={(value) => setProjectChecked(l.id, value === true)}
@@ -287,10 +287,10 @@ export function ApiTokensSection() {
         <div
           ref={secretBox}
           tabIndex={-1}
-          className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
+          className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <p className="font-medium text-foreground">{t("tokens.copyNow", locale)}</p>
-          <div className="flex items-center gap-2 rounded border bg-background px-2 py-1.5 font-mono">
+          <div className="flex items-center gap-2 rounded border bg-background px-2 py-1 font-mono">
             <span className="min-w-0 flex-1 truncate">{createdSecret}</span>
             <Button
               type="button"
@@ -302,32 +302,32 @@ export function ApiTokensSection() {
               <CopyIcon />
             </Button>
           </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <button
               type="button"
               onClick={() => void copy(claudeCodeSnippet, t("tokens.claudeCodeCopied"))}
-              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
+              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               {t("tokens.copyClaudeCode", locale)}
             </button>
             <button
               type="button"
               onClick={() => void copy(mcpSnippet, t("tokens.mcpCopied"))}
-              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
+              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               {t("tokens.copyMcp", locale)}
             </button>
             <button
               type="button"
               onClick={() => void copy(mcpReadonlySnippet, t("tokens.mcpReadonlyCopied"))}
-              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
+              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               {t("tokens.copyMcpReadonly", locale)}
             </button>
             <button
               type="button"
               onClick={() => void copy(curlSnippet, t("tokens.curlCopied"))}
-              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
+              className="rounded-sm text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               {t("tokens.copyCurl", locale)}
             </button>
@@ -351,7 +351,7 @@ export function ApiTokensSection() {
         {loading ? (
           <p className="py-4 text-center text-xs text-muted-foreground">{t("common.loading", locale)}</p>
         ) : tokens.length === 0 ? (
-          <p className="rounded-lg border border-dashed py-5 text-center text-xs text-muted-foreground">
+          <p className="rounded-lg border border-dashed py-4 text-center text-xs text-muted-foreground">
             {t("tokens.none", locale)}
           </p>
         ) : (
@@ -360,7 +360,7 @@ export function ApiTokensSection() {
               const expired = tok.expiresAt !== null && tok.expiresAt <= now;
               const projectLabel = formatProjectRestriction(tok.allowedProjectIds);
               return (
-                <li key={tok.id} className="flex items-start gap-3 px-3 py-2.5 text-sm">
+                <li key={tok.id} className="flex items-start gap-3 px-3 py-2 text-sm">
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex items-center gap-2">
                       <p className="truncate font-medium">{tok.name}</p>
@@ -382,14 +382,14 @@ export function ApiTokensSection() {
                           ? tf("tokens.expiredOn", { date: formatDate(tok.expiresAt) }, locale)
                           : tf("tokens.expiresOn", { date: formatDate(tok.expiresAt) }, locale)}
                     </p>
-                    <div className="flex flex-wrap gap-1 pt-0.5">
+                    <div className="flex flex-wrap gap-1 pt-1">
                       {tok.scopes.map((scope) => (
-                        <Badge key={scope} variant="secondary" className="font-mono text-[11px]">
+                        <Badge key={scope} variant="secondary" className="font-mono text-xs">
                           {scope}
                         </Badge>
                       ))}
                       {projectLabel && (
-                        <Badge variant="outline" className="text-[11px]">
+                        <Badge variant="outline" className="text-xs">
                           {projectLabel}
                         </Badge>
                       )}

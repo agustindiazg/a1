@@ -189,7 +189,7 @@ export function NoteView({ noteId }: { noteId: number }) {
 
   if (missing) {
     return (
-      <div className="mx-auto flex w-full max-w-[760px] flex-col items-center gap-4 px-4 py-20 text-center">
+      <div className="mx-auto flex w-full max-w-[760px] flex-col items-center gap-4 px-4 py-12 text-center">
         <p className="text-muted-foreground">{t("notes.notFound", locale)}</p>
         <Button variant="outline" onClick={() => actions.selectView("notes")}>
           {t("nav.notes", locale)}
@@ -274,7 +274,7 @@ export function NoteView({ noteId }: { noteId: number }) {
 
   return (
     <div className="flex w-full items-start">
-      <div className="task-view mx-auto flex w-full min-w-0 max-w-[820px] flex-col gap-3 px-4 pt-0 pb-6 md:px-10 md:py-8">
+      <div className="task-view mx-auto flex w-full min-w-0 max-w-[820px] flex-col gap-3 px-4 pt-0 pb-6 md:px-8 md:py-8">
         <div className="ios-mobile-topbar flex items-center justify-between gap-3 md:hidden">
           <button type="button" onClick={() => actions.selectView("notes")} className="ios-glass-pill liquid-glass">
             <ChevronLeftIcon aria-hidden="true" className="size-5 stroke-[2.15]" />
@@ -293,7 +293,7 @@ export function NoteView({ noteId }: { noteId: number }) {
           </div>
         </div>
 
-        <header className="flex flex-col gap-1.5">
+        <header className="flex flex-col gap-2">
           <div className="flex items-center gap-2">
             {sidebarCollapsed && (
               <Button
@@ -310,7 +310,7 @@ export function NoteView({ noteId }: { noteId: number }) {
             <button
               type="button"
               onClick={() => (project ? actions.selectProject(project.id) : actions.selectView("notes"))}
-              className="inline-flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground hover:text-foreground"
+              className="inline-flex min-w-0 items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
             >
               {project ? (
                 <>
@@ -325,7 +325,7 @@ export function NoteView({ noteId }: { noteId: number }) {
               )}
               <ChevronRightIcon aria-hidden="true" className="size-3.5 opacity-60" />
             </button>
-            <span className="ml-auto hidden text-[12px] text-muted-foreground md:inline" aria-live="polite">
+            <span className="ml-auto hidden text-xs text-muted-foreground md:inline" aria-live="polite">
               {t(STATUS_KEYS[status], locale)}
             </span>
             <NoteLinksButton count={linkGroups.count} open={linksOpen} onToggle={() => showLinks(!linksOpen)} className="hidden md:inline-flex" />
@@ -339,8 +339,8 @@ export function NoteView({ noteId }: { noteId: number }) {
             </Menu>
           </div>
 
-          <div className="flex items-start gap-2.5">
-            {shown?.icon && <NoteIcon note={shown} className="pt-1 text-[30px] md:text-[26px]" />}
+          <div className="flex items-start gap-2">
+            {shown?.icon && <NoteIcon note={shown} className="pt-1 text-2xl" />}
             <input
               id={`note-title-${noteId}`}
               value={title}
@@ -359,11 +359,11 @@ export function NoteView({ noteId }: { noteId: number }) {
               maxLength={200}
               placeholder={t("notes.untitled", locale)}
               aria-label={t("notes.untitled", locale)}
-              className="min-w-0 flex-1 bg-transparent text-[32px] leading-[1.15] font-bold tracking-[-0.03em] outline-none placeholder:text-muted-foreground/50 md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+              className="min-w-0 flex-1 bg-transparent text-2xl leading-tight font-semibold tracking-[-0.03em] outline-none placeholder:text-muted-foreground/50 md:text-2xl md:font-semibold md:tracking-[-0.025em]"
             />
           </div>
           {shown && (
-            <p className="text-[12.5px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {editedLine}
               <span className="md:hidden"> · {t(STATUS_KEYS[status], locale)}</span>
             </p>

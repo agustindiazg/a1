@@ -463,7 +463,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   const dueDateTask = dueDateTaskId !== null ? (tasks.get(dueDateTaskId) ?? null) : null;
 
   const memberAvatars = shared && (
-    <div className="flex items-center -space-x-1.5" role="group" aria-label="Filter by member">
+    <div className="flex items-center -space-x-2" role="group" aria-label="Filter by member">
       {project.members.slice(0, 5).map((m) => {
         const selected = activeFilter === m.id;
         const online = m.id !== user?.id && onlineUsers.has(m.id);
@@ -507,7 +507,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         <button
           type="button"
           onClick={() => actions.openDialog("share", project.id)}
-          className="inline-flex size-6 items-center justify-center rounded-full bg-muted text-[0.6875rem] font-medium text-muted-foreground ring-2 ring-[var(--app-canvas)] md:ring-background"
+          className="inline-flex size-6 items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground ring-2 ring-[var(--app-canvas)] md:ring-background"
           aria-label={`${project.members.length} members`}
         >
           +{project.members.length - 5}
@@ -519,8 +519,8 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   return (
     <div
       className={cn(
-        "task-view mx-auto flex w-full flex-col gap-5 px-4 pt-0 pb-6 md:gap-6",
-        splitOpen ? "max-w-none md:px-7 md:py-7" : "max-w-[960px] md:px-10 md:py-8",
+        "task-view mx-auto flex w-full flex-col gap-4 px-4 pt-0 pb-6 md:gap-6",
+        splitOpen ? "max-w-none md:px-6 md:py-6" : "max-w-[960px] md:px-8 md:py-8",
       )}
     >
       {/* Mobile iOS 26 fixed floating Liquid Glass top bar: < Projects on left, Share/Options + Create Task on right */}
@@ -560,7 +560,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
 
       <header className="flex flex-col gap-2">
         {/* Title + desktop actions row */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           {sidebarCollapsed && (
             <Button
               variant="ghost"
@@ -577,7 +577,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
           <h1
             tabIndex={-1}
             data-list-heading
-            className="flex min-w-0 flex-1 items-center gap-2.5 text-[32px] leading-[1.12] font-bold tracking-[-0.03em] outline-none md:text-[28px] md:font-semibold md:tracking-[-0.025em]"
+            className="flex min-w-0 flex-1 items-center gap-2 text-2xl leading-tight font-semibold tracking-[-0.03em] outline-none md:text-2xl md:font-semibold md:tracking-[-0.025em]"
           >
             {(project.icon || project.color) && <ProjectGlyph project={project} size="lg" fallback={null} />}
             <span className="truncate">{project.name}</span>
@@ -602,20 +602,20 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         </div>
 
         {project.description && (
-          <p className="max-w-2xl whitespace-pre-wrap text-[14px] leading-snug text-muted-foreground">
+          <p className="max-w-2xl whitespace-pre-wrap text-sm leading-snug text-muted-foreground">
             {project.description}
           </p>
         )}
 
         {/* Members & shared subtitle cleanly placed underneath the title */}
         {shared && (
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {memberAvatars}
             {sharedSubtitle && (
               <button
                 type="button"
                 onClick={() => actions.openDialog("share", project.id)}
-                className="inline-flex items-center gap-0.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground active:opacity-60"
+                className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground active:opacity-60"
               >
                 <span>{sharedSubtitle}</span>
                 <ChevronRightIcon aria-hidden="true" className="size-3.5 opacity-60 md:hidden" />
@@ -632,7 +632,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
       </header>
 
       {activeFilter !== null && (
-        <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--app-surface)] px-3.5 py-2 text-xs md:rounded-lg md:border md:bg-muted/40">
+        <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--app-surface)] px-3 py-2 text-xs md:rounded-lg md:border md:bg-muted/40">
           <span className="text-muted-foreground">
             {t("people.showingAssigned", locale)}{" "}
             <span className="font-medium text-foreground">{displayNameOf(activeFilter, t("common.deletedUser", locale))}</span>
@@ -657,7 +657,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         <div className="flex flex-col gap-3" {...focusFix}>
           {all.some((task) => matchesTag(task, activeTag)) ? (
             <section className="flex flex-col gap-2">
-              <h2 className="px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase md:px-0">{t("tags.tasks", locale)}</h2>
+              <h2 className="px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0">{t("tags.tasks", locale)}</h2>
               <TaskCard label={t("tags.tasks", locale)}>{all.filter((task) => matchesTag(task, activeTag)).map((task) => renderRow(task))}</TaskCard>
             </section>
           ) : !shownNotes.length && !shownLinks.length ? (
@@ -687,7 +687,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
             maxLength={500}
             autoComplete="off"
             className={cn(
-              "h-10 w-full rounded-lg border-border/80 bg-[var(--app-canvas)] pl-9 pr-12 text-sm shadow-none transition-colors focus-visible:bg-background",
+              "h-10 w-full rounded-lg border-border/80 bg-[var(--app-canvas)] pl-8 pr-12 text-sm shadow-none transition-colors focus-visible:bg-background",
               draft.trim() && "pr-24",
             )}
           />
@@ -723,7 +723,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
               </MenuContent>
             </Menu>
             {draft.trim() && (
-              <Button type="submit" size="sm" className="h-7 px-2.5 text-xs">
+              <Button type="submit" size="sm" className="h-7 px-3 text-xs">
                 {t("task.add", locale)}
               </Button>
             )}
@@ -731,16 +731,16 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         </form>
 
         {(draftDue || parsedDraft.tokens.length > 0) && (
-          <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             {draftDue && (
-              <span className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-2.5 py-0.5 text-foreground">
+              <span className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-3 py-1 text-foreground">
                 <CalendarIcon aria-hidden="true" className="size-3" />
                 {formatDueDate(draftDue, locale).label}
                 <button
                   type="button"
                   aria-label={t("task.dueClear", locale)}
                   onClick={() => setDraftDue(null)}
-                  className="ml-0.5 rounded hover:text-destructive"
+                  className="ml-1 rounded hover:text-destructive"
                 >
                   <XIcon className="size-3" />
                 </button>
@@ -769,14 +769,14 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
                       : "border-[var(--project-blue)]/35 bg-[var(--project-blue)]/10 text-[var(--project-blue)]"
                   : "border-border bg-muted/45 text-foreground";
               return (
-                <span key={tok.kind} className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium", toneCls)}>
+                <span key={tok.kind} className={cn("inline-flex items-center gap-1 rounded-full border px-3 py-1 font-medium", toneCls)}>
                   <Icon aria-hidden="true" className="size-3" />
                   <span>{tok.label}</span>
                   <button
                     type="button"
                     aria-label={`${t("task.clear", locale)} ${tok.raw}`}
                     onClick={() => setDismissedTokens((cur) => new Set(cur).add(tok.kind))}
-                    className="ml-0.5 rounded opacity-70 hover:opacity-100"
+                    className="ml-1 rounded opacity-70 hover:opacity-100"
                   >
                     <XIcon className="size-3" />
                   </button>
@@ -787,7 +787,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         )}
 
         {completedMatch && (
-          <div className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
             <span className="truncate">{tf("task.alreadyCompleted", { title: completedMatch.title }, locale)}</span>
             <Button
               type="button"
@@ -809,13 +809,13 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
 
       <div className="flex flex-col gap-6" {...focusFix}>
         {all.length === 0 ? (
-          <div className="flex flex-col items-center gap-1 py-16 text-center">
-            <p className="text-[16px] font-medium text-foreground">
+          <div className="flex flex-col items-center gap-1 py-12 text-center">
+            <p className="text-base font-medium text-foreground">
               {activeFilter !== null
                 ? tf("people.noneAssigned", { name: displayNameOf(activeFilter, t("common.deletedUser", locale)) }, locale)
                 : t("task.empty", locale)}
             </p>
-            {activeFilter === null && <p className="text-[14px] text-muted-foreground">{t("task.emptyHint", locale)}</p>}
+            {activeFilter === null && <p className="text-sm text-muted-foreground">{t("task.emptyHint", locale)}</p>}
           </div>
         ) : (
           <>
@@ -824,7 +824,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
                 {mainRows.map((task) => renderRow(task, mainRows))}
               </TaskCard>
             ) : (
-              <p className="py-6 text-center text-[15px] text-muted-foreground">{t("task.allDone", locale)}</p>
+              <p className="py-6 text-center text-base text-muted-foreground">{t("task.allDone", locale)}</p>
             )}
             {done.length > 0 && (
               <CompletedSection open={expanded} onOpenChange={toggleCompleted} count={done.length} onClear={() => void clearCompleted()}>
@@ -1037,7 +1037,7 @@ function CompletedSection({
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
       <div className="flex items-center justify-between gap-2 px-1 md:px-0">
-        <CollapsibleTrigger className="inline-flex items-center gap-1.5 py-1 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase hover:text-foreground">
+        <CollapsibleTrigger className="inline-flex items-center gap-2 py-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase hover:text-foreground">
           <ChevronRightIcon aria-hidden="true" className={cn("size-3.5 transition-transform", open && "rotate-90")} />
           <span>
             {t("task.completed", locale)} · {count}
@@ -1045,7 +1045,7 @@ function CompletedSection({
         </CollapsibleTrigger>
         <button
           type="button"
-          className="text-[13px] font-medium text-muted-foreground hover:text-destructive md:text-xs"
+          className="text-sm font-medium text-muted-foreground hover:text-destructive md:text-xs"
           onClick={onClear}
         >
           {t("task.clear", locale)}

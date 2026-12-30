@@ -66,7 +66,7 @@ export function TransferOwnerDialog({ project, open, onOpenChange, onClosed }: P
                 <li key={m.id}>
                   <label
                     className={cn(
-                      "flex cursor-pointer items-center gap-3 px-3.5 py-3 text-sm transition-colors hover:bg-muted/60 md:px-3 md:py-2.5",
+                      "flex cursor-pointer items-center gap-3 px-3 py-3 text-sm transition-colors hover:bg-muted/60 md:px-3 md:py-2",
                       checked && "bg-muted/70",
                     )}
                   >

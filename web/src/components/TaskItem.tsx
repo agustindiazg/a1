@@ -463,11 +463,11 @@ export function TaskItem({
           }
         }
         className={cn(
-          "task-row-foreground flex flex-col px-4 md:rounded-lg md:px-2.5",
+          "task-row-foreground flex flex-col px-4 md:rounded-lg md:px-3",
           !selected && "md:hover:bg-muted/45",
           selected && "task-row-selected",
           onSelect && !editing && "pointer-fine:cursor-pointer",
-          compact ? "py-2.5 md:py-2" : "py-3.5 md:py-2.5",
+          compact ? "py-2" : "py-3 md:py-2",
           hasDragSlot && "pointer-fine:md:pl-1",
           flashing && "bg-[var(--app-accent-soft)] duration-0",
         )}
@@ -480,7 +480,7 @@ export function TaskItem({
               aria-label={`Reorder "${task.title}"`}
               title="Drag to reorder (or Alt+↑/↓)"
               onPointerDown={onDragHandlePointerDown}
-              className="qa-sync mt-0.5 hidden size-5 shrink-0 touch-none cursor-grab items-center justify-center rounded text-muted-foreground/50 opacity-0 transition-opacity hover:text-foreground active:cursor-grabbing pointer-fine:flex pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100"
+              className="qa-sync mt-1 hidden size-5 shrink-0 touch-none cursor-grab items-center justify-center rounded text-muted-foreground/50 opacity-0 transition-opacity hover:text-foreground active:cursor-grabbing pointer-fine:flex pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100"
             >
               <GripVerticalIcon className="size-4" />
             </button>
@@ -496,7 +496,7 @@ export function TaskItem({
               onCheckedChange={(checked) => actions.checkTask(task.id, checked === true)}
               aria-label={prioLabel ? `${task.title} (${t("prio.label", locale)}: ${prioLabel})` : task.title}
               // Priority shows as the flag chip (or "!!!" on phones), not as a tinted checkbox.
-              className="size-5 rounded-full md:size-[18px] md:rounded-[5px]"
+              className="size-5 rounded-full md:size-[18px] md:rounded-sm"
             >
               <CheckboxIndicator />
             </Checkbox>
@@ -526,7 +526,7 @@ export function TaskItem({
                   if (!matchMedia("(pointer: coarse)").matches) onStartEdit();
                 }}
                 className={cn(
-                  "block w-full text-left text-[16px] leading-[1.35] font-[450] break-words md:text-[14.5px] md:leading-[1.45] md:font-normal",
+                  "block w-full text-left text-base leading-snug font-[450] break-words md:text-sm md:leading-normal md:font-normal",
                   onSelect ? "pointer-fine:cursor-pointer" : "pointer-fine:cursor-text",
                   task.done && "text-muted-foreground line-through",
                 )}
@@ -537,10 +537,10 @@ export function TaskItem({
                     aria-label={`${t("prio.label", locale)}: ${prioLabel}`}
                     title={`${t("prio.label", locale)}: ${prioLabel}`}
                     className={cn(
-                      "ml-1.5 inline-block text-[11px] font-bold tracking-tighter align-baseline",
-                      task.priority === 3 && "text-[var(--project-red)]",
-                      task.priority === 2 && "text-[var(--project-orange)]",
-                      task.priority === 1 && "text-[var(--project-blue)]",
+                      "ml-2 inline-block text-xs font-semibold tracking-tighter align-baseline",
+                      task.priority === 3 && "text-[var(--priority-3)]",
+                      task.priority === 2 && "text-[var(--priority-2)]",
+                      task.priority === 1 && "text-[var(--priority-1)]",
                     )}
                   >
                     {"!".repeat(task.priority)}
@@ -551,7 +551,7 @@ export function TaskItem({
             {!editing && (hasMetaLine || showQuickActions) && (
               <div
                 className={cn(
-                  "mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] leading-snug text-muted-foreground md:mt-0.5 md:text-[12px]",
+                  "mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm leading-snug text-muted-foreground md:mt-1 md:text-xs",
                   // A line that only holds the hover chips exists on desktop only (they never show on touch).
                   !hasMetaLine && "max-md:hidden pointer-coarse:hidden",
                 )}
@@ -567,7 +567,7 @@ export function TaskItem({
                       // On hover the action chips take over this line: they repeat the date, so this copy steps aside.
                       showQuickActions && "qa-hide-on-hover",
                       due?.tone === "overdue" && "font-medium text-destructive",
-                      due?.tone === "today" && "font-medium text-[var(--app-tint)]",
+                      due?.tone === "today" && "font-medium text-foreground",
                     )}
                   >
                     <CalendarIcon aria-hidden="true" className="size-3.5 md:size-3" />
@@ -582,7 +582,7 @@ export function TaskItem({
                     tabIndex={-1}
                     aria-expanded={subtasksExpanded}
                     onClick={() => setSubtasksExpanded((v) => !v)}
-                    className="inline-flex items-center gap-0.5 rounded-full border border-border/80 bg-muted/55 px-1.5 py-0.5 text-[11px] font-medium text-foreground/85 transition-colors hover:bg-muted"
+                    className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-muted/55 px-2 py-1 text-xs font-medium text-foreground/85 transition-colors hover:bg-muted"
                   >
                     {subtasksExpanded ? (
                       <ChevronDownIcon aria-hidden="true" className="size-3" />
@@ -642,7 +642,7 @@ export function TaskItem({
           <div
             data-slot="task-row-controls"
             className={cn(
-              "flex shrink-0 items-center gap-1.5 self-center",
+              "flex shrink-0 items-center gap-2 self-center",
               // Desktop hover controls: reserve the hover width so they never reflow the title; rest items sit right.
               deskControls && "md:pointer-fine:justify-end",
               deskControls && (deskAssign ? "md:pointer-fine:min-w-[96px]" : "md:pointer-fine:min-w-[62px]"),
@@ -671,7 +671,7 @@ export function TaskItem({
             )}
             <div
               className={cn(
-                "relative flex items-center gap-1.5 pointer-fine:size-7 pointer-fine:justify-center",
+                "relative flex items-center gap-2 pointer-fine:size-7 pointer-fine:justify-center",
                 // Only ⋯ lives here once the assignee moved out, so the slot collapses at rest.
                 deskControls && "qa-slot",
               )}
@@ -714,17 +714,17 @@ export function TaskItem({
           <ul
             aria-label={t("subtask.heading", locale)}
             className={cn(
-              "mt-2 ml-4 flex flex-col gap-1.5 border-l border-border/80 pl-3.5",
-              hasDragSlot && "pointer-fine:md:ml-9",
+              "mt-2 ml-4 flex flex-col gap-2 border-l border-border/80 pl-3",
+              hasDragSlot && "pointer-fine:md:ml-8",
             )}
           >
             {task.subtasks.map((sub) => (
-              <li key={sub.id} className="flex items-center gap-2 text-[13.5px] md:text-[13px]">
+              <li key={sub.id} className="flex items-center gap-2 text-sm">
                 <Checkbox
                   checked={sub.done}
                   onCheckedChange={(checked) => void actions.updateSubtask(task.id, sub.id, { done: checked === true })}
                   aria-label={sub.title}
-                  className="size-4 rounded-full md:size-3.5 md:rounded-[4px]"
+                  className="size-4 rounded-full md:size-3.5 md:rounded-sm"
                 >
                   <CheckboxIndicator />
                 </Checkbox>

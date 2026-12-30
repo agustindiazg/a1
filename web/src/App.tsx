@@ -138,12 +138,12 @@ export function App() {
 
           <div
             className={cn(
-              "app-workspace relative flex min-h-0 min-w-0 flex-1 overflow-hidden md:gap-2.5 md:p-2.5",
+              "app-workspace relative flex min-h-0 min-w-0 flex-1 overflow-hidden md:gap-2 md:p-3",
               !sidebarCollapsed && "md:pl-0",
             )}
           >
             {/* Desktop card chrome lives on this frame so page transitions only animate <main>'s contents. */}
-            <div className="app-main-frame flex min-h-0 min-w-0 flex-1 flex-col md:overflow-hidden md:rounded-2xl md:border md:border-[var(--app-pane-border)] md:bg-[var(--app-surface)] md:shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+            <div className="app-main-frame flex min-h-0 min-w-0 flex-1 flex-col md:overflow-hidden md:rounded-xl md:border md:border-[var(--app-pane-border)] md:bg-[var(--app-surface)] md:shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
               <main
                 ref={mainRef}
                 className="app-main relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain"

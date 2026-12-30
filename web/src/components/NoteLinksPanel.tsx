@@ -58,13 +58,13 @@ export function NoteLinksButton({
       onClick={onToggle}
       className={cn(
         buttonVariants({ variant: "ghost", size: "sm" }),
-        "inline-flex h-8 items-center justify-center gap-1.5 px-2 text-muted-foreground",
+        "inline-flex h-8 items-center justify-center gap-2 px-2 text-muted-foreground",
         open && "bg-muted text-foreground",
         className,
       )}
     >
       <LinkIcon aria-hidden="true" className="size-4" />
-      {count > 0 && <span className="text-[12.5px] tabular-nums">{count}</span>}
+      {count > 0 && <span className="text-xs tabular-nums">{count}</span>}
     </button>
   );
 }
@@ -88,7 +88,7 @@ function LinkRow({ url, title, onRemove }: { url: string; title: string | null; 
         target="_blank"
         rel="noopener noreferrer"
         title={url}
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-2 no-underline outline-offset-[-2px] md:py-1.5"
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 no-underline outline-offset-[-2px] md:py-1"
       >
         <span
           aria-hidden="true"
@@ -97,9 +97,9 @@ function LinkRow({ url, title, onRemove }: { url: string; title: string | null; 
           <LinkIcon className="size-3.5" />
         </span>
         <span className="flex min-w-0 flex-col">
-          <span className="truncate text-[14px] leading-snug text-foreground md:text-[13px]">{title ?? host}</span>
+          <span className="truncate text-sm leading-snug text-foreground md:text-sm">{title ?? host}</span>
           {title && title !== host && (
-            <span className="truncate text-[12px] leading-snug text-muted-foreground md:text-[11.5px]">{host}</span>
+            <span className="truncate text-xs leading-snug text-muted-foreground md:text-xs">{host}</span>
           )}
         </span>
       </a>
@@ -117,7 +117,7 @@ function LinkRow({ url, title, onRemove }: { url: string; title: string | null; 
   );
 }
 
-const sectionHeading = "px-2 text-[11.5px] font-semibold tracking-wide text-muted-foreground uppercase";
+const sectionHeading = "px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase";
 
 /** One field: paste an address, press Enter, and it's saved with the note. */
 function AddLinkForm({ noteId }: { noteId: number }) {
@@ -145,7 +145,7 @@ function AddLinkForm({ noteId }: { noteId: number }) {
   }
 
   return (
-    <form onSubmit={(event) => void add(event)} className="flex flex-col gap-1.5 px-2">
+    <form onSubmit={(event) => void add(event)} className="flex flex-col gap-2 px-2">
       <div className="flex h-10 items-center gap-1 rounded-lg border border-input bg-background pr-1 pl-3 focus-within:border-ring md:h-9">
         <input
           value={draft}
@@ -158,7 +158,7 @@ function AddLinkForm({ noteId }: { noteId: number }) {
           maxLength={4096}
           placeholder={t("noteLinks.add", locale)}
           aria-label={t("noteLinks.add", locale)}
-          className="h-full min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-muted-foreground md:text-[13px]"
+          className="h-full min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm"
         />
         <Button
           type="submit"
@@ -209,7 +209,7 @@ function NoteLinksContent({ noteId, groups, failed }: { noteId: number; groups: 
       <AddLinkForm noteId={noteId} />
 
       {failed && (
-        <p role="status" className="px-2 text-[13px] leading-snug text-muted-foreground">
+        <p role="status" className="px-2 text-sm leading-snug text-muted-foreground">
           {t("links.loadError", locale)}{" "}
           <button type="button" className="underline" onClick={() => actions.invalidateLinks()}>
             {t("links.retry", locale)}
@@ -218,7 +218,7 @@ function NoteLinksContent({ noteId, groups, failed }: { noteId: number; groups: 
       )}
 
       {groups.count === 0 && !failed && (
-        <p className="px-2 text-[13px] leading-snug text-muted-foreground">{t("noteLinks.empty", locale)}</p>
+        <p className="px-2 text-sm leading-snug text-muted-foreground">{t("noteLinks.empty", locale)}</p>
       )}
 
       {groups.saved.length > 0 && (
@@ -279,10 +279,10 @@ export function NoteLinksPanel({ noteId, groups, failed, open, onOpenChange }: P
       <Drawer side="bottom" open={open} onOpenChange={onOpenChange}>
         <DrawerBackdrop className="bg-black/35" />
         <DrawerContent className="ios-sheet max-h-[80dvh]">
-          <div className="flex shrink-0 flex-col items-center pt-2.5 pb-1.5">
+          <div className="flex shrink-0 flex-col items-center pt-2 pb-1">
             <DrawerHandle aria-label={t("noteLinks.close", locale)} />
           </div>
-          <DrawerTitle className="shrink-0 px-5 pt-1 pb-3 text-[20px] leading-snug font-bold tracking-[-0.02em]">
+          <DrawerTitle className="shrink-0 px-4 pt-1 pb-3 text-lg leading-snug font-semibold tracking-[-0.02em]">
             {t("noteLinks.title", locale)}
           </DrawerTitle>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-3 pb-6">
@@ -298,7 +298,7 @@ export function NoteLinksPanel({ noteId, groups, failed, open, onOpenChange }: P
   const body = (
     <>
       <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3 pb-2">
-        <h2 className="text-[13px] font-semibold">{t("noteLinks.title", locale)}</h2>
+        <h2 className="text-sm font-semibold">{t("noteLinks.title", locale)}</h2>
         <Button
           variant="ghost"
           size="icon-sm"
@@ -319,7 +319,7 @@ export function NoteLinksPanel({ noteId, groups, failed, open, onOpenChange }: P
       <aside
         aria-label={t("noteLinks.title", locale)}
         data-note-links="split"
-        className="sticky top-8 mt-8 mr-6 flex max-h-[calc(100dvh-6rem)] w-[288px] shrink-0 flex-col self-start overflow-hidden rounded-2xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.03)]"
+        className="sticky top-8 mt-8 mr-6 flex max-h-[calc(100dvh-6rem)] w-[288px] shrink-0 flex-col self-start overflow-hidden rounded-xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.03)]"
       >
         {body}
       </aside>
@@ -332,7 +332,7 @@ export function NoteLinksPanel({ noteId, groups, failed, open, onOpenChange }: P
       <aside
         aria-label={t("noteLinks.title", locale)}
         data-note-links="overlay"
-        className="fixed top-2.5 right-2.5 bottom-2.5 z-40 flex w-[min(340px,calc(100vw-28px))] flex-col overflow-hidden rounded-2xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] shadow-2xl"
+        className="fixed top-2.5 right-2.5 bottom-2.5 z-40 flex w-[min(340px,calc(100vw-28px))] flex-col overflow-hidden rounded-xl border border-[var(--app-pane-border)] bg-[var(--app-surface)] shadow-2xl"
       >
         {body}
       </aside>

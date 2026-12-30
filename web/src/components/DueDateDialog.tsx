@@ -168,8 +168,8 @@ export function DueDateDialog({ task, onClose }: Props) {
     >
       <form key={task?.id ?? "none"} onSubmit={onSubmit} className="flex flex-col gap-4">
         {/* Quick day presets + calendar input */}
-        <div className="flex flex-col gap-2.5">
-          <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               size="sm"
@@ -256,9 +256,9 @@ export function DueDateDialog({ task, onClose }: Props) {
               <BellIcon aria-hidden="true" className="size-4 text-muted-foreground" />
               <span>{t("reminder.label", locale)}</span>
             </span>
-            <span className="text-[11.5px] text-muted-foreground">{t("reminder.personalHint", locale)}</span>
+            <span className="text-xs text-muted-foreground">{t("reminder.personalHint", locale)}</span>
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-2">
             {(
               [
                 { value: null, label: t("reminder.none", locale) },
@@ -274,7 +274,7 @@ export function DueDateDialog({ task, onClose }: Props) {
                 aria-pressed={reminderOffset === opt.value}
                 onClick={() => selectReminder(opt.value)}
                 className={cn(
-                  "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                  "rounded-lg border px-3 py-1 text-xs font-medium transition-colors",
                   reminderOffset === opt.value
                     ? "border-[var(--app-tint)] bg-[var(--app-tint)] text-[var(--app-tint-foreground)]"
                     : "border-border bg-muted/45 text-foreground hover:bg-muted",
@@ -287,20 +287,20 @@ export function DueDateDialog({ task, onClose }: Props) {
         </div>
 
         {/* Recurrence */}
-        <div className="flex flex-col gap-2.5 border-t border-border/70 pt-3">
+        <div className="flex flex-col gap-2 border-t border-border/70 pt-3">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
               <RepeatIcon aria-hidden="true" className="size-4 text-muted-foreground" />
               <span>{t("repeat.label", locale)}</span>
             </span>
             {repeatPreset !== "none" && (
-              <div className="inline-flex rounded-lg border bg-muted/50 p-0.5 text-[11px]" role="group">
+              <div className="inline-flex rounded-lg border bg-muted/50 p-1 text-xs" role="group">
                 <button
                   type="button"
                   aria-pressed={repeatMode === "schedule"}
                   onClick={() => setRepeatMode("schedule")}
                   className={cn(
-                    "rounded-md px-2 py-0.5 font-medium transition-colors",
+                    "rounded-md px-2 py-1 font-medium transition-colors",
                     repeatMode === "schedule" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground",
                   )}
                 >
@@ -311,7 +311,7 @@ export function DueDateDialog({ task, onClose }: Props) {
                   aria-pressed={repeatMode === "completion"}
                   onClick={() => setRepeatMode("completion")}
                   className={cn(
-                    "rounded-md px-2 py-0.5 font-medium transition-colors",
+                    "rounded-md px-2 py-1 font-medium transition-colors",
                     repeatMode === "completion" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground",
                   )}
                 >
@@ -321,7 +321,7 @@ export function DueDateDialog({ task, onClose }: Props) {
             )}
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-2">
             {(
               [
                 ["none", t("repeat.none", locale)],
@@ -340,7 +340,7 @@ export function DueDateDialog({ task, onClose }: Props) {
                 aria-pressed={repeatPreset === key}
                 onClick={() => selectRepeat(key)}
                 className={cn(
-                  "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                  "rounded-lg border px-3 py-1 text-xs font-medium transition-colors",
                   repeatPreset === key
                     ? "border-[var(--app-tint)] bg-[var(--app-tint)] text-[var(--app-tint-foreground)]"
                     : "border-border bg-muted/45 text-foreground hover:bg-muted",
@@ -376,7 +376,7 @@ export function DueDateDialog({ task, onClose }: Props) {
           )}
 
           {showWeekdays && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2">
               {WEEKDAYS_MON_FIRST.map((w) => {
                 const active = weekdays.includes(w.dow);
                 return (

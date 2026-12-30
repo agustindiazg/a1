@@ -263,9 +263,9 @@ export function ShareDialog({ project, open, onOpenChange, onClosed }: Props) {
   const body = (
     <>
       {!canInvite ? (
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-2">
           <h3 className="text-sm font-medium">{t("share.invitePeople", locale)}</h3>
-          <div role="note" className="flex flex-col gap-0.5 rounded-xl border border-dashed px-3 py-2.5">
+          <div role="note" className="flex flex-col gap-1 rounded-xl border border-dashed px-3 py-2">
             <p className="text-sm">{tf("share.onlyOwner", { name: owner ? `@${owner.username}` : t("common.deletedUser", locale) }, locale)}</p>
             <p className="text-xs text-muted-foreground">{t("share.onlyOwnerHint", locale)}</p>
           </div>
@@ -293,7 +293,7 @@ export function ShareDialog({ project, open, onOpenChange, onClosed }: Props) {
           autoHighlight
           presentation="auto"
         >
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             <ComboboxLabel className="text-sm font-medium">{t("share.invitePeople", locale)}</ComboboxLabel>
             <div ref={searchBox} className="relative">
               <SearchIcon
@@ -308,7 +308,7 @@ export function ShareDialog({ project, open, onOpenChange, onClosed }: Props) {
                 maxLength={33}
                 aria-describedby={helpId}
                 onClick={() => openPopup(true)}
-                className="h-11 rounded-xl border-0 bg-[var(--app-sheet-card)] pl-9 text-base shadow-none md:h-9 md:rounded-md md:border md:bg-background md:text-sm"
+                className="h-11 rounded-xl border-0 bg-[var(--app-sheet-card)] pl-8 text-base shadow-none md:h-9 md:rounded-md md:border md:bg-background md:text-sm"
               />
               <ComboboxTrigger
                 aria-label={es ? "Mostrar personas" : "Show people"}
@@ -358,7 +358,7 @@ export function ShareDialog({ project, open, onOpenChange, onClosed }: Props) {
                 choices.map(option)
               ) : (
                 <ComboboxGroup>
-                  <ComboboxGroupLabel className="px-2 pt-1.5 pb-1 text-[0.6875rem] font-medium tracking-wide text-muted-foreground uppercase">
+                  <ComboboxGroupLabel className="px-2 pt-1 pb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
                     {es ? "Tus contactos" : "Your people"}
                   </ComboboxGroupLabel>
                   {choices.map(option)}
@@ -375,12 +375,12 @@ export function ShareDialog({ project, open, onOpenChange, onClosed }: Props) {
             {es ? "Enlace de invitación" : "Invite link"}
           </h3>
           {inviteUrl ? (
-            <div className="ios-grouped-card flex flex-col gap-2.5 p-3.5 md:rounded-lg md:border md:bg-muted/30 md:p-2.5">
+            <div className="ios-grouped-card flex flex-col gap-2 p-3 md:rounded-lg md:border md:bg-muted/30 md:p-3">
               <div className="flex items-center gap-2">
                 <Link2Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{inviteUrl}</span>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button type="button" size="sm" variant="secondary" className="h-8 rounded-full md:rounded-md" onClick={() => void copyInviteLink()}>
                   <CopyIcon />
                   {es ? "Copiar enlace" : "Copy link"}
@@ -420,11 +420,11 @@ export function ShareDialog({ project, open, onOpenChange, onClosed }: Props) {
               </div>
             </div>
           ) : (
-            <div className="ios-grouped-card flex items-center justify-between gap-3 px-4 py-3.5 md:rounded-lg md:border md:border-dashed md:bg-transparent md:px-3 md:py-2.5">
-              <p className="text-[13px] leading-snug text-muted-foreground md:text-xs">
+            <div className="ios-grouped-card flex items-center justify-between gap-3 px-4 py-3 md:rounded-lg md:border md:border-dashed md:bg-transparent md:px-3 md:py-2">
+              <p className="text-sm leading-snug text-muted-foreground md:text-xs">
                 {es ? "Cualquiera con el enlace puede sumarse a este proyecto." : "Anyone with the link can join this project."}
               </p>
-              <Button type="button" size="sm" variant="secondary" className="shrink-0 rounded-full px-3.5 md:rounded-md" disabled={inviteBusy} onClick={() => void createOrResetInvite()}>
+              <Button type="button" size="sm" variant="secondary" className="shrink-0 rounded-full px-3 md:rounded-md" disabled={inviteBusy} onClick={() => void createOrResetInvite()}>
                 <Link2Icon />
                 {es ? "Crear enlace" : "Create link"}
               </Button>
@@ -449,7 +449,7 @@ export function ShareDialog({ project, open, onOpenChange, onClosed }: Props) {
               {m.id === project.ownerId ? (
                 <Badge variant="secondary">{es ? "Dueño" : "Owner"}</Badge>
               ) : isOwner ? (
-                <div className="flex items-center gap-0.5">
+                <div className="flex items-center gap-1">
                   <Button
                     variant="ghost"
                     size="icon-sm"
@@ -473,7 +473,7 @@ export function ShareDialog({ project, open, onOpenChange, onClosed }: Props) {
           ))}
           {pendingRows.map(([id, person]) => (
             <MemberRow key={`pending-${id}`} member={person} you={false} fresh={false}>
-              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Loader2Icon aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
                 {es ? "Invitando…" : "Inviting…"}
               </span>
@@ -499,16 +499,16 @@ export function ShareDialog({ project, open, onOpenChange, onClosed }: Props) {
         <DrawerBackdrop className="bg-black/35" />
         {/* Opened from a menu or button: don't auto-focus the search input and pop the keyboard immediately. */}
         <DrawerContent initialFocus="content" className="ios-sheet ios-modal-sheet">
-          <div className="flex flex-col items-center pt-2.5 pb-1.5">
+          <div className="flex flex-col items-center pt-2 pb-1">
             <DrawerHandle aria-label={tf("share.title", { name: project.name }, locale)} />
           </div>
-          <div className="flex items-start justify-between gap-3 px-5 pt-1 pb-3">
+          <div className="flex items-start justify-between gap-3 px-4 pt-1 pb-3">
             <div className="min-w-0 flex-1">
-              <DrawerTitle className="flex min-w-0 items-center gap-2 text-[20px] leading-snug font-bold tracking-[-0.02em]">
+              <DrawerTitle className="flex min-w-0 items-center gap-2 text-lg leading-snug font-semibold tracking-[-0.02em]">
                 {(project.icon || project.color) && <ProjectGlyph project={project} fallback={null} className="text-base" />}
                 <span className="truncate">{tf("share.title", { name: project.name }, locale)}</span>
               </DrawerTitle>
-              <DrawerDescription className="mt-1 text-[13px] leading-snug text-muted-foreground">
+              <DrawerDescription className="mt-1 text-sm leading-snug text-muted-foreground">
                 {es ? "Todos acá ven los cambios de este proyecto en vivo." : "Everyone here sees changes to this project live."}
               </DrawerDescription>
             </div>
@@ -516,7 +516,7 @@ export function ShareDialog({ project, open, onOpenChange, onClosed }: Props) {
               <XIcon aria-hidden="true" />
             </DrawerClose>
           </div>
-          <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-y-contain px-5 pt-1 pb-6">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-y-contain px-4 pt-1 pb-6">
             {body}
           </div>
         </DrawerContent>
@@ -533,7 +533,7 @@ export function ShareDialog({ project, open, onOpenChange, onClosed }: Props) {
       <DialogBackdrop />
       {/* Opened from a menu counts as opened by code, which would focus the input and raise a phone's keyboard. */}
       <DialogContent initialFocus={matchMedia("(pointer: coarse)").matches ? "content" : undefined}>
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-2">
           <DialogTitle className="flex min-w-0 items-center gap-2 text-lg font-semibold">
             {(project.icon || project.color) && <ProjectGlyph project={project} fallback={null} className="text-base" />}
             <span className="truncate">{tf("share.title", { name: project.name }, locale)}</span>
@@ -570,7 +570,7 @@ function PersonOption({ person, pending }: { person: Person; pending: boolean })
       label={person.label}
       disabled={person.disabled}
       aria-label={note ? `${name}, ${note}` : name}
-      className="gap-2.5 py-1.5 in-data-[presentation=sheet]:min-h-11"
+      className="gap-2 py-1 in-data-[presentation=sheet]:min-h-11"
     >
       <UserAvatar user={user} size="sm" />
       <span className="flex min-w-0 flex-1 flex-col">

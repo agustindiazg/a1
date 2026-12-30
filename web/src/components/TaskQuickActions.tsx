@@ -14,7 +14,7 @@ import type { Task } from "../../../shared/types.ts";
 // Same look as the row's metadata line (plain 12px text, 12px icons, no box), so the hover chips read as
 // that line made clickable, at exactly its height. The resets undo the kit's default button chrome on menu triggers.
 const chip =
-  "group/chip inline-flex h-auto min-h-0 cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent px-0.5 py-0 text-[12px] leading-snug font-normal whitespace-nowrap text-muted-foreground shadow-none transition-colors outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-open:text-foreground [&_svg]:size-3";
+  "group/chip inline-flex h-auto min-h-0 cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent px-1 py-0 text-xs leading-snug font-normal whitespace-nowrap text-muted-foreground shadow-none transition-colors outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-open:text-foreground [&_svg]:size-3";
 
 // Every chip's text sits in this span and is underlined from here: an underline set on the chip itself
 // doesn't reach text inside an inline-flex child (the menu chips' labels), so hover looked different per chip.
@@ -67,7 +67,7 @@ export function TaskQuickActions({ task, onAction }: { task: Task; onAction: (va
     <div
       role="toolbar"
       aria-label={task.title}
-      className="flex flex-wrap items-center gap-x-2.5 gap-y-1 py-px"
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 py-px"
     >
       <ActionMenu
         icon={<CalendarIcon />}
