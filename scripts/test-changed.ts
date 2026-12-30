@@ -56,6 +56,10 @@ const rules: [RegExp, string[]][] = [
     ],
   ],
   [/^server\/routes\/push\.ts$/, ["push", "power-features", "tokens", "agent-parity"]],
+  [
+    /^server\/(images|storage|routes\/images)\.ts$/,
+    ["images", "tokens", "mcp*", "agent-parity", "lifecycle*", "api-contract"],
+  ],
   [/^server\/mcp\.ts$/, ["mcp*", "agent-parity", "tokens", "scopes", "oauth"]],
   [/^server\/oauth\.ts$/, ["oauth", "tokens", "scopes", "mcp*"]],
   [/^server\/(app-env|uat)\.ts$/, ["app-env", "uat"]],

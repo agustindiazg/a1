@@ -93,6 +93,7 @@ export function storeEvents(store: LiveStore): LiveHandlers {
     user: ({ user }) => store.set((s) => applyProfile(s, user)),
     me: ({ me }) => store.applyMe(me),
     "links-changed": () => store.invalidateLinks(),
+    "images-changed": () => undefined, // the web app doesn't show images yet
     "note-comments-changed": () => store.invalidateNoteComments(),
     views: ({ views }) => store.set({ customViews: views }),
     note: ({ note }) => store.set((s) => ({ notes: withEntry(s.notes, note.id, note) })),

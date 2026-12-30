@@ -8,6 +8,8 @@ services:
   a1-dev-app:
     image: a1-todo:dev
     restart: unless-stopped
+    # Optional: R2_* for saved images (deploy/README.md).
+    env_file: [{ path: .env, required: false }]
     environment:
       NODE_ENV: production
       A1_ENV: development

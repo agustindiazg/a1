@@ -4,6 +4,11 @@
 
 export const IS_DEV_DEPLOY = process.env["A1_ENV"] === "development";
 
+/** An environment variable, or "" when it isn't set. */
+export function env(name: string): string {
+  return (process.env[name] ?? "").trim();
+}
+
 export function devIndexHtml(html: string): string {
   return html
     .replace(/<html\b/, '<html data-env="dev"')

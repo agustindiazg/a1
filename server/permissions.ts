@@ -17,6 +17,7 @@ type ProjectAction =
   | "edit-tasks" // add, edit, move, delete, restore tasks
   | "edit-notes" // create, edit, move, delete, restore the project's notes
   | "edit-links" // create, move, delete the project's links
+  | "edit-images" // save, edit, move, delete, restore the project's images
   | "edit-settings" // rename, icon, color, cover
   | "invite" // add people by username (POST /members); depends on the project's invitePolicy
   | "manage-invite-links" // create, rotate or disable the invite link
@@ -44,6 +45,7 @@ const ROLE_ALLOWS: Record<ProjectAction, (a: ProjectAccess) => boolean> = {
   "edit-tasks": (a) => a.role === "owner" || a.role === "member",
   "edit-notes": (a) => a.role === "owner" || a.role === "member",
   "edit-links": (a) => a.role === "owner" || a.role === "member",
+  "edit-images": (a) => a.role === "owner" || a.role === "member",
   "edit-settings": (a) => a.role === "owner" || a.role === "member",
   invite: (a) => a.role === "owner" || (a.role === "member" && a.invitePolicy === "members"),
   "manage-invite-links": (a) => a.role === "owner",
@@ -59,6 +61,7 @@ export const DENIED: Record<ProjectAction, string> = {
   "edit-tasks": "You can't edit tasks in this project",
   "edit-notes": "You can't edit notes in this project",
   "edit-links": "You can't edit links in this project",
+  "edit-images": "You can't edit images in this project",
   "edit-settings": "You can't change this project's settings",
   invite: "Only the owner can invite people to this project",
   "manage-invite-links": "Only the owner can manage invite links",

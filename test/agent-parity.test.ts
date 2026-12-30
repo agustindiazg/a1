@@ -31,6 +31,7 @@ const API_RESOURCES: Record<string, Coverage> = {
     ],
   },
   links: { tools: ["list_links", "save_links", "update_link", "delete_link", "restore_link"] },
+  images: { tools: ["list_images", "view_image", "update_image", "delete_image", "restore_image"] },
   users: { tools: ["list_people"] },
   "tag-suggestions": { tools: ["list_tags"] },
 
@@ -56,6 +57,7 @@ const EXPORTED_DATA: Record<string, Coverage> = {
   notes: { tools: ["list_notes", "get_note"] },
   noteComments: { tools: ["list_note_comments"] },
   links: { tools: ["list_links"] },
+  images: { tools: ["list_images", "view_image"] },
   views: API_RESOURCES["views"]!,
   apiTokens: API_RESOURCES["tokens"]!,
 };

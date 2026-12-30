@@ -1,5 +1,7 @@
 // Types shared by the server and the web client: the API's wire format.
 
+import type { SavedImage } from "./images.ts";
+
 export type User = { id: number; username: string };
 
 /**
@@ -143,6 +145,8 @@ export type AccountExport = {
   /** The comments of those notes. */
   noteComments: NoteComment[];
   links: SavedLink[];
+  /** What you know about each image you can see. The pictures themselves are at GET /api/images/:id/file. */
+  images: SavedImage[];
   views: CustomView[];
   /** Names only, never secrets. */
   apiTokens: { name: string; createdAt: number; lastUsedAt: number | null }[];
@@ -521,6 +525,8 @@ export type ServerEvents = {
   "note-removed": { noteId: number; projectId: number | null };
   /** Invalidate links; never put saved URLs in the event history. */
   "links-changed": Record<string, never>;
+  /** Saved images changed: refetch GET /api/images. */
+  "images-changed": Record<string, never>;
   /** A note's comments changed: refetch them if the note is open. Never carries their text. */
   "note-comments-changed": { noteId: number; projectId: number | null };
   /** The user's custom views changed (all of them, in order). Sent only to their own browser/app sessions. */

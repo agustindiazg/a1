@@ -18,18 +18,28 @@ import {
   type TokenScope,
 } from "../shared/types.ts";
 import { type Client, asToken, client, newAccount, PW, startServer, type TestServer } from "./helpers.ts";
+import type { ImageUpload, SavedImage } from "../shared/images.ts";
+import { startFakeStorage } from "./fake-storage.ts";
 
 // Import the route table with an in-memory database so importing server/index.ts never touches data/todo.db.
 process.env["DATABASE_PATH"] = ":memory:";
 const { routes } = await import("../server/index.ts");
 
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0]);
+const IMAGE = { contentType: "image/png", bytes: PNG.length, width: 1, height: 1 };
+
+let storage: Awaited<ReturnType<typeof startFakeStorage>>;
 let srv: TestServer;
 let BASE = "";
 before(async () => {
-  srv = await startServer();
+  storage = await startFakeStorage();
+  srv = await startServer(":memory:", storage.env);
   BASE = srv.base;
 });
-after(() => srv.stop());
+after(async () => {
+  await srv.stop();
+  storage.stop();
+});
 
 
 const signup = (username: string) => newAccount(BASE, username);
@@ -82,6 +92,13 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "PATCH /api/links/:id": "notes:write",
   "DELETE /api/links/:id": "notes:write",
   "POST /api/links/:id/restore": "notes:write",
+  "GET /api/images": "read",
+  "POST /api/images": "notes:write",
+  "POST /api/images/:id/complete": "notes:write",
+  "GET /api/images/:id/file": "read",
+  "PATCH /api/images/:id": "notes:write",
+  "DELETE /api/images/:id": "notes:write",
+  "POST /api/images/:id/restore": "notes:write",
   "PATCH /api/tasks/:id/tags": "tasks:write",
   "PATCH /api/notes/:id/tags": "notes:write",
   "PATCH /api/links/:id/tags": "notes:write",
@@ -203,6 +220,10 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
   const { body: link } = await alice.c<SavedLink>("POST", "/api/links", { url: "https://example.test/matrix" });
   const { body: linkDeleted } = await alice.c<SavedLink>("POST", "/api/links", { url: "https://example.test/deleted" });
   await alice.c("DELETE", `/api/links/${linkDeleted.id}`);
+
+  const { body: reserved } = await alice.c<ImageUpload>("POST", "/api/images", IMAGE);
+  await fetch(reserved.upload.url, { method: "PUT", headers: reserved.upload.headers, body: new Uint8Array(PNG) });
+  const { body: image } = await alice.c<SavedImage>("POST", `/api/images/${reserved.image.id}/complete`);
 
   // One token per single write scope, one read-only, one full-access, and one missing each specific write scope.
   const readOnly = await createToken(alice.c, "read-only", { scopes: ["read"] });
@@ -359,6 +380,20 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
         return { path: `/api/links/${link.id}` };
       case "POST /api/links/:id/restore":
         return { path: `/api/links/${linkDeleted.id}/restore` };
+      case "GET /api/images":
+        return { path: "/api/images" };
+      case "POST /api/images":
+        return { path: "/api/images", body: IMAGE };
+      case "GET /api/images/:id/file":
+        return { path: `/api/images/${image.id}/file` };
+      case "POST /api/images/:id/complete":
+        return { path: `/api/images/${image.id}/complete` };
+      case "PATCH /api/images/:id":
+        return { path: `/api/images/${image.id}`, body: { caption: "Via token" } };
+      case "DELETE /api/images/:id":
+        return { path: `/api/images/${image.id}` };
+      case "POST /api/images/:id/restore":
+        return { path: `/api/images/${image.id}/restore` };
       case "GET /api/views":
         return { path: "/api/views" };
       case "POST /api/views":

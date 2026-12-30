@@ -3,14 +3,11 @@
 //   MAIL_OUTBOX=<path>          appends each mail as one JSON line to a file, for local development and tests.
 // With neither, mailConfigured() is false and features that need email say so instead of failing silently.
 import { appendFile } from "node:fs/promises";
+import { env } from "./app-env.ts";
 
 export type Mail = { to: string; subject: string; text: string; html: string };
 
 const RESEND_URL = "https://api.resend.com/emails";
-
-function env(name: string): string {
-  return (process.env[name] ?? "").trim();
-}
 
 export function mailConfigured(): boolean {
   return (env("RESEND_API_KEY") !== "" && env("MAIL_FROM") !== "") || env("MAIL_OUTBOX") !== "";
