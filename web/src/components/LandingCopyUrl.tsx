@@ -27,7 +27,7 @@ export function CopyLine({ text, className, prefix }: { text: string; className?
     <div className={cn("flex min-w-0 items-center gap-3 font-mono text-sm", className)}>
       {prefix && <span aria-hidden="true" className="shrink-0 opacity-60">{prefix}</span>}
       <span className="min-w-0 flex-1 truncate select-all">{text}</span>
-      <button type="button" className="flex shrink-0 items-center gap-2 rounded-md px-2 py-1 text-xs font-semibold opacity-80 hover:opacity-100" onClick={() => void onCopy()}>
+      <button type="button" className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold opacity-80 hover:opacity-100" onClick={() => void onCopy()}>
         {copied ? <CheckIcon aria-hidden="true" className="size-3.5" /> : <CopyIcon aria-hidden="true" className="size-3.5" />}
         {copied ? t("landing.copied", locale) : t("landing.copy", locale)}
       </button>

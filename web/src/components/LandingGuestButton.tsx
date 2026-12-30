@@ -40,7 +40,7 @@ export function GuestButton({ className, buttonClassName }: { className?: string
       </Button>
       {error && (
         <p role="alert" className="flex items-start gap-2 rounded-lg bg-white px-3 py-2 text-sm text-destructive">
-          <CircleAlertIcon aria-hidden="true" className="mt-1 size-4 shrink-0" />
+          <CircleAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>{error}</span>
         </p>
       )}
