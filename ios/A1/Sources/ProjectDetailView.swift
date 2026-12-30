@@ -91,6 +91,12 @@ struct ProjectDetailView: View {
     store.notes(in: projectId).contains { Tags.matches($0.tags, tagKey) }
   }
 
+  /// Nothing of any kind in it, whatever is filtered.
+  private var isEmpty: Bool {
+    !store.tasks.values.contains { $0.projectId == projectId }
+      && store.notes(in: projectId).isEmpty && store.links(in: projectId).isEmpty && store.images(in: projectId).isEmpty
+  }
+
   private func toggleCompleted(_ mode: CompletedMode) {
     if mode == .section {
       completedOpen.toggle()
@@ -329,7 +335,9 @@ struct ProjectDetailView: View {
             quickAddBar
 
             // Tasks
-            if open.isEmpty && done.isEmpty {
+            if isEmpty {
+              EmptyProjectChoices(projectId: projectId)
+            } else if open.isEmpty && done.isEmpty {
               VStack(spacing: 6) {
                 if tagKey != nil {
                   Text("No hay tareas con este tag.")
@@ -560,7 +568,12 @@ struct ProjectDetailView: View {
         }
 
         if !hasNotes || !tasksCollapsed {
-          if open.isEmpty && done.isEmpty {
+          if isEmpty {
+            EmptyProjectChoices(projectId: projectId)
+              .listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 20, trailing: 20))
+              .listRowSeparator(.hidden)
+              .listRowBackground(Color.a1SurfaceBackground)
+          } else if open.isEmpty && done.isEmpty {
             VStack(spacing: 6) {
               if tagKey != nil {
                 Text("No hay tareas con este tag.")
@@ -745,6 +758,75 @@ private struct MacTaskReorder: ViewModifier {
   }
 }
 #endif
+
+/// What a project with nothing in it shows: all it can hold, to start with any (web: EmptyProject).
+private struct EmptyProjectChoices: View {
+  @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
+  let projectId: ProjectID
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("¿Qué querés agregar?")
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+      // Four across where they fit, else two and two.
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 10) { task; note; link; image }
+        VStack(spacing: 10) {
+          HStack(spacing: 10) { task; note }
+          HStack(spacing: 10) { link; image }
+        }
+      }
+      .fixedSize(horizontal: false, vertical: true)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var task: some View {
+    choice("Tarea", "checkmark.circle", "Algo para hacer, con fecha si hace falta.") { nav.sheet = .capture }
+  }
+  private var note: some View {
+    choice("Nota", "note.text", "Una página para escribir y ordenar ideas.") {
+      Task { if let note = await store.createNote(in: projectId) { nav.openNote(note.id) } }
+    }
+  }
+  private var link: some View {
+    choice("Link", "link", "Una página para volver a ver.") { nav.sheet = .newLink(projectId) }
+  }
+  private var image: some View {
+    choice("Imagen", "photo", "Una foto, captura o referencia.") { nav.sheet = .newImage(projectId) }
+  }
+
+  private func choice(_ title: String, _ symbol: String, _ hint: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      VStack(alignment: .leading, spacing: 12) {
+        Image(systemName: symbol)
+          .font(.title3)
+          .foregroundStyle(Color.accentColor)
+          .frame(height: 24)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(title).font(.body.weight(.medium))
+          Text(hint)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      .multilineTextAlignment(.leading)
+      .padding(14)
+      .frame(minWidth: 140, idealWidth: 160, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .background(Color.a1TertiaryFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+      .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+    .buttonStyle(.plain)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(title)
+    .accessibilityHint(hint)
+    .accessibilityAddTraits(.isButton)
+    .accessibilityIdentifier("empty.\(title)")
+  }
+}
 
 /// Member avatars of a shared project; tapping one shows only the tasks assigned to them.
 struct MemberFilter: View {

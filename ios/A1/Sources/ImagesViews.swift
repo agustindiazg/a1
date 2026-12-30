@@ -381,6 +381,8 @@ struct NewImageSheet: View {
   @Environment(Nav.self) private var nav
   @Environment(\.dismiss) private var dismiss
   let initialProjectId: ProjectID?
+  /// From "+": what else can be created instead.
+  var kind: Binding<CaptureSheet.Kind>?
 
   @State private var prepared: PreparedImage?
   @State private var thumbnail: CGImage?
@@ -399,6 +401,17 @@ struct NewImageSheet: View {
   var body: some View {
     NavigationStack {
       Form {
+        #if os(macOS)
+        if let kind {
+          Section {
+            HStack {
+              Spacer(minLength: 0)
+              CaptureKindPicker(kind: kind).labelsHidden()
+              Spacer(minLength: 0)
+            }
+          }
+        }
+        #endif
         Section {
           if let thumbnail {
             Image(decorative: thumbnail, scale: 1)
@@ -441,6 +454,11 @@ struct NewImageSheet: View {
             .disabled(busy)
             .accessibilityLabel("Cancelar")
         }
+        #if os(iOS)
+        if let kind {
+          ToolbarItem(placement: .principal) { CaptureKindPicker(kind: kind).disabled(busy) }
+        }
+        #endif
         ToolbarItem(placement: .confirmationAction) {
           Button(role: .confirm, action: submit) { SheetButtonLabel("Guardar", systemImage: "checkmark", busy: busy) }
             .disabled(busy || preparing || prepared == nil)

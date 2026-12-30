@@ -645,6 +645,52 @@ final class A1UITests: XCTestCase {
     waitFor(app.buttons["Ver todas (5)"])
   }
 
+  /// iPhone and iPad: an empty project offers all it can hold, and so does "+", which on Inicio is beside the titles.
+  func testAddToEmptyProject() throws {
+    signInAsGuest()
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    let layout = pad ? "pad" : "phone"
+    if !pad {
+      shot("add-phone-01-home")
+      app.buttons["Nuevo proyecto"].firstMatch.tap()
+      waitFor(app.textFields["Nombre del proyecto"])
+      app.buttons["Cancelar"].firstMatch.tap()
+      XCTAssertTrue(app.textFields["Nombre del proyecto"].waitForNonExistence(timeout: 5))
+      Thread.sleep(forTimeInterval: 1)
+    }
+    row("My tasks").tap()
+    for title in ["Tarea", "Nota", "Link", "Imagen"] { waitFor(app.buttons["empty.\(title)"]) }
+    Thread.sleep(forTimeInterval: 1)
+    shot("add-\(layout)-02-empty")
+
+    app.buttons["empty.Link"].tap()
+    waitFor(app.navigationBars["Nuevo link"])
+    app.buttons["Cancelar"].firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["Nuevo link"].waitForNonExistence(timeout: 5))
+    app.buttons["empty.Imagen"].tap()
+    waitFor(app.buttons["image.fromPhotos"])
+    app.buttons["Cancelar"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["image.fromPhotos"].waitForNonExistence(timeout: 5))
+
+    // The task's form becomes the image's and back, with what was typed.
+    app.buttons["empty.Tarea"].tap()
+    let kinds = app.descendants(matching: .any)["capture.kind"].firstMatch
+    waitFor(kinds)
+    app.typeText("Comprar pintura")
+    kinds.buttons["Imagen"].tap()
+    waitFor(app.buttons["image.fromPhotos"])
+    XCTAssertTrue(row("Guardar en").label.contains("My tasks"))
+    Thread.sleep(forTimeInterval: 1)
+    shot("add-\(layout)-03-image")
+    kinds.buttons["Tarea"].tap()
+    waitFor(app.textFields["Título"].exists ? app.textFields["Título"] : app.textFields["¿Qué querés hacer?"])
+    app.typeText(" azul")
+    shot("add-\(layout)-04-task")
+    app.buttons["Agregar"].tap()
+    waitFor(row("Comprar pintura azul"))
+    XCTAssertFalse(app.buttons["empty.Tarea"].exists)
+  }
+
   /// A picture copied in another app (with its page's address, as Safari does) is pasted into "Nueva imagen".
   /// Needs a server with image storage, like the test above.
   func testPasteImage() throws {

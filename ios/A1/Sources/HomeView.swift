@@ -86,7 +86,8 @@ struct HomeView: View {
 
   /// A section title with "Ordenar" / "Listo" on the right (Apple's Edit button, like Health's
   /// "Editar" next to Favoritos): shows drag handles on the lists you can reorder.
-  @ViewBuilder private func orderHeader(_ title: String, canOrder: Bool) -> some View {
+  /// The "+" is here, not below the rows: with many, it would be out of sight.
+  private func orderHeader(_ title: String, canOrder: Bool, addLabel: String, add: (() -> Void)?) -> some View {
     HStack {
       Text(title)
       Spacer()
@@ -98,6 +99,15 @@ struct HomeView: View {
         .font(.subheadline.weight(editMode.isEditing ? .semibold : .regular))
         .textCase(nil)
         .accessibilityHint("Arrastrá las filas para cambiar el orden")
+      }
+      if let add, !editMode.isEditing {
+        Button(action: add) {
+          Image(systemName: "plus")
+            .font(.body.weight(.semibold))
+            .frame(width: 36, height: 32, alignment: .trailing)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(addLabel)
       }
       #endif
     }
@@ -186,23 +196,28 @@ struct HomeView: View {
         }
         .onMove { store.moveCustomViews(from: $0, to: $1) }
         .moveDisabled(store.customViews.count < 2)
-        Button { nav.sheet = .newView } label: {
-          HStack(spacing: 12) {
-            ZStack {
-              Circle().fill(Color.accentColor.opacity(0.14))
-              Image(systemName: "plus")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(Color.accentColor)
+        if store.customViews.isEmpty {
+          Button { nav.sheet = .newView } label: {
+            HStack(spacing: 12) {
+              ZStack {
+                Circle().fill(Color.accentColor.opacity(0.14))
+                Image(systemName: "plus")
+                  .font(.system(size: 14, weight: .bold))
+                  .foregroundStyle(Color.accentColor)
+              }
+              .frame(width: 32, height: 32)
+              Text("Nueva vista")
+                .font(.body.weight(.medium))
             }
-            .frame(width: 32, height: 32)
-            Text("Nueva vista")
-              .font(.body.weight(.medium))
+            .foregroundStyle(Color.accentColor)
           }
-          .foregroundStyle(Color.accentColor)
+          .accessibilityIdentifier("home.newView")
         }
-        .accessibilityIdentifier("home.newView")
       } header: {
-        orderHeader("Mis vistas", canOrder: store.customViews.count > 1)
+        orderHeader(
+          "Mis vistas", canOrder: store.customViews.count > 1,
+          addLabel: "Nueva vista", add: store.customViews.isEmpty ? nil : { nav.sheet = .newView }
+        )
       } footer: {
         if store.customViews.isEmpty {
           Text("Uní varios proyectos en una sola lista, por ejemplo Súper y Verdulería en «Compras».")
@@ -214,22 +229,27 @@ struct HomeView: View {
           HomeProjectRow(project: project, unread: store.hasUnread(project.id))
         }
         .onMove { store.moveProjects(from: $0, to: $1) }
-        Button { nav.creatingProject = true } label: {
-          HStack(spacing: 12) {
-            ZStack {
-              Circle().fill(Color.accentColor.opacity(0.14))
-              Image(systemName: "plus")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(Color.accentColor)
+        if store.orderedProjects.isEmpty {
+          Button { nav.creatingProject = true } label: {
+            HStack(spacing: 12) {
+              ZStack {
+                Circle().fill(Color.accentColor.opacity(0.14))
+                Image(systemName: "plus")
+                  .font(.system(size: 14, weight: .bold))
+                  .foregroundStyle(Color.accentColor)
+              }
+              .frame(width: 32, height: 32)
+              Text("Nuevo proyecto")
+                .font(.body.weight(.medium))
             }
-            .frame(width: 32, height: 32)
-            Text("Nuevo proyecto")
-              .font(.body.weight(.medium))
+            .foregroundStyle(Color.accentColor)
           }
-          .foregroundStyle(Color.accentColor)
         }
       } header: {
-        orderHeader("Mis proyectos", canOrder: store.orderedProjects.count > 1)
+        orderHeader(
+          "Mis proyectos", canOrder: store.orderedProjects.count > 1,
+          addLabel: "Nuevo proyecto", add: store.orderedProjects.isEmpty ? nil : { nav.creatingProject = true }
+        )
       }
     case .archived:
       Section(isExpanded: $archivedOpen) {
