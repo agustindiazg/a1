@@ -5,7 +5,7 @@ import { Popover, PopoverClose, PopoverContent, PopoverTitle, PopoverTrigger } f
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { Select, SelectContent, SelectItem, SelectItemIndicator, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
-import { BanIcon, CheckIcon, ChevronDownIcon, SmilePlusIcon, XIcon } from "lucide-react";
+import { BanIcon, CheckIcon, ChevronDownIcon, ClipboardCopyIcon, LogOutIcon, SmilePlusIcon, Trash2Icon, XIcon, type LucideIcon } from "lucide-react";
 import { completedModes, runProjectAction } from "@/components/ProjectMenu";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
@@ -32,10 +32,11 @@ type Props = { project: Project; open: boolean; onOpenChange: (open: boolean) =>
  * Every change applies right away, like the project menu; the name saves on Enter, on blur and on close.
  */
 export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }: Props) {
-  const { user } = useStore(); // also re-renders when prefs change
+  const { user, tasks } = useStore(); // also re-renders when prefs change
   const locale = useLocale();
   const isOwner = project.ownerId === user?.id;
   const shared = project.members.length > 1;
+  const hasTasks = [...tasks.values()].some((task) => task.projectId === project.id);
   const [name, setName] = useState(project.name);
   const [description, setDescription] = useState(project.description ?? "");
   const [nameError, setNameError] = useState("");
@@ -174,7 +175,7 @@ export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }:
         </Group>
 
         <Group id={`${ids}-me`} title={t("projectSettings.justForMe", locale)} hint={t("projectSettings.justForMeHint", locale)}>
-          <CompletedSelect project={project} />
+          {hasTasks && <CompletedSelect project={project} />}
           <div className="flex flex-col divide-y rounded-lg border">
             {shared && (
               <>
@@ -199,18 +200,62 @@ export function ProjectSettingsDialog({ project, open, onOpenChange, onClosed }:
           </div>
         </Group>
 
+        <Group id={`${ids}-actions`} title={t("projectSettings.actions", locale)}>
+          <ProjectActions project={project} isOwner={isOwner} hasTasks={hasTasks} />
+        </Group>
       </ResponsiveSheet>
   );
 }
 
-function Group({ id, title, hint, children }: { id: string; title: string; hint: string; children: ReactNode }) {
+function ActionRow({ icon: Icon, label, destructive = false, onClick }: { icon: LucideIcon; label: string; destructive?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button" onClick={onClick}
+      className={cn(
+        "flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm outline-none first:rounded-t-lg last:rounded-b-lg hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring md:min-h-10",
+        destructive && "text-destructive",
+      )}
+    >
+      <Icon aria-hidden="true" className="size-4 shrink-0" />
+      {label}
+    </button>
+  );
+}
+
+/** What can be done with the whole project. The ways out of it come last, in a box of their own; each asks first. */
+function ProjectActions({ project, isOwner, hasTasks }: { project: Project; isOwner: boolean; hasTasks: boolean }) {
+  const locale = useLocale();
+  const run = (value: string) => () => void runProjectAction(project, value);
+  const box = "flex flex-col divide-y rounded-lg border";
+  return (
+    <>
+      {hasTasks && (
+        <div className={box}>
+          <ActionRow icon={ClipboardCopyIcon} label={t("project.copyMarkdown", locale)} onClick={run("copy-markdown")} />
+        </div>
+      )}
+      <div className={box}>
+        {isOwner ? (
+          <>
+            {project.members.length > 1 && <ActionRow icon={LogOutIcon} label={t("project.leave", locale)} onClick={run("transfer-leave")} />}
+            <ActionRow icon={Trash2Icon} label={t("project.delete", locale)} destructive onClick={run("delete")} />
+          </>
+        ) : (
+          <ActionRow icon={LogOutIcon} label={t("project.leave", locale)} destructive onClick={run("leave")} />
+        )}
+      </div>
+    </>
+  );
+}
+
+function Group({ id, title, hint, children }: { id: string; title: string; hint?: string; children: ReactNode }) {
   return (
     <section aria-labelledby={id} className="flex flex-col gap-4">
       <div className="flex flex-col gap-1 border-b pb-2">
         <h3 id={id} className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
           {title}
         </h3>
-        <p className="text-xs text-muted-foreground">{hint}</p>
+        {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
       </div>
       {children}
     </section>

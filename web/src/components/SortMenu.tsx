@@ -36,6 +36,7 @@ export function SortMenu({
   activeTag = null,
   onTagChange,
   tagPlace,
+  tagsOnly = false,
 }: {
   value: ProjectSortMode;
   onChange: (next: ProjectSortMode) => void;
@@ -51,10 +52,13 @@ export function SortMenu({
   onTagChange?: (key: string | null) => void;
   /** Where the tags live (a project), so the menu can offer "Tag colors…". */
   tagPlace?: number | null;
+  /** Leaves out the orders: there are no tasks to sort. */
+  tagsOnly?: boolean;
 }) {
   const locale = useLocale();
   const [coloring, setColoring] = useState(false);
-  const quiet = iconOnly || (value === defaultMode && activeTag === null);
+  const label = t(tagsOnly ? "tags.filter" : "sort.label", locale);
+  const quiet = iconOnly || ((tagsOnly || value === defaultMode) && activeTag === null);
   const activeTagLabel = activeTag === null ? undefined : tags.find((tag) => tagKey(tag) === activeTag);
   return (
     <>
@@ -67,8 +71,7 @@ export function SortMenu({
       }}
     >
       <MenuTrigger
-        aria-label={t("sort.label", locale)}
-        title={t("sort.label", locale)}
+        aria-label={label} title={label}
         className={
           triggerClassName ??
           buttonVariants({
@@ -79,10 +82,10 @@ export function SortMenu({
         }
       >
         <ListFilterIcon aria-hidden="true" className={triggerClassName ? undefined : "size-3.5"} />
-        {!quiet && <span className="max-w-[160px] truncate">{value === defaultMode && activeTagLabel ? activeTagLabel : sortLabel(value, locale, dueLabel)}</span>}
+        {!quiet && <span className="max-w-[160px] truncate">{(tagsOnly || value === defaultMode) && activeTagLabel ? activeTagLabel : sortLabel(value, locale, dueLabel)}</span>}
       </MenuTrigger>
       <MenuContent align="end" collisionPadding={8} className="max-h-[min(28rem,80vh)] overflow-y-auto">
-        {MODES.map((m) => (
+        {!tagsOnly && MODES.map((m) => (
           <MenuItem key={m} value={m}>
             <span>{sortLabel(m, locale, dueLabel)}</span>
             {value === m && <CheckIcon aria-hidden="true" className="ml-auto size-3.5 text-muted-foreground" />}
@@ -95,7 +98,7 @@ export function SortMenu({
             {o.checked && <CheckIcon aria-hidden="true" className="ml-auto size-3.5 text-muted-foreground" />}
           </MenuItem>
         ))}
-        {tags.length > 0 && <MenuSeparator />}
+        {!tagsOnly && tags.length > 0 && <MenuSeparator />}
         <TagFilterItems tags={tags} active={activeTag} colorsOf={tagPlace} />
       </MenuContent>
     </Menu>

@@ -15,15 +15,14 @@ export function ProjectSectionHeader({
       {action && (
         <Button
           type="button"
-          variant="outline"
-          size="sm"
+          variant="ghost"
+          size="icon-sm"
           aria-label={action.label}
           title={action.label}
           onClick={action.onClick}
-          className="ml-auto shrink-0 gap-1 whitespace-nowrap"
+          className="-my-1 ml-auto size-10 shrink-0 text-muted-foreground hover:text-foreground md:size-8"
         >
-          <PlusIcon aria-hidden="true" className="size-4" />
-          <span>{action.label}</span>
+          <PlusIcon aria-hidden="true" />
         </Button>
       )}
     </div>

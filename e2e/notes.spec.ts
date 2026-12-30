@@ -1,9 +1,8 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, pageTitle, reload, sidebar, taskCheckbox, taskList, test } from "./support.ts";
+import { addFromMenu, expect, pageTitle, reload, sidebar, taskCheckbox, taskList, test } from "./support.ts";
 
 test("checkbox lines in a note become tasks in its project, and checking one in the list updates it", async ({ signedInPage: page }) => {
-  await page.getByRole("button", { name: "Project options" }).click();
-  await page.getByRole("menuitem", { name: "New note" }).click();
+  await addFromMenu(page, "Note");
   await expect(page).toHaveURL(/\/notes\/\d+$/);
 
   await page.getByRole("textbox", { name: "Untitled" }).fill("Trip plan");
@@ -32,8 +31,7 @@ test("checkbox lines in a note become tasks in its project, and checking one in 
 });
 
 test("a note keeps reference links in its links panel, beside the addresses written in its text", async ({ signedInPage: page }) => {
-  await page.getByRole("button", { name: "Project options" }).click();
-  await page.getByRole("menuitem", { name: "New note" }).click();
+  await addFromMenu(page, "Note");
   await page.getByRole("textbox", { name: "Untitled" }).fill("Trip plan");
   const body = page.getByRole("textbox", { name: /Write something/ });
   await body.click();
@@ -68,8 +66,7 @@ test("a note keeps reference links in its links panel, beside the addresses writ
 
 /** A new note with `text`, saved; returns its editor. */
 async function newNote(page: Page, text: string): Promise<Locator> {
-  await page.getByRole("button", { name: "Project options" }).click();
-  await page.getByRole("menuitem", { name: "New note" }).click();
+  await addFromMenu(page, "Note");
   const body = page.getByRole("textbox", { name: /Write something/ });
   await body.click();
   await body.pressSequentially(text);
@@ -319,8 +316,7 @@ test("a new note keeps the title typed before its text has loaded", async ({ sig
     await route.continue();
   });
 
-  await page.getByRole("button", { name: "Project options" }).click();
-  await page.getByRole("menuitem", { name: "New note" }).click();
+  await addFromMenu(page, "Note");
   await expect(page).toHaveURL(/\/notes\/\d+$/);
   const title = page.getByRole("textbox", { name: "Untitled" });
   await title.fill("Trip plan");

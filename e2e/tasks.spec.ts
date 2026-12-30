@@ -1,4 +1,4 @@
-import { addSubtask, addTask, expect, newTaskBox, reload, taskCheckbox, taskList, test } from "./support.ts";
+import { addSubtask, addTask, expect, reload, taskCheckbox, taskList, test } from "./support.ts";
 
 test("create, edit, complete and uncheck a task", async ({ signedInPage: page }) => {
   await addTask(page, "Buy milk");
@@ -81,8 +81,7 @@ test("clear completed removes only done tasks; uncheck all reopens them", async 
   await taskCheckbox(page, "Two").check();
   await expect(page.getByRole("button", { name: /^Completed · 2$/ })).toBeVisible();
 
-  await page.getByRole("button", { name: "Project options" }).click();
-  await page.getByRole("menuitem", { name: "Uncheck all (2)" }).click();
+  await page.getByRole("button", { name: "Uncheck all" }).click();
   await expect(taskCheckbox(page, "One")).not.toBeChecked();
   await expect(taskCheckbox(page, "Two")).not.toBeChecked();
 
@@ -96,5 +95,4 @@ test("clear completed removes only done tasks; uncheck all reopens them", async 
   await reload(page);
   await expect(taskCheckbox(page, "Two")).toHaveCount(0);
   await expect(taskList(page).getByRole("checkbox")).toHaveCount(2);
-  await expect(newTaskBox(page)).toBeVisible();
 });

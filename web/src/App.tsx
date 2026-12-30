@@ -8,6 +8,7 @@ import { CommandPalette } from "@/components/CommandPalette";
 import { JoinScreen } from "@/components/JoinScreen";
 import { ProjectsHomeView } from "@/components/ProjectsHomeView";
 import { MobileCapture } from "@/components/MobileCapture";
+import { AddFab } from "@/components/ProjectAdd";
 import { ProjectView } from "@/components/ProjectView";
 import { NameDialog } from "@/components/NameDialog";
 import { ProfileView } from "@/components/ProfileView";
@@ -249,6 +250,7 @@ export function App() {
                     </span>
                   </button>
                 </nav>
+                {view === "project" && project ? <AddFab project={project} /> : (
                 <button
                   type="button"
                   disabled={mobileActionKind === "task" && !hasActiveProject}
@@ -276,6 +278,7 @@ export function App() {
                     <PlusIcon aria-hidden="true" />
                   )}
                 </button>
+                )}
               </div>
             </>
           )}

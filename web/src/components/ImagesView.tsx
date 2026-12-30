@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { ExternalLinkIcon, ImageIcon, PlusIcon, SearchIcon, Trash2Icon } from "lucide-react";
-import { dropHandlers, fieldClass, NoteField } from "@/components/ImageComposer";
-import { ContainerPicker } from "@/components/LinksView";
+import { dropHandlers, NoteField } from "@/components/ImageComposer";
+import { ContainerPicker, fieldClass } from "@/components/ContainerPicker";
 import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { confirm } from "@/components/ui/confirm";
@@ -20,7 +20,7 @@ const soon = () => ({ signal: AbortSignal.timeout(30_000) });
 
 const fileUrl = (image: SavedImage) => `/api/images/${image.id}/file`;
 
-function useVisibleImages() {
+export function useVisibleImages() {
   const { projects, imageRevision, status } = useStore();
   const [images, setImages] = useState<SavedImage[] | null>(null);
   const [failed, setFailed] = useState(false);

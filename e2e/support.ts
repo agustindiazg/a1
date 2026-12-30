@@ -48,7 +48,7 @@ export const test = base.extend<Fixtures>({
     expect(signup.status(), "sign up through the API").toBe(200);
     await page.goto("/");
     await expect(page).toHaveURL(/\/projects\/\d+$/);
-    await expect(newTaskBox(page)).toBeVisible();
+    await expect(pageTitle(page)).toBeVisible();
     // Wait for the live connection: an edit made while it is still "connecting" can be queued as offline.
     await waitUntilLive(page);
     await use(page);
@@ -58,19 +58,32 @@ export const test = base.extend<Fixtures>({
 export { expect };
 
 export const newTaskBox = (page: Page) => page.getByRole("textbox", { name: "New task" });
+/** The header's "Add" menu, which offers everything a project can hold. */
+export async function addFromMenu(page: Page, kind: "Task" | "Note" | "Link" | "Image"): Promise<void> {
+  await page.getByRole("main").getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("menuitem", { name: kind, exact: true }).click();
+}
+
+/** Opens the new-task form and returns its title. */
+export async function openTaskBox(page: Page): Promise<Locator> {
+  await addFromMenu(page, "Task");
+  return newTaskBox(page);
+}
+
 export const taskList = (page: Page) => page.getByRole("list", { name: "Tasks" });
 export const sidebar = (page: Page) => page.getByRole("navigation", { name: "Projects" });
 export const pageTitle = (page: Page) => page.getByRole("heading", { level: 1 });
 
 /**
- * Types into the composer (quick-add syntax like "today" is parsed out of the title) and waits until the server has confirmed it. The row appears at once
+ * Types into the new-task form (quick-add syntax like "today" is parsed out of the title) and waits until the server has confirmed it. The row appears at once
  * (optimistically) but acting on it before the server answers queues the change as an offline write
  * that is only sent on the next reconnect, and until then the row can be in the list twice.
  */
 export async function addTask(page: Page, typed: string, title = typed): Promise<void> {
   const created = page.waitForResponse((r) => r.request().method() === "POST" && /\/api\/projects\/\d+\/tasks$/.test(r.url()));
-  await newTaskBox(page).fill(typed);
-  await newTaskBox(page).press("Enter");
+  const box = await openTaskBox(page);
+  await box.fill(typed);
+  await box.press("Enter");
   expect((await created).status()).toBe(201);
   await expect(taskCheckbox(page, title)).toHaveCount(1);
 }
