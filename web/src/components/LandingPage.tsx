@@ -1,7 +1,8 @@
 import "@fontsource-variable/jetbrains-mono/wght.css";
 import "./landing.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, LayoutGrid } from "lucide-react";
+import { enterLandingTheme } from "@/lib/appearance";
 import { setLocale, t, useLocale } from "@/lib/i18n";
 import { goToSignedOut } from "@/lib/signed-out-nav";
 import { CopyLine, landingMcpUrl } from "./LandingCopyUrl";
@@ -98,6 +99,7 @@ function useChapters() {
 export function LandingPage() {
   const locale = useLocale();
   const { current, ref } = useChapters();
+  useLayoutEffect(() => enterLandingTheme(), []);
   return (
     <div className="landing" lang={locale} ref={ref} tabIndex={0}>
       <LandingHeader current={current} />
