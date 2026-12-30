@@ -523,6 +523,42 @@ final class A1UITests: XCTestCase {
     shot("images-08-project")
   }
 
+  /// A picture copied in another app (with its page's address, as Safari does) is pasted into "Nueva imagen".
+  /// Needs a server with image storage, like the test above.
+  func testPasteImage() throws {
+    try skipOnPad()
+    let picture = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 200)).pngData { context in
+      UIColor.systemTeal.setFill()
+      context.fill(CGRect(x: 0, y: 0, width: 300, height: 200))
+    }
+    UIPasteboard.general.items = [["public.png": picture, "public.url": URL(string: "https://example.com/foto")!]]
+    signInAsGuest()
+
+    app.buttons["action.search"].tap()
+    waitFor(row("Imágenes"))
+    row("Imágenes").tap()
+    waitFor(app.staticTexts["Todavía no hay imágenes"])
+    Thread.sleep(forTimeInterval: 1) // the push
+    app.buttons["Nueva imagen"].firstMatch.tap()
+
+    let paste = app.buttons.matching(NSPredicate(format: "label IN {'Pegar', 'Paste'}")).firstMatch
+    waitFor(paste)
+    Thread.sleep(forTimeInterval: 1) // iOS ignores a paste button that is still moving
+    shot("paste-01-sheet")
+    paste.tap()
+    let save = app.buttons["Guardar imagen"]
+    expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: save)
+    waitForExpectations(timeout: 15)
+    type("Pegada", into: "Nota (opcional)")
+    shot("paste-02-ready")
+    save.tap()
+    if app.staticTexts["Este servidor todavía no guarda imágenes."].waitForExistence(timeout: 3) {
+      throw XCTSkip("The server has no image storage")
+    }
+    waitFor(image("Pegada"))
+    shot("paste-03-grid")
+  }
+
   /// "Abrir con agente" from the ✨ on the project's top bar: the agents to open, and copying the prompt instead.
   /// Opening an agent leaves the app, so the test stops at the sheet.
   func testOpenWithAgent() throws {

@@ -64,3 +64,23 @@ test("a dropped or pasted picture opens the form", async ({ signedInPage: page }
     await expect(form).toHaveCount(0);
   }
 });
+
+test("the paste button takes the copied picture, for phones", async ({ signedInPage: page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/images");
+  await page.getByRole("button", { name: "New image" }).click();
+  const form = page.getByRole("dialog", { name: "New image" });
+  await page.evaluate(`navigator.clipboard.writeText("just text")`);
+  await form.getByRole("button", { name: "Paste image" }).click();
+  await expect(page.getByText("There is no copied image.")).toBeVisible();
+  await page.evaluate(`(async () => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 40, height: 30 });
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve));
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+  })()`);
+  await form.getByRole("button", { name: "Paste image" }).click();
+  await expect(form.getByRole("img", { name: "Chosen image" })).toBeVisible();
+  await form.getByRole("button", { name: "Save image" }).click();
+  await expect(page.getByRole("main").getByRole("button", { name: "Image without a note" })).toBeVisible();
+});

@@ -1,12 +1,12 @@
 import { useEffect, useState, type DragEvent, type FormEvent } from "react";
-import { ImagePlusIcon } from "lucide-react";
+import { ClipboardPasteIcon, ImagePlusIcon } from "lucide-react";
 import { ContainerPicker } from "@/components/LinksView";
 import { Button } from "@/components/ui/button";
 import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { toast } from "@/components/ui/toaster";
 import { ApiRequestError } from "@/lib/api";
 import { t, useLocale, type Locale } from "@/lib/i18n";
-import { imageFileIn, prepareImage, UnreadableImageError, uploadImage, type PreparedImage } from "@/lib/images";
+import { canPasteImage, imageFileIn, prepareImage, readCopiedImage, UnreadableImageError, uploadImage, type PreparedImage } from "@/lib/images";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { IMAGE_CAPTION_MAX } from "../../../shared/images.ts";
@@ -70,6 +70,26 @@ function PicturePicker({ preview, busy, onFile }: { preview: string | null; busy
         }}
       />
     </label>
+  );
+}
+
+function PasteButton({ busy, onFile }: { busy: boolean; onFile: (file: File) => void }) {
+  const locale = useLocale();
+  async function paste() {
+    try {
+      const file = await readCopiedImage();
+      if (file) onFile(file);
+      else toast.error(t("images.nothingCopied", locale));
+    } catch {
+      // The person said no to the browser's question, or it couldn't read the picture.
+      toast.error(t("images.pasteError", locale));
+    }
+  }
+  if (!canPasteImage()) return null;
+  return (
+    <Button type="button" variant="outline" disabled={busy} onClick={() => void paste()} className="h-11 w-full md:h-9">
+      <ClipboardPasteIcon aria-hidden="true" />{t("images.paste", locale)}
+    </Button>
   );
 }
 
@@ -149,6 +169,7 @@ function ImageComposer({ projectId, initialFile, onClose }: { projectId: number 
         {...dropHandlers((dropped) => { if (!pending) setFile(dropped); })}
       >
         <PicturePicker preview={preview} busy={pending} onFile={setFile} />
+        <PasteButton busy={pending} onFile={setFile} />
         <NoteField value={caption} onChange={setCaption} />
         <input
           className={fieldClass} type="url" maxLength={2048} value={sourceUrl} onChange={(event) => setSourceUrl(event.target.value)}

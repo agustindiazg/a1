@@ -21,6 +21,18 @@ export function imageFileIn(files: Iterable<File> | null | undefined): File | nu
   return [...(files ?? [])].find((file) => file.type.startsWith("image/")) ?? null;
 }
 
+/** Whether a button can read the clipboard (phones have no paste shortcut). Needs HTTPS or localhost. */
+export const canPasteImage = () => "clipboard" in navigator && "read" in navigator.clipboard;
+
+/** The copied picture, or null if there isn't one. Call it straight from a tap: iPhone asks to confirm. */
+export async function readCopiedImage(): Promise<File | null> {
+  for (const item of await navigator.clipboard.read()) {
+    const type = item.types.find((name) => name.startsWith("image/"));
+    if (type) return new File([await item.getType(type)], "pasted", { type });
+  }
+  return null;
+}
+
 /** Scales a picture down and redraws it as JPEG, which also leaves out its metadata (location included). */
 export async function prepareImage(file: Blob): Promise<PreparedImage> {
   const bitmap = await createImageBitmap(file).catch(() => {
