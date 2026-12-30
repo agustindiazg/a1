@@ -79,3 +79,10 @@ test("signed-out visitors see the landing page only at / in a browser tab withou
   assert.equal(signedOutScreenFor("/forgot-password", false, false), "forgot");
   assert.equal(signedOutScreenFor("/reset-password", true, false), "reset", "the emailed link opens the reset step, also in the installed app");
 });
+
+test("the Images view has its own URL, which a snapshot opens", () => {
+  const nowhere = { currentNoteId: null, currentCustomViewId: null, currentProjectId: 4, joinToken: null, settingsSection: null };
+  assert.deepEqual(routeTargetOf({ view: "images", ...nowhere }), { kind: "images" });
+  const landing = { startView: null, undoCachedStart: false, superAdmin: false, fallback: "projects" } as const;
+  assert.equal(snapshotView({ kind: "images" }, "today", landing), "images");
+});

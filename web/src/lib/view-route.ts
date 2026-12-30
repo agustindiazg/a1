@@ -13,6 +13,7 @@ export type ActiveView =
   | "search"
   | "notes"
   | "links"
+  | "images"
   | "note"
   | "admin"
   | "profile"
@@ -43,6 +44,7 @@ const TARGETS: { [V in ActiveView]: (s: ViewLocation) => RouteTarget } = {
   search: () => ({ kind: "search" }),
   notes: () => ({ kind: "notes" }),
   links: () => ({ kind: "links" }),
+  images: () => ({ kind: "images" }),
   admin: () => ({ kind: "admin" }),
   profile: () => ({ kind: "profile" }),
   "oauth-authorize": () => ({ kind: "oauth-authorize" }),
@@ -82,6 +84,7 @@ const ROUTE_VIEWS: { [K in SnapshotRouteKind]: (o: SnapshotViewInput) => ActiveV
   note: () => "note",
   "custom-view": () => "custom-view",
   links: () => "links",
+  images: () => "images",
   admin: (o) => (o.superAdmin ? "admin" : "profile"),
   projects: () => null,
   project: () => null,

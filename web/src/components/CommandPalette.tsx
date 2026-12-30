@@ -13,6 +13,8 @@ import {
   KeyboardIcon,
   LanguagesIcon,
   ListTodoIcon,
+  ImageIcon,
+  ImagePlusIcon,
   LinkIcon,
   Link2Icon,
   MonitorIcon,
@@ -112,6 +114,10 @@ export function CommandPalette() {
       out.push({ id: "view:links", group: "Views", label: t("nav.links", locale), icon: LinkIcon, run: () => actions.selectView("links") });
     }
 
+    if (matches("images imágenes imagenes pictures fotos")) {
+      out.push({ id: "view:images", group: "Views", label: t("nav.images", locale), icon: ImageIcon, run: () => actions.selectView("images") });
+    }
+
     // Projects
     for (const l of projects.values()) {
       const archived = Boolean(prefsOf(l.id).archived);
@@ -174,6 +180,9 @@ export function CommandPalette() {
     // Quick actions
     if (matches("new link save link nuevo link guardar link nuevo enlace guardar enlace")) {
       out.push({ id: "act:new-link", group: "Actions", label: t("links.new", locale), icon: Link2Icon, run: () => actions.openLinkComposer() });
+    }
+    if (matches("new image save image nueva imagen guardar imagen foto picture")) {
+      out.push({ id: "act:new-image", group: "Actions", label: t("images.new", locale), icon: ImagePlusIcon, run: () => actions.openImageComposer() });
     }
     const quickActions: PaletteItem[] = [
       {

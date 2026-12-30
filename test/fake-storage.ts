@@ -1,6 +1,7 @@
 // A stand-in for the private R2 bucket: keeps objects in memory and answers signed PUT, GET (with
 // Range) and DELETE requests the way the S3 API does. It checks expiry and signed headers; the
-// signature itself is checked against AWS's published example in images.test.ts.
+// signature itself is checked against AWS's published example in images.test.ts. Browsers may upload
+// from any origin, like a bucket with the CORS rule in deploy/README.md.
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
@@ -54,7 +55,12 @@ export async function startFakeStorage() {
     return object ? get(req, res, object) : res.writeHead(404).end();
   };
 
-  const server = createServer((req, res) => void handle(req, res));
+  const server = createServer((req, res) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    if (req.method !== "OPTIONS") return void handle(req, res);
+    const allowed = { "Access-Control-Allow-Methods": "PUT", "Access-Control-Allow-Headers": "content-type, cache-control" };
+    res.writeHead(204, allowed).end();
+  });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();

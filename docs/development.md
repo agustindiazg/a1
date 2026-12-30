@@ -18,7 +18,8 @@ Explicit ports must be available. For a native client expecting port 3000, use
 `dev:web` separately, set the same API `PORT` in both terminals.
 
 Saving images needs an R2 bucket. `npm run dev:images` runs the API with everything in memory,
-pictures included, so no Cloudflare account is needed.
+pictures included, so no Cloudflare account is needed. Add the web app with
+`npm run dev:images -- --web`.
 
 ## Environment checks
 

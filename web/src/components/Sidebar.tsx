@@ -20,6 +20,7 @@ import {
   CalendarDaysIcon,
   CalendarIcon,
   NotebookTextIcon,
+  ImageIcon,
   LinkIcon,
   GripVerticalIcon,
   InboxIcon,
@@ -277,6 +278,16 @@ export function Sidebar({ onNavigate, collapsible = false }: { onNavigate?: () =
             count={0}
             onSelect={() => {
               actions.selectView("links");
+              onNavigate?.();
+            }}
+          />
+          <SmartViewRow
+            icon={ImageIcon}
+            label={t("nav.images", locale)}
+            active={view === "images"}
+            count={0}
+            onSelect={() => {
+              actions.selectView("images");
               onNavigate?.();
             }}
           />

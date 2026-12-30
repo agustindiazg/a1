@@ -11,6 +11,8 @@ import { MobileCapture } from "@/components/MobileCapture";
 import { ProjectView } from "@/components/ProjectView";
 import { NameDialog } from "@/components/NameDialog";
 import { ProfileView } from "@/components/ProfileView";
+import { ImageComposerDialog } from "@/components/ImageComposer";
+import { ImagesHomeView } from "@/components/ImagesView";
 import { LinkComposerDialog, LinksHomeView } from "@/components/LinksView";
 import { NotesHomeView } from "@/components/NotesHomeView";
 // The note editor (CodeMirror) loads on first use.
@@ -111,11 +113,11 @@ export function App() {
   const project = currentProjectId === null ? undefined : projects.get(currentProjectId);
   const customView = view === "custom-view" ? customViews.find((v) => v.id === currentCustomViewId) : undefined;
   const inProjectsStack =
-    view === "projects" || view === "project" || view === "custom-view" || view === "upcoming" || view === "all" || view === "assigned" || view === "search";
+    view === "projects" || view === "project" || view === "custom-view" || view === "upcoming" || view === "all" || view === "assigned" || view === "search" || view === "images";
   const inProfileStack = view === "admin" || view === "profile" || view === "settings";
   const hasActiveProject = [...projects.values()].some((l) => !prefsOf(l.id).archived);
   const showMobileDock = view !== "note";
-  const mobileActionKind = inProfileStack ? "settings" : view === "notes" ? "note" : view === "links" ? "link" : "task";
+  const mobileActionKind = inProfileStack ? "settings" : view === "notes" ? "note" : view === "links" ? "link" : view === "images" ? "image" : "task";
 
   return (
     <>
@@ -164,6 +166,8 @@ export function App() {
                   <SearchView />
                 ) : view === "links" ? (
                   <LinksHomeView />
+                ) : view === "images" ? (
+                  <ImagesHomeView />
                 ) : view === "notes" ? (
                   <NotesHomeView />
                 ) : view === "note" && currentNoteId !== null ? (
@@ -253,14 +257,14 @@ export function App() {
                       ? t("settings.title", locale)
                       : mobileActionKind === "note"
                         ? t("notes.new", locale)
-                        : mobileActionKind === "link" ? t("links.new", locale) : t("task.new", locale)
+                        : mobileActionKind === "link" ? t("links.new", locale) : mobileActionKind === "image" ? t("images.new", locale) : t("task.new", locale)
                   }
                   onClick={() =>
                     mobileActionKind === "settings"
                       ? actions.openSettings()
                       : mobileActionKind === "note"
                         ? void actions.createNote(null)
-                        : mobileActionKind === "link" ? actions.openLinkComposer() : actions.setCaptureOpen(true)
+                        : mobileActionKind === "link" ? actions.openLinkComposer() : mobileActionKind === "image" ? actions.openImageComposer() : actions.setCaptureOpen(true)
                   }
                   className="mobile-glass-fab liquid-glass"
                 >
@@ -280,6 +284,7 @@ export function App() {
       {isMobile && user && !onboardingOpen && <MobileCapture key={user.id} userId={user.id} />}
       <ProjectDialogs />
       {user && <LinkComposerDialog />}
+      {user && <ImageComposerDialog />}
       {!isMobile && <CommandPalette />}
       <ShortcutsDialog />
       <UpdateBanner />
