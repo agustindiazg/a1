@@ -206,35 +206,62 @@ struct LinkRow: View {
         ShareLink(item: url) { Label("Compartir", systemImage: "square.and.arrow.up") }
       }
       Button("Copiar URL", systemImage: "doc.on.doc") { Pasteboard.copy(link.url) }
-      LinkMoveMenu(link: link)
+      MoveMenu(projectId: link.projectId) { store.moveLink(link.id, to: $0) }
       Divider()
       Button("Eliminar link", systemImage: "trash", role: .destructive) { deleteLinkWithUndo(link.id) }
     }
   }
 }
 
-/// "Mover a": private, or any of your projects.
-struct LinkMoveMenu: View {
+/// "Mover a" for a link or an image: private, or any of your projects.
+struct MoveMenu: View {
   @Environment(AppStore.self) private var store
-  let link: SavedLink
+  /// Where it is now.
+  let projectId: ProjectID?
+  let move: (ProjectID?) -> Void
 
   var body: some View {
     Menu {
       Button {
-        store.moveLink(link.id, to: nil)
+        move(nil)
       } label: {
-        if link.projectId == nil { Label("Privado", systemImage: "checkmark") } else { Label("Privado", systemImage: "lock") }
+        if projectId == nil { Label("Privado", systemImage: "checkmark") } else { Label("Privado", systemImage: "lock") }
       }
       Divider()
       ForEach(store.orderedProjects) { project in
         Button {
-          store.moveLink(link.id, to: project.id)
+          move(project.id)
         } label: {
-          if link.projectId == project.id { Label(project.displayName, systemImage: "checkmark") } else { Text(project.displayName) }
+          if projectId == project.id { Label(project.displayName, systemImage: "checkmark") } else { Text(project.displayName) }
         }
       }
     } label: {
       Label("Mover a", systemImage: "folder")
+    }
+  }
+}
+
+/// The form row that says where a link or an image is saved, and opens the project list to change it.
+struct DestinationRow: View {
+  @Environment(AppStore.self) private var store
+  let title: String
+  @Binding var selection: ProjectID?
+
+  var body: some View {
+    NavigationLink {
+      ProjectPicker(selection: $selection, noneLabel: "Privado · Solo vos")
+    } label: {
+      LabeledContent(title) {
+        HStack(spacing: 8) {
+          if let project = selection.flatMap({ store.projects[$0] }) {
+            ProjectBadge(project: project, size: 22)
+            Text(project.name).foregroundStyle(.primary)
+          } else {
+            Image(systemName: "lock").frame(width: 22)
+            Text("Privado").foregroundStyle(.primary)
+          }
+        }
+      }
     }
   }
 }
@@ -293,22 +320,8 @@ struct LinkFormSections: View {
     }
 
     Section {
-      NavigationLink {
-        ProjectPicker(selection: $projectId, noneLabel: "Privado · Solo vos")
-      } label: {
-        LabeledContent("Guardar en") {
-          HStack(spacing: 8) {
-            if let project = projectId.flatMap({ store.projects[$0] }) {
-              ProjectBadge(project: project, size: 22)
-              Text(project.name).foregroundStyle(.primary)
-            } else {
-              Image(systemName: "lock").frame(width: 22)
-              Text("Privado").foregroundStyle(.primary)
-            }
-          }
-        }
-      }
-      .accessibilityIdentifier("link.destination")
+      DestinationRow(title: "Guardar en", selection: $projectId)
+        .accessibilityIdentifier("link.destination")
       TagsRow(draft: $tags, projectId: projectId)
     } footer: {
       if projectId != nil { Text("Visible para todos los miembros del proyecto.") }
@@ -442,21 +455,7 @@ struct LinkDetailSheet: View {
       }
 
       Section {
-        NavigationLink {
-          ProjectPicker(selection: destination, noneLabel: "Privado · Solo vos")
-        } label: {
-          LabeledContent("Guardado en") {
-            HStack(spacing: 8) {
-              if let project = link.projectId.flatMap({ store.projects[$0] }) {
-                ProjectBadge(project: project, size: 22)
-                Text(project.name).foregroundStyle(.primary)
-              } else {
-                Image(systemName: "lock").frame(width: 22)
-                Text("Privado").foregroundStyle(.primary)
-              }
-            }
-          }
-        }
+        DestinationRow(title: "Guardado en", selection: destination)
         TagsRow(tags: link.tags ?? [], projectId: link.projectId) { tag, add in
           store.setTag(.link(link.id), tag, add: add)
         }

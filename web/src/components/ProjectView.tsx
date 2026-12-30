@@ -60,6 +60,7 @@ import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { ProjectMenuItems, runProjectAction } from "@/components/ProjectMenu";
 import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
+import { ProjectImages } from "@/components/ImagesView";
 import { ProjectLinks, useVisibleLinks } from "@/components/LinksView";
 import { ProjectNotes } from "@/components/NoteList";
 import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
@@ -665,6 +666,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
 
       <ProjectNotes projectIds={[project.id]} tag={activeTag} />
       <ProjectLinks projectIds={[project.id]} tag={activeTag} />
+      {activeTag === null && <ProjectImages projectIds={[project.id]} />}
 
       {activeTag !== null ? (
         <div className="flex flex-col gap-3" {...focusFix}>

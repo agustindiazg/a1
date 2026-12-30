@@ -513,6 +513,42 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS links_owner ON links(owner_id);
 `);
 
+// Saved images follow the same ownership invariant. The bytes live in object storage under storage_key
+// (see images.ts); `ready` turns 1 once they've arrived. uploaded_by is whose storage allowance they use.
+// Rows can go in many ways (trash, a deleted project or account), so a trigger, which cascades fire too,
+// queues every one's bytes for deletion.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS images (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id  INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+    owner_id    INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    storage_key TEXT NOT NULL UNIQUE,
+    mime        TEXT NOT NULL,
+    bytes       INTEGER NOT NULL,
+    width       INTEGER NOT NULL,
+    height      INTEGER NOT NULL,
+    caption     TEXT,
+    source_url  TEXT,
+    ready       INTEGER NOT NULL DEFAULT 0 CHECK (ready IN (0, 1)),
+    created_at  INTEGER NOT NULL,
+    deleted_at  INTEGER,
+    CHECK ((project_id IS NULL) <> (owner_id IS NULL))
+  );
+  CREATE INDEX IF NOT EXISTS images_project ON images(project_id);
+  CREATE INDEX IF NOT EXISTS images_owner ON images(owner_id);
+  CREATE INDEX IF NOT EXISTS images_uploader ON images(uploaded_by);
+  CREATE TABLE IF NOT EXISTS image_deletions (
+    storage_key TEXT PRIMARY KEY,
+    bytes       INTEGER NOT NULL,
+    queued_at   INTEGER NOT NULL
+  );
+  CREATE TRIGGER IF NOT EXISTS images_deleted AFTER DELETE ON images BEGIN
+    INSERT OR IGNORE INTO image_deletions (storage_key, bytes, queued_at)
+      VALUES (OLD.storage_key, OLD.bytes, unixepoch() * 1000);
+  END;
+`);
+
 // Custom views: one person's own page that joins several projects (e.g. "Compras" = Súper + Verdulería).
 // Personal: other members never see them. project_ids is a JSON array of ids, in the order chosen; ids of
 // projects the person left or that were deleted stay stored and are filtered out when read.

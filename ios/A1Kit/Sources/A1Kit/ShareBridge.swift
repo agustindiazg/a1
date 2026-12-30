@@ -177,6 +177,13 @@ public enum SharedURL {
     return detector.matches(in: trimmed, range: range).compactMap(\.url).first(where: isWeb)
   }
 
+  /// The page an image came from, or nil when the server wouldn't take it: the picture matters more.
+  public static func imageSource(_ url: URL?) -> String? {
+    guard let url, isWeb(url), url.user() == nil, url.password() == nil else { return nil }
+    let address = url.absoluteString
+    return address.utf16.count <= 4096 ? address : nil
+  }
+
   public static func isWeb(_ url: URL) -> Bool {
     guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
     return url.host() != nil

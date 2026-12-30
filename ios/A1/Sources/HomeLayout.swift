@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A part of Inicio that can be shown, hidden and reordered ("Personalizar Inicio").
 enum HomeSection: String, CaseIterable, Codable, Identifiable {
-  case today, upcoming, all, assigned, notes, links, views, projects, archived
+  case today, upcoming, all, assigned, notes, links, images, views, projects, archived
 
   var id: String { rawValue }
 
@@ -15,6 +15,7 @@ enum HomeSection: String, CaseIterable, Codable, Identifiable {
     case .assigned: "Asignadas a mí"
     case .notes: "Notas recientes"
     case .links: "Links recientes"
+    case .images: "Imágenes recientes"
     case .views: "Mis vistas"
     case .projects: "Mis proyectos"
     case .archived: "Archivados"
@@ -29,6 +30,7 @@ enum HomeSection: String, CaseIterable, Codable, Identifiable {
     case .assigned: "person.crop.circle.badge.checkmark"
     case .notes: "note.text"
     case .links: "link"
+    case .images: "photo"
     case .views: "square.stack"
     case .projects: "list.bullet"
     case .archived: "archivebox"
@@ -45,6 +47,7 @@ enum HomeSection: String, CaseIterable, Codable, Identifiable {
   var note: String? {
     switch self {
     case .projects: "Siempre visible"
+    case .images: "Si guardaste imágenes"
     case .assigned: "Si tenés proyectos compartidos"
     case .archived: "Si tenés proyectos archivados"
     default: nil
@@ -68,6 +71,8 @@ enum HomeLayout {
     .init(section: .assigned, visible: true),
     .init(section: .notes, visible: false),
     .init(section: .links, visible: false),
+    // Shown from the first one: unlike Notas and Links, Imágenes isn't in the dock by default.
+    .init(section: .images, visible: true),
     .init(section: .views, visible: true),
     .init(section: .projects, visible: true),
     .init(section: .archived, visible: true),
@@ -158,7 +163,7 @@ struct HomeCustomizeSheet: View {
   }
 
   #if os(iOS)
-  /// "Barra inferior": Inicio and Perfil are fixed; two of Hoy, Notas, Links or a project go in between.
+  /// "Barra inferior": Inicio and Perfil are fixed; two of Hoy, Notas, Links, Imágenes or a project go in between.
   private var dockSection: some View {
     Section {
       Label("Inicio", systemImage: "house")
@@ -189,7 +194,7 @@ struct HomeCustomizeSheet: View {
     } header: {
       Text("Barra inferior")
     } footer: {
-      Text("Inicio y Perfil siempre están. Elegí dos más: Hoy, Notas, Links, una vista o un proyecto. Lo que no esté en la barra sigue en Inicio.")
+      Text("Inicio y Perfil siempre están. Elegí dos más: Hoy, Notas, Links, Imágenes, una vista o un proyecto. Lo que no esté en la barra sigue en Inicio.")
     }
     .moveDisabled(true)
   }

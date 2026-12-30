@@ -16,6 +16,7 @@ struct ProjectDetailView: View {
   @AppStorage private var notesCollapsed: Bool
   @AppStorage private var tasksCollapsed: Bool
   @AppStorage private var linksCollapsed: Bool
+  @AppStorage private var imagesCollapsed: Bool
   /// This project shown as a calendar instead of a list (iPhone and iPad). Saved on this device: the view is the person's choice.
   @AppStorage private var asCalendar: Bool
 
@@ -51,6 +52,7 @@ struct ProjectDetailView: View {
     _notesCollapsed = AppStorage(wrappedValue: false, "a1.notesCollapsed.\(projectId)")
     _tasksCollapsed = AppStorage(wrappedValue: false, "a1.tasksCollapsed.\(projectId)")
     _linksCollapsed = AppStorage(wrappedValue: false, "a1.linksCollapsed.\(projectId)")
+    _imagesCollapsed = AppStorage(wrappedValue: false, "a1.imagesCollapsed.\(projectId)")
     _asCalendar = AppStorage(wrappedValue: false, "a1.projectCalendar.\(projectId)")
   }
 
@@ -313,6 +315,8 @@ struct ProjectDetailView: View {
         let hasNotes = hasNotes(tagKey)
         ProjectNotesStack(projectId: projectId, style: notesStyle, tagFilter: tagKey, collapsed: $notesCollapsed)
         ProjectLinksStack(projectId: projectId, tagFilter: tagKey, collapsed: $linksCollapsed)
+        // Images have no tags: a tag filter leaves them out.
+        if tagKey == nil { ProjectImagesStack(projectId: projectId, collapsed: $imagesCollapsed) }
 
         VStack(alignment: .leading, spacing: 14) {
           if hasNotes {
@@ -544,6 +548,8 @@ struct ProjectDetailView: View {
       let hasNotes = hasNotes(tagKey)
       ProjectNotesSection(projectId: projectId, style: notesStyle, tagFilter: tagKey, collapsed: $notesCollapsed)
       ProjectLinksSection(projectId: projectId, tagFilter: tagKey, collapsed: $linksCollapsed)
+      // Images have no tags: a tag filter leaves them out.
+      if tagKey == nil { ProjectImagesSection(projectId: projectId, collapsed: $imagesCollapsed) }
 
       Section {
         if hasNotes {

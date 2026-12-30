@@ -34,7 +34,7 @@ wait_healthy() {
 
 # Live rows per table. Soft-deleted rows don't count, nor FTS index internals; tables the server prunes
 # on its own (sessions, tokens, idempotency keys) are listed but never fail the check.
-EPHEMERAL=" sessions api_tokens oauth_codes oauth_refresh_tokens idempotency_keys mcp_idempotency_keys temporary_passwords push_subscriptions "
+EPHEMERAL=" sessions api_tokens oauth_codes oauth_refresh_tokens idempotency_keys mcp_idempotency_keys temporary_passwords push_subscriptions image_deletions "
 counts() {
   for t in $(sqlite3 "$DB" "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"); do
     if [ -n "$(sqlite3 "$DB" "SELECT 1 FROM pragma_table_info('$t') WHERE name = 'deleted_at'")" ]; then

@@ -2,11 +2,12 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { startFakeStorage } from "../fake-storage.ts";
 import { startServer, subscribe } from "../helpers.ts";
 import { signup, type Account, type Ctx } from "./context.ts";
 import { Recorder, type Exchange } from "./recorder.ts";
 import { authScenarios, meScenarios, sessionScenarios, tokenScenarios } from "./scenarios-account.ts";
-import { adminScenarios, leaveScenarios, linkScenarios, noteScenarios, sharingScenarios, tagScenarios, viewScenarios } from "./scenarios-more.ts";
+import { adminScenarios, imageScenarios, leaveScenarios, linkScenarios, noteScenarios, sharingScenarios, tagScenarios, viewScenarios } from "./scenarios-more.ts";
 import { dueReminder, projectScenarios, taskScenarios } from "./scenarios-tasks.ts";
 import { merge, shapeOf, type Shape } from "./shape.ts";
 
@@ -43,6 +44,7 @@ async function scenarios(ctx: Ctx, a: Account, b: Account): Promise<Stream> {
   const bStream = await subscribe(ctx.base, b.c.cookie); // b coming online: "presence" for a
   await noteScenarios(ctx, a, projectId);
   await linkScenarios(ctx, a, projectId);
+  await imageScenarios(ctx, a, projectId);
   await tagScenarios(ctx, a, projectId);
   await viewScenarios(ctx, a, projectId);
   await meScenarios(ctx, a);
@@ -65,7 +67,8 @@ async function recordStream(ctx: Ctx, a: Account): Promise<void> {
 
 export async function runContract(): Promise<Contract> {
   const dir = mkdtempSync(join(tmpdir(), "a1-contract-"));
-  const srv = await startServer(join(dir, "db"));
+  const storage = await startFakeStorage();
+  const srv = await startServer(join(dir, "db"), storage.env);
   const ctx: Ctx = { rec: new Recorder(srv.base), base: srv.base, dbPath: join(dir, "db") };
   try {
     await authScenarios(ctx);
@@ -89,6 +92,7 @@ export async function runContract(): Promise<Contract> {
     return { endpoints: Object.fromEntries([...ctx.rec.endpoints].sort(([x], [y]) => (x < y ? -1 : 1))), events: Object.fromEntries([...events].sort(([x], [y]) => (x < y ? -1 : 1))) };
   } finally {
     await srv.stop();
+    storage.stop();
     rmSync(dir, { recursive: true });
   }
 }

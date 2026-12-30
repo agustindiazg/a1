@@ -92,6 +92,9 @@ struct MainTabView: View {
     if nav.onLinksRoot {
       return ("Nuevo link", "link.badge.plus")
     }
+    if nav.onImagesRoot {
+      return ("Nueva imagen", "photo.badge.plus")
+    }
     return ("Nueva tarea", "plus")
   }
 
@@ -210,6 +213,10 @@ struct MainTabView: View {
       NavigationStack(path: $nav.linksPath) {
         LinksListView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
       }
+    case .images:
+      NavigationStack(path: $nav.imagesPath) {
+        ImagesListView().navigationDestination(for: Nav.Route.self, destination: RouteView.init)
+      }
     case .profile:
       NavigationStack(path: $nav.profilePath) {
         ProfileView()
@@ -236,6 +243,8 @@ struct MainTabView: View {
       }
     } else if nav.onLinksRoot {
       nav.sheet = .newLink(nil)
+    } else if nav.onImagesRoot {
+      nav.sheet = .newImage(nil)
     } else if !store.orderedProjects.isEmpty {
       nav.sheet = .capture
     }
@@ -258,6 +267,7 @@ struct RouteView: View {
     case .search: SearchView()
     case .notesList: NotesListView()
     case .links: LinksListView()
+    case .images: ImagesListView()
     }
   }
 }
@@ -291,6 +301,8 @@ struct AppPresentations: ViewModifier {
           case .customizeHome: HomeCustomizeSheet()
           case let .newLink(projectId): NewLinkSheet(initialProjectId: projectId)
           case let .link(id): LinkDetailSheet(linkId: id)
+          case let .newImage(projectId): NewImageSheet(initialProjectId: projectId)
+          case let .image(id): ImageDetailSheet(imageId: id)
           case .newView: CustomViewSheet(viewId: nil)
           case let .editView(id): CustomViewSheet(viewId: id)
           case let .agent(target): AgentSheet(target: target)

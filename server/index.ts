@@ -16,6 +16,8 @@ import {
 import { registerProjectRoutes } from "./routes/projects.ts";
 import { registerSharingRoutes } from "./routes/sharing.ts";
 import { registerLinkRoutes, type LinkChange } from "./routes/links.ts";
+import { registerImageRoutes } from "./routes/images.ts";
+import { ImageService, imagesVisibleTo, purgeImages, requireImage, sweepStoredImages, toSavedImage, type ImageRow } from "./images.ts";
 import { registerNoteRoutes } from "./routes/notes.ts";
 import { registerNoteCommentRoutes } from "./routes/note-comments.ts";
 import { registerOAuthRoutes } from "./routes/oauth.ts";
@@ -56,6 +58,7 @@ import {
   dispatchMcpRequest,
   type McpProjectSummary,
   type McpPerson,
+  type McpImage,
   type McpLink,
   type McpNote,
   type McpNoteComment,
@@ -137,11 +140,16 @@ function checkRateLimit(key: string, max: number, windowMs: number): void {
 }
 
 const SOFT_DELETE_TTL_MS = 24 * 60 * 60 * 1000;
+function logError(what: string, err: unknown): void {
+  console.error(what, err);
+}
 function purgeDeletedTasks(): void {
   const cutoff = Date.now() - SOFT_DELETE_TTL_MS;
   db.prepare("DELETE FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM notes WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM links WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
+  purgeImages(cutoff);
+  sweepStoredImages().catch((err: unknown) => logError("Couldn't delete old images from storage, will retry", err));
   db.prepare("DELETE FROM note_comments WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").run(cutoff);
   db.prepare("DELETE FROM task_op_keys WHERE created_at < ?").run(cutoff);
@@ -1410,7 +1418,7 @@ export function cleanupInactiveGuests(now = Date.now()): number {
     try {
       if (deleteUser(id)) deleted++;
     } catch (err) {
-      console.error(`Guest cleanup: couldn't delete user ${id}`, err);
+      logError(`Guest cleanup: couldn't delete user ${id}`, err);
     }
   }
   console.log(`Guest cleanup: deleted ${deleted} inactive guest account${deleted === 1 ? "" : "s"}`);
@@ -1463,6 +1471,7 @@ sessionRoute("GET", "/api/me/export", (_req, res, { user }) => {
     notes: all<NoteRow>(qNotes.fullForUser, user.id).map(toNote),
     noteComments: all<NoteCommentRow>(qComments.visibleTo, user.id).map(toNoteComment),
     links: all<LinkRow>(qLinks.visibleTo, user.id).map(toSavedLink),
+    images: imagesVisibleTo(user).map(toSavedImage),
     views: viewsOf(user.id),
     apiTokens: tokensForUser(user.id).map((t) => ({ name: t.name, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
   };
@@ -2892,6 +2901,9 @@ registerLinkRoutes({
   restore: (user, id) => toSavedLink(restoreLink(user, id)),
 });
 
+const imageService = new ImageService({ sendTo, checkRateLimit });
+registerImageRoutes(imageService);
+
 registerViewRoutes((userId, views) => sendTo([userId], "views", { views }));
 
 function tagFields(raw: string): { tags?: string[] } {
@@ -3203,6 +3215,19 @@ function toMcpLinks(rows: LinkRow[]): McpLink[] {
     tags: storedTags(r.tags),
     createdAt: new Date(r.created_at).toISOString(),
   }));
+}
+
+function toMcpImage(r: ImageRow): McpImage {
+  return {
+    id: r.id,
+    caption: r.caption,
+    sourceUrl: r.source_url,
+    projectId: r.project_id,
+    projectName: r.project_id !== null ? one<ProjectRow>(q.project, r.project_id)?.name ?? null : null,
+    width: r.width,
+    height: r.height,
+    createdAt: new Date(r.created_at).toISOString(),
+  };
 }
 
 /** Lowercase without accents, for matching typed words against titles and URLs. */
@@ -3774,6 +3799,40 @@ const mcpService: McpService = {
     return toMcpLinks([restoreLink(user, linkId)])[0]!;
   },
 
+  listImages(user, { projectId, private: onlyPrivate, query, limit, offset }) {
+    if (projectId !== undefined) requireCan(user, projectId, "view");
+    const words = query === undefined ? [] : foldForSearch(query).split(/\s+/).filter(Boolean);
+    const rows = imagesVisibleTo(user).filter((i) => {
+      if (projectId !== undefined && i.project_id !== projectId) return false;
+      if (onlyPrivate !== undefined && (i.project_id === null) !== onlyPrivate) return false;
+      const haystack = foldForSearch(`${i.caption ?? ""} ${i.source_url ?? ""}`);
+      return words.every((w) => haystack.includes(w));
+    });
+    const { page, ...paging } = pageOf(rows, offset, limit);
+    return { images: page.map(toMcpImage), ...paging };
+  },
+
+  getImage(user, imageId) {
+    return toMcpImage(requireImage(user, imageId, "view"));
+  },
+
+  readImage(user, imageId) {
+    return imageService.read(user, imageId);
+  },
+
+  updateImage(user, { imageId, ...change }) {
+    return toMcpImage(imageService.change(user, imageId, change));
+  },
+
+  deleteImage(user, imageId) {
+    imageService.trash(user, imageId);
+    return { deleted: true, imageId, undo: { tool: "restore_image", arguments: { imageId } } };
+  },
+
+  restoreImage(user, imageId) {
+    return toMcpImage(imageService.restore(user, imageId));
+  },
+
   listTags(user, { projectId, private: onlyPrivate }) {
     if (projectId !== undefined) return placeTags(user, projectId);
     if (onlyPrivate) return user.allowedProjectIds ? [] : placeTags(user, null);
@@ -3877,7 +3936,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     throw new HttpError(404, "Not found");
   } catch (err) {
     const status = err instanceof HttpError || err instanceof OAuthError ? err.status : 500;
-    if (status === 500) console.error(err);
+    if (status === 500 || (err instanceof HttpError && err.cause)) logError(`${req.method} ${pathname}:`, err);
     if (!res.headersSent) {
       const msg = err instanceof HttpError || err instanceof OAuthError ? err.message : "Internal error";
       json(res, status, { error: msg, ...(err instanceof HttpError ? err.extra : undefined) }, err instanceof HttpError ? err.headers : undefined);

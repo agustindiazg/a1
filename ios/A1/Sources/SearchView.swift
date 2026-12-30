@@ -160,6 +160,7 @@ struct SearchView: View {
     }
     r.append(Result(title: "Notas", symbol: "note.text", keywords: "notes notas pages páginas", tint: .yellow) { nav.go(.notes) })
     r.append(Result(title: "Links", symbol: "link", keywords: "links enlaces urls guardados", tint: .teal) { nav.go(.links) })
+    r.append(Result(title: "Imágenes", symbol: "photo", keywords: "images imágenes imagenes fotos pictures", tint: .pink) { nav.go(.images) })
     return r
   }
 

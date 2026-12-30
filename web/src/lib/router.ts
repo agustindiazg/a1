@@ -24,6 +24,7 @@ export type RouteTarget =
   | { kind: "search" }
   | { kind: "notes" }
   | { kind: "links" }
+  | { kind: "images" }
   | { kind: "note"; noteId: number }
   | { kind: "admin" }
   | { kind: "profile" }
@@ -54,6 +55,7 @@ export function parseRoute(pathname = location.pathname): RouteTarget {
   if (pathname === "/profile" || pathname === "/profile/") return { kind: "profile" };
   if (pathname === "/notes" || pathname === "/notes/") return { kind: "notes" };
   if (pathname === "/links" || pathname === "/links/") return { kind: "links" };
+  if (pathname === "/images" || pathname === "/images/") return { kind: "images" };
   const viewMatch = VIEW_PATH.exec(pathname);
   if (viewMatch) return { kind: "custom-view", viewId: Number(viewMatch[1]) };
   const noteMatch = NOTE_PATH.exec(pathname);
@@ -87,6 +89,8 @@ export function routeToPath(target: RouteTarget): string {
       return "/search";
     case "links":
       return "/links";
+    case "images":
+      return "/images";
     case "notes":
       return "/notes";
     case "note":

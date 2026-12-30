@@ -452,6 +452,8 @@ public enum ServerEvent: Sendable {
   case noteRemoved(noteId: NoteID)
   /// Links you can see changed (created, moved, deleted, retagged): reload them.
   case linksChanged
+  /// Images you can see changed (saved, edited, moved, deleted): reload them.
+  case imagesChanged
   /// A note's comments changed (no text: reload them if the note is open).
   case noteCommentsChanged(noteId: NoteID)
   /// Your custom views changed (all of them, in order).
@@ -514,6 +516,8 @@ public enum ServerEvent: Sendable {
       return .noteRemoved(noteId: try d.decode(P.self, from: data).noteId)
     case "links-changed":
       return .linksChanged
+    case "images-changed":
+      return .imagesChanged
     case "note-comments-changed":
       struct P: Decodable { var noteId: NoteID }
       return .noteCommentsChanged(noteId: try d.decode(P.self, from: data).noteId)

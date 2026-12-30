@@ -16,7 +16,7 @@
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 1,
     "eslint(max-params)": 2,
-    "eslint(no-console)": 5,
+    "eslint(no-console)": 4,
     "typescript(no-base-to-string)": 2,
     "typescript(no-misused-promises)": 1,
     "typescript(no-non-null-assertion)": 59,

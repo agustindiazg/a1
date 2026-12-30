@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { matchesTag } from "../../../shared/tags.ts";
 import type { Project, SavedLink } from "../../../shared/types.ts";
 
-function ContainerPicker({ value, onChange, projects }: {
+export function ContainerPicker({ value, onChange, projects }: {
   value: number | null;
   onChange: (value: number | null) => void;
   projects: ReadonlyMap<number, Project>;

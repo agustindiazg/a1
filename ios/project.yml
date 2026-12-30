@@ -94,7 +94,7 @@ targets:
           # Production (A1_DOMAIN on the droplet).
           A1_SERVER_URL: https://$(A1_PROD_HOST)
           ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-  # Share extension: save a link from Safari (or any app's share sheet) to A1 without opening it. Uses the
+  # Share extension: save a link or a picture from Safari (or any app's share sheet) to A1 without opening it. Uses the
   # session the app leaves in the shared keychain group; links saved offline wait there for the app.
   A1Share:
     type: app-extension
@@ -123,6 +123,8 @@ targets:
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
               # Text with a link in it (many apps share "title + URL" as text).
               NSExtensionActivationSupportsText: true
+              # A picture, from Photos or long-pressed in another app: goes to Imágenes.
+              NSExtensionActivationSupportsImageWithMaxCount: 1
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(A1_BUNDLE_ID).share

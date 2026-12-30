@@ -121,7 +121,7 @@ struct CustomViewMenuItems: View {
   }
 }
 
-/// A custom view's page (web: SmartView "custom"): its projects' notes and links, then every open task
+/// A custom view's page (web: SmartView "custom"): its projects' notes, links and images, then every open task
 /// across them in one mixed list (each row says its project), then Completadas. Reads like a project:
 /// "+" adds to the view's first project.
 struct CustomViewDetailView: View {
@@ -132,6 +132,7 @@ struct CustomViewDetailView: View {
   @AppStorage private var groupByProject: Bool
   @AppStorage private var notesCollapsed: Bool
   @AppStorage private var linksCollapsed: Bool
+  @AppStorage private var imagesCollapsed: Bool
   @State private var completedOpen = false
   #if os(iOS)
   private struct ScrollMetrics: Equatable {
@@ -149,6 +150,7 @@ struct CustomViewDetailView: View {
     _groupByProject = AppStorage(wrappedValue: false, "a1.view.\(viewId).grouped")
     _notesCollapsed = AppStorage(wrappedValue: false, "a1.view.\(viewId).notesCollapsed")
     _linksCollapsed = AppStorage(wrappedValue: false, "a1.view.\(viewId).linksCollapsed")
+    _imagesCollapsed = AppStorage(wrappedValue: false, "a1.view.\(viewId).imagesCollapsed")
   }
 
   var body: some View {
@@ -195,6 +197,11 @@ struct CustomViewDetailView: View {
     return store.visibleLinks.filter { $0.projectId.map(ids.contains) ?? false }
   }
 
+  private func images(_ view: CustomView) -> [SavedImage] {
+    let ids = Set(view.projectIds)
+    return store.visibleImages.filter { $0.projectId.map(ids.contains) ?? false }
+  }
+
   /// Open tasks in one mixed list, or one group per project in the view's order.
   private func taskGroups(_ view: CustomView, _ tasks: [TaskItem]) -> [(project: TaskProject?, tasks: [TaskItem])] {
     guard groupByProject else { return [(nil, tasks)] }
@@ -213,14 +220,19 @@ struct CustomViewDetailView: View {
     nav.sheet = .newLink(view.projectIds.first(where: { store.projects[$0] != nil }))
   }
 
+  private func newImage(_ view: CustomView) {
+    nav.sheet = .newImage(view.projectIds.first(where: { store.projects[$0] != nil }))
+  }
+
   #if os(iOS)
   /// Laid out like a project page: the cover behind the top, the emoji and big title, the joined
-  /// projects' icons, then notes, links, tasks and Completadas as plain rows.
+  /// projects' icons, then notes, links, images, tasks and Completadas as plain rows.
   private func content(_ view: CustomView) -> some View {
     let open = store.openTasks(in: view)
     let done = store.completedTasks(in: view)
     let notes = notes(view)
     let links = links(view)
+    let images = images(view)
     let projects = store.projects(in: view)
     return List {
       CustomViewCoverHeader(view: view, coverHeight: visibleCoverHeight)
@@ -266,6 +278,21 @@ struct CustomViewDetailView: View {
                   .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
                   .listRowBackground(Color.a1SurfaceBackground)
               }
+            }
+          }
+          .listSectionSeparator(.hidden)
+        }
+
+        if !images.isEmpty {
+          Section {
+            sectionHeader("Imágenes · \(images.count)", collapsed: $imagesCollapsed) {
+              addButton("Nueva imagen") { newImage(view) }
+            }
+            if !imagesCollapsed {
+              ImageStrip(images: images, inset: 20)
+                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 10, trailing: 0))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.a1SurfaceBackground)
             }
           }
           .listSectionSeparator(.hidden)
@@ -386,6 +413,7 @@ struct CustomViewDetailView: View {
     let done = store.completedTasks(in: view)
     let notes = notes(view)
     let links = links(view)
+    let images = images(view)
     let projects = store.projects(in: view)
     return ScrollView {
       VStack(alignment: .leading, spacing: 20) {
@@ -431,6 +459,11 @@ struct CustomViewDetailView: View {
                 LinkRow(link: link, showPlace: true).padding(.horizontal, 12).padding(.vertical, 8)
                 if link.id != links.last?.id { Divider() }
               }
+            }
+          }
+          if !images.isEmpty {
+            macCard("Imágenes · \(images.count)", collapsed: $imagesCollapsed, add: ("Nueva imagen", { newImage(view) })) {
+              ImageStrip(images: images, inset: 10).padding(.vertical, 10)
             }
           }
 

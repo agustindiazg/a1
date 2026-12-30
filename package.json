@@ -15,6 +15,7 @@
     "format": "prettier --write",
     "format:check": "prettier --check",
     "test:changed": "node --disable-warning=ExperimentalWarning scripts/test-changed.ts",
+    "dev:images": "node --disable-warning=ExperimentalWarning scripts/dev-images.ts",
     "dev:server": "node --disable-warning=ExperimentalWarning --watch server/index.ts",
     "dev:web": "vite",
     "build": "vite build",

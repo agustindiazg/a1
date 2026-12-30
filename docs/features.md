@@ -58,6 +58,17 @@ Use **Links** or **New link** in the desktop command palette, or **A1** in any i
 - **Agents:** MCP tools `list_links`, `save_links`, `update_link`, `delete_link`, `restore_link`; the server's instructions tell agents to save URLs there, never as task titles. API tokens read links with `read` and change them with `notes:write`.
 - **Agent parity:** `test/agent-parity.test.ts` fails when an API resource or a kind of user data has no MCP tools and no stated reason to be app-only, so a new feature can't ship invisible to agents again.
 
+## Images
+
+Pictures saved privately or in a project, with an optional caption and the page they came from. They follow the same rules as links: private ones are only yours, project ones are visible to members, project editors can caption, move or delete them, and deleted ones stay in the trash for 24 hours. The web and the iPhone, iPad and Mac apps have them.
+
+- **Storage:** the bytes live in a private Cloudflare R2 bucket, not in SQLite or its backups ([setup](../deploy/README.md#image-storage)). The app reserves an image (`POST /api/images`), uploads it straight to R2 with a signed URL that lasts 10 minutes, then calls `/complete`. The server reads back the size and first bytes, and only then shows the image to others. `GET /api/images/:id/file` checks access and redirects to a signed URL that works for up to an hour.
+- **Adding:** on iPhone and iPad, share a picture from any app to A1 (it takes images as well as links), or use **Nueva imagen** (Fotos, a file or the clipboard), also on the Mac. With a picture copied, the **+** on iPhone and iPad offers to paste it. On the web, choose a file, drop it or paste it in **Imágenes** (on a phone, with **Pegar imagen**). The app scales the picture down to about 2000 px, saves it as JPEG and leaves out its metadata, location included. Without a connection it isn't queued: the form stays open to try again.
+- **Where:** **Imágenes** (a grid, filtered by project), and a strip in each project and custom view. The Apple apps also have **Imágenes recientes** on Inicio, and it can be one of the two tabs you choose for the dock.
+- **Limits:** JPEG, PNG or WebP up to 4 MB, 500 MB per person (50 MB for guests) and 9 GB in total. Images in the trash count until they're purged.
+- **Cleanup:** a database trigger queues the bytes of every image that's gone for good, including those of deleted projects and accounts. An hourly job deletes them from R2.
+- **Agents:** `list_images`, `view_image` (returns the picture itself), `update_image`, `delete_image` and `restore_image`. Agents can't add images.
+
 ## Tags
 
 Tasks, notes and links can carry tags: free-form labels (up to 64 characters, matched ignoring case) that group items of different kinds. Projects have none of their own. A project page's sort/filter menu filters its tasks, notes and links by tag. Each item keeps its own tags, so moving or deleting it follows the item's own rules, and suggestions only show tags from places you can see.

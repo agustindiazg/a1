@@ -97,9 +97,12 @@ export type State = {
   /** Notes you can see (metadata only; an open note loads its body). */
   notes: ReadonlyMap<number, NoteMeta>;
   linkRevision: number;
+  imageRevision: number;
   /** Grows when any note's comments change: the open note refetches its own. */
   noteCommentRevision: number;
   linkComposer: { projectId: number | null } | null;
+  /** The open "new image" form, with the picture already pasted or dropped, if any. */
+  imageComposer: { projectId: number | null; file: File | null } | null;
   /** The note open in the note view. */
   currentNoteId: number | null;
   /** Your custom views (pages joining several projects), in order. */
@@ -159,8 +162,10 @@ let state: State = {
   tasks: new Map(),
   notes: new Map(),
   linkRevision: 0,
+  imageRevision: 0,
   noteCommentRevision: 0,
   linkComposer: null,
+  imageComposer: null,
   currentNoteId: initialRoute.kind === "note" ? initialRoute.noteId : null,
   customViews: [],
   currentCustomViewId: initialRoute.kind === "custom-view" ? initialRoute.viewId : null,
@@ -862,6 +867,12 @@ function isSubtaskAnswer(res: unknown): res is SubtaskAnswer {
 /** The start view a cached snapshot applied, so the server's snapshot can correct it. */
 let startViewFromCache: StartView | null = null;
 
+/** Another account signed in from another tab: a half-filled form belongs to the previous one. */
+function formsFor(userId: number, s: State): Pick<State, "linkComposer" | "imageComposer"> {
+  const sameUser = s.user?.id === userId;
+  return { linkComposer: sameUser ? s.linkComposer : null, imageComposer: sameUser ? s.imageComposer : null };
+}
+
 function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {}): void {
   const entities = snapshotEntities(snap);
   const { projects } = entities;
@@ -896,6 +907,7 @@ function applySnapshot(snap: Snapshot, { syncUrl = true, fromCache = false } = {
     return {
       phase: "ready",
       ...entities,
+      ...formsFor(snap.user.id, s),
       tasks,
       currentNoteId: route.kind === "note" ? route.noteId : s.currentNoteId,
       currentCustomViewId: route.kind === "custom-view" ? route.viewId : s.currentCustomViewId,
@@ -963,6 +975,7 @@ const live = new LiveSync({
     hideTask: (task) => deleting.has(task.id) || holdEcho(task),
     forgetEcho: (id) => heldEchoes.delete(id),
     invalidateLinks: () => actions.invalidateLinks(),
+    invalidateImages: () => actions.invalidateImages(),
     invalidateNoteComments: () => actions.invalidateNoteComments(),
     shared: (project) => toast.info(`${whoIs(project.ownerId)} shared "${project.name}" with you`),
     taskChanged: onLiveTask,
@@ -1033,8 +1046,10 @@ function signedOut(): void {
     tasks: new Map(),
     notes: new Map(),
     linkRevision: 0,
+    imageRevision: 0,
     noteCommentRevision: 0,
     linkComposer: null,
+    imageComposer: null,
     currentNoteId: null,
     customViews: [],
     currentCustomViewId: null,
@@ -1078,6 +1093,7 @@ addEventListener("popstate", (event) => {
     target.kind === "search" ||
     target.kind === "notes" ||
     target.kind === "links" ||
+    target.kind === "images" ||
     target.kind === "admin" ||
     target.kind === "profile"
   ) {
@@ -1287,7 +1303,7 @@ export const actions = {
     void actions.markProjectSeen(id);
   },
 
-  selectView(view: "projects" | "today" | "upcoming" | "all" | "assigned" | "search" | "notes" | "links" | "profile" | "admin"): void {
+  selectView(view: "projects" | "today" | "upcoming" | "all" | "assigned" | "search" | "notes" | "links" | "images" | "profile" | "admin"): void {
     startViewPending = false;
     const kind = classifyNavTransition(state.view, state.currentProjectId, view, state.currentProjectId);
     runNavTransition(kind, () => {
@@ -1332,6 +1348,10 @@ export const actions = {
     set((s) => ({ linkRevision: s.linkRevision + 1 }));
   },
 
+  invalidateImages(): void {
+    set((s) => ({ imageRevision: s.imageRevision + 1 }));
+  },
+
   invalidateNoteComments(): void {
     set((s) => ({ noteCommentRevision: s.noteCommentRevision + 1 }));
   },
@@ -1344,6 +1364,16 @@ export const actions = {
 
   closeLinkComposer(): void {
     set({ linkComposer: null });
+  },
+
+  openImageComposer(projectId: number | null = null, file: File | null = null): void {
+    if (projectId !== null && !state.projects.has(projectId)) return;
+    if (projectId === null && state.view !== "images") actions.selectView("images");
+    set({ imageComposer: { projectId, file } });
+  },
+
+  closeImageComposer(): void {
+    set({ imageComposer: null });
   },
 
   selectTask(id: number | null, opts?: { focus?: "title" | "subtasks" }): void {

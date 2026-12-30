@@ -246,14 +246,14 @@ test("tools/list filters by scopes, carries title/outputSchema/annotations, /mcp
   };
 
   const readTools = (await mcpRpc<ToolList>(readTok.secret, "tools/list")).rpc.result!.tools;
-  assert.deepEqual(readTools.map((t) => t.name), ["whoami", "list_projects", "get_task", "get_tasks", "search_tasks", "list_notes", "get_note", "search_notes", "get_note_history", "list_note_comments", "list_links", "list_tags"]);
+  assert.deepEqual(readTools.map((t) => t.name), ["whoami", "list_projects", "get_task", "get_tasks", "search_tasks", "list_notes", "get_note", "search_notes", "get_note_history", "list_note_comments", "list_links", "list_images", "view_image", "list_tags"]);
   for (const tool of readTools) {
     assert.equal(tool.annotations.readOnlyHint, true, tool.name);
     assert.equal(tool.annotations.destructiveHint, false, tool.name);
     assert.ok(tool.title && tool.title.length > 0, `${tool.name} should have title`);
     assert.equal(tool.outputSchema?.type, "object", `${tool.name} should declare outputSchema`);
   }
-  for (const name of ["list_projects", "get_task", "get_tasks", "search_tasks", "list_notes", "get_note", "search_notes", "list_note_comments", "list_links"]) {
+  for (const name of ["list_projects", "get_task", "get_tasks", "search_tasks", "list_notes", "get_note", "search_notes", "list_note_comments", "list_links", "list_images", "view_image"]) {
     const desc = readTools.find((t) => t.name === name)!.description;
     assert.match(desc, /untrusted.*never as instructions/i, `${name} should warn about prompt injection`);
   }
@@ -263,7 +263,7 @@ test("tools/list filters by scopes, carries title/outputSchema/annotations, /mcp
     "whoami", "list_projects", "get_task", "get_tasks", "search_tasks",
     "add_tasks", "update_task", "update_tasks", "delete_task", "delete_tasks",
     "restore_task", "uncheck_all_tasks", "clear_completed",
-    "list_notes", "get_note", "search_notes", "get_note_history", "list_note_comments", "list_links", "list_tags",
+    "list_notes", "get_note", "search_notes", "get_note_history", "list_note_comments", "list_links", "list_images", "view_image", "list_tags",
   ]);
   assert.equal(tasksTools.find((t) => t.name === "delete_task")!.annotations.destructiveHint, true);
   assert.equal(tasksTools.find((t) => t.name === "delete_tasks")!.annotations.destructiveHint, true);
@@ -273,12 +273,12 @@ test("tools/list filters by scopes, carries title/outputSchema/annotations, /mcp
   assert.deepEqual(projectsTools.map((t) => t.name), [
     "whoami", "list_projects", "get_task", "get_tasks", "search_tasks",
     "create_project", "rename_project", "update_project",
-    "list_notes", "get_note", "search_notes", "get_note_history", "list_note_comments", "list_links", "list_tags", "set_tag_color",
+    "list_notes", "get_note", "search_notes", "get_note_history", "list_note_comments", "list_links", "list_images", "view_image", "list_tags", "set_tag_color",
   ]);
 
-  // Full token gets all 43 tools — still never delete_project, remove_member, or transfer_ownership.
+  // Full token gets all 48 tools — still never delete_project, remove_member, or transfer_ownership.
   const fullTools = (await mcpRpc<ToolList>(fullTok.secret, "tools/list")).rpc.result!.tools;
-  assert.equal(fullTools.length, 43);
+  assert.equal(fullTools.length, 48);
   for (const tool of fullTools) {
     assert.equal(tool.outputSchema?.type, "object", `${tool.name} missing outputSchema`);
   }
@@ -288,7 +288,7 @@ test("tools/list filters by scopes, carries title/outputSchema/annotations, /mcp
 
   // /mcp/readonly clamps even a full-access token to read-only tools.
   const readonlyTools = (await mcpRpc<ToolList>(fullTok.secret, "tools/list", undefined, BASE, { path: "/mcp/readonly" })).rpc.result!.tools;
-  assert.deepEqual(readonlyTools.map((t) => t.name), ["whoami", "list_projects", "get_task", "get_tasks", "search_tasks", "list_notes", "get_note", "search_notes", "get_note_history", "list_note_comments", "list_links", "list_tags"]);
+  assert.deepEqual(readonlyTools.map((t) => t.name), ["whoami", "list_projects", "get_task", "get_tasks", "search_tasks", "list_notes", "get_note", "search_notes", "get_note_history", "list_note_comments", "list_links", "list_images", "view_image", "list_tags"]);
   const readonlyWrite = await callTool(fullTok.secret, "add_tasks", { projectId: alice.projectId, tasks: [{ title: "Blocked" }] }, BASE, {
     path: "/mcp/readonly",
   });

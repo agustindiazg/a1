@@ -4,6 +4,14 @@
 
 export const IS_DEV_DEPLOY = process.env["A1_ENV"] === "development";
 
+/** The deployment people use. A server started by hand isn't it, even with prod's keys or a copy of its data. */
+export const IS_PROD_DEPLOY = process.env["NODE_ENV"] === "production" && !IS_DEV_DEPLOY;
+
+/** An environment variable, or "" when it isn't set. */
+export function env(name: string): string {
+  return (process.env[name] ?? "").trim();
+}
+
 export function devIndexHtml(html: string): string {
   return html
     .replace(/<html\b/, '<html data-env="dev"')

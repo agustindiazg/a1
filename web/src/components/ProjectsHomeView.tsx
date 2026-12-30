@@ -6,6 +6,7 @@ import {
   CalendarDaysIcon,
   CalendarIcon,
   ChevronRightIcon,
+  ImageIcon,
   InboxIcon,
   LayersIcon,
   MoreHorizontalIcon,
@@ -180,6 +181,15 @@ export function ProjectsHomeView() {
             </div>
           </button>
         )}
+        {/* The dock has no room for it, so phones open Images from here */}
+        <button type="button" className="ios-smart-tile col-span-2" onClick={() => actions.selectView("images")}>
+          <span className="flex items-center gap-2">
+            <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--app-tint)] text-[var(--app-tint-foreground)]">
+              <ImageIcon aria-hidden="true" className="size-4 stroke-[2.1]" />
+            </span>
+            <span className="text-base font-semibold text-foreground">{t("nav.images", locale)}</span>
+          </span>
+        </button>
       </div>
 
       {/* My views: pages joining several projects */}

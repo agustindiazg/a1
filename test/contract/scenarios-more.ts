@@ -1,6 +1,7 @@
-// Contract scenarios: sharing, notes, links, custom views and admin, with the bodies the Swift apps
-// send (APIClient+More.swift, APIClient+Notes.swift, NoteComments.swift, Links.swift, Tags.swift, CustomViews.swift, Admin.swift).
+// Contract scenarios: sharing, notes, links, images, custom views and admin, with the bodies the Swift apps
+// send (APIClient+More.swift, APIClient+Notes.swift, NoteComments.swift, Links.swift, Images.swift, Tags.swift, CustomViews.swift, Admin.swift).
 import type { CustomView, Note, NoteComment, SavedLink, Task } from "../../shared/types.ts";
+import type { ImageUpload } from "../../shared/images.ts";
 import { bodyOf, makeSuperAdmin, signup, type Account, type Ctx } from "./context.ts";
 
 /** Shares `projectId` with b (by username and by id), and has b come online and rename itself. */
@@ -52,6 +53,23 @@ export async function linkScenarios(ctx: Ctx, a: Account, projectId: number): Pr
   await rec.call(a.c, `PATCH /api/links/${link.id}`, { projectId: null });
   bodyOf(await rec.call(a.c, `DELETE /api/links/${link.id}`), "delete link");
   bodyOf(await rec.call(a.c, `POST /api/links/${link.id}/restore`), "restore link");
+}
+
+/** A picture saved from the share sheet: announced, uploaded to storage, confirmed; then edited, trashed and restored. */
+export async function imageScenarios(ctx: Ctx, a: Account, projectId: number): Promise<void> {
+  const { rec } = ctx;
+  const bytes = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+  const announce = { contentType: "image/jpeg", bytes: bytes.length, width: 1200, height: 800 };
+  const { image, upload } = bodyOf(await rec.call<ImageUpload>(a.c, "POST /api/images", { ...announce, caption: "Living", sourceUrl: "https://example.com/a", projectId }), "image");
+  await fetch(upload.url, { method: upload.method, headers: upload.headers, body: bytes });
+  bodyOf(await rec.call(a.c, `POST /api/images/${image.id}/complete`), "complete image");
+  await rec.call(a.c, "POST /api/images", announce);
+  await rec.call(a.c, "GET /api/images");
+  await rec.fetchRaw(a.c, `/api/images/${image.id}/file`);
+  await rec.call(a.c, `PATCH /api/images/${image.id}`, { caption: null });
+  await rec.call(a.c, `PATCH /api/images/${image.id}`, { projectId: null });
+  bodyOf(await rec.call(a.c, `DELETE /api/images/${image.id}`), "delete image");
+  bodyOf(await rec.call(a.c, `POST /api/images/${image.id}/restore`), "restore image");
 }
 
 /** Tags on a task, a note and a link, suggestions, and tag colors in a project and on private items (Tags.swift). */

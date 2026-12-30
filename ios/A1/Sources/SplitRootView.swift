@@ -102,6 +102,7 @@ private struct PlaceView: View {
     case let .customView(id): CustomViewDetailView(viewId: id)
     case .notes: NotesListView()
     case .links: LinksListView()
+    case .images: ImagesListView()
     case .search: SearchView()
     case .profile: ProfileView()
     }
@@ -142,6 +143,9 @@ private struct Sidebar: View {
         Label("Links", systemImage: "link")
           .tag(Nav.Place.links)
           .accessibilityIdentifier("sidebar.links")
+        Label("Imágenes", systemImage: "photo")
+          .tag(Nav.Place.images)
+          .accessibilityIdentifier("sidebar.images")
       }
 
       Section("Mis vistas") {

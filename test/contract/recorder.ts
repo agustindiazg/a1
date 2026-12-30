@@ -29,9 +29,9 @@ export class Recorder {
     return res;
   }
 
-  /** A response that isn't JSON (an image, a stream): its status and content type. */
+  /** A response that isn't JSON (an image, a stream, a redirect the app follows itself): its status and content type. */
   async fetchRaw(c: Client, path: string, signal?: AbortSignal): Promise<Response> {
-    const res = await fetch(this.base + path, { headers: { cookie: c.cookie }, ...(signal ? { signal } : {}) });
+    const res = await fetch(this.base + path, { headers: { cookie: c.cookie }, redirect: "manual", ...(signal ? { signal } : {}) });
     this.add(routeKey("GET", path), { status: res.status, request: null, response: res.headers.get("content-type") ?? "none" });
     return res;
   }

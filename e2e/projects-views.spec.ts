@@ -39,6 +39,7 @@ test("smart views map to their own URLs, and back, forward and reload keep the v
   const projectUrl = page.url();
   await addTask(page, "Pay rent");
   const views = [
+    ["Images", "/images", "Images"],
     ["Today", "/today", "Today"],
     ["Upcoming", "/upcoming", "Upcoming"],
     ["All", "/all", "All"],

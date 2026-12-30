@@ -4,6 +4,7 @@ import UserNotifications
 
 /// "Nueva tarea" (web: MobileCapture): × | Tarea · Nota · Link | ✓, title, then List, Date chips,
 /// "Asignar a" for shared projects, and Tags. "Link" saves a URL (the same fields as "Nuevo link"). Starts on the project on screen, and with today's date from "Hoy".
+/// With a picture copied, a row on top pastes it into "Nueva imagen" (iPhone and iPad).
 /// "Nota" turns the same sheet into a quick note: title, text and project (or none: private).
 struct CaptureSheet: View {
   enum Kind: Hashable { case task, note, link }
@@ -38,6 +39,12 @@ struct CaptureSheet: View {
   @State private var linkBusy = false
   @FocusState private var linkURLFocused: Bool
   @State private var ready = false
+  #if os(iOS)
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var imageCopied = false
+  @State private var pasting = false
+  @State private var pasteFailed = false
+  #endif
   @FocusState private var titleFocused: Bool
 
   private var draftKey: String { "a1.capture.\(store.me?.id ?? 0)" }
@@ -65,6 +72,10 @@ struct CaptureSheet: View {
             Spacer(minLength: 0)
           }
         }
+        #endif
+
+        #if os(iOS)
+        if imageCopied { copiedImageSection }
         #endif
 
         if kind == .link {
@@ -205,13 +216,16 @@ struct CaptureSheet: View {
             .accessibilityLabel("Agregar")
         }
       }
+      #if os(iOS)
+      // Asking whether there is a picture doesn't read it, so iOS doesn't ask for permission.
+      .onChange(of: scenePhase, initial: true) { _, phase in
+        if phase == .active { imageCopied = UIPasteboard.general.hasImages }
+      }
+      #endif
       .onAppear {
         guard !ready else { return }
         ready = true
-        // The project on screen: "+" inside a project starts there, for a task, a note or a link.
-        // In a view, its first project.
-        let viewProject = nav.viewOnScreen.flatMap { store.customView($0) }.flatMap { store.projects(in: $0).first?.id }
-        let here = nav.projectOnScreen ?? viewProject ?? nav.currentProjectId
+        let here = here
         noteProjectId = here
         linkProjectId = here
         noteBody = UserDefaults.standard.string(forKey: noteDraftKey) ?? ""
@@ -258,6 +272,13 @@ struct CaptureSheet: View {
     .presentationDetents([.medium, .large])
   }
 
+  /// The project on screen: "+" inside a project starts there, for a task, a note, a link or a picture.
+  /// In a view, its first project.
+  private var here: ProjectID? {
+    let viewProject = nav.viewOnScreen.flatMap { store.customView($0) }.flatMap { store.projects(in: $0).first?.id }
+    return nav.projectOnScreen ?? viewProject ?? nav.currentProjectId
+  }
+
   /// The Nota and Link controls open the sheet on theirs; Link starts with the URL you copied.
   private func applyKind(_ prefill: QuickCaptureDraft) {
     kind = prefill.kind
@@ -275,6 +296,32 @@ struct CaptureSheet: View {
   }
 
   #if os(iOS)
+  /// "Imagen copiada [Pegar]". What you had typed stays as a draft for the next "+".
+  private var copiedImageSection: some View {
+    Section {
+      HStack {
+        Label("Imagen copiada", systemImage: "photo")
+        Spacer()
+        if pasting { ProgressView() }
+        PasteButton(supportedContentTypes: [.image]) { providers in
+          guard let provider = providers.first, !pasting else { return }
+          pasting = true
+          PreparedImage.load(from: provider) { image in
+            pasting = false
+            guard case .capture = nav.sheet else { return } // closed meanwhile
+            pasteFailed = image == nil
+            guard let image else { return }
+            nav.pastedImage = image
+            nav.sheet = .newImage(kind == .task ? here : kind == .note ? noteProjectId : linkProjectId)
+          }
+        }
+        .buttonBorderShape(.capsule)
+      }
+    } footer: {
+      if pasteFailed { Text("No se pudo abrir esa imagen.").foregroundStyle(.red) }
+    }
+  }
+
   /// The web link you copied: a URL, or one inside copied text ("Mirá esto https://…", which is how most apps
   /// copy). Text is only read (and iOS only asks to paste) when it looks like it has a link.
   private static func copiedURL() async -> String? {

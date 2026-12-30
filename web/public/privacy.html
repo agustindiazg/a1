@@ -34,6 +34,7 @@
         <ul>
           <li><strong>Your account:</strong> username, password (stored only as a salted hash), and, if you add them, your email, display name and profile photo.</li>
           <li><strong>What you write:</strong> projects, tasks, subtasks, notes and their history, links, tags, reminders and saved views.</li>
+          <li><strong>Images you save:</strong> the picture, scaled down and without its metadata (location included), your note and the page it came from.</li>
           <li><strong>Sign-ins:</strong> a session for each device, with its browser or app name and when it was last used, so you can see and end them in Settings.</li>
           <li><strong>Connections you set up:</strong> API tokens, AI assistants you connect over MCP or OAuth, and push notification subscriptions.</li>
           <li><strong>Counts:</strong> how many accounts, tasks and notes are created each day, as totals with no names attached.</li>
@@ -41,13 +42,13 @@
 
         <h2>Who can see it</h2>
         <ul>
-          <li>People in a project you share see that project's tasks and notes, and your username, display name and photo.</li>
+          <li>People in a project you share see that project's tasks, notes, links and images, and your username, display name and photo.</li>
           <li>Your email is never shown to anyone else.</li>
-          <li>An AI assistant you connect can read, and if you allow it write, the projects that its token covers. What it does with that data is covered by its own provider's policy. You can disconnect it at any time in Settings.</li>
+          <li>An AI assistant you connect can read, and if you allow it write, the projects that its access covers, and also your private notes, links and images unless you limit it to specific projects. What it does with that data is covered by its own provider's policy. You can disconnect it at any time in Settings.</li>
         </ul>
 
         <h2>Where it lives</h2>
-        <p>Data is stored on a server in the United States run by DigitalOcean, and sent over HTTPS. Nightly backups are kept for 7 days. The apps keep a copy on your device so they work offline.</p>
+        <p>Data is stored on a server in the United States run by DigitalOcean, and sent over HTTPS. Nightly backups are kept for 7 days. The pictures you save are kept in private storage at Cloudflare (R2), outside those backups; the ones you delete are removed from it within about a day or two. The apps keep a copy on your device so they work offline.</p>
 
         <h2>Guest accounts</h2>
         <p>"Try it as a guest" creates an account with no password or email. A guest account that is not used for 30 days is deleted with everything in it.</p>
@@ -77,6 +78,7 @@
         <ul>
           <li><strong>Tu cuenta:</strong> usuario, contraseña (guardada solo como hash con sal) y, si los agregás, tu email, nombre visible y foto de perfil.</li>
           <li><strong>Lo que escribís:</strong> proyectos, tareas, subtareas, notas y su historial, links, etiquetas, recordatorios y vistas guardadas.</li>
+          <li><strong>Las imágenes que guardás:</strong> la imagen, achicada y sin sus metadatos (tampoco la ubicación), tu nota y la página de donde salió.</li>
           <li><strong>Inicios de sesión:</strong> una sesión por dispositivo, con el nombre del navegador o la app y cuándo se usó por última vez, para que puedas verlas y cerrarlas en Configuración.</li>
           <li><strong>Conexiones que configurás:</strong> tokens de API, asistentes de IA que conectás por MCP u OAuth y suscripciones a notificaciones.</li>
           <li><strong>Totales:</strong> cuántas cuentas, tareas y notas se crean por día, como números sin nombres.</li>
@@ -84,13 +86,13 @@
 
         <h2>Quién lo ve</h2>
         <ul>
-          <li>Las personas de un proyecto que compartís ven sus tareas y notas, y tu usuario, nombre visible y foto.</li>
+          <li>Las personas de un proyecto que compartís ven sus tareas, notas, links e imágenes, y tu usuario, nombre visible y foto.</li>
           <li>Tu email no se le muestra a nadie más.</li>
-          <li>Un asistente de IA que conectás puede leer, y si lo permitís escribir, los proyectos que cubre su token. Lo que hace con esos datos depende de la política de quien lo ofrece. Podés desconectarlo cuando quieras en Configuración.</li>
+          <li>Un asistente de IA que conectás puede leer, y si lo permitís escribir, los proyectos que cubre su acceso, y también tus notas, links e imágenes privadas salvo que lo limites a ciertos proyectos. Lo que hace con esos datos depende de la política de quien lo ofrece. Podés desconectarlo cuando quieras en Configuración.</li>
         </ul>
 
         <h2>Dónde se guarda</h2>
-        <p>Los datos están en un servidor de DigitalOcean en Estados Unidos y viajan por HTTPS. Las copias de seguridad diarias se guardan 7 días. Las apps guardan una copia en tu dispositivo para funcionar sin conexión.</p>
+        <p>Los datos están en un servidor de DigitalOcean en Estados Unidos y viajan por HTTPS. Las copias de seguridad diarias se guardan 7 días. Las imágenes que guardás están en un almacenamiento privado de Cloudflare (R2), fuera de esas copias; las que eliminás se borran de ahí en uno o dos días. Las apps guardan una copia en tu dispositivo para funcionar sin conexión.</p>
 
         <h2>Cuentas de invitado</h2>
         <p>"Probar como invitado" crea una cuenta sin contraseña ni email. Una cuenta de invitado que no se usa durante 30 días se borra con todo su contenido.</p>

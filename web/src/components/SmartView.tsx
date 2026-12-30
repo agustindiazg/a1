@@ -40,6 +40,7 @@ import { Button } from "@/components/ui/button";
 import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toaster";
 import { CustomViewDialog } from "@/components/CustomViewDialog";
+import { ProjectImages } from "@/components/ImagesView";
 import { ProjectLinks } from "@/components/LinksView";
 import { ProjectNotes } from "@/components/NoteList";
 import { DueDateDialog } from "@/components/DueDateDialog";
@@ -555,6 +556,7 @@ export function SmartView({
         <>
           <ProjectNotes projectIds={viewProjectIds} />
           <ProjectLinks projectIds={viewProjectIds} />
+          <ProjectImages projectIds={viewProjectIds} />
         </>
       )}
 

@@ -1,5 +1,14 @@
 {
   "endpoints": {
+    "DELETE /api/images/:id": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "ok": "boolean"
+        }
+      }
+    ],
     "DELETE /api/links/:id": [
       {
         "status": 200,
@@ -265,6 +274,34 @@
         "status": 200,
         "request": null,
         "response": "text/event-stream"
+      }
+    ],
+    "GET /api/images": [
+      {
+        "status": 200,
+        "request": null,
+        "response": [
+          {
+            "bytes": "number",
+            "caption": "string",
+            "contentType": "string",
+            "createdAt": "number",
+            "height": "number",
+            "id": "number",
+            "ownerId": "null",
+            "projectId": "number",
+            "sourceUrl": "string",
+            "uploadedBy": "number",
+            "width": "number"
+          }
+        ]
+      }
+    ],
+    "GET /api/images/:id/file": [
+      {
+        "status": 302,
+        "request": null,
+        "response": "none"
       }
     ],
     "GET /api/links": [
@@ -753,6 +790,46 @@
             ]
           }
         ]
+      }
+    ],
+    "PATCH /api/images/:id": [
+      {
+        "status": 200,
+        "request": {
+          "caption": "null"
+        },
+        "response": {
+          "bytes": "number",
+          "caption": "null",
+          "contentType": "string",
+          "createdAt": "number",
+          "height": "number",
+          "id": "number",
+          "ownerId": "null",
+          "projectId": "number",
+          "sourceUrl": "string",
+          "uploadedBy": "number",
+          "width": "number"
+        }
+      },
+      {
+        "status": 200,
+        "request": {
+          "projectId": "null"
+        },
+        "response": {
+          "bytes": "number",
+          "caption": "null",
+          "contentType": "string",
+          "createdAt": "number",
+          "height": "number",
+          "id": "number",
+          "ownerId": "number",
+          "projectId": "null",
+          "sourceUrl": "string",
+          "uploadedBy": "number",
+          "width": "number"
+        }
       }
     ],
     "PATCH /api/links/:id": [
@@ -1403,6 +1480,117 @@
         "request": {},
         "response": {
           "ok": "boolean"
+        }
+      }
+    ],
+    "POST /api/images": [
+      {
+        "status": 201,
+        "request": {
+          "bytes": "number",
+          "caption": "string",
+          "contentType": "string",
+          "height": "number",
+          "projectId": "number",
+          "sourceUrl": "string",
+          "width": "number"
+        },
+        "response": {
+          "image": {
+            "bytes": "number",
+            "caption": "string",
+            "contentType": "string",
+            "createdAt": "number",
+            "height": "number",
+            "id": "number",
+            "ownerId": "null",
+            "projectId": "number",
+            "sourceUrl": "string",
+            "uploadedBy": "number",
+            "width": "number"
+          },
+          "upload": {
+            "expiresAt": "number",
+            "headers": {
+              "Cache-Control": "string",
+              "Content-Type": "string",
+              "If-None-Match": "string"
+            },
+            "method": "string",
+            "url": "string"
+          }
+        }
+      },
+      {
+        "status": 201,
+        "request": {
+          "bytes": "number",
+          "contentType": "string",
+          "height": "number",
+          "width": "number"
+        },
+        "response": {
+          "image": {
+            "bytes": "number",
+            "caption": "null",
+            "contentType": "string",
+            "createdAt": "number",
+            "height": "number",
+            "id": "number",
+            "ownerId": "number",
+            "projectId": "null",
+            "sourceUrl": "null",
+            "uploadedBy": "number",
+            "width": "number"
+          },
+          "upload": {
+            "expiresAt": "number",
+            "headers": {
+              "Cache-Control": "string",
+              "Content-Type": "string",
+              "If-None-Match": "string"
+            },
+            "method": "string",
+            "url": "string"
+          }
+        }
+      }
+    ],
+    "POST /api/images/:id/complete": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "bytes": "number",
+          "caption": "string",
+          "contentType": "string",
+          "createdAt": "number",
+          "height": "number",
+          "id": "number",
+          "ownerId": "null",
+          "projectId": "number",
+          "sourceUrl": "string",
+          "uploadedBy": "number",
+          "width": "number"
+        }
+      }
+    ],
+    "POST /api/images/:id/restore": [
+      {
+        "status": 200,
+        "request": null,
+        "response": {
+          "bytes": "number",
+          "caption": "null",
+          "contentType": "string",
+          "createdAt": "number",
+          "height": "number",
+          "id": "number",
+          "ownerId": "number",
+          "projectId": "null",
+          "sourceUrl": "string",
+          "uploadedBy": "number",
+          "width": "number"
         }
       }
     ],
@@ -2504,6 +2692,7 @@
     ]
   },
   "events": {
+    "images-changed": {},
     "links-changed": {},
     "me": {
       "me": {

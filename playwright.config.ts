@@ -32,8 +32,9 @@ export default defineConfig({
   webServer: REMOTE
     ? []
     : {
-        command: "npm run build && node --disable-warning=ExperimentalWarning server/index.ts",
+        command: "npm run build && node --disable-warning=ExperimentalWarning scripts/dev-images.ts",
         url: `http://localhost:${LOCAL_PORT}/api/health`,
+        // In-memory image storage too, so images can be tried without Cloudflare.
         // VITE_A1_INVARIANTS: the build checks the store's invariants, and e2e/support.ts fails a test on any break.
         env: { PORT: String(LOCAL_PORT), DATABASE_PATH: ":memory:", VITE_A1_INVARIANTS: "1" },
         // Never reuse a server that happens to be on the port: it would not have a throwaway database.

@@ -102,11 +102,37 @@ The [Dockerfile](../Dockerfile) sets the following defaults.
 | `NODE_ENV` | `production` | Cookies use `Secure` by default. Behind a trusted proxy the server checks `X-Forwarded-Proto`. |
 | `TRUST_PROXY` | Unset | Leave unset for direct connections. Proxy settings affect per-IP rate limits. |
 | `RESEND_API_KEY`, `MAIL_FROM` | Unset | Send password reset emails through Resend. Without them, "Forgot your password?" says email reset isn't set up. |
+| `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Unset | Store saved images in Cloudflare R2 ([setup](#image-storage)). Without all four, saving an image says storage isn't set up. |
+| `IMAGE_STORAGE_LIMIT_GB` | `9` | Total size of everyone's images. R2's free tier is 10 GB. |
 | `MAIL_OUTBOX` | Unset | Local development: write outgoing mail to this file as JSON lines instead of sending it. |
 
 Use `TRUST_PROXY=1` behind a single trusted proxy that appends the client IP to
 `X-Forwarded-For`. Use `TRUST_PROXY=cloudflare` only when all requests reach the origin
 through Cloudflare, which sets `CF-Connecting-IP`.
+
+### Image storage
+
+Saved images live in a private [Cloudflare R2](https://developers.cloudflare.com/r2/) bucket. Backups of the
+database don't include them.
+
+1. In Cloudflare, create a bucket. Keep public access off.
+2. Create an R2 API token with **Object Read & Write**, limited to that bucket.
+3. Add the bucket's settings to `/srv/a1/.env` (see [env.example](env.example)) and run `docker compose up -d`.
+4. For uploads from a browser, allow the site's origin in the bucket's CORS policy. Apple apps don't need it.
+
+```json
+[{ "AllowedOrigins": ["https://todo.example.com"], "AllowedMethods": ["PUT"], "AllowedHeaders": ["Content-Type", "Cache-Control", "If-None-Match"], "MaxAgeSeconds": 3600 }]
+```
+
+Dev reads the same variables from `/srv/a1/dev/.env`. It writes and deletes only under `dev/`, so it can share
+prod's bucket without touching prod's images, but it counts its own total. Only a server with `NODE_ENV=production`
+and without `A1_ENV=development` writes under `images/`; any other uses `dev/`.
+
+Replacing a database loses track of the objects saved since that copy: they stay in the bucket. For dev, which is
+refreshed often, add a lifecycle rule in Cloudflare that deletes objects under `dev/` after 30 days. After restoring
+prod from a backup, pictures saved later are left under `images/` without a row, and ones deleted for good since then
+show as broken. Nothing cleans these up on its own: compare the bucket with `SELECT storage_key FROM images`.
+
 
 ### Scaling beyond one instance
 

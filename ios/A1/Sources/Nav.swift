@@ -7,10 +7,10 @@ import Observation
 @MainActor @Observable
 final class Nav {
   /// The iPhone bottom dock tabs. iOS fits five items (four tabs plus "+"), so Inicio and Perfil are fixed
-  /// and the person picks the two in between (`DockLayout`: Hoy, Notas, Links, a project or a view; Notas ·
+  /// and the person picks the two in between (`DockLayout`: Hoy, Notas, Links, Imágenes, a project or a view; Notas ·
   /// Links by default). Search is pushed from Inicio's top bar.
   enum AppTab: Hashable {
-    case home, today, notes, links, profile
+    case home, today, notes, links, images, profile
     /// A project of the person's own, pinned to the dock.
     case project(ProjectID)
     /// A custom view, pinned to the dock.
@@ -23,6 +23,7 @@ final class Nav {
       case .today: "Hoy"
       case .notes: "Notas"
       case .links: "Links"
+      case .images: "Imágenes"
       case .profile: "Perfil"
       case .project: "Proyecto"
       case .view: "Vista"
@@ -35,6 +36,7 @@ final class Nav {
       case .today: "calendar"
       case .notes: "note.text"
       case .links: "link"
+      case .images: "photo"
       case .profile: "person.crop.circle"
       case .project: "list.bullet"
       case .view: "square.stack"
@@ -56,6 +58,7 @@ final class Nav {
       case .today: "today"
       case .notes: "notes"
       case .links: "links"
+      case .images: "images"
       case .profile: "profile"
       case let .project(id): "project:\(id)"
       case let .view(id): "view:\(id)"
@@ -68,6 +71,7 @@ final class Nav {
       case "today": self = .today
       case "notes": self = .notes
       case "links": self = .links
+      case "images": self = .images
       case "profile": self = .profile
       default:
         if key.hasPrefix("view:"), let id = Int(key.dropFirst("view:".count)) { self = .view(id); return }
@@ -90,15 +94,16 @@ final class Nav {
     case assigned
     case note(NoteID)
     case search
-    /// Notas or Links pushed on Inicio, when they aren't in the dock.
+    /// Notas, Links or Imágenes pushed on Inicio, when they aren't in the dock.
     case notesList
     case links
+    case images
   }
 
   /// A top-level place. On iPad (regular width) it's the sidebar selection; on iPhone it maps to a
   /// tab plus a path, so menus and search can say "go here" without knowing the layout.
   enum Place: Hashable {
-    case today, upcoming, all, assigned, notes, links, search, profile
+    case today, upcoming, all, assigned, notes, links, images, search, profile
     case project(ProjectID)
     case customView(ViewID)
 
@@ -112,6 +117,7 @@ final class Nav {
       case .assigned: self = .assigned
       case .note, .notesList: self = .notes
       case .links: self = .links
+      case .images: self = .images
       case .search: self = .search
       }
     }
@@ -128,6 +134,9 @@ final class Nav {
     /// "Nuevo link", starting in this project (nil: private).
     case newLink(ProjectID?)
     case link(LinkID)
+    /// "Nueva imagen", starting in this project (nil: private).
+    case newImage(ProjectID?)
+    case image(ImageID)
     /// "Nueva vista", or editing one.
     case newView
     case editView(ViewID)
@@ -147,6 +156,8 @@ final class Nav {
       case .customizeHome: "customize-home"
       case let .newLink(id): "new-link-\(id.map(String.init) ?? "private")"
       case let .link(id): "link-\(id)"
+      case let .newImage(id): "new-image-\(id.map(String.init) ?? "private")"
+      case let .image(id): "image-\(id)"
       case .newView: "new-view"
       case let .editView(id): "edit-view-\(id)"
       case let .agent(.project(id)): "agent-project-\(id)"
@@ -211,6 +222,7 @@ final class Nav {
   var todayPath: [Route] = []
   var notesPath: [Route] = []
   var linksPath: [Route] = []
+  var imagesPath: [Route] = []
   /// Each pinned project tab's stack.
   var projectTabPaths: [ProjectID: [Route]] = [:]
   /// Each pinned view tab's stack.
@@ -218,6 +230,8 @@ final class Nav {
   var searchQuery = ""
   var profilePath: [ProfileRoute] = []
   var sheet: Sheet?
+  /// A picture pasted in "+", for the "Nueva imagen" it opens.
+  var pastedImage: PreparedImage?
   /// Optional prefill when opening `.capture` from Siri, Shortcuts, Quick Actions, or `a1://new`.
   var capturePrefill: QuickCaptureDraft?
   var confirm: Confirm?
@@ -289,6 +303,7 @@ final class Nav {
     case .today where !dockTabs.contains(.today): tab = .home; homePath = [.today]
     case .notes where !dockTabs.contains(.notes): tab = .home; homePath = [.notesList]
     case .links where !dockTabs.contains(.links): tab = .home; homePath = [.links]
+    case .images where !dockTabs.contains(.images): tab = .home; homePath = [.images]
     case .today: tab = .today; todayPath = []
     case .upcoming: tab = .home; homePath = [.upcoming]
     case .all: tab = .home; homePath = [.all]
@@ -299,6 +314,7 @@ final class Nav {
     case let .customView(id): tab = .home; homePath = [.customView(id)]
     case .notes: tab = .notes; notesPath = []
     case .links: tab = .links; linksPath = []
+    case .images: tab = .images; imagesPath = []
     case .search: openSearch()
     case .profile: tab = .profile
     }
@@ -312,6 +328,7 @@ final class Nav {
       case .today: todayPath
       case .notes: notesPath
       case .links: linksPath
+      case .images: imagesPath
       case .profile: []
       case let .project(id): projectTabPaths[id] ?? []
       case let .view(id): viewTabPaths[id] ?? []
@@ -323,6 +340,7 @@ final class Nav {
       case .today: todayPath = newValue
       case .notes: notesPath = newValue
       case .links: linksPath = newValue
+      case .images: imagesPath = newValue
       case .profile: tab = .home; homePath = newValue
       case let .project(id): projectTabPaths[id] = newValue
       case let .view(id): viewTabPaths[id] = newValue
@@ -366,6 +384,7 @@ final class Nav {
     todayPath.removeAll { $0 == .note(id) }
     notesPath.removeAll { $0 == .note(id) }
     linksPath.removeAll { $0 == .note(id) }
+    imagesPath.removeAll { $0 == .note(id) }
     detailPath.removeAll { $0 == .note(id) }
     for key in projectTabPaths.keys { projectTabPaths[key]?.removeAll { $0 == .note(id) } }
     for key in viewTabPaths.keys { viewTabPaths[key]?.removeAll { $0 == .note(id) } }
@@ -461,6 +480,11 @@ final class Nav {
     !split && tab == .links && linksPath.isEmpty
   }
 
+  /// "Imágenes" is on screen on iPhone (so the dock's main action saves a new image).
+  var onImagesRoot: Bool {
+    !split && tab == .images && imagesPath.isEmpty
+  }
+
   /// A note editor is on top of the active stack on iPhone (hides the bottom dock for full editing height).
   var isEditingNote: Bool {
     guard !split, case .note = currentPath.last else { return false }
@@ -475,6 +499,7 @@ final class Nav {
       case .today: todayPath = []
       case .notes: notesPath = []
       case .links: linksPath = []
+      case .images: imagesPath = []
       case .profile: profilePath = []
       case let .project(id): projectTabPaths[id] = []
       case let .view(id): viewTabPaths[id] = []
@@ -503,6 +528,7 @@ final class Nav {
     todayPath.removeAll { $0 == .project(project) }
     notesPath.removeAll { $0 == .project(project) }
     linksPath.removeAll { $0 == .project(project) }
+    imagesPath.removeAll { $0 == .project(project) }
     detailPath.removeAll { $0 == .project(project) }
     projectTabPaths[project] = nil
     if tab == .project(project) { tab = .home }
@@ -515,6 +541,7 @@ final class Nav {
     todayPath.removeAll { $0 == .customView(view) }
     notesPath.removeAll { $0 == .customView(view) }
     linksPath.removeAll { $0 == .customView(view) }
+    imagesPath.removeAll { $0 == .customView(view) }
     detailPath.removeAll { $0 == .customView(view) }
     for key in projectTabPaths.keys { projectTabPaths[key]?.removeAll { $0 == .customView(view) } }
     viewTabPaths[view] = nil
@@ -534,6 +561,7 @@ final class Nav {
       case .today: place = .today
       case .notes: place = .notes
       case .links: place = .links
+      case .images: place = .images
       case .profile: place = .profile
       case let .project(id): place = projectTabPaths[id]?.last.map(Place.init) ?? .project(id)
       case let .view(id): place = viewTabPaths[id]?.last.map(Place.init) ?? .customView(id)
@@ -550,11 +578,12 @@ final class Nav {
   }
 
   func reset() {
-    homePath = []; todayPath = []; notesPath = []; linksPath = []; profilePath = []; detailPath = []; projectTabPaths = [:]; viewTabPaths = [:]
+    homePath = []; todayPath = []; notesPath = []; linksPath = []; imagesPath = []; profilePath = []; detailPath = []; projectTabPaths = [:]; viewTabPaths = [:]
     tab = .home; selection = .today
     selectedTaskId = nil; detailFocusField = nil
     sheet = nil
     capturePrefill = nil
+    pastedImage = nil
     projectTagFilters = [:]
     guestOnboarding = false
     admin = false
@@ -588,13 +617,13 @@ final class Nav {
   }
 }
 
-/// Which tabs sit between Inicio and Perfil in the iPhone dock: Hoy, Notas, Links, projects or views. Saved on this device.
+/// Which tabs sit between Inicio and Perfil in the iPhone dock: Hoy, Notas, Links, Imágenes, projects or views. Saved on this device.
 enum DockLayout {
   static let key = "a1.dock.middle"
   /// Inicio · Notas · Links · Perfil (Hoy is a tile in Inicio).
   static let defaults: [Nav.AppTab] = [.notes, .links]
   /// The built-in ones that can be picked, in dock order (projects go after them).
-  static let builtIns: [Nav.AppTab] = [.today, .notes, .links]
+  static let builtIns: [Nav.AppTab] = [.today, .notes, .links, .images]
   /// Four tabs plus "+" is all iOS shows before folding the rest into "Más".
   static let maxMiddle = 2
 
