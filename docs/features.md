@@ -2,7 +2,7 @@
 
 ## Landing page and sign-in
 
-- Signed-out visitors at `/` in a browser tab see the public landing page (`web/src/components/LandingPage.tsx`). Its guest button signs in as a guest in one click.
+- Signed-out visitors at `/` in a browser tab see the public landing page (`web/src/components/LandingPage.tsx`). The four interactive examples use local state only. They illustrate task assignment, project notes and links, linked checkboxes and subtask completion. Only the “Try A1” button starts a guest session.
 - `/login` and `/signup` open the sign-in and sign-up forms. The installed app, invite links and every other signed-out path go straight to the form, so a deep link still signs in first. `signedOutScreenFor` in `web/src/lib/view-route.ts` decides which screen shows.
 - Signed-in users at `/` go straight to the app, as before. Link previews use the Open Graph tags in `web/index.html` and `web/public/og-image.png`.
 - `/privacy.html` and `/support.html` are static pages in `web/public/` (English and Spanish), linked from the landing footer. The App Store listing points to them. The Apple privacy manifests (`ios/A1/Resources/PrivacyInfo.xcprivacy`, `ios/A1Share/PrivacyInfo.xcprivacy`) must stay in step with the privacy page.
