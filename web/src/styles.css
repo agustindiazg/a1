@@ -76,6 +76,16 @@
   --app-accent-foreground: light-dark(#0062cc, #64b0ff);
   --app-separator: light-dark(rgba(60, 60, 67, 0.12), rgba(84, 84, 88, 0.48));
 
+  /* Note comments: cards that float over the text, and the pins in its margin */
+  --comment-border: light-dark(rgba(28, 29, 36, 0.08), rgba(255, 255, 255, 0.12));
+  --comment-shadow: 0 10px 34px light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.4)), 0 2px 6px light-dark(rgba(0, 0, 0, 0.03), rgba(0, 0, 0, 0.2));
+  --comment-preview-shadow: 0 4px 18px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.32));
+  --comment-code: light-dark(#f6f6f4, #202124);
+  --comment-pin-rim: light-dark(#ffffff, #343539);
+  --comment-pin-shadow: 0 2px 5px rgba(0, 0, 0, 0.27), 0 0 0 1px light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.14));
+  /* Initials on your own pins (the tint): */
+  --comment-pin-own-ink: var(--app-tint-foreground);
+
   /* Restrained optical Liquid Glass tokens — calibrated to native iOS 26 glass */
   --glass-bg: light-dark(rgba(255, 255, 255, 0.74), rgba(28, 28, 32, 0.72));
   --glass-sheet-bg: light-dark(rgba(247, 247, 250, 0.94), rgba(28, 28, 30, 0.94));
@@ -115,6 +125,8 @@
   --app-accent-soft: light-dark(rgba(234, 179, 8, 0.18), rgba(250, 204, 21, 0.16));
   --app-accent-foreground: light-dark(#92400e, #fde047);
   --ui-ring: light-dark(#d97706, #facc15);
+  /* White doesn't read on either yellow. */
+  --comment-pin-own-ink: #1c1917;
 }
 
 :root[data-env="dev"]::before {
@@ -978,6 +990,26 @@
     height: 20px;
     stroke-width: 1.85;
   }
+  /* How many there are (comments), as a small badge on the icon's corner. */
+  .ios-glass-icon-btn:has(.ios-glass-count) {
+    position: relative;
+  }
+  .ios-glass-count {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 9999px;
+    background: var(--app-tint, #2563eb);
+    color: white;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
 
   .ios-glass-circle-btn {
     display: inline-flex;
@@ -1754,4 +1786,68 @@ html[data-nav-transition^="desktop-"]::view-transition-new(page-content) {
 
 .landing-mono {
   font-family: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+/* Comment mode in the note editor (see note-editor-comments.ts): the pointer is a pin with + over
+   lines that take a comment, and a dashed pin shows in their margin where theirs would go; a plain
+   pointer over commented ones (a click opens theirs), "not here" over the other lines. While a
+   comment is being written only its line stands out. */
+
+.cm-editor.cm-comment-mode .cm-content {
+  cursor: default;
+  caret-color: transparent;
+}
+.cm-editor.cm-comment-mode .cm-line {
+  cursor: not-allowed;
+}
+.cm-editor.cm-comment-mode .cm-commentable {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpath d='M3 23V12a9 9 0 1 1 9 9H5z' fill='%23111' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M12 8v8M8 12h8' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") 3 23, copy;
+}
+.cm-editor.cm-comment-mode .cm-comment-line {
+  cursor: pointer;
+}
+.cm-editor.cm-comment-mode.cm-comment-composing .cm-line:not(.cm-comment-pending) {
+  cursor: default;
+}
+/* The comments there are step back while you pick a line. */
+.cm-editor.cm-comment-mode .cm-comment-pin:not(.cm-comment-pin-draft),
+.cm-editor.cm-comment-mode .cm-comment-run:not(.cm-comment-run-unfolded) {
+  opacity: 0.55;
+}
+/* No text cursor: the text can't be edited. Where Enter comments (the cursor's line, while the text
+   has the keyboard) shows its pin-to-be, like the line under the pointer. */
+.cm-editor.cm-comment-mode .cm-cursorLayer {
+  visibility: hidden;
+}
+.cm-editor.cm-comment-mode.cm-focused:not(.cm-comment-composing) .cm-comment-target::before {
+  display: grid;
+}
+/* The text of the line under the pointer is tinted by the editor (`.cm-comment-hover`). */
+@media (hover: hover) {
+  .cm-editor.cm-comment-mode:not(.cm-comment-composing) .cm-commentable:hover::before {
+    display: grid;
+  }
+}
+/* A touch has no hover: the line answers while it's pressed. */
+@media (hover: none) {
+  .cm-editor.cm-comment-mode:not(.cm-comment-composing) .cm-commentable:active {
+    border-radius: 4px;
+    background-color: color-mix(in oklab, var(--app-tint, #2563eb) 7%, transparent);
+  }
+}
+
+/* A comment's card (and the preview of one) grows out of its pin. */
+@keyframes comment-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+.comment-pop {
+  animation: comment-pop 120ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .comment-pop {
+    animation: none;
+  }
 }

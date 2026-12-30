@@ -11,6 +11,7 @@ import {
   type ApiToken,
   type Note,
   type Project,
+  type NoteComment,
   type SavedLink,
   type Snapshot,
   type Task,
@@ -101,6 +102,11 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/notes/:id/revisions": "read",
   "GET /api/notes/:id/revisions/:revision": "read",
   "POST /api/notes/:id/revert": "notes:write",
+  "GET /api/notes/:id/comments": "read",
+  "POST /api/notes/:id/comments": "notes:write",
+  "PATCH /api/notes/:id/comments/:commentId": "notes:write",
+  "DELETE /api/notes/:id/comments/:commentId": "notes:write",
+  "POST /api/notes/:id/comments/:commentId/restore": "notes:write",
   "POST /api/tasks/:id/undo-recurrence": "tasks:write",
   "POST /api/tasks/:id/subtasks": "tasks:write",
   "PATCH /api/subtasks/:id": "tasks:write",
@@ -191,6 +197,9 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
   const { body: noteDeleted } = await alice.c<Note>("POST", "/api/notes", { title: "Deleted note" });
   const { body: noteToDelete } = await alice.c<Note>("POST", "/api/notes", { title: "Delete me" });
   await alice.c("DELETE", `/api/notes/${noteDeleted.id}`);
+  const { body: comment } = await alice.c<NoteComment>("POST", `/api/notes/${note.id}/comments`, { body: "Payload" });
+  const { body: commentDeleted } = await alice.c<NoteComment>("POST", `/api/notes/${note.id}/comments`, { body: "Gone" });
+  await alice.c("DELETE", `/api/notes/${note.id}/comments/${commentDeleted.id}`);
   const { body: link } = await alice.c<SavedLink>("POST", "/api/links", { url: "https://example.test/matrix" });
   const { body: linkDeleted } = await alice.c<SavedLink>("POST", "/api/links", { url: "https://example.test/deleted" });
   await alice.c("DELETE", `/api/links/${linkDeleted.id}`);
@@ -378,6 +387,16 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
         return { path: `/api/notes/${note.id}/revisions/1` };
       case "POST /api/notes/:id/revert":
         return { path: `/api/notes/${note.id}/revert`, body: { revision: 1 } };
+      case "GET /api/notes/:id/comments":
+        return { path: `/api/notes/${note.id}/comments` };
+      case "POST /api/notes/:id/comments":
+        return { path: `/api/notes/${note.id}/comments`, body: { body: "Via token" } };
+      case "PATCH /api/notes/:id/comments/:commentId":
+        return { path: `/api/notes/${note.id}/comments/${comment.id}`, body: { body: "Edited via token" } };
+      case "DELETE /api/notes/:id/comments/:commentId":
+        return { path: `/api/notes/${note.id}/comments/${comment.id}` };
+      case "POST /api/notes/:id/comments/:commentId/restore":
+        return { path: `/api/notes/${note.id}/comments/${commentDeleted.id}/restore` };
       default:
         throw new Error(`No sample request defined for ${key}`);
     }

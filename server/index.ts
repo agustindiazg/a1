@@ -6,6 +6,7 @@ import { join, normalize, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes, scrypt as scryptCb, timingSafeEqual, type BinaryLike } from "node:crypto";
 import { promisify } from "node:util";
+import type { SQLInputValue, StatementSync } from "node:sqlite";
 import { HttpError, json, prereadJson, readJson, readRaw } from "./http.ts";
 import { DENIED, can, isProjectAllowed, projectAccess, requireCan } from "./permissions.ts";
 import {
@@ -16,6 +17,7 @@ import { registerProjectRoutes } from "./routes/projects.ts";
 import { registerSharingRoutes } from "./routes/sharing.ts";
 import { registerLinkRoutes, type LinkChange } from "./routes/links.ts";
 import { registerNoteRoutes } from "./routes/notes.ts";
+import { registerNoteCommentRoutes } from "./routes/note-comments.ts";
 import { registerOAuthRoutes } from "./routes/oauth.ts";
 import { registerPushRoutes } from "./routes/push.ts";
 import { registerPasswordResetRoutes } from "./routes/password-reset.ts";
@@ -33,28 +35,31 @@ import { registerViewRoutes, viewsOf } from "./routes/views.ts";
 import { parseAllowedProjectIds, parseStoredAllowedProjectIds, parseStoredScopes, tokensForUser } from "./tokens.ts";
 import { callRoute, publicRoute, route, routes, sessionRoute, type SessionUser } from "./router.ts";
 import {
-  checkNoteSize, parseNoteEdits, parseNoteMarkdown, parseNoteTitle, parseTag, parseTags,
+  checkNoteSize, parseNoteCommentBody, parseNoteEdits, parseNoteMarkdown, parseNoteTitle, parseTag, parseTags,
   text, parseUsername, parsePassword, parseDisplayName, parseEmail, matchesMagic,
   parseIcon,
   parseDueDate, parseDueTz, parseReminderInputs,
 } from "./validation.ts";
 import {
   db, tx, one, all, isProjectMember,
-  type NoteRevisionRow, type NoteRow, type ProjectPrefsRow, type ProjectRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow,
+  type NoteCommentRow, type NoteRevisionRow, type NoteRow, type ProjectPrefsRow, type ProjectRow, type SubtaskRow, type TaskReminderRow, type TaskRow, type UserRow,
 } from "./db.ts";
 import {
   matchesTag, tagColor, tagKey, TAG_COLOR_LIMIT, TAG_COLORS, uniqueTags, type TagColor, type TagColors,
 } from "../shared/tags.ts";
 import {
-  NoteOpError, appendMarkdown, applyEdits, canonicalUrl, cleanSnippet, excerptOf, ftsQuery, parseLinkLines, parseTaskLines, renderLinkLine, renderTaskLine,
-  rewriteLines, type LinkLine, type TaskLine, type NoteChange, type NoteCreateInput,
+  NoteOpError, appendMarkdown, applyEdits, canonicalUrl, cleanSnippet, commentAnchorLine, excerptOf, ftsQuery, parseLinkLines, parseTaskLines,
+  renderLinkLine, renderTaskLine, rewriteLines, type CommentAnchorTarget, type LinkLine, type TaskLine, type NoteChange, type NoteCreateInput,
 } from "./notes.ts";
+import { keepCommentIds, parseCommentAnchors, withCommentId, withoutLineIds } from "../shared/note-lines.ts";
 import {
   dispatchMcpRequest,
   type McpProjectSummary,
   type McpPerson,
   type McpLink,
   type McpNote,
+  type McpNoteComment,
+  type McpNoteCommentAnchor,
   type McpNoteSummary,
   type McpNoteUpdateInput,
   type McpPrincipal,
@@ -77,10 +82,10 @@ import { notifyProjectPush, notifyReminderPush } from "./push.ts";
 import { parseStoredRecurrence, resolveReminderAt } from "./task-schedule.ts";
 import {
   AVATAR_MAX_BYTES, AVATAR_TYPES, EXPORT_FORMAT, GUEST_INACTIVE_DAYS, GUEST_PREFIX,
-  DEFAULT_COMPLETED_MODE, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES,
+  DEFAULT_COMPLETED_MODE, NOTE_COMMENTS_MAX, NOTE_COMMENTS_TOTAL_MAX_BYTES, START_VIEWS, TASK_PRIORITIES, TOKEN_SCOPES,
 } from "../shared/types.ts";
 import type {
-  AccountExport, AdminAction, AdminAuditEntry, AdminBulkResult, AdminUser, CompletedMode, DeletionPreview, Note, NoteMeta, NoteRevision, NoteRevisionInfo,
+  AccountExport, AdminAction, AdminAuditEntry, AdminBulkResult, AdminUser, CompletedMode, DeletionPreview, Note, NoteComment, NoteMeta, NoteRevision, NoteRevisionInfo,
   NoteSearchResult, Project, Me, Profile, SavedLink,
   ServerEventName, ServerEvents, SessionInfo, Snapshot, StartView, Subtask, Task,
   TaskPriority, TaskReminder, TokenScope, UserSearchResponse, UserSearchResult,
@@ -137,6 +142,7 @@ function purgeDeletedTasks(): void {
   db.prepare("DELETE FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM notes WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM links WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
+  db.prepare("DELETE FROM note_comments WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").run(cutoff);
   db.prepare("DELETE FROM task_op_keys WHERE created_at < ?").run(cutoff);
   db.prepare("DELETE FROM mcp_idempotency_keys WHERE created_at < ?").run(cutoff);
@@ -549,7 +555,8 @@ function projectIdOfEvent<K extends ServerEventName>(type: K, data: ServerEvents
   if (type === "project-seen") return (data as ServerEvents["project-seen"]).projectId;
   if (type === "reminder") return (data as ServerEvents["reminder"]).projectId;
   if (type === "note") return (data as ServerEvents["note"]).note.projectId;
-  if (type === "note-removed") return (data as ServerEvents["note-removed"]).projectId;
+  // Both carry { noteId, projectId }.
+  if (type === "note-removed" || type === "note-comments-changed") return (data as ServerEvents["note-removed"]).projectId;
   return null;
 }
 
@@ -558,7 +565,7 @@ function eventAllowedForStream(s: { allowedProjectIds: ReadonlySet<number> | nul
   if (!s.allowedProjectIds) return true;
   if (type === "projects-order") return false;
   // Private notes belong to no project, so a token restricted to some projects never sees them.
-  if ((type === "note" || type === "note-removed") && projectId === null) return false;
+  if ((type === "note" || type === "note-removed" || type === "note-comments-changed") && projectId === null) return false;
   if (projectId !== null) return s.allowedProjectIds.has(projectId);
   return true;
 }
@@ -1454,6 +1461,7 @@ sessionRoute("GET", "/api/me/export", (_req, res, { user }) => {
       tasks: tasksOf(l.id, user.id),
     })),
     notes: all<NoteRow>(qNotes.fullForUser, user.id).map(toNote),
+    noteComments: all<NoteCommentRow>(qComments.visibleTo, user.id).map(toNoteComment),
     links: all<LinkRow>(qLinks.visibleTo, user.id).map(toSavedLink),
     views: viewsOf(user.id),
     apiTokens: tokensForUser(user.id).map((t) => ({ name: t.name, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
@@ -2090,7 +2098,7 @@ function createNote(actor: NoteActor, input: NoteCreateInput): NoteRow {
     const place = { project_id: input.projectId, owner_id: ownerId };
     const hasTasks = parseTaskLines(input.body).length > 0;
     const taskProject = hasTasks ? noteTaskProject(place, true) : null;
-    const reconciled = reconcileNoteTasks(actor, id, taskProject, input.body, now);
+    const reconciled = reconcileNoteTasks(actor, id, taskProject, keepNoteCommentIds(id, input.body), now);
     taskChanges = reconciled.changes;
     const withLinks = reconcileNoteLinks(actor, id, place, reconciled.body, now);
     linksChanged = withLinks.changed;
@@ -2169,7 +2177,7 @@ function updateNote(actor: NoteActor, existing: NoteRow, change: NoteChange, opt
       }
     }
     if (body !== existing.body || moving) {
-      const reconciled = reconcileNoteTasks(actor, existing.id, taskProject, body, now);
+      const reconciled = reconcileNoteTasks(actor, existing.id, taskProject, keepNoteCommentIds(existing.id, body), now);
       taskChanges = reconciled.changes;
       const withLinks = reconcileNoteLinks(actor, existing.id, container, reconciled.body, now);
       linksChanged ||= withLinks.changed;
@@ -2282,6 +2290,196 @@ function revertNote(actor: NoteActor, id: number, revision: number): NoteRow {
   if (!r) throw new HttpError(404, "Revision not found");
   return updateNote(actor, existing, { title: r.title, icon: r.icon, body: r.body, baseRevision: existing.revision }, { separateRevision: true });
 }
+
+// ---------- note comments: Markdown beside a note, anchored to a line by `^c<id>` (see shared/types.ts) ----------
+
+const qComments = {
+  any: db.prepare("SELECT * FROM note_comments WHERE id = ?"),
+  liveOfNote: db.prepare("SELECT * FROM note_comments WHERE note_id = ? AND deleted_at IS NULL ORDER BY id"),
+  idsOfNote: db.prepare("SELECT id FROM note_comments WHERE note_id = ?"),
+  room: db.prepare(`
+    SELECT count(*) AS count, coalesce(sum(length(CAST(body AS BLOB))), 0) AS bytes
+    FROM note_comments WHERE note_id = ? AND deleted_at IS NULL AND id <> ?`),
+  insert: db.prepare(`
+    INSERT INTO note_comments (note_id, body, created_by, updated_by, updated_via_token_id, updated_via_name, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`),
+  update: db.prepare(`
+    UPDATE note_comments SET body = ?, updated_by = ?, updated_via_token_id = ?, updated_via_name = ?, updated_at = ?
+    WHERE id = ? RETURNING *`),
+  trash: db.prepare("UPDATE note_comments SET deleted_at = ? WHERE id = ?"),
+  untrash: db.prepare("UPDATE note_comments SET deleted_at = NULL WHERE id = ? RETURNING *"),
+  visibleTo: db.prepare(`
+    SELECT c.* FROM note_comments c JOIN notes n ON n.id = c.note_id
+    WHERE c.deleted_at IS NULL AND n.deleted_at IS NULL
+      AND (n.owner_id = ?1 OR n.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?1))
+    ORDER BY c.note_id, c.id`),
+};
+
+function toNoteComment(r: NoteCommentRow): NoteComment {
+  return {
+    id: r.id,
+    noteId: r.note_id,
+    body: r.body,
+    createdBy: r.created_by,
+    updatedBy: r.updated_by,
+    updatedVia: r.updated_via_name,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+/**
+ * A comment of a live note this person can see (404 otherwise, as if it didn't exist), editable
+ * when `need` is "edit" (403 otherwise). `noteId` pins it to that note; `deleted` asks for one in the trash.
+ */
+function requireNoteComment(
+  actor: NoteActor, id: number, need: "view" | "edit", opts: { noteId?: number; deleted?: boolean } = {},
+): { note: NoteRow; comment: NoteCommentRow } {
+  const found = visibleNoteComment(actor, id, opts.noteId);
+  if (need === "edit" && found.access !== "edit") throw new HttpError(403, "You can't edit this note");
+  const trashed = found.comment.deleted_at !== null;
+  if (trashed && !opts.deleted) throw new HttpError(404, "Comment not found");
+  if (!trashed && opts.deleted) throw new HttpError(409, "Comment is not deleted");
+  return found;
+}
+
+/** A comment (live or trashed) of a live note this person can see, under `noteId` when given; 404 otherwise. */
+function visibleNoteComment(actor: NoteActor, id: number, noteId: number | undefined): { note: NoteRow; comment: NoteCommentRow; access: "edit" | "view" } {
+  const comment = one<NoteCommentRow>(qComments.any, id);
+  const note = comment && (noteId === undefined || comment.note_id === noteId) ? one<NoteRow>(qNotes.live, comment.note_id) : undefined;
+  const access = note ? noteAccess(actor, note) : null;
+  if (!comment || !note || !access) throw new HttpError(404, "Comment not found");
+  return { note, comment, access };
+}
+
+/** Runs an INSERT/UPDATE … RETURNING * on note_comments that must hit its row. */
+function writeComment(stmt: StatementSync, ...args: SQLInputValue[]): NoteCommentRow {
+  const row = one<NoteCommentRow>(stmt, ...args);
+  if (!row) throw new HttpError(404, "Comment not found");
+  return row;
+}
+
+/** A note keeps at most NOTE_COMMENTS_MAX comments and NOTE_COMMENTS_TOTAL_MAX_BYTES of them, `body` (comment `exceptId`'s new text) included. */
+function checkCommentRoom(noteId: number, exceptId: number, body: string): void {
+  const { count, bytes } = one<{ count: number; bytes: number }>(qComments.room, noteId, exceptId) ?? { count: 0, bytes: 0 };
+  if (exceptId === 0 && count >= NOTE_COMMENTS_MAX) throw new HttpError(422, `A note keeps at most ${NOTE_COMMENTS_MAX} comments`);
+  if (bytes + Buffer.byteLength(body, "utf8") > NOTE_COMMENTS_TOTAL_MAX_BYTES) {
+    throw new HttpError(413, `A note's comments can take up to ${NOTE_COMMENTS_TOTAL_MAX_BYTES / 1024 / 1024} MB in all`);
+  }
+}
+
+/** Inside a note's write: the body keeps only the comment ids that are this note's comments (in the trash too), one line each. */
+function keepNoteCommentIds(noteId: number, body: string): string {
+  if (!body.includes("^c")) return body;
+  const ids = new Set(all<{ id: number }>(qComments.idsOfNote, noteId).map((r) => r.id));
+  return keepCommentIds(body, (id) => ids.has(id));
+}
+
+/** The line (0-based) a comment anchor points at, as a 422 for people and agents when it can't be used. */
+function commentLine(body: string, target: CommentAnchorTarget): number {
+  try {
+    return commentAnchorLine(body, target);
+  } catch (err) {
+    if (err instanceof NoteOpError) throw new HttpError(422, err.message);
+    throw err;
+  }
+}
+
+function announceNoteComments(note: Pick<NoteRow, "id" | "project_id" | "owner_id">): void {
+  sendTo(noteAudience(note), "note-comments-changed", { noteId: note.id, projectId: note.project_id });
+}
+
+const isCommentRef = (v: unknown): v is { commentId: number } =>
+  typeof v === "object" && v !== null && "commentId" in v && typeof v.commentId === "number";
+
+/**
+ * Adds a comment to a note the actor can edit. Without `anchor` it's loose until a line of the
+ * note ends in its id (the app's editor puts it there); with one, the line gets the id in the same
+ * transaction. A retry with the same `opKey` returns the comment the first try made.
+ */
+function createNoteComment(
+  actor: NoteActor, noteId: number, body: string, opts: { opKey?: string | null; anchor?: CommentAnchorTarget } = {},
+): { comment: NoteCommentRow; note: NoteRow; deduplicated: boolean } {
+  const note = requireNote(actor, noteId, "edit");
+  const seen = opts.opKey ? recallMcpOp(actor.id, opts.opKey) : null;
+  const prior = seen && isCommentRef(seen.value) ? one<NoteCommentRow>(qComments.any, seen.value.commentId) : undefined;
+  if (prior?.note_id === noteId) return { comment: prior, note, deduplicated: true };
+  const line = opts.anchor ? commentLine(note.body, opts.anchor) : null;
+  let saved = note;
+  // updateNote's own announcements go out synchronously before this COMMIT, in the same tick, so no
+  // reader can see them first.
+  const comment = tx(() => {
+    checkCommentRoom(noteId, 0, body);
+    const now = Date.now();
+    const row = writeComment(qComments.insert, noteId, body, actor.id, actor.id, actor.tokenId, actor.tokenName, now, now);
+    if (opts.opKey) rememberMcpOp(actor.id, opts.opKey, { commentId: row.id }, now);
+    if (line !== null) saved = updateNote(actor, note, { body: withCommentId(note.body, line, row.id), baseRevision: note.revision });
+    return row;
+  });
+  announceNoteComments(saved);
+  return { comment, note: saved, deduplicated: false };
+}
+
+/**
+ * Changes a comment's text and/or where it's anchored: `anchor` moves its id to another line of the
+ * note (null takes it off, leaving the comment loose). Moving it is a write to the note.
+ */
+function changeNoteComment(
+  actor: NoteActor, id: number, change: { body?: string; anchor?: CommentAnchorTarget | null }, opts: { noteId?: number } = {},
+): { comment: NoteCommentRow; note: NoteRow } {
+  const { note, comment } = requireNoteComment(actor, id, "edit", opts);
+  let nextBody = note.body;
+  if (change.anchor !== undefined) {
+    const without = keepCommentIds(note.body, (other) => other !== comment.id);
+    nextBody = change.anchor === null ? without : withCommentId(without, commentLine(without, change.anchor), comment.id);
+  }
+  const newText = change.body !== undefined && change.body !== comment.body ? change.body : null;
+  if (newText !== null) checkCommentRoom(note.id, comment.id, newText);
+  let saved = note;
+  const row = tx(() => {
+    const updated = newText !== null
+      ? writeComment(qComments.update, newText, actor.id, actor.tokenId, actor.tokenName, Date.now(), comment.id)
+      : comment;
+    if (nextBody !== note.body) saved = updateNote(actor, note, { body: nextBody, baseRevision: note.revision });
+    return updated;
+  });
+  if (newText !== null) announceNoteComments(saved);
+  return { comment: row, note: saved };
+}
+
+/** Moves a comment to the trash for 24 hours. Its id stays on its line, so restoring it puts it back in place. */
+function trashNoteComment(actor: NoteActor, id: number, opts: { noteId?: number } = {}): { comment: NoteCommentRow; note: NoteRow } {
+  const { note, comment } = requireNoteComment(actor, id, "edit", opts);
+  qComments.trash.run(Date.now(), comment.id);
+  announceNoteComments(note);
+  return { comment, note };
+}
+
+function restoreNoteComment(actor: NoteActor, id: number, opts: { noteId?: number } = {}): { comment: NoteCommentRow; note: NoteRow } {
+  const { note, comment } = requireNoteComment(actor, id, "edit", { ...opts, deleted: true });
+  const row = tx(() => {
+    checkCommentRoom(note.id, 0, comment.body);
+    return writeComment(qComments.untrash, comment.id);
+  });
+  announceNoteComments(note);
+  return { comment: row, note };
+}
+
+function noteComments(actor: NoteActor, noteId: number): { note: NoteRow; comments: NoteCommentRow[] } {
+  const note = requireNote(actor, noteId, "view");
+  return { note, comments: all<NoteCommentRow>(qComments.liveOfNote, noteId) };
+}
+
+registerNoteCommentRoutes({
+  list: (user, noteId) => noteComments(user, noteId).comments.map(toNoteComment),
+  create: (user, noteId, { body, clientOpId }) => {
+    const result = createNoteComment(user, noteId, body, { opKey: clientOpId ? `note-comment:${noteId}:${clientOpId}` : null });
+    return { comment: toNoteComment(result.comment), created: !result.deduplicated };
+  },
+  change: (user, noteId, id, body) => toNoteComment(changeNoteComment(user, id, { body }, { noteId }).comment),
+  trash: (user, noteId, id) => { trashNoteComment(user, id, { noteId }); },
+  restore: (user, noteId, id) => toNoteComment(restoreNoteComment(user, id, { noteId }).comment),
+});
 
 // ---------- Links: saved URLs, private or in a project. A note's 🔗 lines are links too ----------
 
@@ -2928,6 +3126,14 @@ function toMcpNote(row: NoteRow, opts: { withLineNumbers?: boolean; withTasks?: 
   const noteLink = (l: LinkRow) => ({ id: l.id, title: l.title, url: l.url });
   const links = opts.withTasks === false ? [] : all<LinkRow>(qLinks.ofNote, row.id).map(noteLink);
   const pinnedLinks = opts.withTasks === false ? [] : all<LinkRow>(qLinks.pinnedTo, row.id).map(noteLink);
+  const comments = opts.withTasks === false
+    ? []
+    : all<NoteCommentRow>(qComments.liveOfNote, row.id).map((c) => ({
+      id: c.id,
+      anchor: mcpCommentAnchor(row.body, c.id),
+      excerpt: excerptOf(c.body, 120) || c.body.replace(/\s+/g, " ").trim().slice(0, 120),
+      size: Buffer.byteLength(c.body, "utf8"),
+    }));
   const width = String(row.body.split("\n").length).length;
   return {
     ...summary,
@@ -2939,6 +3145,41 @@ function toMcpNote(row: NoteRow, opts: { withLineNumbers?: boolean; withTasks?: 
     tasks,
     links,
     pinnedLinks,
+    comments,
+  };
+}
+
+/** Where comment `id` is anchored in a note's body, for agents. */
+function mcpCommentAnchor(body: string, id: number): McpNoteCommentAnchor {
+  const anchor = parseCommentAnchors(body).find((a) => a.id === id);
+  if (!anchor) return null;
+  const text = withoutLineIds(anchor.text).text.trim();
+  return { line: anchor.index + 1, text, heading: /^\s{0,3}#{1,6}[ \t]/.test(anchor.text) };
+}
+
+/** Comments as agents see them, anchored in their note's current body. */
+function toMcpNoteComments(rows: NoteCommentRow[], body: string): McpNoteComment[] {
+  const people = resolvePeopleMap(rows.flatMap((r) => [r.created_by, r.updated_by]).filter((id): id is number => id !== null));
+  return rows.map((r) => mcpNoteComment(r, body, people));
+}
+
+function toMcpNoteComment(comment: NoteCommentRow, note: NoteRow): McpNoteComment {
+  const ids = [comment.created_by, comment.updated_by].filter((id): id is number => id !== null);
+  return mcpNoteComment(comment, note.body, resolvePeopleMap(ids));
+}
+
+function mcpNoteComment(r: NoteCommentRow, body: string, people: Map<number, McpPerson>): McpNoteComment {
+  const person = (id: number | null) => (id !== null ? people.get(id) ?? null : null);
+  return {
+    id: r.id,
+    noteId: r.note_id,
+    markdown: r.body,
+    anchor: mcpCommentAnchor(body, r.id),
+    createdBy: person(r.created_by),
+    updatedBy: person(r.updated_by),
+    updatedVia: r.updated_via_name,
+    createdAt: new Date(r.created_at).toISOString(),
+    updatedAt: new Date(r.updated_at).toISOString(),
   };
 }
 
@@ -3442,6 +3683,38 @@ const mcpService: McpService = {
     return toMcpNote(revertNote(user, noteId, revision));
   },
 
+  listNoteComments(user, noteId) {
+    const { note, comments } = noteComments(user, noteId);
+    return toMcpNoteComments(comments, note.body);
+  },
+
+  addNoteComment(user, { noteId, markdown, anchor, idempotencyKey }) {
+    const body = parseNoteCommentBody(markdown, "markdown");
+    const opKey = idempotencyKey ? `add_note_comment:${idempotencyKey}` : null;
+    const result = createNoteComment(user, noteId, body, { opKey, ...(anchor ? { anchor } : {}) });
+    const note = one<NoteRow>(qNotes.live, noteId) ?? result.note;
+    return { comment: toMcpNoteComment(result.comment, note), revision: note.revision, deduplicated: result.deduplicated };
+  },
+
+  updateNoteComment(user, { commentId, markdown, anchor }) {
+    const body = markdown === undefined ? undefined : parseNoteCommentBody(markdown, "markdown");
+    const { comment, note } = changeNoteComment(user, commentId, {
+      ...(body !== undefined ? { body } : {}),
+      ...(anchor !== undefined ? { anchor } : {}),
+    });
+    return { comment: toMcpNoteComment(comment, note), revision: note.revision };
+  },
+
+  deleteNoteComment(user, commentId) {
+    const { comment } = trashNoteComment(user, commentId);
+    return { deleted: true, commentId: comment.id, noteId: comment.note_id, undo: { tool: "restore_note_comment", arguments: { commentId: comment.id } } };
+  },
+
+  restoreNoteComment(user, commentId) {
+    const { comment, note } = restoreNoteComment(user, commentId);
+    return toMcpNoteComment(comment, note);
+  },
+
   listLinks(user, { projectId, noteId, private: onlyPrivate, query, tag: rawTag, limit, offset }) {
     if (projectId !== undefined) requireCan(user, projectId, "view");
     if (noteId !== undefined) requireNote(user, noteId, "view");
@@ -3518,7 +3791,7 @@ const mcpService: McpService = {
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
-  ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2",
+  ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".woff2": "font/woff2",
   ".webmanifest": "application/manifest+json", ".json": "application/json",
 };
 

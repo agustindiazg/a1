@@ -473,9 +473,7 @@
     "eslint(max-depth)": 2,
     "eslint(max-lines-per-function)": 2,
     "typescript(no-non-null-assertion)": 1,
-    "typescript(no-unsafe-type-assertion)": 1,
-    "typescript(prefer-nullish-coalescing)": 1,
-    "unicorn(no-new-array)": 1
+    "typescript(no-unsafe-type-assertion)": 1
   },
   "web/src/lib/note-sync.ts": {
     "typescript(no-unsafe-type-assertion)": 1

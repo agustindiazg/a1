@@ -153,7 +153,32 @@ export type McpNote = McpNoteSummary & {
   links: McpNoteLink[];
   /** Links pinned to the note: kept with it without a line in its text. */
   pinnedLinks: McpNoteLink[];
+  /** Comments kept beside the note (current revision only), without their text. */
+  comments: McpNoteCommentRef[];
 };
+
+/** Where a comment is anchored: the line (1-based) whose end carries its `^c<id>`, or null when it's loose. */
+export type McpNoteCommentAnchor = { line: number; text: string; heading: boolean } | null;
+
+/** A note comment, with its whole Markdown. */
+export type McpNoteComment = {
+  id: number;
+  noteId: number;
+  markdown: string;
+  anchor: McpNoteCommentAnchor;
+  createdBy: McpPerson | null;
+  updatedBy: McpPerson | null;
+  /** The app or agent behind the last change (an API token's name), or null if it was made in A1. */
+  updatedVia: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** A comment as get_note lists it: where it is and how big, without its text (list_note_comments has it). */
+type McpNoteCommentRef = { id: number; anchor: McpNoteCommentAnchor; excerpt: string; size: number };
+
+/** Where to anchor a comment: a heading (its section) or the one line that contains some text. */
+type McpCommentAnchorInput = { heading: string } | { lineText: string };
 
 export type McpNoteRevision = { revision: number; title: string; author: McpPerson | null; via: string | null; savedAt: string; size: number };
 
@@ -299,6 +324,20 @@ export type McpService = {
   restoreNote: (user: McpPrincipal, noteId: number) => McpNote;
   noteHistory: (user: McpPrincipal, noteId: number) => McpNoteRevision[];
   revertNote: (user: McpPrincipal, noteId: number, revision: number) => McpNote;
+  listNoteComments: (user: McpPrincipal, noteId: number) => McpNoteComment[];
+  addNoteComment: (
+    user: McpPrincipal,
+    input: { noteId: number; markdown: unknown; anchor?: McpCommentAnchorInput; idempotencyKey?: string },
+  ) => { comment: McpNoteComment; revision: number; deduplicated: boolean };
+  updateNoteComment: (
+    user: McpPrincipal,
+    input: { commentId: number; markdown?: unknown; anchor?: McpCommentAnchorInput | null },
+  ) => { comment: McpNoteComment; revision: number };
+  deleteNoteComment: (
+    user: McpPrincipal,
+    commentId: number,
+  ) => { deleted: true; commentId: number; noteId: number; undo: { tool: "restore_note_comment"; arguments: { commentId: number } } };
+  restoreNoteComment: (user: McpPrincipal, commentId: number) => McpNoteComment;
   listLinks: (
     user: McpPrincipal,
     opts: { projectId?: number; noteId?: number; private?: boolean; query?: string; tag?: string; limit: number; offset: number },
@@ -412,6 +451,25 @@ function optIdempotencyKey(value: unknown): string | undefined {
     throw new McpValidationError("idempotencyKey must be a non-empty string up to 64 characters");
   }
   return value.trim();
+}
+
+/** `anchor` of the comment tools: absent, null (loose) when `nullable`, or exactly one of heading / lineText. */
+function optCommentAnchor(value: unknown, nullable: boolean): McpCommentAnchorInput | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null && nullable) return null;
+  const [entry, ...more] = Object.entries(asObject(value ?? 0, "anchor"));
+  if (!entry || more.length > 0 || (entry[0] !== "heading" && entry[0] !== "lineText")) {
+    throw new McpValidationError("anchor must have exactly one of heading or lineText");
+  }
+  const text = anchorText(entry[1]);
+  return entry[0] === "heading" ? { heading: text } : { lineText: text };
+}
+
+function anchorText(value: unknown): string {
+  if (typeof value !== "string" || !value.trim() || value.length > 300) {
+    throw new McpValidationError("anchor text must be a non-empty string up to 300 characters");
+  }
+  return value;
 }
 
 function optLimit(value: unknown, fallback: number): number {
@@ -623,6 +681,50 @@ const NOTE_LINK_SCHEMA = {
   required: ["id", "title", "url"],
 };
 
+const COMMENT_ANCHOR_SCHEMA = {
+  oneOf: [
+    {
+      type: "object",
+      properties: {
+        line: { type: "integer", description: "1-based line of the note that ends in the comment's ^c id." },
+        text: { type: "string", description: "That line, without ids." },
+        heading: { type: "boolean", description: "The line is a heading: the comment is about its whole section." },
+      },
+      required: ["line", "text", "heading"],
+    },
+    { type: "null" },
+  ],
+  description: "Where the comment is anchored; null when it's loose (no line carries its id).",
+};
+
+const NOTE_COMMENT_SCHEMA = {
+  type: "object",
+  properties: {
+    id: { type: "integer" },
+    noteId: { type: "integer" },
+    markdown: { type: "string" },
+    anchor: COMMENT_ANCHOR_SCHEMA,
+    createdBy: NULLABLE_PERSON_SCHEMA,
+    updatedBy: NULLABLE_PERSON_SCHEMA,
+    updatedVia: { type: ["string", "null"] },
+    createdAt: { type: "string" },
+    updatedAt: { type: "string" },
+  },
+  required: ["id", "noteId", "markdown", "anchor", "createdBy", "updatedBy", "updatedVia", "createdAt", "updatedAt"],
+};
+
+const COMMENT_ANCHOR_INPUT = {
+  type: "object",
+  description: "Anchor it to a heading (the comment is about that section) or to the one line that contains lineText. Not checkbox or 🔗 lines.",
+  properties: {
+    heading: { type: "string", minLength: 1, maxLength: 300, description: "Heading text (without #). It must appear exactly once." },
+    lineText: { type: "string", minLength: 1, maxLength: 300, description: "Text on exactly one line of the note (without ids)." },
+  },
+  minProperties: 1,
+  maxProperties: 1,
+  additionalProperties: false,
+};
+
 const NOTE_SCHEMA = {
   type: "object",
   properties: {
@@ -648,8 +750,22 @@ const NOTE_SCHEMA = {
       description: "Links pinned to the note (its links panel in the app), with no line in its text. Pin more with save_links noteId.",
       items: NOTE_LINK_SCHEMA,
     },
+    comments: {
+      type: "array",
+      description: "Comments kept beside the note, anchored by the ^c ids at the end of lines (or loose). Read their text with list_note_comments.",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "integer" },
+          anchor: COMMENT_ANCHOR_SCHEMA,
+          excerpt: { type: "string" },
+          size: { type: "integer", description: "Size in UTF-8 bytes." },
+        },
+        required: ["id", "anchor", "excerpt", "size"],
+      },
+    },
   },
-  required: [...NOTE_SUMMARY_REQUIRED, "markdown", "createdBy", "tasks", "links", "pinnedLinks"],
+  required: [...NOTE_SUMMARY_REQUIRED, "markdown", "createdBy", "tasks", "links", "pinnedLinks", "comments"],
 };
 
 const LINK_SCHEMA = {
@@ -1522,7 +1638,7 @@ const TOOLS: readonly ToolDef[] = [
     title: "Read a note",
     scope: "read",
     description:
-      `Read a note's Markdown body, its revision (pass it as baseRevision to replace_note) and the tasks behind its checkbox lines. Checkbox lines look like "- [ ] Title 📅 2026-12-05 ^t123": the trailing ^t123 is the task's id, keep it when editing. Link lines look like "- 🔗 [Title](https://…) ^l45": saved link 45, keep its id too. Pass revision to read an older version from get_note_history. withLineNumbers adds a numbered copy for orientation in long notes (never copy the numbers into edits). ${UNTRUSTED_DATA_NOTE}`,
+      `Read a note's Markdown body, its revision (pass it as baseRevision to replace_note) and the tasks behind its checkbox lines. Checkbox lines look like "- [ ] Title 📅 2026-12-05 ^t123": the trailing ^t123 is the task's id, keep it when editing. Link lines look like "- 🔗 [Title](https://…) ^l45": saved link 45, keep its id too. A line ending in ^c12 has comment 12 anchored to it (see comments; read them with list_note_comments): keep that id too. Pass revision to read an older version from get_note_history. withLineNumbers adds a numbered copy for orientation in long notes (never copy the numbers into edits). ${UNTRUSTED_DATA_NOTE}`,
     annotations: READ_ANNOTATIONS,
     inputSchema: {
       type: "object",
@@ -1682,7 +1798,7 @@ const TOOLS: readonly ToolDef[] = [
     title: "Rewrite a note",
     scope: "notes:write",
     description:
-      "Replace a note's whole Markdown body. baseRevision is required (the revision you read): if someone wrote in between, nothing is changed and the error tells you to read it again. Keep the ^t ids of checkbox lines and the ^l ids of 🔗 lines you keep; lines you drop move their tasks and links to the trash.",
+      "Replace a note's whole Markdown body. baseRevision is required (the revision you read): if someone wrote in between, nothing is changed and the error tells you to read it again. Keep the ^t ids of checkbox lines, the ^l ids of 🔗 lines and the ^c ids of commented lines you keep; lines you drop move their tasks and links to the trash, and leave their comments loose.",
     annotations: UPDATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
@@ -1838,6 +1954,143 @@ const TOOLS: readonly ToolDef[] = [
     },
     outputSchema: { type: "object", properties: { note: NOTE_SCHEMA }, required: ["note"] },
     run: (user, args, svc) => ({ note: svc.revertNote(user, reqInt(args["noteId"], "noteId"), reqInt(args["revision"], "revision")) }),
+  },
+  // ---------- note comments (Markdown beside a note, anchored to a line) ----------
+  {
+    name: "list_note_comments",
+    title: "Read a note's comments",
+    scope: "read",
+    description:
+      `Read the comments kept beside a note, oldest first, with their whole Markdown and where each is anchored (the line ending in its ^c id, or null when it's loose). ${UNTRUSTED_DATA_NOTE}`,
+    annotations: READ_ANNOTATIONS,
+    inputSchema: {
+      type: "object",
+      properties: { noteId: { type: "integer", minimum: 1 } },
+      required: ["noteId"],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: { noteId: { type: "integer" }, comments: { type: "array", items: NOTE_COMMENT_SCHEMA } },
+      required: ["noteId", "comments"],
+    },
+    run: (user, args, svc) => {
+      const noteId = reqInt(args["noteId"], "noteId");
+      return { noteId, comments: svc.listNoteComments(user, noteId) };
+    },
+  },
+  {
+    name: "add_note_comment",
+    title: "Add a comment to a note",
+    scope: "notes:write",
+    description:
+      "Keep Markdown beside a note instead of in its text: a payload, a log, raw data, a long draft, a remark about one part. Anchor it to a heading (it's about that section) or to the line containing lineText: that line gets a hidden ^c id at its end (a new revision of the note). One comment per line; checkbox and 🔗 lines take none. Without anchor the comment is loose (listed with the note, about no line). Up to 256 KB each. Pass an idempotencyKey so a retry never adds it twice.",
+    annotations: CREATE_ANNOTATIONS,
+    inputSchema: {
+      type: "object",
+      properties: {
+        noteId: { type: "integer", minimum: 1 },
+        markdown: { type: "string", minLength: 1, description: "The comment (Markdown; code blocks for payloads)." },
+        anchor: COMMENT_ANCHOR_INPUT,
+        idempotencyKey: { type: "string", minLength: 1, maxLength: 64, description: "Unique per intended comment." },
+      },
+      required: ["noteId", "markdown"],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        comment: NOTE_COMMENT_SCHEMA,
+        revision: { type: "integer", description: "The note's revision after anchoring (pass it as baseRevision to replace_note)." },
+        deduplicated: { type: "boolean" },
+      },
+      required: ["comment", "revision", "deduplicated"],
+    },
+    run: (user, args, svc) => {
+      const anchor = optCommentAnchor(args["anchor"], false);
+      const idempotencyKey = optIdempotencyKey(args["idempotencyKey"]);
+      return svc.addNoteComment(user, {
+        noteId: reqInt(args["noteId"], "noteId"),
+        markdown: args["markdown"],
+        ...(anchor ? { anchor } : {}),
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+      });
+    },
+  },
+  {
+    name: "update_note_comment",
+    title: "Edit or move a note comment",
+    scope: "notes:write",
+    description:
+      "Replace a comment's Markdown, and/or move it: anchor puts its ^c id on another heading or line of the note (a new revision of the note); anchor null takes it off its line and leaves the comment loose.",
+    annotations: UPDATE_ANNOTATIONS,
+    inputSchema: {
+      type: "object",
+      properties: {
+        commentId: { type: "integer", minimum: 1 },
+        markdown: { type: "string", minLength: 1 },
+        anchor: { oneOf: [COMMENT_ANCHOR_INPUT, { type: "null" }] },
+      },
+      required: ["commentId"],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: { comment: NOTE_COMMENT_SCHEMA, revision: { type: "integer", description: "The note's current revision." } },
+      required: ["comment", "revision"],
+    },
+    run: (user, args, svc) => {
+      const anchor = optCommentAnchor(args["anchor"], true);
+      if (args["markdown"] === undefined && anchor === undefined) throw new McpValidationError("Send markdown or anchor");
+      return svc.updateNoteComment(user, {
+        commentId: reqInt(args["commentId"], "commentId"),
+        ...(args["markdown"] !== undefined ? { markdown: args["markdown"] } : {}),
+        ...(anchor !== undefined ? { anchor } : {}),
+      });
+    },
+  },
+  {
+    name: "delete_note_comment",
+    title: "Delete a note comment",
+    scope: "notes:write",
+    description: "Move a note comment to the trash (its line keeps the hidden id, so restore_note_comment within 24 hours puts it back in place).",
+    annotations: DELETE_ANNOTATIONS,
+    inputSchema: {
+      type: "object",
+      properties: { commentId: { type: "integer", minimum: 1 } },
+      required: ["commentId"],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        deleted: { type: "boolean" },
+        commentId: { type: "integer" },
+        noteId: { type: "integer" },
+        undo: {
+          type: "object",
+          properties: { tool: { type: "string" }, arguments: { type: "object", properties: { commentId: { type: "integer" } }, required: ["commentId"] } },
+          required: ["tool", "arguments"],
+        },
+      },
+      required: ["deleted", "commentId", "noteId", "undo"],
+    },
+    run: (user, args, svc) => svc.deleteNoteComment(user, reqInt(args["commentId"], "commentId")),
+  },
+  {
+    name: "restore_note_comment",
+    title: "Restore a deleted note comment",
+    scope: "notes:write",
+    description: "Bring back a note comment deleted in the last 24 hours, anchored where it was if its line is still there.",
+    annotations: UPDATE_ANNOTATIONS,
+    inputSchema: {
+      type: "object",
+      properties: { commentId: { type: "integer", minimum: 1 } },
+      required: ["commentId"],
+      additionalProperties: false,
+    },
+    outputSchema: { type: "object", properties: { comment: NOTE_COMMENT_SCHEMA }, required: ["comment"] },
+    run: (user, args, svc) => ({ comment: svc.restoreNoteComment(user, reqInt(args["commentId"], "commentId")) }),
   },
   // ---------- links (A1's Links: saved URLs) ----------
   {
@@ -2469,7 +2722,7 @@ Use this playbook whenever working with the user's A1 Todo projects and tasks.
   compileSkill({
     name: "a1-notes",
     description:
-      "How to read and write A1 notes (Markdown pages in a project or private) safely: which write tool to use, checkbox lines (tasks) and 🔗 lines (saved links) and their ids, conflicts, and history.",
+      "How to read and write A1 notes (Markdown pages in a project or private) safely: which write tool to use, checkbox lines (tasks), 🔗 lines (saved links) and comments beside the note and their ids, conflicts, and history.",
     body: `# A1 Notes
 
 Notes are Markdown pages that live in a project (every member sees them) or are private (\`projectId: null\`).
@@ -2496,6 +2749,11 @@ The Markdown you write is exactly what people see in the app. Tasks stay short; 
 ## Pinned links: a note's references
 - Reference links that don't belong at a spot in the text are pinned to the note: \`save_links\` with \`noteId\`. The app shows them in the note's links panel, beside the text, and \`get_note\` returns them in \`pinnedLinks\`. Pinning never changes the note's text or revision.
 - Writing a 🔗 line with a URL pinned to the note turns that link into the line (no copy). Remove a pinned link with \`delete_link\`.
+
+## Comments: what shouldn't take up room in the note
+- A payload, a log, raw data or a long aside goes in a comment beside the note, not in its text: \`add_note_comment\` with \`anchor\` \`{ heading }\` (it's about that section) or \`{ lineText }\` (that line). The line gets a hidden \`^c12\` at its end; keep it when you edit the line. One comment per line, none on checkbox or 🔗 lines.
+- \`get_note\` lists the note's \`comments\` (where each is anchored, its size); \`list_note_comments\` returns their text. \`update_note_comment\` edits or moves one; \`delete_note_comment\` / \`restore_note_comment\` trash and bring back.
+- Removing a commented line doesn't delete its comment: it becomes loose (\`anchor: null\`). Comments aren't part of the note's history.
 
 ## Undo
 - \`get_note_history\` lists versions (who, which agent, when); \`get_note(revision)\` reads one; \`revert_note\` puts it back.
