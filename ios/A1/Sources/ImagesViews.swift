@@ -286,9 +286,20 @@ private struct ImageExport: Transferable {
   }
 }
 
+extension PreparedImage {
+  /// Reads and scales down what a paste button handed over; nil if it isn't a readable picture.
+  static func load(from provider: NSItemProvider, then done: @escaping @MainActor @Sendable (PreparedImage?) -> Void) {
+    _ = provider.loadDataRepresentation(for: .image) { data, _ in
+      let image = data.flatMap { PreparedImage($0) }
+      Task { @MainActor in done(image) }
+    }
+  }
+}
+
 /// "Nueva imagen": pick or paste one, with an optional note, and where to save it.
 struct NewImageSheet: View {
   @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
   @Environment(\.dismiss) private var dismiss
   let initialProjectId: ProjectID?
 
@@ -369,6 +380,10 @@ struct NewImageSheet: View {
         guard !ready else { return }
         ready = true
         projectId = initialProjectId.flatMap { store.projects[$0] }?.id
+        if let pasted = nav.pastedImage {
+          nav.pastedImage = nil
+          show(pasted)
+        }
       }
     }
     .presentationDetents([.medium, .large], selection: $detent)
@@ -376,10 +391,7 @@ struct NewImageSheet: View {
 
   private func paste(_ provider: NSItemProvider) {
     preparing = true
-    _ = provider.loadDataRepresentation(for: .image) { data, _ in
-      let image = data.flatMap { PreparedImage($0) }
-      Task { @MainActor in show(image) }
-    }
+    PreparedImage.load(from: provider) { show($0) }
   }
 
   /// Scales the picture down off the main thread.

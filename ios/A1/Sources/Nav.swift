@@ -230,6 +230,8 @@ final class Nav {
   var searchQuery = ""
   var profilePath: [ProfileRoute] = []
   var sheet: Sheet?
+  /// A picture pasted in "+", for the "Nueva imagen" it opens.
+  var pastedImage: PreparedImage?
   /// Optional prefill when opening `.capture` from Siri, Shortcuts, Quick Actions, or `a1://new`.
   var capturePrefill: QuickCaptureDraft?
   var confirm: Confirm?

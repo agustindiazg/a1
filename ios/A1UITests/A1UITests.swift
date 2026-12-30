@@ -557,6 +557,32 @@ final class A1UITests: XCTestCase {
     }
     waitFor(image("Pegada"))
     shot("paste-03-grid")
+
+    // The same from the "+" of a project: one tap on "Pegar", and it's saved in that project.
+    tabBarButton("Inicio").tap()
+    for _ in 0..<4 where !row("My tasks").isHittable { app.swipeUp() }
+    row("My tasks").tap()
+    waitFor(app.buttons["Opciones del proyecto"])
+    Thread.sleep(forTimeInterval: 1)
+    tabBarButton("Nueva tarea").tap()
+    waitFor(app.staticTexts["Imagen copiada"])
+    Thread.sleep(forTimeInterval: 1)
+    shot("paste-04-plus")
+    paste.tap()
+    waitFor(app.navigationBars["Nueva imagen"])
+    expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: save)
+    waitForExpectations(timeout: 15)
+    type("Desde el más", into: "Nota (opcional)")
+    shot("paste-05-from-plus")
+    save.tap()
+    waitFor(image("Desde el más"))
+    shot("paste-06-project")
+
+    // Without a picture copied, "+" is as always.
+    UIPasteboard.general.items = []
+    tabBarButton("Nueva tarea").tap()
+    waitFor(app.descendants(matching: .any)["capture.kind"])
+    XCTAssertFalse(app.staticTexts["Imagen copiada"].exists)
   }
 
   /// "Abrir con agente" from the ✨ on the project's top bar: the agents to open, and copying the prompt instead.
