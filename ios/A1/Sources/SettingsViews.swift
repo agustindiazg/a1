@@ -684,7 +684,7 @@ struct ApiTokensSettingsView: View {
 
   private var presetDescription: String {
     switch preset {
-    case .read: "Ver tus proyectos, tareas y actualizaciones en vivo."
+    case .read: "Ver tus proyectos, tareas, notas, links e imágenes. También lo privado, salvo que lo limites a proyectos."
     case .tasks: "Recomendado para asistentes. Ver todo y crear, editar, completar o eliminar tareas."
     case .full: "Gestionar tareas, proyectos y uso compartido. La configuración de cuenta sigue requiriendo sesión."
     }

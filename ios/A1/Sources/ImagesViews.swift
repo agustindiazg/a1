@@ -308,6 +308,8 @@ struct NewImageSheet: View {
   @State private var photo: PhotosPickerItem?
   @State private var choosingFile = false
   @State private var preparing = false
+  /// Counts the pictures chosen: only the last one may show, however long each takes to prepare.
+  @State private var choice = 0
   @State private var caption = ""
   @State private var projectId: ProjectID?
   @State private var busy = false
@@ -349,12 +351,15 @@ struct NewImageSheet: View {
           if projectId != nil { Text("Visible para todos los miembros del proyecto.") }
         }
       }
+      // While it uploads, what's on screen is what is being saved.
+      .disabled(busy)
       .a1SheetFrame(minWidth: 440, minHeight: 420)
       .navigationTitle("Nueva imagen")
       .inlineNavigationTitle()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button(role: .cancel) { dismiss() } label: { SheetButtonLabel("Cancelar", systemImage: "xmark") }
+            .disabled(busy)
             .accessibilityLabel("Cancelar")
         }
         ToolbarItem(placement: .confirmationAction) {
@@ -382,31 +387,39 @@ struct NewImageSheet: View {
         projectId = initialProjectId.flatMap { store.projects[$0] }?.id
         if let pasted = nav.pastedImage {
           nav.pastedImage = nil
-          show(pasted)
+          show(pasted, choice: choice)
         }
       }
     }
+    .interactiveDismissDisabled(busy)
     .presentationDetents([.medium, .large], selection: $detent)
   }
 
   private func paste(_ provider: NSItemProvider) {
-    preparing = true
-    PreparedImage.load(from: provider) { show($0) }
+    let mine = startPreparing()
+    PreparedImage.load(from: provider) { show($0, choice: mine) }
   }
 
   /// Scales the picture down off the main thread.
   private func prepare(_ read: @escaping @Sendable () async throws -> PreparedImage?) {
-    preparing = true
+    let mine = startPreparing()
     Task {
-      show(await Task.detached { try? await read() }.value)
+      show(await Task.detached { try? await read() }.value, choice: mine)
     }
   }
 
-  private func show(_ image: PreparedImage?) {
+  private func startPreparing() -> Int {
+    choice += 1
+    preparing = true
+    return choice
+  }
+
+  private func show(_ image: PreparedImage?, choice mine: Int) {
+    guard mine == choice else { return }
     preparing = false
     error = image == nil ? "No se pudo abrir esa imagen." : nil
-    guard let image else { return }
     prepared = image
+    guard let image else { return thumbnail = nil }
     detent = .large // room for the picture and, below it, the note and where to save it
     thumbnail = ImageDecoder.thumbnail(image.data, maxPixel: 900)
   }
@@ -415,7 +428,7 @@ struct NewImageSheet: View {
     guard let prepared, !busy else { return }
     busy = true
     error = nil
-    let note = String(caption.trimmingCharacters(in: .whitespacesAndNewlines).prefix(SavedImage.captionMax))
+    let note = SavedImage.clippedCaption(caption)
     Task {
       do {
         try await store.addImage(prepared, caption: note.isEmpty ? nil : note, projectId: projectId)
@@ -435,6 +448,8 @@ struct ImageDetailSheet: View {
   @Environment(\.openURL) private var openURL
   let imageId: ImageID
   @State private var caption = ""
+  /// The note as it was on opening: closing saves only what you changed, not over someone else's edit.
+  @State private var openedCaption = ""
   @State private var ready = false
   @State private var confirmDelete = false
 
@@ -460,9 +475,10 @@ struct ImageDetailSheet: View {
     .onAppear {
       guard !ready else { return }
       ready = true
-      caption = store.image(imageId)?.caption ?? ""
+      openedCaption = store.image(imageId)?.caption ?? ""
+      caption = openedCaption
     }
-    .onDisappear { store.setImageCaption(imageId, caption) }
+    .onDisappear { if caption != openedCaption { store.setImageCaption(imageId, caption) } }
   }
 
   private func form(_ image: SavedImage) -> some View {

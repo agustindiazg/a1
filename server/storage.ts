@@ -100,8 +100,13 @@ export function uploadUrl(
   ttlMs: number,
 ): { url: string; headers: Record<string, string>; expiresAt: number } {
   const now = Date.now();
-  // A key's bytes never change, so whoever may see the image can keep it.
-  const headers = { "Content-Type": file.contentType, "Cache-Control": "private, max-age=31536000, immutable" };
+  const headers = {
+    "Content-Type": file.contentType,
+    // A key's bytes never change, so whoever may see the image can keep it.
+    "Cache-Control": "private, max-age=31536000, immutable",
+    // Only the first upload counts (storage answers 412 to another): the URL can't replace a published image.
+    "If-None-Match": "*",
+  };
   const url = signedFor(key, {
     method: "PUT",
     signedAt: now,

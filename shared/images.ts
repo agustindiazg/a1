@@ -38,7 +38,10 @@ export type SavedImage = {
   createdAt: number;
 };
 
-/** Send the bytes to `upload.url` with exactly these headers before `expiresAt`, then call /complete. */
+/**
+ * Send the bytes to `upload.url` with exactly these headers before `expiresAt`, then call /complete.
+ * A 412 from storage means they already arrived (a repeated request): go on to /complete.
+ */
 export type ImageUpload = {
   image: SavedImage;
   upload: { method: "PUT"; url: string; headers: Record<string, string>; expiresAt: number };

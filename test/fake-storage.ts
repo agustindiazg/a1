@@ -32,6 +32,13 @@ export async function startFakeStorage() {
     return res.writeHead(206, { ...headers, "Content-Range": contentRange }).end(part);
   };
 
+  const put = (req: IncomingMessage, res: ServerResponse, key: string, bytes: Buffer) => {
+    if (req.headers["if-none-match"] === "*" && objects.has(key)) return res.writeHead(412).end();
+    const { "content-type": contentType = "", "cache-control": cacheControl = "" } = req.headers;
+    objects.set(key, { bytes, contentType, cacheControl });
+    return res.writeHead(200).end();
+  };
+
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://storage");
     const chunks: Buffer[] = [];
@@ -39,14 +46,7 @@ export async function startFakeStorage() {
     if (state.down) return res.writeHead(500).end();
     if (denied(req, url.searchParams)) return res.writeHead(403).end();
     const key = url.pathname.replace(/^\/bucket\//, "");
-    if (req.method === "PUT") {
-      objects.set(key, {
-        bytes: Buffer.concat(chunks),
-        contentType: req.headers["content-type"] ?? "",
-        cacheControl: req.headers["cache-control"] ?? "",
-      });
-      return res.writeHead(200).end();
-    }
+    if (req.method === "PUT") return put(req, res, key, Buffer.concat(chunks));
     if (req.method === "DELETE") {
       objects.delete(key);
       return res.writeHead(204).end();
@@ -58,7 +58,7 @@ export async function startFakeStorage() {
   const server = createServer((req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     if (req.method !== "OPTIONS") return void handle(req, res);
-    const allowed = { "Access-Control-Allow-Methods": "PUT", "Access-Control-Allow-Headers": "content-type, cache-control" };
+    const allowed = { "Access-Control-Allow-Methods": "PUT", "Access-Control-Allow-Headers": "content-type, cache-control, if-none-match" };
     res.writeHead(204, allowed).end();
   });
   server.listen(0, "127.0.0.1");

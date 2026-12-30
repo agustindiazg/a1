@@ -1513,7 +1513,8 @@
             "expiresAt": "number",
             "headers": {
               "Cache-Control": "string",
-              "Content-Type": "string"
+              "Content-Type": "string",
+              "If-None-Match": "string"
             },
             "method": "string",
             "url": "string"
@@ -1546,7 +1547,8 @@
             "expiresAt": "number",
             "headers": {
               "Cache-Control": "string",
-              "Content-Type": "string"
+              "Content-Type": "string",
+              "If-None-Match": "string"
             },
             "method": "string",
             "url": "string"

@@ -82,6 +82,8 @@ struct ShareView: View {
         }
       }
     }
+    // While it saves, the place on screen is the one it goes to.
+    .disabled(model.phase == .saving)
   }
 
   private var linkSection: some View {

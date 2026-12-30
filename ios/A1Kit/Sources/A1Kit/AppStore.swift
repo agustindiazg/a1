@@ -1278,6 +1278,7 @@ public final class AppStore {
       // Keep this user's own sidebar position for projects we already have.
       var project = project
       if let existing = projects[project.id] { project.position = existing.position }
+      else { reloadImages() } // one you just joined may have some
       projects[project.id] = project
       for m in project.members { users[m.id] = m }
       newTasks?.forEach(upsert)
@@ -1285,6 +1286,10 @@ public final class AppStore {
       projects[projectId] = nil
       tasks = tasks.filter { $0.value.projectId != projectId }
       notes = notes.filter { $0.value.projectId != projectId }
+      if let kept = images?.filter({ $0.projectId != projectId }) {
+        images = kept
+        Task { await imageFiles.keep(kept) }
+      }
     case let .projectsOrder(ids):
       for (i, id) in ids.enumerated() { projects[id]?.position = Double(i) * 1024 }
     case let .prefs(projectId, p):

@@ -21,6 +21,13 @@ public struct SavedImage: Codable, Hashable, Sendable, Identifiable {
 
   public static let captionMax = 500
 
+  /// Trimmed, and cut to what the server takes. It counts UTF-16 units, so an emoji is two or more.
+  public static func clippedCaption(_ text: String) -> String {
+    var caption = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    while caption.utf16.count > captionMax { caption.removeLast() }
+    return caption
+  }
+
   /// Width over height, kept within what a grid can show.
   public var aspectRatio: Double {
     guard width > 0, height > 0 else { return 1 }
@@ -79,7 +86,11 @@ extension APIClient {
     var put = URLRequest(url: url)
     put.httpMethod = started.upload.method
     for (name, value) in started.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
-    _ = try await ImageStorage.send(put, body: image.data)
+    do {
+      _ = try await ImageStorage.send(put, body: image.data)
+    } catch APIError.http(412, _) {
+      // The bytes are already there, from a request the system repeated by itself.
+    }
     return try await completeImage(started.image.id)
   }
 
@@ -155,7 +166,7 @@ private enum ImageStorage {
     }
     guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
     guard (200..<300).contains(http.statusCode) else {
-      throw APIError.http(status: 502, message: "Image storage answered \(http.statusCode)")
+      throw APIError.http(status: http.statusCode == 412 ? 412 : 502, message: "Image storage answered \(http.statusCode)")
     }
     return data
   }

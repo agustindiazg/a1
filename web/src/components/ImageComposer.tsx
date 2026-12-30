@@ -44,6 +44,8 @@ export function NoteField({ value, onChange }: { value: string; onChange: (value
 
 function uploadError(error: unknown, locale: Locale): string {
   if (error instanceof UnreadableImageError) return t("images.unreadable", locale);
+  if (error instanceof ApiRequestError && error.status === 503) return t("images.notSetUp", locale);
+  if (error instanceof ApiRequestError && error.status === 507) return t("images.full", locale);
   return error instanceof ApiRequestError && error.status < 500 ? error.message : t("images.uploadError", locale);
 }
 
@@ -168,14 +170,17 @@ function ImageComposer({ projectId, initialFile, onClose }: { projectId: number 
         onSubmit={(event) => void save(event)} className="flex min-h-0 flex-col gap-3"
         {...dropHandlers((dropped) => { if (!pending) setFile(dropped); })}
       >
-        <PicturePicker preview={preview} busy={pending} onFile={setFile} />
-        <PasteButton busy={pending} onFile={setFile} />
-        <NoteField value={caption} onChange={setCaption} />
-        <input
-          className={fieldClass} type="url" maxLength={2048} value={sourceUrl} onChange={(event) => setSourceUrl(event.target.value)}
-          placeholder={t("images.source", locale)} aria-label={t("images.source", locale)} autoCapitalize="none" autoCorrect="off"
-        />
-        <ContainerPicker value={destination} onChange={setDestination} projects={projects} />
+        {/* What is being uploaded can't change until it's done: the note and place shown are the ones it's saved with. */}
+        <fieldset disabled={pending} className="contents">
+          <PicturePicker preview={preview} busy={pending} onFile={setFile} />
+          <PasteButton busy={pending} onFile={setFile} />
+          <NoteField value={caption} onChange={setCaption} />
+          <input
+            className={fieldClass} type="url" maxLength={2048} value={sourceUrl} onChange={(event) => setSourceUrl(event.target.value)}
+            placeholder={t("images.source", locale)} aria-label={t("images.source", locale)} autoCapitalize="none" autoCorrect="off"
+          />
+          <ContainerPicker value={destination} onChange={setDestination} projects={projects} />
+        </fieldset>
         {(problem || error) && <p role="alert" className="text-sm text-destructive">{problem || error}</p>}
         <Button type="submit" disabled={pending || !canSave} className="h-11 w-full md:h-9 md:w-auto md:self-end">
           {t(pending ? "images.uploading" : "images.save", locale)}

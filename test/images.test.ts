@@ -94,7 +94,7 @@ test("an image uploads straight to storage and appears for project members only 
   assert.equal(status, 201);
   const path = `/api/images/${body.image.id}`;
   const signed = new URL(body.upload.url).searchParams.get("X-Amz-SignedHeaders");
-  assert.equal(signed, "cache-control;content-length;content-type;host", "type and size are part of the permission");
+  assert.equal(signed, "cache-control;content-length;content-type;host;if-none-match", "type and size are part of the permission");
 
   assert.equal((await alice.c("POST", `${path}/complete`)).status, 409, "nothing uploaded yet");
   assert.deepEqual(await listOf(alice.c), []);
@@ -162,6 +162,55 @@ test("members edit, move, delete and restore; a private image is its owner's alo
     exported.map((i) => i.caption),
     ["Me gusta"],
   );
+});
+
+test("the uploader can't read or replace an image after someone else makes it private", async () => {
+  const alice = await newAccount(server.base, "img_alice3");
+  const bob = await newAccount(server.base, "img_bob3");
+  const projectId = await sharedProject(alice.c, bob.id);
+  const { body } = await alice.c<ImageUpload>("POST", "/api/images", { ...announced, projectId });
+  await put(body.upload, PNG);
+  const path = `/api/images/${body.image.id}`;
+  assert.equal((await alice.c("POST", `${path}/complete`)).status, 200);
+  assert.equal((await bob.c("PATCH", path, { projectId: null, caption: "secreto" })).status, 200);
+
+  assert.equal((await alice.c("POST", `${path}/complete`)).status, 404);
+  const other = Buffer.from(PNG).fill(9, 20);
+  assert.equal((await put(body.upload, other)).status, 412, "the upload URL works once");
+  const seen = await bob.c.fetch(`${path}/file`);
+  assert.deepEqual(Buffer.from(await seen.arrayBuffer()), PNG);
+});
+
+test("bytes waiting to be deleted still count towards everyone's total", async () => {
+  // A limit of about 60 bytes: one picture fits, two don't.
+  const small = await startServer(":memory:", { ...storage.env, IMAGE_STORAGE_LIMIT_GB: String(60 / 1024 ** 3) });
+  try {
+    const guest = client(small.base);
+    await guest("POST", "/api/guest");
+    await saveImage(guest);
+    assert.equal((await guest("POST", "/api/logout")).status, 200, "a guest is deleted on the way out");
+    const { c } = await newAccount(small.base, "img_total");
+    assert.equal((await c("POST", "/api/images", announced)).status, 507);
+  } finally {
+    await small.stop();
+  }
+});
+
+test("a request can look at one picture, and many requests take turns", async () => {
+  const alice = await newAccount(server.base, "img_batch");
+  const { id } = await saveImage(alice.c);
+  const post = asToken(server.base, await token(alice.c));
+  const view = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "view_image", arguments: { imageId: id } } };
+  assert.equal((await post("POST", "/mcp", [view, { ...view, id: 2 }])).status, 400);
+  assert.equal((await post("POST", "/mcp", [view, { jsonrpc: "2.0", id: 2, method: "ping" }])).status, 200);
+  const many = await Promise.all(
+    Array.from({ length: 12 }, async () => {
+      const res = await post("POST", "/mcp", view);
+      await res.text();
+      return res.status;
+    }),
+  );
+  assert.deepEqual(new Set(many), new Set([200]));
 });
 
 test("refuses bad input, and bytes that aren't what was announced", async () => {
@@ -314,8 +363,14 @@ test("stored bytes go once an image is gone for good, and dev never touches prod
     );
     await srv.stop();
 
-    later("DELETE FROM images; UPDATE image_deletions SET queued_at = 1");
-    srv = await startServer(file, { ...storage.env, A1_ENV: "development" });
+    const [mine] = [...storage.objects.keys()];
+    assert.match(mine ?? "", /^dev\//, "only the production deployment writes under images/");
+    const bytes = storage.objects.get(mine ?? "");
+    assert.ok(bytes);
+    storage.objects.clear();
+    storage.objects.set("images/prod", bytes);
+    later("UPDATE images SET storage_key = 'images/prod'; DELETE FROM images; UPDATE image_deletions SET queued_at = 1");
+    srv = await startServer(file, storage.env);
     await until(() => queued() === 0, "dev empties its queue");
     assert.equal(storage.objects.size, 1, "but prod's object stays");
   } finally {

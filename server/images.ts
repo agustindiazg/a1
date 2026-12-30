@@ -13,7 +13,7 @@ import {
   type ImageUpload,
   type SavedImage,
 } from "../shared/images.ts";
-import { IS_DEV_DEPLOY } from "./app-env.ts";
+import { IS_PROD_DEPLOY } from "./app-env.ts";
 import { all, db, one, tx } from "./db.ts";
 import { HttpError } from "./http.ts";
 import { DENIED, can, requireCan } from "./permissions.ts";
@@ -32,9 +32,11 @@ const UNFINISHED_TTL_MS = 60 * 60_000;
 const MAX_SIDE = 20_000;
 /**
  * Dev runs on a copy of prod's database, so its rows name prod's objects. Each deployment writes and
- * deletes only under its own prefix, even if both were given the same bucket.
+ * deletes only under its own prefix, even if both were given the same bucket. Anything but prod is dev.
  */
-const KEY_PREFIX = IS_DEV_DEPLOY ? "dev/" : "images/";
+const KEY_PREFIX = IS_PROD_DEPLOY ? "images/" : "dev/";
+/** Storage is down rather than failing on one object: leave the rest for the next sweep. */
+const MAX_SWEEP_FAILURES = 3;
 
 export type ImageActor = { id: number; guest: boolean; allowedProjectIds: ReadonlySet<number> | null };
 export type ImageChange = { projectId?: number | null; caption?: unknown; sourceUrl?: unknown };
@@ -73,7 +75,9 @@ const q = {
   setDeleted: db.prepare("UPDATE images SET deleted_at = ? WHERE id = ? RETURNING *"),
   remove: db.prepare("DELETE FROM images WHERE id = ?"),
   usedBy: db.prepare("SELECT COALESCE(SUM(bytes), 0) AS n FROM images WHERE uploaded_by = ?"),
-  usedByAll: db.prepare("SELECT COALESCE(SUM(bytes), 0) AS n FROM images"),
+  /** Counts bytes still waiting to be deleted from storage too. */
+  usedByAll: db.prepare(`
+    SELECT (SELECT COALESCE(SUM(bytes), 0) FROM images) + (SELECT COALESCE(SUM(bytes), 0) FROM image_deletions) AS n`),
   purgeTrash: db.prepare("DELETE FROM images WHERE deleted_at < ?"),
   purgeUnfinished: db.prepare("DELETE FROM images WHERE ready = 0 AND created_at < ?"),
   doomed: db.prepare("SELECT storage_key FROM image_deletions WHERE queued_at < ? ORDER BY queued_at LIMIT 200"),
@@ -262,6 +266,8 @@ export class ImageService {
     const mine = () => {
       const row = one<ImageRow>(q.byId, id);
       if (!row || row.uploaded_by !== actor.id || row.deleted_at !== null) throw new HttpError(404, "Image not found");
+      // Someone else in the project may have moved it to their private images since.
+      if (row.project_id === null && row.owner_id !== actor.id) throw new HttpError(404, "Image not found");
       requireContainer(actor, row.project_id);
       return row;
     };
@@ -337,22 +343,29 @@ export function purgeImages(cutoff: number): void {
   });
 }
 
+async function deleteStored(key: string): Promise<void> {
+  if (key.startsWith(KEY_PREFIX)) await deleteObject(key);
+  q.forgetDoomed.run(key);
+}
+
 let sweeping = false;
 
 /**
  * Deletes the stored bytes of images that are gone. A database trigger queues them however the row went
  * (trash, a deleted project or account). They wait until no upload URL for them can still be valid, so a
- * late upload can't leave bytes behind. If storage fails, this throws and the rest stay queued for the next sweep.
+ * late upload can't leave bytes behind. What storage fails to delete stays queued for the next sweep, and this throws.
  */
 export async function sweepStoredImages(): Promise<void> {
   if (sweeping || !storageConfigured()) return;
   sweeping = true;
   try {
     const due = all<{ storage_key: string }>(q.doomed, Date.now() - UPLOAD_TTL_MS - 60_000);
+    const failures: unknown[] = [];
     for (const { storage_key: key } of due) {
-      if (key.startsWith(KEY_PREFIX)) await deleteObject(key);
-      q.forgetDoomed.run(key);
+      if (failures.length === MAX_SWEEP_FAILURES) break;
+      await deleteStored(key).catch((err: unknown) => failures.push(err));
     }
+    if (failures.length > 0) throw new AggregateError(failures, "Some images are still in storage");
   } finally {
     sweeping = false;
   }

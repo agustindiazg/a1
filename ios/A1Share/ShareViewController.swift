@@ -131,8 +131,8 @@ final class ShareModel {
   private func save(_ image: PreparedImage, note: String, with client: APIClient) async {
     do {
       _ = try await client.uploadImage(
-        image, caption: note.isEmpty ? nil : String(note.prefix(SavedImage.captionMax)),
-        sourceUrl: url?.absoluteString, projectId: projectId
+        image, caption: note.isEmpty ? nil : SavedImage.clippedCaption(note),
+        sourceUrl: SharedURL.imageSource(url), projectId: projectId
       )
       phase = .saved(queued: false)
     } catch {

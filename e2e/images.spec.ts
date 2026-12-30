@@ -84,3 +84,32 @@ test("the paste button takes the copied picture, for phones", async ({ signedInP
   await form.getByRole("button", { name: "Save image" }).click();
   await expect(page.getByRole("main").getByRole("button", { name: "Image without a note" })).toBeVisible();
 });
+
+test("saving a note doesn't undo a move made on another device", async ({ signedInPage: page }) => {
+  const projectId = Number(page.url().split("/").pop());
+  const bytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40)]);
+  const reserve = { contentType: "image/png", bytes: bytes.length, width: 40, height: 30, caption: "Plan", projectId };
+  const { image, upload } = await (await page.request.post("/api/images", { data: reserve })).json();
+  expect((await fetch(upload.url, { method: "PUT", headers: upload.headers, body: bytes })).status).toBe(200);
+  await page.request.post(`/api/images/${image.id}/complete`);
+
+  await page.goto("/images");
+  const main = page.getByRole("main");
+  await main.getByRole("combobox", { name: "Filter by place" }).selectOption(String(projectId));
+  await main.getByRole("button", { name: "Plan" }).click();
+  await page.request.patch(`/api/images/${image.id}`, { data: { projectId: null } });
+  // It left the project being looked at, and the open form with it.
+  await expect(page.getByRole("dialog", { name: "Image" })).toHaveCount(0);
+
+  await main.getByRole("combobox", { name: "Filter by place" }).selectOption("all");
+  await main.getByRole("button", { name: "Plan" }).click();
+  const details = page.getByRole("dialog", { name: "Image" });
+  const listed = page.waitForResponse((r) => r.url().endsWith("/api/images") && r.request().method() === "GET");
+  await page.request.patch(`/api/images/${image.id}`, { data: { projectId } });
+  await listed;
+  await details.getByLabel("Note (optional)").fill("Plan B");
+  await details.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(main.getByRole("button", { name: "Plan B" })).toBeVisible();
+  const [saved] = await (await page.request.get("/api/images")).json();
+  expect(saved.projectId).toBe(projectId);
+});

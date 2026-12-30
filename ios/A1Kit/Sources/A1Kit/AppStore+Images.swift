@@ -27,7 +27,7 @@ extension AppStore {
     visibleImages.filter { $0.projectId == projectId }
   }
 
-  public func image(_ id: ImageID) -> SavedImage? { images?.first { $0.id == id } }
+  public func image(_ id: ImageID) -> SavedImage? { visibleImages.first { $0.id == id } }
 
   /// Uploads a picture. Throws so the form can offer to try again (see `imageErrorMessage`).
   @discardableResult
@@ -45,7 +45,7 @@ extension AppStore {
 
   /// An empty caption clears it.
   public func setImageCaption(_ id: ImageID, _ text: String) {
-    let trimmed = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(SavedImage.captionMax))
+    let trimmed = SavedImage.clippedCaption(text)
     let caption = trimmed.isEmpty ? nil : trimmed
     guard let image = image(id), image.caption != caption else { return }
     change(id, ImagePatch(caption: .some(caption))) { $0.caption = caption }
@@ -73,6 +73,7 @@ extension AppStore {
         replace(try await api.updateImage(id: id, patch))
       } catch {
         replace(before)
+        reloadImages() // someone else may have changed it meanwhile
         fail(error)
       }
     }

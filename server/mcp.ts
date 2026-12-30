@@ -4,6 +4,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash } from "node:crypto";
 import { escapeHtml } from "./http.ts";
+import { holdPictureSlot } from "./picture-slots.ts";
 import { pickTaskUpdate, type NewTaskInput, type TaskUpdateInput } from "./task-input.ts";
 import {
   PROJECT_COLORS,
@@ -3168,6 +3169,15 @@ function isDomainError(err: unknown): err is { status: number; message: string; 
   );
 }
 
+/** How many calls in a request answer with a picture. */
+function pictureCalls(body: unknown): number {
+  const calls = Array.isArray(body) ? body : [body];
+  return calls.filter((call) => {
+    const params = isRecord(call) && call["method"] === "tools/call" ? call["params"] : null;
+    return isRecord(params) && typeof params["name"] === "string" && TOOLS_BY_NAME.get(params["name"])?.picture !== undefined;
+  }).length;
+}
+
 async function handleMessage(
   raw: unknown,
   user: McpPrincipal,
@@ -3516,6 +3526,16 @@ export async function dispatchMcpRequest(
       parsed = JSON.parse(raw);
     } catch {
       return sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, respHeaders);
+    }
+
+    const pictures = pictureCalls(parsed);
+    if (pictures > 1) {
+      const message = "Look at one image per request: send each view_image on its own";
+      return sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message } }, respHeaders);
+    }
+    if (pictures === 1 && !(await holdPictureSlot(res))) {
+      const error = { code: -32029, message: "Too many images are being looked at. Try again in a moment" };
+      return sendJson(res, 429, { jsonrpc: "2.0", id: null, error }, { ...respHeaders, "Retry-After": "5" });
     }
 
     if (Array.isArray(parsed)) {

@@ -540,10 +540,12 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS images_uploader ON images(uploaded_by);
   CREATE TABLE IF NOT EXISTS image_deletions (
     storage_key TEXT PRIMARY KEY,
+    bytes       INTEGER NOT NULL,
     queued_at   INTEGER NOT NULL
   );
   CREATE TRIGGER IF NOT EXISTS images_deleted AFTER DELETE ON images BEGIN
-    INSERT OR IGNORE INTO image_deletions (storage_key, queued_at) VALUES (OLD.storage_key, unixepoch() * 1000);
+    INSERT OR IGNORE INTO image_deletions (storage_key, bytes, queued_at)
+      VALUES (OLD.storage_key, OLD.bytes, unixepoch() * 1000);
   END;
 `);
 

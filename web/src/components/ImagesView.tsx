@@ -71,11 +71,13 @@ function ImageDetails({ image, onClose }: { image: SavedImage; onClose: () => vo
   const { projects } = useStore();
   const locale = useLocale();
   const formId = useId();
+  // Compared with what was opened, not the live image: saving a note must not undo a move made on another device.
+  const [opened] = useState(image);
   const [caption, setCaption] = useState(image.caption ?? "");
   const [destination, setDestination] = useState(image.projectId);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const changes = changesTo(image, caption.trim() || null, destination);
+  const changes = changesTo(opened, caption.trim() || null, destination);
   const changed = Object.keys(changes).length > 0;
 
   async function run(work: () => Promise<unknown>) {
@@ -122,7 +124,7 @@ function ImageDetails({ image, onClose }: { image: SavedImage; onClose: () => vo
       >
         <NoteField value={caption} onChange={setCaption} />
         <ContainerPicker value={destination} onChange={setDestination} projects={projects} />
-        {destination === null && image.projectId !== null && <p className="text-xs text-muted-foreground">{t("images.movePrivate", locale)}</p>}
+        {destination === null && opened.projectId !== null && <p className="text-xs text-muted-foreground">{t("images.movePrivate", locale)}</p>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </form>
       <div className="flex flex-wrap items-center gap-2">
@@ -250,7 +252,10 @@ export function ImagesHomeView() {
   const { imageComposer } = useStore();
   const { images, failed } = useVisibleImages();
   const locale = useLocale();
-  const [place, setPlace] = useState(ALL);
+  const { projects } = useStore();
+  const [chosen, setPlace] = useState(ALL);
+  // The project may be gone, or no longer yours.
+  const place = chosen === PRIVATE || projects.has(Number(chosen)) ? chosen : ALL;
   // A new picture goes where you're looking.
   const destination = place === ALL || place === PRIVATE ? null : Number(place);
   const composing = imageComposer !== null;

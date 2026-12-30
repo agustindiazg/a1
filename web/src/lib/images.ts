@@ -3,6 +3,8 @@ import { api, ApiRequestError } from "./api.ts";
 import { IMAGE_MAX_BYTES, type ImageUpload, type SavedImage } from "../../../shared/images.ts";
 
 const LONG_SIDE = 2000;
+/** Long enough for 4 MB on a slow phone; a dead connection gives the form back. */
+const UPLOAD_TIMEOUT_MS = 120_000;
 const JPEG_QUALITIES = [0.85, 0.7, 0.5];
 
 /** The picture can't be read as an image here (another kind of file, or a format the browser lacks). */
@@ -10,8 +12,13 @@ export class UnreadableImageError extends Error {}
 
 export type PreparedImage = { blob: Blob; width: number; height: number };
 
-/** The size that fits `max` on the long side. Never enlarges, and never returns 0 for a thin picture. */
-export function fitWithin(width: number, height: number, max = LONG_SIDE): { width: number; height: number } {
+/**
+ * The size to save at: LONG_SIDE, or more for a very long picture (a full-page screenshot), whose text would be
+ * unreadable at that size. The Apple apps use the same rule. Never enlarges, and never returns 0 for a thin picture.
+ */
+export function savedSize(width: number, height: number): { width: number; height: number } {
+  const ratio = Math.max(width, height) / Math.min(width, height);
+  const max = ratio <= 2.5 ? LONG_SIDE : Math.min((LONG_SIDE * ratio) / 2.5, 8000);
   const scale = Math.min(1, max / Math.max(width, height));
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
@@ -39,7 +46,7 @@ export async function prepareImage(file: Blob): Promise<PreparedImage> {
     throw new UnreadableImageError("Not a readable image");
   });
   try {
-    const size = fitWithin(bitmap.width, bitmap.height);
+    const size = savedSize(bitmap.width, bitmap.height);
     const canvas = Object.assign(document.createElement("canvas"), size);
     const context = canvas.getContext("2d");
     if (!context) throw new UnreadableImageError("No canvas");
@@ -70,8 +77,15 @@ export async function uploadImage(
     ...details,
   });
   // Another origin, and the URL is already signed: no cookies and only the signed headers.
-  const sent = await fetch(upload.url, { method: upload.method, headers: upload.headers, body: picture.blob, credentials: "omit" });
-  if (!sent.ok) throw new Error(`Storage refused the image (${sent.status})`);
+  const sent = await fetch(upload.url, {
+    method: upload.method,
+    headers: upload.headers,
+    body: picture.blob,
+    credentials: "omit",
+    signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+  });
+  // 412: the bytes are already there, from a request the browser repeated by itself.
+  if (!sent.ok && sent.status !== 412) throw new Error(`Storage refused the image (${sent.status})`);
   const complete = () => api<SavedImage>("POST", `/api/images/${image.id}/complete`);
   // Safe to repeat: a lost answer or a storage hiccup shouldn't send the bytes again.
   return complete().catch((error: unknown) => {

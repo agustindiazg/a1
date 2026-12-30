@@ -146,3 +146,19 @@ private func properties(_ data: Data) -> [CFString: Any] {
     #expect(try await client.imageData(id: image.id).prefix(2) == Data([0xFF, 0xD8]))
   }
 }
+
+@Suite struct ImageDetailsTests {
+  @Test func aNoteIsCutToWhatTheServerCounts() {
+    #expect(SavedImage.clippedCaption("  hola \n") == "hola")
+    let emoji = SavedImage.clippedCaption(String(repeating: "👩‍👩‍👧", count: 200))
+    #expect(emoji.utf16.count <= SavedImage.captionMax)
+    #expect(emoji.last == "👩‍👩‍👧", "never half an emoji")
+  }
+
+  @Test func aSourceTheServerRefusesIsLeftOut() {
+    #expect(SharedURL.imageSource(URL(string: "https://example.com/a")) == "https://example.com/a")
+    #expect(SharedURL.imageSource(URL(string: "https://user:pass@example.com/a")) == nil)
+    #expect(SharedURL.imageSource(URL(string: "https://example.com/" + String(repeating: "a", count: 5000))) == nil)
+    #expect(SharedURL.imageSource(nil) == nil)
+  }
+}
