@@ -34,6 +34,7 @@ import {
 } from "./router";
 import { ensurePushSubscription, showLocalNotification } from "./push";
 import { checkForPwaUpdate } from "./pwa-update";
+import { forgetPositions } from "./image-positions";
 import { storageGet, storageSet } from "./storage";
 import { createdSubtaskId, createTempIds, isServerId, isTempId, keepLocalEdits, keepPendingRows, keepReminders, mergeSnapshotTasks, tempIdViolations, toServerId, type ServerId, type TempId } from "./temp-ids";
 import { queuedReminderPath, queuedSubtaskPath, queuedTaskPath, reminderPath, subtaskPath, taskPath } from "./api-paths";
@@ -1042,6 +1043,7 @@ function signedOut(): void {
   addedWhileCreating.clear();
   heldEchoes.clear();
   deleting.clear();
+  forgetPositions();
   void clearOfflineData();
   set({
     phase: "signed-out",

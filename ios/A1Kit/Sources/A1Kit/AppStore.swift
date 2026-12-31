@@ -36,6 +36,7 @@ public final class AppStore {
   var imagesLoad: Task<Void, Never>?
   /// Edits of each image still on their way, sent one after the other (see `change`).
   var imageWrites: [ImageID: ImageWrites] = [:]
+  var boardMoves = BoardMoves()
   /// Notes the server didn't take: the image's sheet offers them again when it opens.
   var unsavedImageCaptions: [ImageID: String] = [:]
   /// Comments of the notes open now (see NoteComments.swift), loaded when a note opens.
@@ -276,7 +277,7 @@ public final class AppStore {
     me = nil
     projects = [:]; tasks = [:]; notes = [:]; prefs = [:]; users = [:]; lastSeen = [:]; onlineUsers = []
     linksLoad?.cancel(); links = nil; linksFailed = false; linksFresh = false
-    imagesLoad?.cancel(); images = nil; imagesFailed = false; imagesFresh = false; imageWrites = [:]; unsavedImageCaptions = [:]
+    imagesLoad?.cancel(); images = nil; imagesFailed = false; imagesFresh = false; imageWrites = [:]; boardMoves = BoardMoves(); unsavedImageCaptions = [:]
     Task { [imageFiles, linkPreviews] in
       await imageFiles.clear()
       await linkPreviews.clear()
@@ -1336,6 +1337,8 @@ public final class AppStore {
       reloadLinks()
     case .imagesChanged:
       reloadImages()
+    case let .imageBoard(projectId, positions):
+      boardChanged(positions, in: projectId)
     case let .noteCommentsChanged(noteId):
       if noteComments[noteId] != nil || noteCommentsFailed.contains(noteId) { Task { await loadNoteComments(noteId) } }
     case let .views(views):

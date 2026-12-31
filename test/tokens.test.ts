@@ -97,9 +97,12 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/images": "notes:write",
   "POST /api/images/:id/complete": "notes:write",
   "GET /api/images/:id/file": "read",
+  "GET /api/images/:id/thumbnail": "read",
   "PATCH /api/images/:id": "notes:write",
   "DELETE /api/images/:id": "notes:write",
   "POST /api/images/:id/restore": "notes:write",
+  "POST /api/image-board/move": "notes:write",
+  "POST /api/image-board/arrange": "notes:write",
   "PATCH /api/tasks/:id/tags": "tasks:write",
   "PATCH /api/notes/:id/tags": "notes:write",
   "PATCH /api/links/:id/tags": "notes:write",
@@ -390,6 +393,8 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
         return { path: "/api/images", body: IMAGE };
       case "GET /api/images/:id/file":
         return { path: `/api/images/${image.id}/file` };
+      case "GET /api/images/:id/thumbnail":
+        return { path: `/api/images/${image.id}/thumbnail` };
       case "POST /api/images/:id/complete":
         return { path: `/api/images/${image.id}/complete` };
       case "PATCH /api/images/:id":
@@ -398,6 +403,10 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
         return { path: `/api/images/${image.id}` };
       case "POST /api/images/:id/restore":
         return { path: `/api/images/${image.id}/restore` };
+      case "POST /api/image-board/move":
+        return { path: "/api/image-board/move", body: { projectId: image.projectId, images: [{ id: image.id, x: 1, y: 1 }] } };
+      case "POST /api/image-board/arrange":
+        return { path: "/api/image-board/arrange", body: { projectId: image.projectId } };
       case "GET /api/views":
         return { path: "/api/views" };
       case "POST /api/views":

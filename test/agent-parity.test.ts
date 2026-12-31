@@ -32,6 +32,7 @@ const API_RESOURCES: Record<string, Coverage> = {
   },
   links: { tools: ["list_links", "save_links", "update_link", "delete_link", "restore_link"] },
   images: { tools: ["list_images", "view_image", "update_image", "delete_image", "restore_image"] },
+  "image-board": { tools: ["arrange_images", "list_images"] },
   users: { tools: ["list_people"] },
   "tag-suggestions": { tools: ["list_tags"] },
 

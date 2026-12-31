@@ -8,10 +8,15 @@ extension AppStore {
   public func reloadImages() {
     imagesLoad?.cancel()
     imagesFresh = false
+    let asked = boardMoves.asked()
     imagesLoad = Task {
       do {
-        let fresh = try await api.images()
+        var fresh = try await api.images()
         guard !Task.isCancelled else { return }
+        for i in fresh.indices {
+          if let place = boardMoves.place(of: fresh[i].id, in: fresh[i].projectId, since: asked) { fresh[i].board = place }
+        }
+        boardMoves.listed(asked)
         images = fresh
         imagesFailed = false
         imagesFresh = true
@@ -86,12 +91,14 @@ extension AppStore {
     edit(&edited)
     images?[i] = edited
     let previous = imageWrites[id]
+    let asked = boardMoves.asked()
     let turn = UUID()
     let task = Task { () -> Bool in
       _ = await previous?.last.value
       do {
         let saved = try await api.updateImage(id: id, patch)
         imageWrites[id]?.confirmed = saved
+        imageWrites[id]?.asked = asked
         settle(id, turn)
         return true
       } catch {
@@ -102,18 +109,22 @@ extension AppStore {
         return false
       }
     }
-    imageWrites[id] = ImageWrites(last: task, turn: turn, confirmed: previous?.confirmed ?? before)
+    imageWrites[id] = ImageWrites(last: task, turn: turn, confirmed: previous?.confirmed ?? before, asked: previous?.asked ?? asked)
     return task
   }
 
   private func settle(_ id: ImageID, _ turn: UUID) {
     guard let writes = imageWrites[id], writes.turn == turn else { return }
     imageWrites[id] = nil
-    replace(writes.confirmed)
+    replace(writes.confirmed, asked: writes.asked)
   }
 
-  private func replace(_ image: SavedImage) {
-    if let i = images?.firstIndex(where: { $0.id == image.id }) { images?[i] = image }
+  private func replace(_ image: SavedImage, asked: Int) {
+    guard let i = images?.firstIndex(where: { $0.id == image.id }) else { return }
+    var image = image
+    // It may have moved on the Canvas meanwhile.
+    if let place = boardMoves.place(of: image.id, in: image.projectId, since: asked) { image.board = place }
+    images?[i] = image
   }
 
   /// Puts an image in its place: newest first, like the server's list.
@@ -153,4 +164,6 @@ struct ImageWrites {
   let turn: UUID
   /// The image as the server last said it is.
   var confirmed: SavedImage
+  /// When it was asked for that (`BoardMoves.asked`).
+  var asked: Int
 }

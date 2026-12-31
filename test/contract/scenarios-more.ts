@@ -63,12 +63,16 @@ export async function imageScenarios(ctx: Ctx, a: Account, projectId: number): P
   const { rec } = ctx;
   const bytes = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
   const announce = { contentType: "image/jpeg", bytes: bytes.length, width: 1200, height: 800 };
-  const { image, upload } = bodyOf(await rec.call<ImageUpload>(a.c, "POST /api/images", { ...announce, caption: "Living", sourceUrl: "https://example.com/a", projectId }), "image");
+  const { image, upload, thumbnailUpload } = bodyOf(await rec.call<ImageUpload>(a.c, "POST /api/images", { ...announce, thumbnail: { bytes: bytes.length }, caption: "Living", sourceUrl: "https://example.com/a", projectId }), "image");
   await fetch(upload.url, { method: upload.method, headers: upload.headers, body: bytes });
+  if (thumbnailUpload) await fetch(thumbnailUpload.url, { method: thumbnailUpload.method, headers: thumbnailUpload.headers, body: bytes });
   bodyOf(await rec.call(a.c, `POST /api/images/${image.id}/complete`), "complete image");
   await rec.call(a.c, "POST /api/images", announce);
   await rec.call(a.c, "GET /api/images");
   await rec.fetchRaw(a.c, `/api/images/${image.id}/file`);
+  await rec.fetchRaw(a.c, `/api/images/${image.id}/thumbnail`);
+  bodyOf(await rec.call(a.c, "POST /api/image-board/move", { projectId, images: [{ id: image.id, x: 300, y: 40 }] }), "move on the board");
+  bodyOf(await rec.call(a.c, "POST /api/image-board/arrange", { projectId }), "tidy the board");
   await rec.call(a.c, `PATCH /api/images/${image.id}`, { caption: null });
   await rec.call(a.c, `PATCH /api/images/${image.id}`, { projectId: null });
   bodyOf(await rec.call(a.c, `DELETE /api/images/${image.id}`), "delete image");

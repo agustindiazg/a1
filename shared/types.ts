@@ -1,6 +1,6 @@
 // Types shared by the server and the web client: the API's wire format.
 
-import type { SavedImage } from "./images.ts";
+import type { BoardChange, SavedImage } from "./images.ts";
 
 export type User = { id: number; username: string };
 
@@ -534,6 +534,8 @@ export type ServerEvents = {
   "links-changed": Record<string, never>;
   /** Saved images changed: refetch GET /api/images. */
   "images-changed": Record<string, never>;
+  /** Images were moved on a Canvas: where the ones that changed are now. */
+  "image-board": BoardChange;
   /** A note's comments changed: refetch them if the note is open. Never carries their text. */
   "note-comments-changed": { noteId: number; projectId: number | null };
   /** The user's custom views changed (all of them, in order). Sent only to their own browser/app sessions. */

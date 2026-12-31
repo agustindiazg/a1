@@ -4,11 +4,12 @@
 // checks them and shows the image to everyone who can see it.
 import { randomBytes } from "node:crypto";
 import { canonicalUrl } from "../shared/note-lines.ts";
-import { isOneOf } from "../shared/decode.ts";
+import { isOneOf, isRecord } from "../shared/decode.ts";
 import {
   IMAGE_CAPTION_MAX,
   IMAGE_MAX_BYTES,
   IMAGE_TYPES,
+  THUMBNAIL_MAX_BYTES,
   type ImageType,
   type ImageUpload,
   type SavedImage,
@@ -16,6 +17,7 @@ import {
 import { IS_PROD_DEPLOY } from "./app-env.ts";
 import { all, db, one, tx } from "./db.ts";
 import { HttpError } from "./http.ts";
+import { placeOnBoard, placeWaitingImages, type BoardRow } from "./image-board.ts";
 import { DENIED, can, requireCan } from "./permissions.ts";
 import { memberIds } from "./projects.ts";
 import { deleteObject, peekObject, readObject, readUrl, storageConfigured, uploadUrl } from "./storage.ts";
@@ -37,20 +39,19 @@ const MAX_SIDE = 20_000;
 export const STORAGE_PREFIX = IS_PROD_DEPLOY ? "images/" : "dev/";
 /** Storage is down rather than failing on one object: leave the rest for the next sweep. */
 const MAX_SWEEP_FAILURES = 3;
+export const THUMBNAIL_TYPE = "image/jpeg";
+export const newThumbnailKey = () => `${STORAGE_PREFIX}thumbs/${randomBytes(24).toString("hex")}`;
 
 export type ImageActor = { id: number; guest: boolean; allowedProjectIds: ReadonlySet<number> | null };
 export type ImageChange = { projectId?: number | null; caption?: unknown; sourceUrl?: unknown };
 
-export type ImageRow = {
-  id: number;
-  project_id: number | null;
-  owner_id: number | null;
+export type ImageRow = BoardRow & {
   uploaded_by: number | null;
   storage_key: string;
   mime: ImageType;
   bytes: number;
-  width: number;
-  height: number;
+  thumb_key: string | null;
+  thumb_bytes: number;
   caption: string | null;
   source_url: string | null;
   ready: 0 | 1;
@@ -66,18 +67,20 @@ const q = {
     ORDER BY i.created_at DESC, i.id DESC`),
   byId: db.prepare("SELECT * FROM images WHERE id = ?"),
   insert: db.prepare(`
-    INSERT INTO images (project_id, owner_id, uploaded_by, storage_key, mime, bytes, width, height, caption, source_url, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`),
+    INSERT INTO images (project_id, owner_id, uploaded_by, storage_key, mime, bytes, width, height, thumb_key, thumb_bytes, caption, source_url, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`),
   finish: db.prepare("UPDATE images SET ready = 1 WHERE id = ? RETURNING *"),
+  dropThumbnail: db.prepare("UPDATE images SET thumb_key = NULL, thumb_bytes = 0 WHERE id = ?"),
+  queueDeletion: db.prepare("INSERT OR IGNORE INTO image_deletions (storage_key, bytes, queued_at) VALUES (?, ?, ?)"),
   update: db.prepare(
     "UPDATE images SET project_id = ?, owner_id = ?, caption = ?, source_url = ? WHERE id = ? RETURNING *",
   ),
   setDeleted: db.prepare("UPDATE images SET deleted_at = ? WHERE id = ? RETURNING *"),
   remove: db.prepare("DELETE FROM images WHERE id = ?"),
-  usedBy: db.prepare("SELECT COALESCE(SUM(bytes), 0) AS n FROM images WHERE uploaded_by = ?"),
+  usedBy: db.prepare("SELECT COALESCE(SUM(bytes + thumb_bytes), 0) AS n FROM images WHERE uploaded_by = ?"),
   /** Counts bytes still waiting to be deleted from storage too. */
   usedByAll: db.prepare(`
-    SELECT (SELECT COALESCE(SUM(bytes), 0) FROM images) + (SELECT COALESCE(SUM(bytes), 0) FROM link_previews)
+    SELECT (SELECT COALESCE(SUM(bytes + thumb_bytes), 0) FROM images) + (SELECT COALESCE(SUM(bytes), 0) FROM link_previews)
       + (SELECT COALESCE(SUM(bytes), 0) FROM image_deletions) AS n`),
   purgeTrash: db.prepare("DELETE FROM images WHERE deleted_at < ?"),
   purgeUnfinished: db.prepare("DELETE FROM images WHERE ready = 0 AND created_at < ?"),
@@ -98,6 +101,8 @@ export function toSavedImage(row: ImageRow): SavedImage {
     bytes: row.bytes,
     width: row.width,
     height: row.height,
+    hasThumbnail: row.thumb_key !== null,
+    board: { x: row.board_x, y: row.board_y, z: row.board_z },
     createdAt: row.created_at,
   };
 }
@@ -131,7 +136,7 @@ export function requireImage(actor: ImageActor, id: number, need: "view" | "edit
 }
 
 /** Where an image may be saved: a project the actor can edit images in, or (null) their private images. */
-function requireContainer(actor: ImageActor, projectId: number | null): void {
+export function requireContainer(actor: ImageActor, projectId: number | null): void {
   if (projectId !== null) requireCan(actor, projectId, "edit-images");
   else if (actor.allowedProjectIds) {
     throw new HttpError(403, "This token is limited to specific projects, so it can't use private images");
@@ -177,6 +182,16 @@ function parseSize(value: unknown): number {
   }
   if (value > IMAGE_MAX_BYTES) throw new HttpError(413, `Images can be at most ${IMAGE_MAX_BYTES / MB} MB`);
   return value;
+}
+
+/** The announced thumbnail's size, or 0 without one. */
+function parseThumbnail(value: unknown): number {
+  if (value === undefined || value === null) return 0;
+  const bytes = isRecord(value) ? value["bytes"] : undefined;
+  if (typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 1 || bytes > THUMBNAIL_MAX_BYTES) {
+    throw new HttpError(400, `thumbnail must be { bytes }, up to ${THUMBNAIL_MAX_BYTES / 1024} KB`);
+  }
+  return bytes;
 }
 
 function parseType(value: unknown): ImageType {
@@ -240,12 +255,14 @@ export class ImageService {
     const file = { contentType: parseType(body["contentType"]), bytes: parseSize(body["bytes"]) };
     const width = parseSide(body["width"], "width");
     const height = parseSide(body["height"], "height");
+    const thumbBytes = parseThumbnail(body["thumbnail"]);
     const caption = parseCaption(body["caption"]);
     const sourceUrl = parseSourceUrl(body["sourceUrl"]);
     requireStorage();
     this.deps.checkRateLimit(`image-upload:${actor.id}`, 60, 10 * 60_000);
-    requireSpace(actor, file.bytes);
+    requireSpace(actor, file.bytes + thumbBytes);
     const key = STORAGE_PREFIX + randomBytes(24).toString("hex");
+    const thumbKey = thumbBytes > 0 ? newThumbnailKey() : null;
     const ownerId = projectId === null ? actor.id : null;
     const row = returned(
       one<ImageRow>(
@@ -258,12 +275,20 @@ export class ImageService {
         file.bytes,
         width,
         height,
+        thumbKey,
+        thumbBytes,
         caption,
         sourceUrl,
         Date.now(),
       ),
     );
-    return { image: toSavedImage(row), upload: { method: "PUT", ...uploadUrl(key, file, UPLOAD_TTL_MS) } };
+    const target = (to: string, what: { contentType: string; bytes: number }) =>
+      ({ method: "PUT", ...uploadUrl(to, what, UPLOAD_TTL_MS) }) as const;
+    return {
+      image: toSavedImage(row),
+      upload: target(key, file),
+      thumbnailUpload: thumbKey === null ? null : target(thumbKey, { contentType: THUMBNAIL_TYPE, bytes: thumbBytes }),
+    };
   }
 
   /** Checks that the bytes arrived and are what was announced, then shows the image. Safe to repeat. */
@@ -279,7 +304,9 @@ export class ImageService {
     const reserved = mine();
     if (reserved.ready) return toSavedImage(reserved);
     requireStorage();
-    const stored = await fromStorage(peekObject(reserved.storage_key));
+    const [stored, thumbnail] = await fromStorage(
+      Promise.all([peekObject(reserved.storage_key), reserved.thumb_key ? peekObject(reserved.thumb_key) : null]),
+    );
     // The upload took a moment: the project, or this person's place in it, may be gone.
     const row = mine();
     if (row.ready) return toSavedImage(row);
@@ -288,7 +315,15 @@ export class ImageService {
       q.remove.run(row.id);
       throw new HttpError(415, `The file isn't the ${row.mime} image that was announced`);
     }
-    const ready = returned(one<ImageRow>(q.finish, row.id));
+    const ready = tx(() => {
+      const usable = thumbnail?.bytes === row.thumb_bytes && matchesMagic(THUMBNAIL_TYPE, thumbnail.head);
+      if (row.thumb_key && !usable) {
+        q.queueDeletion.run(row.thumb_key, row.thumb_bytes, Date.now());
+        q.dropThumbnail.run(row.id);
+      }
+      placeOnBoard(returned(one<ImageRow>(q.finish, row.id)));
+      return returned(one<ImageRow>(q.byId, row.id));
+    });
     this.announce(ready);
     return toSavedImage(ready);
   }
@@ -298,6 +333,13 @@ export class ImageService {
     const row = requireImage(actor, id, "view");
     requireStorage();
     return readUrl(row.storage_key);
+  }
+
+  /** The same for its thumbnail, or for the picture itself if it has none. */
+  thumbnailUrl(actor: ImageActor, id: number): string {
+    const row = requireImage(actor, id, "view");
+    requireStorage();
+    return readUrl(row.thumb_key ?? row.storage_key);
   }
 
   async read(actor: ImageActor, id: number): Promise<{ data: Buffer; mimeType: string }> {
@@ -317,7 +359,12 @@ export class ImageService {
     const caption = change.caption === undefined ? before.caption : parseCaption(change.caption);
     const sourceUrl = change.sourceUrl === undefined ? before.source_url : parseSourceUrl(change.sourceUrl);
     if (place === before && caption === before.caption && sourceUrl === before.source_url) return before;
-    const after = returned(one<ImageRow>(q.update, place.project_id, place.owner_id, caption, sourceUrl, id));
+    const after = tx(() => {
+      const row = returned(one<ImageRow>(q.update, place.project_id, place.owner_id, caption, sourceUrl, id));
+      if (place === before) return row;
+      placeOnBoard(row);
+      return returned(one<ImageRow>(q.byId, id));
+    });
     this.announce(before, after);
     return after;
   }
@@ -332,11 +379,18 @@ export class ImageService {
 
   restore(actor: ImageActor, id: number): ImageRow {
     if (requireAny(actor, id, "edit").deleted_at === null) throw new HttpError(409, "Image is not deleted");
-    const row = returned(one<ImageRow>(q.setDeleted, null, id));
+    const row = tx(() => {
+      const back = returned(one<ImageRow>(q.setDeleted, null, id));
+      if (back.board_z > 0) return back;
+      placeOnBoard(back); // it was in the trash when the Canvas arrived
+      return returned(one<ImageRow>(q.byId, id));
+    });
     this.announce(row);
     return row;
   }
 }
+
+placeWaitingImages();
 
 // ---------- cleanup ----------
 

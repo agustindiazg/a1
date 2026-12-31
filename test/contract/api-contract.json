@@ -282,10 +282,16 @@
         "request": null,
         "response": [
           {
+            "board": {
+              "x": "number",
+              "y": "number",
+              "z": "number"
+            },
             "bytes": "number",
             "caption": "string",
             "contentType": "string",
             "createdAt": "number",
+            "hasThumbnail": "boolean",
             "height": "number",
             "id": "number",
             "ownerId": "null",
@@ -298,6 +304,13 @@
       }
     ],
     "GET /api/images/:id/file": [
+      {
+        "status": 302,
+        "request": null,
+        "response": "none"
+      }
+    ],
+    "GET /api/images/:id/thumbnail": [
       {
         "status": 302,
         "request": null,
@@ -816,10 +829,16 @@
           "caption": "null"
         },
         "response": {
+          "board": {
+            "x": "number",
+            "y": "number",
+            "z": "number"
+          },
           "bytes": "number",
           "caption": "null",
           "contentType": "string",
           "createdAt": "number",
+          "hasThumbnail": "boolean",
           "height": "number",
           "id": "number",
           "ownerId": "null",
@@ -835,10 +854,16 @@
           "projectId": "null"
         },
         "response": {
+          "board": {
+            "x": "number",
+            "y": "number",
+            "z": "number"
+          },
           "bytes": "number",
           "caption": "null",
           "contentType": "string",
           "createdAt": "number",
+          "hasThumbnail": "boolean",
           "height": "number",
           "id": "number",
           "ownerId": "number",
@@ -1500,6 +1525,67 @@
         }
       }
     ],
+    "POST /api/image-board/arrange": [
+      {
+        "status": 200,
+        "request": {
+          "projectId": "number"
+        },
+        "response": {
+          "positions": [
+            {
+              "id": "number",
+              "x": "number",
+              "y": "number",
+              "z": "number"
+            }
+          ],
+          "previous": [
+            {
+              "id": "number",
+              "x": "number",
+              "y": "number",
+              "z": "number"
+            }
+          ],
+          "projectId": "number"
+        }
+      }
+    ],
+    "POST /api/image-board/move": [
+      {
+        "status": 200,
+        "request": {
+          "images": [
+            {
+              "id": "number",
+              "x": "number",
+              "y": "number"
+            }
+          ],
+          "projectId": "number"
+        },
+        "response": {
+          "positions": [
+            {
+              "id": "number",
+              "x": "number",
+              "y": "number",
+              "z": "number"
+            }
+          ],
+          "previous": [
+            {
+              "id": "number",
+              "x": "number",
+              "y": "number",
+              "z": "number"
+            }
+          ],
+          "projectId": "number"
+        }
+      }
+    ],
     "POST /api/images": [
       {
         "status": 201,
@@ -1510,14 +1596,23 @@
           "height": "number",
           "projectId": "number",
           "sourceUrl": "string",
+          "thumbnail": {
+            "bytes": "number"
+          },
           "width": "number"
         },
         "response": {
           "image": {
+            "board": {
+              "x": "number",
+              "y": "number",
+              "z": "number"
+            },
             "bytes": "number",
             "caption": "string",
             "contentType": "string",
             "createdAt": "number",
+            "hasThumbnail": "boolean",
             "height": "number",
             "id": "number",
             "ownerId": "null",
@@ -1525,6 +1620,16 @@
             "sourceUrl": "string",
             "uploadedBy": "number",
             "width": "number"
+          },
+          "thumbnailUpload": {
+            "expiresAt": "number",
+            "headers": {
+              "Cache-Control": "string",
+              "Content-Type": "string",
+              "If-None-Match": "string"
+            },
+            "method": "string",
+            "url": "string"
           },
           "upload": {
             "expiresAt": "number",
@@ -1548,10 +1653,16 @@
         },
         "response": {
           "image": {
+            "board": {
+              "x": "number",
+              "y": "number",
+              "z": "number"
+            },
             "bytes": "number",
             "caption": "null",
             "contentType": "string",
             "createdAt": "number",
+            "hasThumbnail": "boolean",
             "height": "number",
             "id": "number",
             "ownerId": "number",
@@ -1560,6 +1671,7 @@
             "uploadedBy": "number",
             "width": "number"
           },
+          "thumbnailUpload": "null",
           "upload": {
             "expiresAt": "number",
             "headers": {
@@ -1578,10 +1690,16 @@
         "status": 200,
         "request": null,
         "response": {
+          "board": {
+            "x": "number",
+            "y": "number",
+            "z": "number"
+          },
           "bytes": "number",
           "caption": "string",
           "contentType": "string",
           "createdAt": "number",
+          "hasThumbnail": "boolean",
           "height": "number",
           "id": "number",
           "ownerId": "null",
@@ -1597,10 +1715,16 @@
         "status": 200,
         "request": null,
         "response": {
+          "board": {
+            "x": "number",
+            "y": "number",
+            "z": "number"
+          },
           "bytes": "number",
           "caption": "null",
           "contentType": "string",
           "createdAt": "number",
+          "hasThumbnail": "boolean",
           "height": "number",
           "id": "number",
           "ownerId": "number",
@@ -2709,6 +2833,17 @@
     ]
   },
   "events": {
+    "image-board": {
+      "positions": [
+        {
+          "id": "number",
+          "x": "number",
+          "y": "number",
+          "z": "number"
+        }
+      ],
+      "projectId": "number"
+    },
     "images-changed": {},
     "links-changed": {},
     "me": {

@@ -1,4 +1,5 @@
 import { HttpError, json, readJson, redirectToFile } from "../http.ts";
+import type { ImageBoardService } from "../image-board-service.ts";
 import { imagesVisibleTo, toSavedImage, type ImageChange, type ImageService } from "../images.ts";
 import { route } from "../router.ts";
 import { parseOptionalId } from "../validation.ts";
@@ -40,6 +41,13 @@ export function registerImageRoutes(images: ImageService): void {
   );
 
   route(
+    "GET",
+    "/api/images/:id/thumbnail",
+    (_req, res, { user, params }) => redirectToFile(res, images.thumbnailUrl(user, Number(params["id"]))),
+    { scope: "read" },
+  );
+
+  route(
     "PATCH",
     "/api/images/:id",
     async (req, res, { user, params }) => {
@@ -71,5 +79,30 @@ export function registerImageRoutes(images: ImageService): void {
       json(res, 200, toSavedImage(images.restore(user, Number(params["id"]))));
     },
     { scope: "notes:write" },
+  );
+}
+
+/** Room for BOARD_MOVE_MAX places. */
+const BOARD_BODY_MAX = 1_000_000;
+
+export function registerImageBoardRoutes(board: ImageBoardService): void {
+  route(
+    "POST",
+    "/api/image-board/move",
+    async (req, res, { user }) => {
+      const body = await readJson(req);
+      json(res, 200, board.move(user, parseOptionalId(body["projectId"], "projectId"), body["images"]));
+    },
+    { scope: "notes:write", maxBody: BOARD_BODY_MAX },
+  );
+
+  route(
+    "POST",
+    "/api/image-board/arrange",
+    async (req, res, { user }) => {
+      const body = await readJson(req);
+      json(res, 200, board.arrange(user, parseOptionalId(body["projectId"], "projectId"), body["imageIds"]));
+    },
+    { scope: "notes:write", maxBody: BOARD_BODY_MAX },
   );
 }

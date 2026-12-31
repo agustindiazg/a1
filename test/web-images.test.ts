@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { gallery, imageFileIn, savedSize } from "../web/src/lib/images.ts";
+import { scaledSize } from "../shared/images.ts";
+import { gallery, imageFileIn } from "../web/src/lib/images.ts";
 
 test("pictures shrink to fit, keep their shape and are never enlarged", () => {
+  const savedSize = (width: number, height: number) => scaledSize(width, height, 2000);
   assert.deepEqual(savedSize(4000, 3000), { width: 2000, height: 1500 });
   assert.deepEqual(savedSize(1000, 5000), { width: 800, height: 4000 });
   assert.deepEqual(savedSize(640, 480), { width: 640, height: 480 });
   assert.deepEqual(savedSize(20000, 2), { width: 8000, height: 1 });
+  assert.deepEqual(scaledSize(800, 4000, 800), { width: 320, height: 1600 }, "a thumbnail keeps the same shape");
 });
 
 test("the first picture among pasted files is the one used", () => {

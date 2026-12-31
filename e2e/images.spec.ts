@@ -1,6 +1,6 @@
 // Images: choose or drop a picture, see it in the grid and its project, edit, delete and undo.
 import type { Page } from "@playwright/test";
-import { chooseView, expect, pageTitle, sidebar, test } from "./support";
+import { chooseView, expect, pageTitle, saveImages, sidebar, test } from "./support";
 
 test.skip(Boolean(process.env["A1_UI_BASE_URL"]), "needs the local in-memory storage");
 
@@ -10,28 +10,6 @@ const viewerOf = (page: Page) => page.getByRole("dialog", { name: "Image viewer"
 async function openDetails(page: Page) {
   await viewerOf(page).getByRole("button", { name: "Details" }).click();
   return viewerOf(page).getByRole("region", { name: "Details" });
-}
-
-/** Saves a drawn picture for each caption, the last one newest. */
-async function saveImages(page: Page, captions: string[], projectId: number | null): Promise<number[]> {
-  const ids: number[] = [];
-  for (const [i, caption] of captions.entries()) {
-    const [width, height] = i % 2 ? [600, 900] : [1200, 800];
-    const base64 = await page.evaluate<string>(`(() => {
-      const canvas = Object.assign(document.createElement("canvas"), { width: ${width}, height: ${height} });
-      const context = canvas.getContext("2d");
-      context.fillStyle = "hsl(${i * 67} 60% 55%)";
-      context.fillRect(0, 0, ${width}, ${height});
-      return canvas.toDataURL("image/png").replace(/^.*,/, "");
-    })()`);
-    const bytes = Buffer.from(base64, "base64");
-    const reserve = { contentType: "image/png", bytes: bytes.length, width, height, caption, projectId };
-    const { image, upload } = await (await page.request.post("/api/images", { data: reserve })).json();
-    expect((await fetch(upload.url, { method: "PUT", headers: upload.headers, body: bytes })).status).toBe(200);
-    await page.request.post(`/api/images/${image.id}/complete`);
-    ids.push(image.id);
-  }
-  return ids;
 }
 
 test("saves a picture from the web and manages it", async ({ signedInPage: page }) => {
@@ -57,9 +35,11 @@ test("saves a picture from the web and manages it", async ({ signedInPage: page 
 
   const tile = main.getByRole("button", { name: "Blue poster" });
   await expect(tile).toBeVisible();
-  await expect.poll(() => page.evaluate("document.querySelector('main li img').naturalWidth")).toBe(2000);
+  await expect.poll(() => page.evaluate("document.querySelector('main li img').naturalWidth")).toBe(800);
 
   await tile.click();
+  // The grid shows the thumbnail; the viewer, the picture as it was saved.
+  await expect.poll(() => page.evaluate("document.querySelector('[role=dialog] img[alt=\"Blue poster\"]')?.naturalWidth")).toBe(2000);
   const details = await openDetails(page);
   await details.getByLabel("Note (optional)").fill("Red poster");
   // Escape goes back a step at a time: out of the note (which saves it), the panel and the viewer.

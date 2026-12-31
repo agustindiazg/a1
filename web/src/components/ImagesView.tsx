@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
-import { ImageIcon, PlusIcon, SearchIcon } from "lucide-react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { ImageIcon, PlusIcon } from "lucide-react";
 import { dropHandlers } from "@/components/ImageComposer";
+import { ImagesBrowser } from "@/components/ImagesBrowser";
 import { ImageViewer } from "@/components/ImageViewer";
 import { fieldClass } from "@/components/ContainerPicker";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -8,7 +9,8 @@ import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { t, tf, useLocale } from "@/lib/i18n";
-import { gallery, imageFileIn, imageFileUrl } from "@/lib/images";
+import { gallery, imageFileIn, imageThumbnailUrl } from "@/lib/images";
+import { askingForImages, imagesLoaded, knownPositions, subscribePositions, withPositions } from "@/lib/image-positions";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type { SavedImage } from "../../../shared/images.ts";
@@ -21,17 +23,20 @@ export function useVisibleImages() {
   const userId = user?.id;
   const [images, setImages] = useState(() => (lastImages?.userId === userId ? (lastImages?.images ?? null) : null));
   const [loadedFor, setLoadedFor] = useState("");
+  const [answers, setAnswers] = useState(0);
   const [failed, setFailed] = useState(false);
   const membership = [...projects.keys()].sort((a, b) => a - b).join(",");
   const request = `${imageRevision}:${status}:${membership}`;
 
   useEffect(() => {
     const controller = new AbortController();
+    const asked = askingForImages();
     api<SavedImage[]>("GET", "/api/images", undefined, { signal: controller.signal })
       .then((result) => {
         if (controller.signal.aborted) return;
         lastImages = { userId, images: result };
         setImages(result);
+        setAnswers(asked);
         setLoadedFor(request);
         setFailed(false);
       })
@@ -39,7 +44,13 @@ export function useVisibleImages() {
     return () => controller.abort();
   }, [request, userId]);
 
-  const visible = useMemo(() => images?.filter((image) => image.projectId === null || projects.has(image.projectId)) ?? null, [images, projects]);
+  // Once the list is on screen, or images would jump back for a moment.
+  useEffect(() => imagesLoaded(answers), [answers]);
+  const positions = useSyncExternalStore(subscribePositions, knownPositions);
+  const visible = useMemo(() => {
+    const mine = images?.filter((image) => image.projectId === null || projects.has(image.projectId));
+    return mine ? withPositions(mine, positions) : null;
+  }, [images, projects, positions]);
   return { images: visible, projects, failed, /** They answer the latest request, not an earlier one. */ fresh: loadedFor === request };
 }
 
@@ -64,15 +75,14 @@ export function useImageViewer(images: SavedImage[] | null) {
   return { viewer, onOpen };
 }
 
-/** A whole page, a custom view's row that scrolls sideways, or all of that row's: smaller, as the tasks come after. */
+/** A custom view's row that scrolls sideways, or all of that row's: smaller, as the tasks come after. */
 const GRID = {
-  page: "flex-wrap [--row:9rem] md:[--row:13rem]",
   strip: "overflow-x-auto p-1 [--row:8rem]",
   section: "flex-wrap [--row:5.5rem] md:[--row:9rem]",
 } as const;
 
 /** Rows of pictures at their own shape: each takes width in proportion, so a row lines up without cropping. */
-export function ImageGrid({ images, onOpen, layout = "page" }: { images: SavedImage[]; onOpen: OpenImages; layout?: keyof typeof GRID }) {
+function ImageGrid({ images, onOpen, layout }: { images: SavedImage[]; onOpen: OpenImages; layout: keyof typeof GRID }) {
   const strip = layout === "strip";
   const locale = useLocale();
   return (
@@ -88,7 +98,7 @@ export function ImageGrid({ images, onOpen, layout = "page" }: { images: SavedIm
                 type="button" onClick={() => onOpen(image.id, images)} aria-label={image.caption ?? t("images.untitled", locale)} title={image.caption ?? undefined}
                 className="block size-full overflow-hidden rounded-xl border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring active:opacity-80 md:hover:opacity-90"
               >
-                <img src={imageFileUrl(image)} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+                <img src={imageThumbnailUrl(image)} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
               </button>
             </li>
           );
@@ -103,39 +113,19 @@ const ALL = "all";
 const PRIVATE = "private";
 const placeOf = (image: SavedImage) => (image.projectId === null ? PRIVATE : String(image.projectId));
 
-function Filters({ query, onQuery, place, onPlace, images }: {
-  query: string;
-  onQuery: (value: string) => void;
-  place: string;
-  onPlace: (value: string) => void;
-  images: SavedImage[];
-}) {
+function PlaceFilter({ place, onPlace, images }: { place: string; onPlace: (value: string) => void; images: SavedImage[] }) {
   const { projects } = useStore();
   const locale = useLocale();
   const used = new Set(images.map(placeOf));
   return (
-    <div className="flex flex-col gap-2 md:flex-row">
-      <label className="flex h-10 items-center gap-2 rounded-xl bg-[var(--app-surface)] px-3 text-muted-foreground md:h-9 md:flex-1 md:rounded-lg md:border md:bg-background">
-        <SearchIcon aria-hidden="true" className="size-4 shrink-0" />
-        <input
-          type="search" value={query} onChange={(event) => onQuery(event.target.value)}
-          placeholder={t("images.search", locale)} aria-label={t("images.search", locale)}
-          className="h-full min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:text-sm"
-        />
-      </label>
-      <NativeSelect value={place} onChange={(event) => onPlace(event.target.value)} aria-label={t("images.filter", locale)} wrapperClassName="md:w-52" className={cn(fieldClass, "h-10 py-0 md:h-9")}>
-        <option value={ALL}>{t("images.all", locale)}</option>
-        {(used.has(PRIVATE) || place === PRIVATE) && <option value={PRIVATE}>{t("links.privateGroup", locale)}</option>}
-        {[...projects.values()]
-          .filter((project) => used.has(String(project.id)) || place === String(project.id))
-          .map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-      </NativeSelect>
-    </div>
+    <NativeSelect value={place} onChange={(event) => onPlace(event.target.value)} aria-label={t("images.filter", locale)} wrapperClassName="max-md:order-last max-md:w-full md:w-52" className={cn(fieldClass, "h-10 py-0 md:h-9")}>
+      <option value={ALL}>{t("images.all", locale)}</option>
+      {(used.has(PRIVATE) || place === PRIVATE) && <option value={PRIVATE}>{t("links.privateGroup", locale)}</option>}
+      {[...projects.values()]
+        .filter((project) => used.has(String(project.id)) || place === String(project.id))
+        .map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+    </NativeSelect>
   );
-}
-
-function matchesQuery(image: SavedImage, needle: string): boolean {
-  return `${image.caption ?? ""} ${image.sourceUrl ?? ""}`.toLocaleLowerCase().includes(needle);
 }
 
 function EmptyImages() {
@@ -160,16 +150,13 @@ function LoadError() {
 }
 
 function ImageResults({ images, place, onPlace, onOpen }: { images: SavedImage[]; place: string; onPlace: (value: string) => void; onOpen: OpenImages }) {
-  const locale = useLocale();
-  const [query, setQuery] = useState("");
   if (images.length === 0) return <EmptyImages />;
-  const needle = query.trim().toLocaleLowerCase();
-  const shown = images.filter((image) => (place === ALL || placeOf(image) === place) && matchesQuery(image, needle));
+  const only = place === PRIVATE ? null : Number(place);
   return (
-    <>
-      <Filters query={query} onQuery={setQuery} place={place} onPlace={onPlace} images={images} />
-      {shown.length > 0 ? <ImageGrid images={shown} onOpen={onOpen} /> : <p className="px-1 text-sm text-muted-foreground">{t("images.noResults", locale)}</p>}
-    </>
+    <ImagesBrowser
+      key={place} images={images.filter((image) => place === ALL || placeOf(image) === place)} onOpen={onOpen}
+      {...(place === ALL ? {} : { place: only })} filter={<PlaceFilter place={place} onPlace={onPlace} images={images} />}
+    />
   );
 }
 
@@ -199,10 +186,8 @@ function ImagesHome() {
   }, [busy, destination]);
 
   return (
-    <div
-      className="task-view mx-auto flex min-h-full w-full max-w-[960px] flex-col gap-4 px-4 pt-0 pb-6 md:gap-6 md:px-8 md:py-8"
-      {...dropHandlers((file) => actions.openImageComposer(destination, file))}
-    >
+    <div className="min-h-full" {...dropHandlers((file) => actions.openImageComposer(destination, file))}>
+    <div className="task-view mx-auto flex w-full max-w-[960px] flex-col gap-4 px-4 pt-0 pb-4 md:gap-6 md:px-8 md:pt-8">
       <div aria-hidden="true" className="ios-mobile-topbar flex items-center justify-end gap-2 md:hidden" />
       <header className="flex items-center justify-between gap-2">
         <h1 tabIndex={-1} data-list-heading className="text-2xl leading-tight font-semibold tracking-[-0.03em] outline-none md:text-2xl md:font-semibold md:tracking-[-0.025em]">
@@ -213,11 +198,9 @@ function ImagesHome() {
         </Button>
       </header>
       {failed && <LoadError />}
-      {images ? (
-        <ImageResults images={images} place={place} onPlace={setPlace} onOpen={onOpen} />
-      ) : (
-        !failed && <p role="status" className="text-sm text-muted-foreground">{t("common.loading", locale)}</p>
-      )}
+      {!images && !failed && <p role="status" className="text-sm text-muted-foreground">{t("common.loading", locale)}</p>}
+    </div>
+      {images && <ImageResults images={images} place={place} onPlace={setPlace} onOpen={onOpen} />}
       {viewer}
     </div>
   );

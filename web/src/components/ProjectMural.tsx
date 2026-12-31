@@ -6,7 +6,7 @@ import { TagPills, useTagColors } from "@/components/TagField";
 import { formatDueDateTime, formatRelativeTime } from "@/lib/dates";
 import { useFocusFixup } from "@/lib/focus-fixup";
 import { t, tf, useLocale, type I18nKey } from "@/lib/i18n";
-import { imageFileUrl, linkPreviewUrl } from "@/lib/images";
+import { imageThumbnailUrl, linkPreviewUrl } from "@/lib/images";
 import { muralColumns, muralLayout, nextTasks, noteColor, siteColor, siteOf, type ProjectViewName } from "@/lib/project-mural";
 import { projectColorVar } from "@/lib/project-style";
 import { actions } from "@/lib/store";
@@ -146,7 +146,7 @@ function ImageCard({ image, onOpen }: { image: SavedImage; onOpen: () => void })
       type="button" onClick={onOpen} aria-label={image.caption ?? t("images.untitled", locale)} title={image.caption ?? undefined}
       className={cn(card, "bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring active:opacity-80")} style={{ aspectRatio: ratio }}
     >
-      <img src={imageFileUrl(image)} alt="" loading="lazy" decoding="async" className="absolute inset-0 size-full object-cover" />
+      <img src={imageThumbnailUrl(image)} alt="" loading="lazy" decoding="async" className="absolute inset-0 size-full object-cover" />
     </button>
   );
 }

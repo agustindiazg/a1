@@ -35,6 +35,17 @@ private func properties(_ data: Data) -> [CFString: Any] {
     #expect(big.data.count <= PreparedImage.targetBytes)
     let small = try #require(PreparedImage(picture(300, 200)))
     #expect((small.width, small.height) == (300, 200))
+    #expect(small.thumbnail == nil)
+  }
+
+  @Test func makesAThumbnail() throws {
+    func size(_ width: Int, _ height: Int) throws -> [Int] {
+      let prepared = try #require(PreparedImage(picture(width, height)))
+      let info = properties(try #require(prepared.thumbnail))
+      return [info[kCGImagePropertyPixelWidth] as? Int ?? 0, info[kCGImagePropertyPixelHeight] as? Int ?? 0]
+    }
+    #expect(try size(4000, 3000) == [800, 600])
+    #expect(try size(1000, 6000) == [320, 1920], "a long screenshot keeps its width")
   }
 
   @Test func aLongScreenshotKeepsAReadableWidth() throws {
@@ -109,6 +120,10 @@ private func properties(_ data: Data) -> [CFString: Any] {
 
     // Another device downloads the very same bytes, through the signed redirect.
     let files = ImageFiles(api: store.api, folder: .temporaryDirectory.appending(path: UUID().uuidString))
+    #expect(image.hasThumbnail == true)
+    #expect(try await files.preview(of: image, maxPixel: 800).width == 800)
+    #expect(try await files.data(for: ImageThumbnail(image: image)) == prepared.thumbnail)
+    await files.keep([image])
     #expect(try await files.data(for: image) == prepared.data)
     await files.clear()
 
@@ -142,6 +157,50 @@ private func properties(_ data: Data) -> [CFString: Any] {
     #expect(store.lastError == nil)
     await store.logout()
     #expect(store.images == nil)
+  }
+
+  @Test func movesOnTheCanvasReachTheOtherDevice() async throws {
+    let one = AppStore(api: APIClient(baseURL: base, configuration: .ephemeral))
+    let name = "img_\(UUID().uuidString.prefix(8).lowercased())"
+    try await one.signup(username: name, password: "correct horse")
+    let project = try #require(await one.createProject(name: "Casa"))
+    let first = try await one.addImage(try #require(PreparedImage(picture(400, 200))), caption: "A", projectId: project.id)
+    let second = try await one.addImage(try #require(PreparedImage(picture(400, 200))), caption: "B", projectId: project.id)
+    #expect(first.board != nil && first.board != second.board)
+
+    let two = AppStore(api: APIClient(baseURL: base, configuration: .ephemeral))
+    try await two.login(username: name, password: "correct horse")
+    try await until("the other device's images") { two.images?.count == 2 && two.isUpToDate }
+
+    let moving = one.moveOnBoard(project.id, [BoardMove(id: first.id, x: 700, y: -80)])
+    #expect(one.image(first.id)?.board?.x == 700)
+    let answer = try #require(await moving.value)
+    try await until("the move") { two.image(first.id)?.position == answer.positions.first }
+    #expect(one.image(first.id)?.position == answer.positions.first)
+    #expect(answer.previous == [first.position])
+    #expect(one.image(second.id)?.board == second.board)
+
+    let tidied = try #require(await one.tidyBoard(project.id).value)
+    #expect(Set(tidied.positions.map(\.id)) == [first.id, second.id])
+    try await until("the tidy board") { Set(two.images(in: project.id).map(\.position)) == Set(tidied.positions) }
+
+    // What the server refuses goes back.
+    let place = one.image(first.id)?.board
+    #expect(await one.moveOnBoard(project.id, [BoardMove(id: first.id, x: 9_000_000, y: 0)]).value == nil)
+    #expect(one.image(first.id)?.board == place)
+
+    // In another project it takes the place the server finds there, not the one it had.
+    let other = try #require(await one.createProject(name: "Otra"))
+    #expect(await one.moveImage(first.id, to: other.id)?.value == true)
+    try await until("its new place") { one.image(first.id).map { $0.position.x == 0 && $0.position.y == 0 } == true }
+
+    // After signing out, what was waiting isn't sent.
+    let late = one.moveOnBoard(project.id, [BoardMove(id: second.id, x: 1, y: 1)])
+    let later = one.moveOnBoard(project.id, [BoardMove(id: second.id, x: 2, y: 2)])
+    one.signedOutLocally()
+    #expect(await late.value?.positions.isEmpty == true)
+    #expect(await later.value?.positions.isEmpty == true)
+    #expect(two.image(second.id)?.board?.x != 2)
   }
 
   /// The Share extension's client sends its cookie by hand: it must reach A1 and never the storage.

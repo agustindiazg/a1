@@ -17,7 +17,7 @@ import {
   type TaskPriority,
   type TokenScope,
 } from "../shared/types.ts";
-import { IMAGE_CAPTION_MAX } from "../shared/images.ts";
+import { BOARD_LAYER_MAX, BOARD_LIMIT, BOARD_AGENT_MOVE_MAX, BOARD_WIDTH, IMAGE_CAPTION_MAX, type BoardPosition } from "../shared/images.ts";
 import { isRecord } from "../shared/decode.ts";
 import { TAG_COLORS, TAG_LIMIT, TAG_MAX_LENGTH, type TagColor } from "../shared/tags.ts";
 
@@ -133,6 +133,8 @@ export type McpImage = {
   projectName: string | null;
   width: number;
   height: number;
+  /** Its place on the Canvas. */
+  canvas: { x: number; y: number; z: number };
   createdAt: string;
 };
 
@@ -380,6 +382,11 @@ export type McpService = {
     user: McpPrincipal,
     input: { imageId: number; caption?: unknown; sourceUrl?: unknown; projectId?: number | null },
   ) => McpImage;
+  /** `images`: where to put each. Without them, lines up `imageIds`, or all of them. */
+  arrangeImages: (
+    user: McpPrincipal,
+    input: { projectId: number | null; images?: unknown; imageIds?: unknown },
+  ) => { projectId: number | null; images: BoardPosition[]; undo: { tool: "arrange_images"; arguments: { projectId: number | null; images: BoardPosition[] } } | null };
   deleteImage: (
     user: McpPrincipal,
     imageId: number,
@@ -829,9 +836,30 @@ const IMAGE_SCHEMA = {
     projectName: { type: ["string", "null"] },
     width: { type: "integer" },
     height: { type: "integer" },
+    canvas: {
+      type: "object",
+      description: "Its place on the project's Canvas (see arrange_images).",
+      properties: { x: { type: "integer" }, y: { type: "integer" }, z: { type: "integer" } },
+      required: ["x", "y", "z"],
+    },
     createdAt: { type: "string" },
   },
-  required: ["id", "caption", "sourceUrl", "projectId", "projectName", "width", "height", "createdAt"],
+  required: ["id", "caption", "sourceUrl", "projectId", "projectName", "width", "height", "canvas", "createdAt"],
+};
+
+const CANVAS_IMAGES_SCHEMA = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: {
+      id: { type: "integer", minimum: 1 },
+      x: { type: "number", minimum: -BOARD_LIMIT, maximum: BOARD_LIMIT },
+      y: { type: "number", minimum: -BOARD_LIMIT, maximum: BOARD_LIMIT },
+      z: { type: "integer", minimum: 1, maximum: BOARD_LAYER_MAX, description: "Which one is above where they overlap. Left out, it goes on top." },
+    },
+    required: ["id", "x", "y"],
+    additionalProperties: false,
+  },
 };
 
 const TASK_UPDATE_ITEM_SCHEMA = {
@@ -2407,6 +2435,37 @@ const TOOLS: readonly ToolDef[] = [
     },
   },
   {
+    name: "arrange_images",
+    title: "Arrange images on the Canvas",
+    scope: "notes:write",
+    description:
+      `Move images on a project's Canvas, the board where its members lay out its images by hand (everyone in the project sees the same one), or on your private one (projectId: null). Either send \`images\` with the place of each, or leave it out to line up all of them (or only \`imageIds\`) in even columns, newest first. Every image is ${BOARD_WIDTH} wide and ${BOARD_WIDTH} × height ÷ width tall (from 100 to 625); x and y are its top left corner, and y grows downward. Leave about 14 between images. \`list_images\` says where each one is. Look at the images with view_image before grouping them by what they show. The answer's \`undo\` puts them back.`,
+    annotations: UPDATE_ANNOTATIONS,
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { type: ["integer", "null"], minimum: 1, description: "null = your private images." },
+        images: { ...CANVAS_IMAGES_SCHEMA, minItems: 1, maxItems: BOARD_AGENT_MOVE_MAX },
+        imageIds: { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1, maxItems: BOARD_AGENT_MOVE_MAX, description: "Only line up these. Not with images." },
+      },
+      required: ["projectId"],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: { projectId: { type: ["integer", "null"] }, images: CANVAS_IMAGES_SCHEMA, undo: { type: ["object", "null"] } },
+      required: ["projectId", "images", "undo"],
+    },
+    run: (user, args, svc) => {
+      if (args["images"] !== undefined && args["imageIds"] !== undefined) throw new McpValidationError("Send images or imageIds, not both");
+      return svc.arrangeImages(user, {
+        projectId: args["projectId"] === null ? null : reqInt(args["projectId"], "projectId"),
+        images: args["images"],
+        imageIds: args["imageIds"],
+      });
+    },
+  },
+  {
     name: "delete_image",
     title: "Delete an image",
     scope: "notes:write",
@@ -2891,7 +2950,7 @@ Use this playbook whenever working with the user's A1 Todo projects and tasks.
 
 ## 5. Images are for looking at
 - People save pictures in A1's Images section, privately or in a project, for whatever they need: references, inspiration, receipts, screenshots. When a request depends on them, find them with \`list_images\` (by \`projectId\`) and look at the relevant ones with \`view_image\`.
-- You can caption, move, delete and restore images, but not add one: people save them from the app. If the user gives you an image's web address to keep, save it with \`save_links\`.
+- You can caption, move, delete and restore images, and lay them out on the project's Canvas with \`arrange_images\` (only when asked: everyone in the project sees the same board), but not add one: people save them from the app. If the user gives you an image's web address to keep, save it with \`save_links\`.
 
 ## 6. Tags group things across kinds
 - Tasks, notes and links can carry tags (free-form labels like "viaje" or "al llegar"). They group related items of different kinds inside a project (or among private notes and links); a tag on a task, a note and a link shows all three together in the app. Projects themselves have no tags.

@@ -118,9 +118,9 @@ export function asToken(base: string, secret: string) {
 
 type Received = { [K in ServerEventName]: { type: K; data: ServerEvents[K] } }[ServerEventName];
 
-export async function subscribe(base: string, cookie: string, lastEventId?: string) {
+export async function subscribe(base: string, cookie: string, lastEventId?: string, extra?: Record<string, string>) {
   const ctrl = new AbortController();
-  const headers: Record<string, string> = lastEventId ? { cookie, "last-event-id": lastEventId } : { cookie };
+  const headers: Record<string, string> = { cookie, ...(lastEventId && { "last-event-id": lastEventId }), ...extra };
   const res = await fetch(`${base}/api/events`, { headers, signal: ctrl.signal });
   if (res.status !== 200) throw new Error(`SSE connect failed: ${res.status}`);
   const received: Received[] = [];

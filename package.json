@@ -16,6 +16,7 @@
     "format:check": "prettier --check",
     "test:changed": "node --disable-warning=ExperimentalWarning scripts/test-changed.ts",
     "dev:images": "node --disable-warning=ExperimentalWarning scripts/dev-images.ts",
+    "images:thumbnails": "node --disable-warning=ExperimentalWarning scripts/backfill-image-thumbnails.ts",
     "dev:server": "node --disable-warning=ExperimentalWarning --watch server/index.ts",
     "dev:web": "vite",
     "build": "vite build",
