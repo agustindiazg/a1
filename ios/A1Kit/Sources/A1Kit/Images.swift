@@ -17,6 +17,8 @@ public struct SavedImage: Codable, Hashable, Sendable, Identifiable {
   public var bytes: Int
   public var width: Int
   public var height: Int
+  /// Nil from a server from before thumbnails.
+  public var hasThumbnail: Bool?
   public var createdAt: Double
 
   public static let captionMax = 500
@@ -47,6 +49,7 @@ struct ImageUpload: Decodable, Sendable {
 
   var image: SavedImage
   var upload: Target
+  var thumbnailUpload: Target?
 }
 
 /// Fields to change on an image. `nil` leaves a field alone; `.some(nil)` clears it (`projectId`: makes it private).
@@ -74,24 +77,36 @@ extension APIClient {
   public func uploadImage(
     _ image: PreparedImage, caption: String?, sourceUrl: String?, projectId: ProjectID?
   ) async throws -> SavedImage {
+    struct Thumbnail: Encodable { var bytes: Int }
     struct Body: Encodable {
       var contentType: String; var bytes: Int; var width: Int; var height: Int
+      var thumbnail: Thumbnail?
       var caption: String?; var sourceUrl: String?; var projectId: ProjectID?
     }
     let started: ImageUpload = try await send("POST", "/api/images", body: Body(
       contentType: image.contentType, bytes: image.data.count, width: image.width, height: image.height,
-      caption: caption, sourceUrl: sourceUrl, projectId: projectId
+      thumbnail: image.thumbnail.map { Thumbnail(bytes: $0.count) }, caption: caption, sourceUrl: sourceUrl, projectId: projectId
     ))
-    guard let url = URL(string: started.upload.url) else { throw APIError.invalidResponse }
+    // Without its thumbnail the image is saved all the same, and grids show the whole picture.
+    async let thumbnail: Void? = {
+      guard let target = started.thumbnailUpload, let data = image.thumbnail else { return }
+      try? await Self.put(data, to: target)
+    }()
+    try await Self.put(image.data, to: started.upload)
+    _ = await thumbnail
+    return try await completeImage(started.image.id)
+  }
+
+  private static func put(_ data: Data, to target: ImageUpload.Target) async throws {
+    guard let url = URL(string: target.url) else { throw APIError.invalidResponse }
     var put = URLRequest(url: url)
-    put.httpMethod = started.upload.method
-    for (name, value) in started.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
+    put.httpMethod = target.method
+    for (name, value) in target.headers { put.setValue(value, forHTTPHeaderField: name) }
     do {
-      _ = try await ImageStorage.send(put, body: image.data)
+      _ = try await ImageStorage.send(put, body: data)
     } catch APIError.http(412, _) {
       // The bytes are already there, from a request the system repeated by itself.
     }
-    return try await completeImage(started.image.id)
   }
 
   /// Repeating it is safe, so a lost answer is asked again instead of uploading a second copy.

@@ -35,6 +35,17 @@ private func properties(_ data: Data) -> [CFString: Any] {
     #expect(big.data.count <= PreparedImage.targetBytes)
     let small = try #require(PreparedImage(picture(300, 200)))
     #expect((small.width, small.height) == (300, 200))
+    #expect(small.thumbnail == nil)
+  }
+
+  @Test func makesAThumbnail() throws {
+    func size(_ width: Int, _ height: Int) throws -> [Int] {
+      let prepared = try #require(PreparedImage(picture(width, height)))
+      let info = properties(try #require(prepared.thumbnail))
+      return [info[kCGImagePropertyPixelWidth] as? Int ?? 0, info[kCGImagePropertyPixelHeight] as? Int ?? 0]
+    }
+    #expect(try size(4000, 3000) == [800, 600])
+    #expect(try size(1000, 6000) == [320, 1920], "a long screenshot keeps its width")
   }
 
   @Test func aLongScreenshotKeepsAReadableWidth() throws {
@@ -109,6 +120,10 @@ private func properties(_ data: Data) -> [CFString: Any] {
 
     // Another device downloads the very same bytes, through the signed redirect.
     let files = ImageFiles(api: store.api, folder: .temporaryDirectory.appending(path: UUID().uuidString))
+    #expect(image.hasThumbnail == true)
+    #expect(try await files.preview(of: image, maxPixel: 800).width == 800)
+    #expect(try await files.data(for: ImageThumbnail(image: image)) == prepared.thumbnail)
+    await files.keep([image])
     #expect(try await files.data(for: image) == prepared.data)
     await files.clear()
 

@@ -310,7 +310,7 @@ private struct ImagePage: View {
     .accessibilityIdentifier("image.full")
     .task(id: Attempt(id: image.id, online: store.connection == .live)) {
       do {
-        if picture == nil { picture = try await store.imageFiles.thumbnail(for: image, maxPixel: 800) }
+        if picture == nil { picture = try await store.imageFiles.preview(of: image, maxPixel: 800) }
         failed = false
         if max(image.width, image.height) > 800 {
           picture = try await store.imageFiles.thumbnail(for: image, maxPixel: Double(max(image.width, image.height)))

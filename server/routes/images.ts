@@ -40,6 +40,13 @@ export function registerImageRoutes(images: ImageService): void {
   );
 
   route(
+    "GET",
+    "/api/images/:id/thumbnail",
+    (_req, res, { user, params }) => redirectToFile(res, images.thumbnailUrl(user, Number(params["id"]))),
+    { scope: "read" },
+  );
+
+  route(
     "PATCH",
     "/api/images/:id",
     async (req, res, { user, params }) => {

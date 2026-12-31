@@ -286,6 +286,7 @@
             "caption": "string",
             "contentType": "string",
             "createdAt": "number",
+            "hasThumbnail": "boolean",
             "height": "number",
             "id": "number",
             "ownerId": "null",
@@ -298,6 +299,13 @@
       }
     ],
     "GET /api/images/:id/file": [
+      {
+        "status": 302,
+        "request": null,
+        "response": "none"
+      }
+    ],
+    "GET /api/images/:id/thumbnail": [
       {
         "status": 302,
         "request": null,
@@ -820,6 +828,7 @@
           "caption": "null",
           "contentType": "string",
           "createdAt": "number",
+          "hasThumbnail": "boolean",
           "height": "number",
           "id": "number",
           "ownerId": "null",
@@ -839,6 +848,7 @@
           "caption": "null",
           "contentType": "string",
           "createdAt": "number",
+          "hasThumbnail": "boolean",
           "height": "number",
           "id": "number",
           "ownerId": "number",
@@ -1510,6 +1520,9 @@
           "height": "number",
           "projectId": "number",
           "sourceUrl": "string",
+          "thumbnail": {
+            "bytes": "number"
+          },
           "width": "number"
         },
         "response": {
@@ -1518,6 +1531,7 @@
             "caption": "string",
             "contentType": "string",
             "createdAt": "number",
+            "hasThumbnail": "boolean",
             "height": "number",
             "id": "number",
             "ownerId": "null",
@@ -1525,6 +1539,16 @@
             "sourceUrl": "string",
             "uploadedBy": "number",
             "width": "number"
+          },
+          "thumbnailUpload": {
+            "expiresAt": "number",
+            "headers": {
+              "Cache-Control": "string",
+              "Content-Type": "string",
+              "If-None-Match": "string"
+            },
+            "method": "string",
+            "url": "string"
           },
           "upload": {
             "expiresAt": "number",
@@ -1552,6 +1576,7 @@
             "caption": "null",
             "contentType": "string",
             "createdAt": "number",
+            "hasThumbnail": "boolean",
             "height": "number",
             "id": "number",
             "ownerId": "number",
@@ -1560,6 +1585,7 @@
             "uploadedBy": "number",
             "width": "number"
           },
+          "thumbnailUpload": "null",
           "upload": {
             "expiresAt": "number",
             "headers": {
@@ -1582,6 +1608,7 @@
           "caption": "string",
           "contentType": "string",
           "createdAt": "number",
+          "hasThumbnail": "boolean",
           "height": "number",
           "id": "number",
           "ownerId": "null",
@@ -1601,6 +1628,7 @@
           "caption": "null",
           "contentType": "string",
           "createdAt": "number",
+          "hasThumbnail": "boolean",
           "height": "number",
           "id": "number",
           "ownerId": "number",

@@ -14,6 +14,8 @@ let txDepth = 0;
 db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
+  -- A maintenance command (image-thumbnails.ts) may be writing at the same time.
+  PRAGMA busy_timeout = 2000;
 `);
 
 function hasTable(name: string): boolean {
@@ -543,9 +545,24 @@ db.exec(`
     bytes       INTEGER NOT NULL,
     queued_at   INTEGER NOT NULL
   );
+`);
+// images.thumb_key: a smaller copy for grids, NULL without one (thumb_bytes 0). The trigger from before it
+// only knew about storage_key, so it's made again.
+if (!hasColumn("images", "thumb_key")) {
+  tx(() => {
+    db.exec(`
+      ALTER TABLE images ADD COLUMN thumb_key TEXT;
+      ALTER TABLE images ADD COLUMN thumb_bytes INTEGER NOT NULL DEFAULT 0;
+      DROP TRIGGER IF EXISTS images_deleted;
+    `);
+  });
+}
+db.exec(`
   CREATE TRIGGER IF NOT EXISTS images_deleted AFTER DELETE ON images BEGIN
     INSERT OR IGNORE INTO image_deletions (storage_key, bytes, queued_at)
       VALUES (OLD.storage_key, OLD.bytes, unixepoch() * 1000);
+    INSERT OR IGNORE INTO image_deletions (storage_key, bytes, queued_at)
+      SELECT OLD.thumb_key, OLD.thumb_bytes, unixepoch() * 1000 WHERE OLD.thumb_key IS NOT NULL;
   END;
 `);
 

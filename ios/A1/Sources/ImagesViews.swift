@@ -327,7 +327,7 @@ struct SavedImageView: View {
       .task(id: Attempt(id: image.id, online: store.connection == .live)) {
         guard loaded == nil else { return }
         do {
-          loaded = try await store.imageFiles.thumbnail(for: image, maxPixel: maxPixel)
+          loaded = try await store.imageFiles.preview(of: image, maxPixel: maxPixel)
           failed = false
         } catch {
           if !Task.isCancelled { failed = true }

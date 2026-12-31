@@ -8,7 +8,7 @@ import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { t, tf, useLocale } from "@/lib/i18n";
-import { gallery, imageFileIn, imageFileUrl } from "@/lib/images";
+import { gallery, imageFileIn, imageThumbnailUrl } from "@/lib/images";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type { SavedImage } from "../../../shared/images.ts";
@@ -88,7 +88,7 @@ export function ImageGrid({ images, onOpen, layout = "page" }: { images: SavedIm
                 type="button" onClick={() => onOpen(image.id, images)} aria-label={image.caption ?? t("images.untitled", locale)} title={image.caption ?? undefined}
                 className="block size-full overflow-hidden rounded-xl border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring active:opacity-80 md:hover:opacity-90"
               >
-                <img src={imageFileUrl(image)} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+                <img src={imageThumbnailUrl(image)} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
               </button>
             </li>
           );

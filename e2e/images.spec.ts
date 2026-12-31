@@ -57,9 +57,11 @@ test("saves a picture from the web and manages it", async ({ signedInPage: page 
 
   const tile = main.getByRole("button", { name: "Blue poster" });
   await expect(tile).toBeVisible();
-  await expect.poll(() => page.evaluate("document.querySelector('main li img').naturalWidth")).toBe(2000);
+  await expect.poll(() => page.evaluate("document.querySelector('main li img').naturalWidth")).toBe(800);
 
   await tile.click();
+  // The grid shows the thumbnail; the viewer, the picture as it was saved.
+  await expect.poll(() => page.evaluate("document.querySelector('[role=dialog] img[alt=\"Blue poster\"]')?.naturalWidth")).toBe(2000);
   const details = await openDetails(page);
   await details.getByLabel("Note (optional)").fill("Red poster");
   // Escape goes back a step at a time: out of the note (which saves it), the panel and the viewer.

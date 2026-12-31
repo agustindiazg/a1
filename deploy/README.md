@@ -133,8 +133,18 @@ Replacing a database loses track of the objects saved since that copy: they stay
 refreshed often, add a lifecycle rule in Cloudflare that deletes objects under `dev/` after 30 days. After restoring
 prod from a backup, pictures saved later are left under `images/` without a row, and ones deleted for good since then
 show as broken. Nothing cleans these up on its own: compare the bucket with
-`SELECT storage_key FROM images` and `SELECT storage_key FROM link_previews` (under `images/previews/`).
+`SELECT storage_key FROM images`, `SELECT thumb_key FROM images` (under `images/thumbs/`) and `SELECT storage_key FROM link_previews` (under `images/previews/`).
 
+
+Apps upload a thumbnail with each picture. Images saved before that show whole in grids until they get theirs. To make
+them, from a Mac (it uses `sips`), once the server has this version:
+
+```bash
+npm run images:thumbnails -- ssh deploy@<ip> docker exec -i a1-app-1 node
+```
+
+It downloads each picture, stores its thumbnail and skips the ones that have it, so it can be repeated. Apps from
+before thumbnails keep saving images without one.
 
 ### Scaling beyond one instance
 

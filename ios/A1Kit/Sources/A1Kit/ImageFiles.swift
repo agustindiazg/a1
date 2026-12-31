@@ -8,12 +8,17 @@ public struct PreparedImage: Sendable, Equatable {
   public let data: Data
   public let width: Int
   public let height: Int
+  /// For grids. Nil for a picture that's already small.
+  public let thumbnail: Data?
   public var contentType: String { "image/jpeg" }
 
   /// Long side of an ordinary picture, in pixels.
   static let maxSide = 2000.0
   /// Tries lower qualities until it fits.
   static let targetBytes = 1024 * 1024
+  /// Long side of an ordinary thumbnail (web: THUMBNAIL_SIDE), and what the server takes.
+  static let thumbnailSide = 800.0
+  static let thumbnailMaxBytes = 512 * 1024
 
   public init?(contentsOf url: URL) {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, Self.noCache) else { return nil }
@@ -28,7 +33,7 @@ public struct PreparedImage: Sendable, Equatable {
   private static var noCache: CFDictionary { [kCGImageSourceShouldCache: false] as CFDictionary }
 
   private init?(_ source: CGImageSource) {
-    guard let scaled = ImageDecoder.scaled(source, maxPixel: Self.longSide(of: source)), let image = Self.opaque(scaled) else { return nil }
+    guard let scaled = ImageDecoder.scaled(source, maxPixel: Self.longSide(of: source, side: Self.maxSide)), let image = Self.opaque(scaled) else { return nil }
     var best: Data?
     for quality in [0.85, 0.7, 0.55, 0.4] {
       guard let data = Self.jpeg(image, quality: quality) else { return nil }
@@ -39,15 +44,26 @@ public struct PreparedImage: Sendable, Equatable {
     data = best
     width = image.width
     height = image.height
+    thumbnail = Self.thumbnail(of: best, smallerThan: max(image.width, image.height))
   }
 
-  /// `maxSide`, or more for a very long picture (a full-page screenshot), whose text would be unreadable at that size.
-  private static func longSide(of source: CGImageSource) -> Double {
+  private static func thumbnail(of data: Data, smallerThan whole: Int) -> Data? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, noCache) else { return nil }
+    let side = longSide(of: source, side: thumbnailSide)
+    guard let small = ImageDecoder.scaled(source, maxPixel: side), max(small.width, small.height) < whole else { return nil }
+    for quality in [0.8, 0.6, 0.4] {
+      if let jpeg = jpeg(small, quality: quality), jpeg.count <= thumbnailMaxBytes { return jpeg }
+    }
+    return nil
+  }
+
+  /// `side`, or more for a very long picture (a full-page screenshot), whose text would be unreadable at that size.
+  private static func longSide(of source: CGImageSource, side: Double) -> Double {
     guard let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let w = info[kCGImagePropertyPixelWidth] as? Double, let h = info[kCGImagePropertyPixelHeight] as? Double,
-          w > 0, h > 0 else { return maxSide }
+          w > 0, h > 0 else { return side }
     let ratio = max(w, h) / min(w, h)
-    return ratio <= 2.5 ? maxSide : min(maxSide * ratio / 2.5, 8000)
+    return ratio <= 2.5 ? side : min(side * ratio / 2.5, side * 4)
   }
 
   /// JPEG has no transparency: a sticker or logo goes on white, not black.
@@ -97,12 +113,26 @@ public protocol StoredPicture: Sendable {
   var fileName: String { get }
   /// Where the server redirects to its bytes.
   var path: String { get }
+  /// Every file it may have on this device.
+  var fileNames: [String] { get }
+}
+
+extension StoredPicture {
+  public var fileNames: [String] { [fileName] }
 }
 
 extension SavedImage: StoredPicture {
   /// With `createdAt`, so another server's image with the same id isn't taken for this one.
   public var fileName: String { "\(id)-\(Int(createdAt))" }
   public var path: String { "/api/images/\(id)/file" }
+  public var fileNames: [String] { [fileName, ImageThumbnail(image: self).fileName] }
+}
+
+/// The smaller copy that grids show.
+struct ImageThumbnail: StoredPicture {
+  let image: SavedImage
+  var fileName: String { "\(image.fileName)-thumbnail" }
+  var path: String { "/api/images/\(image.id)/thumbnail" }
 }
 
 /// The pictures already seen on this device. Their bytes never change, so a file is kept until the
@@ -148,6 +178,16 @@ public actor ImageFiles {
     return picture
   }
 
+  /// A saved image for a grid, from its thumbnail unless the whole picture is already here.
+  public nonisolated func preview(of image: SavedImage, maxPixel: Double) async throws -> CGImage {
+    let small = ImageThumbnail(image: image)
+    let whole = folder.appending(path: image.fileName).path(percentEncoded: false)
+    if image.hasThumbnail == true, !FileManager.default.fileExists(atPath: whole) {
+      return try await thumbnail(for: small, maxPixel: maxPixel)
+    }
+    return try await thumbnail(for: image, maxPixel: maxPixel)
+  }
+
   /// A picture just uploaded from here: no need to download it.
   func add(_ data: Data, for image: SavedImage) {
     store(data, at: folder.appending(path: image.fileName))
@@ -155,7 +195,7 @@ public actor ImageFiles {
 
   /// Drops the files of pictures you no longer see.
   func keep(_ pictures: [some StoredPicture]) {
-    let names = Set(pictures.map(\.fileName))
+    let names = Set(pictures.flatMap(\.fileNames))
     for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
     where !names.contains(file.lastPathComponent) {
       try? FileManager.default.removeItem(at: file)

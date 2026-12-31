@@ -95,7 +95,11 @@ test("an image uploads straight to storage and appears for project members only 
   assert.equal(status, 201);
   const path = `/api/images/${body.image.id}`;
   const signed = new URL(body.upload.url).searchParams.get("X-Amz-SignedHeaders");
-  assert.equal(signed, "cache-control;content-length;content-type;host;if-none-match", "type and size are part of the permission");
+  assert.equal(
+    signed,
+    "cache-control;content-length;content-type;host;if-none-match",
+    "type and size are part of the permission",
+  );
 
   assert.equal((await alice.c("POST", `${path}/complete`)).status, 409, "nothing uploaded yet");
   assert.deepEqual(await listOf(alice.c), []);
@@ -113,6 +117,7 @@ test("an image uploads straight to storage and appears for project members only 
     caption: "Paleta",
     sourceUrl: "https://example.test/post",
     ...announced,
+    hasThumbnail: false,
     createdAt: body.image.createdAt,
   });
   assert.deepEqual(await bobStream.next("images-changed"), {});
@@ -201,7 +206,12 @@ test("a request can look at one picture, and many requests take turns", async ()
   const alice = await newAccount(server.base, "img_batch");
   const { id } = await saveImage(alice.c);
   const post = asToken(server.base, await token(alice.c));
-  const view = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "view_image", arguments: { imageId: id } } };
+  const view = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "view_image", arguments: { imageId: id } },
+  };
   assert.equal((await post("POST", "/mcp", [view, { ...view, id: 2 }])).status, 400);
   assert.equal((await post("POST", "/mcp", [view, { jsonrpc: "2.0", id: 2, method: "ping" }])).status, 200);
   const many = await Promise.all(
@@ -413,7 +423,9 @@ test("stored bytes go once an image is gone for good, and dev never touches prod
     assert.ok(bytes);
     storage.objects.clear();
     storage.objects.set("images/prod", bytes);
-    later("UPDATE images SET storage_key = 'images/prod'; DELETE FROM images; UPDATE image_deletions SET queued_at = 1");
+    later(
+      "UPDATE images SET storage_key = 'images/prod'; DELETE FROM images; UPDATE image_deletions SET queued_at = 1",
+    );
     srv = await startServer(file, storage.env);
     await until(() => queued() === 0, "dev empties its queue");
     assert.equal(storage.objects.size, 1, "but prod's object stays");

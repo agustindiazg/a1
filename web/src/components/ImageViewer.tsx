@@ -5,7 +5,7 @@ import { ChevronLeftIcon, ChevronRightIcon, ExternalLinkIcon, InfoIcon, XIcon } 
 import { ImagePanel } from "@/components/ImagePanel";
 import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { t, tf, useLocale } from "@/lib/i18n";
-import { imageFileUrl } from "@/lib/images";
+import { imageFileUrl, imageThumbnailUrl } from "@/lib/images";
 import { useIsMobile } from "@/lib/media";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -18,14 +18,24 @@ const arrow = cn(control, "absolute top-1/2 z-10 hidden -translate-y-1/2 aria-di
 
 function Slide({ image, near }: { image: SavedImage; near: boolean }) {
   const locale = useLocale();
+  const [loaded, setLoaded] = useState(false);
   return (
-    <CarouselItem className="flex h-full items-center justify-center md:px-16">
+    <CarouselItem className="grid h-full grid-cols-1 grid-rows-1 place-items-center *:[grid-area:1/1] md:px-16">
       {/* Only the picture on screen and its neighbors load: a project can have hundreds. */}
       {near && (
-        <img
-          src={imageFileUrl(image)} alt={image.caption ?? t("images.untitled", locale)} width={image.width} height={image.height}
-          draggable={false} className="h-auto max-h-full w-auto max-w-full object-contain text-sm text-white/70"
-        />
+        <>
+          {/* The one the grid already has, in the same place until the whole one arrives. */}
+          {image.hasThumbnail && !loaded && (
+            <img
+              src={imageThumbnailUrl(image)} alt="" draggable={false}
+              className="h-full max-h-full w-full max-w-full object-contain" style={{ maxWidth: `min(100%, ${image.width}px)`, maxHeight: `min(100%, ${image.height}px)` }}
+            />
+          )}
+          <img
+            src={imageFileUrl(image)} alt={image.caption ?? t("images.untitled", locale)} width={image.width} height={image.height}
+            draggable={false} onLoad={() => setLoaded(true)} className="h-auto max-h-full w-auto max-w-full object-contain text-sm text-white/70"
+          />
+        </>
       )}
     </CarouselItem>
   );
