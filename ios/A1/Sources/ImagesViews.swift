@@ -21,6 +21,12 @@ struct ImagesListView: View {
     return store.orderedProjects.filter { ids.contains($0.id) }
   }
 
+  /// The ones whose Canvas opens from here: all with images, or the one you're looking at.
+  private var boards: [ProjectID?] {
+    if case let .place(id) = filter { return [id] }
+    return (store.images(in: nil).isEmpty ? [] : [nil]) + projects.map(\.id)
+  }
+
   private var shown: [SavedImage] {
     let needle = query.trimmingCharacters(in: .whitespaces)
     return store.visibleImages.filter { image in
@@ -31,6 +37,7 @@ struct ImagesListView: View {
 
   var body: some View {
     page
+      .overlay(alignment: .bottom) { if !shown.isEmpty, !boards.isEmpty { CanvasButton(places: boards) } }
       .refreshable { store.reloadImages() }
       .toolbar { toolbar }
       // The filtered project was deleted, or its last image moved.
@@ -97,7 +104,7 @@ struct ImagesListView: View {
 
   @ViewBuilder private var content: some View {
     if !shown.isEmpty {
-      ImageGrid(images: shown)
+      ImageGrid(images: shown).padding(.bottom, boards.isEmpty ? 0 : CanvasButton.room)
     } else {
       #if os(macOS)
       emptyState.frame(maxWidth: .infinity).padding(.vertical, 64)

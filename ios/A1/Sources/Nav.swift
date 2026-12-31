@@ -230,9 +230,9 @@ final class Nav {
   var sheet: Sheet?
   /// The pictures open full screen.
   var viewer: ImageGallery?
-  /// The project whose images take the whole app, as a grid or on their Canvas.
+  /// The project whose images (nil: your private ones) take the whole app, on their Canvas or as a grid.
   var canvas: CanvasPlace?
-  struct CanvasPlace: Identifiable { let id: ProjectID }
+  struct CanvasPlace: Identifiable { let id: ProjectID? }
 
   func closeCanvas() {
     guard canvas != nil else { return }

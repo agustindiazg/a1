@@ -673,6 +673,11 @@ final class A1UITests: XCTestCase {
     waitFor(image("Uno"))
     try await Task.sleep(for: .seconds(1))
     shot("canvas-\(layout)-01-page")
+    let floating = app.buttons["images.canvas"].frame
+    app.swipeUp()
+    XCTAssertEqual(app.buttons["images.canvas"].frame, floating, "it floats over the images")
+    try await Task.sleep(for: .seconds(1))
+    shot("canvas-\(layout)-01-page-end")
     app.buttons["images.canvas"].tap()
     waitFor(tile("Seis"))
     XCTAssertFalse(app.buttons["projectView.images"].isHittable, "the app is behind it")
@@ -739,12 +744,11 @@ final class A1UITests: XCTestCase {
     app.buttons["image.close"].tap()
     XCTAssertTrue(app.buttons["image.details"].waitForNonExistence(timeout: 5))
 
-    // Closing it goes back to the project, and it opens in the view it was left in.
+    // Closing it goes back to the project, and it opens on the board, though it was left as a grid.
     app.buttons["canvas.close"].tap()
     XCTAssertTrue(app.buttons["canvas.close"].waitForNonExistence(timeout: 5))
     app.buttons["images.canvas"].tap()
-    waitFor(app.buttons["canvas.close"])
-    XCTAssertTrue(app.buttons["Grilla"].firstMatch.isSelected)
+    waitFor(tile("Dos"))
     app.buttons["canvas.close"].tap()
     XCTAssertTrue(app.buttons["canvas.close"].waitForNonExistence(timeout: 5))
     app.buttons["projectView.tasks"].tap()
@@ -760,6 +764,51 @@ final class A1UITests: XCTestCase {
     waitFor(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'canvas.image.'")).firstMatch)
     app.buttons["canvas.close"].tap()
     waitFor(image("Dos"))
+  }
+
+  /// All the images open the Canvas you choose: a project's, or your private images'.
+  func testCanvasFromAllImages() async throws {
+    try await signInWithTasks([], images: ["Uno", "Dos"], prefix: "allimg") { laptop, _ in
+      try await post(laptop, "/api/projects", ["name": "Jardín"])
+      let (data, _) = try await laptop.data(from: server.appending(path: "/api/state"))
+      let state = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+      let garden = (state["projects"] as! [[String: Any]]).first { $0["name"] as? String == "Jardín" }!
+      try await saveImage(laptop, "Helecho", number: 0, in: garden["id"] as! Int)
+      try await saveImage(laptop, "Secreta", number: 1, in: nil)
+    }
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    if let notNow = [app.buttons["Not Now"], springboard.buttons["Not Now"]].first(where: \.exists) { notNow.tap() }
+    try await Task.sleep(for: .seconds(1))
+    let all = app.buttons["Ver todas las imágenes (4)"]
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      row("Imágenes").tap()
+    } else {
+      for _ in 0..<4 where !all.isHittable { app.swipeUp() }
+      all.tap()
+    }
+    waitFor(image("Helecho"))
+    try await Task.sleep(for: .seconds(1))
+    let layout = UIDevice.current.userInterfaceIdiom == .pad ? "pad" : "phone"
+    shot("allimg-\(layout)-01")
+    app.buttons["images.canvas"].tap()
+    waitFor(app.buttons["Jardín"].firstMatch)
+    try await Task.sleep(for: .seconds(1))
+    shot("allimg-\(layout)-02-menu")
+    app.buttons["Jardín"].firstMatch.tap()
+    let tiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'canvas.image.'"))
+    waitFor(tiles.firstMatch)
+    XCTAssertEqual(tiles.count, 1)
+    XCTAssertEqual(tiles.firstMatch.label, "Helecho")
+    app.buttons["canvas.close"].tap()
+    waitFor(image("Uno"))
+    app.buttons["images.canvas"].tap()
+    waitFor(app.buttons["Privadas"].firstMatch)
+    app.buttons["Privadas"].firstMatch.tap()
+    waitFor(tiles.firstMatch)
+    XCTAssertEqual(tiles.count, 1)
+    XCTAssertEqual(tiles.firstMatch.label, "Secreta")
+    app.buttons["canvas.close"].tap()
+    waitFor(image("Uno"))
   }
 
   /// Opens "My tasks" from Inicio (or the sidebar) right after signing in.
@@ -1330,7 +1379,7 @@ final class A1UITests: XCTestCase {
   }
 
   /// Saves a drawn picture from another device. Skips the test if the server has no image storage.
-  func saveImage(_ device: URLSession, _ caption: String, number: Int, in projectId: Int) async throws {
+  func saveImage(_ device: URLSession, _ caption: String, number: Int, in projectId: Int?) async throws {
     let size = number % 2 == 0 ? CGSize(width: 900, height: 600) : CGSize(width: 500, height: 1000)
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
@@ -1350,7 +1399,7 @@ final class A1UITests: XCTestCase {
     }
     let (status, reserved) = try await json("/api/images", [
       "contentType": "image/jpeg", "bytes": bytes.count, "width": Int(size.width), "height": Int(size.height),
-      "caption": caption, "projectId": projectId,
+      "caption": caption, "projectId": projectId.map { $0 as Any } ?? NSNull(),
     ])
     if status == 503 { throw XCTSkip("The server has no image storage") }
     XCTAssertEqual(status, 201)

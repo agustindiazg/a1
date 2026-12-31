@@ -53,7 +53,8 @@ import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { ImagesBrowser } from "@/components/ImagesBrowser";
 import { CanvasButton } from "@/components/ImagesStage";
-import { useImageViewer, useVisibleImages } from "@/components/ImagesView";
+import { useVisibleImages } from "@/components/ImagesView";
+import { useImageViewer } from "@/components/use-image-viewer";
 import { useVisibleLinks } from "@/components/LinksView";
 import { CoverIcon, PageCover } from "@/components/PageCover";
 import { TagFilterBanner } from "@/components/TagField";
@@ -847,7 +848,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
     </div>
     {showsImages && images !== null && (
       <section aria-label={t("nav.images", locale)}>
-        <ImagesBrowser images={projectImages} onOpen={openImage} action={<CanvasButton projectId={project.id} name={project.name} images={projectImages} />} />
+        <ImagesBrowser images={projectImages} onOpen={openImage} action={<CanvasButton places={[project]} images={projectImages} />} />
       </section>
     )}
     </>

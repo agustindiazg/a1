@@ -1,64 +1,89 @@
 import A1Kit
 import SwiftUI
 
-/// Opens a project's Canvas over the whole screen, with "Nuevo" beside it until it has been opened once.
+/// Opens a Canvas over the whole screen, with "Nuevo" beside it until it has been opened once. It floats over
+/// the images. With several places, it asks which one.
 struct CanvasButton: View {
+  /// What the images leave free below them.
+  static let room = 76.0
+
   @Environment(Nav.self) private var nav
-  let projectId: ProjectID
+  @Environment(AppStore.self) private var store
+  /// Projects, or nil for your private images.
+  let places: [ProjectID?]
   @AppStorage("a1.canvasSeen") private var seen = false
 
   var body: some View {
-    HStack {
-      Spacer(minLength: 0)
-      Button {
-        seen = true
-        nav.canvas = Nav.CanvasPlace(id: projectId)
-      } label: {
-        HStack(spacing: 6) {
-          Image(systemName: "arrow.up.left.and.arrow.down.right").imageScale(.small)
-          Text("Canvas")
-          if !seen {
-            Text("Nuevo")
-              .font(.caption2.weight(.semibold))
-              .foregroundStyle(Color.accentColor)
-              .padding(.horizontal, 6)
-              .padding(.vertical, 2)
-              .background(Color.accentColor.opacity(0.15), in: Capsule())
-              .accessibilityHidden(true)
+    Group {
+      if places.count == 1 {
+        Button { open(places[0]) } label: { label }
+      } else {
+        Menu {
+          Section("Abrir el Canvas de") {
+            ForEach(places, id: \.self) { place in
+              if let place {
+                Button(store.projects[place]?.displayName ?? "") { open(place) }
+              } else {
+                Button("Privadas", systemImage: "lock") { open(nil) }
+              }
+            }
           }
-        }
-        .font(.subheadline.weight(.medium))
-        .foregroundStyle(Color.primary)
-        .padding(.horizontal, 14)
-        .frame(height: 36)
-        .background(Color.a1TertiaryFill, in: Capsule())
-        .contentShape(Capsule())
+        } label: { label }
+        .menuIndicator(.hidden)
       }
-      .buttonStyle(.plain)
-      .accessibilityLabel("Canvas")
-      .accessibilityIdentifier("images.canvas")
     }
+    .buttonStyle(.plain)
+    .glassEffect(.regular.interactive(), in: .capsule)
+    // Above the session's line when it floats there too.
+    .padding(.bottom, FloatingSessionPill.needed(split: nav.split) ? 76 : 12)
+    .accessibilityLabel("Canvas")
+    .accessibilityIdentifier("images.canvas")
+  }
+
+  private func open(_ id: ProjectID?) {
+    seen = true
+    nav.canvas = Nav.CanvasPlace(id: id)
+  }
+
+  private var label: some View {
+    HStack(spacing: 6) {
+      Image(systemName: "arrow.up.left.and.arrow.down.right").imageScale(.small)
+      Text("Canvas")
+      if !seen {
+        Text("Nuevo")
+          .font(.caption2.weight(.semibold))
+          .foregroundStyle(Color.accentColor)
+          .padding(.horizontal, 6)
+          .padding(.vertical, 2)
+          .background(Color.accentColor.opacity(0.15), in: Capsule())
+          .accessibilityHidden(true)
+      }
+    }
+    .font(.subheadline.weight(.medium))
+    .foregroundStyle(Color.primary)
+    .padding(.horizontal, 18)
+    .frame(height: 44)
+    .contentShape(Capsule())
   }
 }
 
-/// A project's images over the whole app, as a grid or on their Canvas (web: ImagesStage). It opens in the view it was
-/// left in.
+/// A project's images, or your private ones, over the whole app: on their Canvas, or as a grid (web: ImagesStage).
 struct ImagesStageView: View {
+  private enum ImagesMode { case canvas, grid }
   /// What the buttons at the top take, below the status bar.
   static let bar = 60.0
 
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
-  let projectId: ProjectID
-  @State private var mode: ImagesMode
+  let projectId: ProjectID?
+  @State private var mode = ImagesMode.canvas
   @State private var model: ImageCanvasModel
   #if os(iOS)
   @Namespace private var imageZoom
   #endif
 
-  init(projectId: ProjectID) {
+  init(projectId: ProjectID?) {
     self.projectId = projectId
-    _mode = State(initialValue: .saved(for: projectId))
     _model = State(initialValue: ImageCanvasModel(place: projectId))
   }
 
@@ -76,7 +101,6 @@ struct ImagesStageView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background { Color.a1SurfaceBackground.ignoresSafeArea() }
     .overlay(alignment: .top) { controls }
-    .onChange(of: mode) { _, mode in mode.save(for: projectId) }
     // The project is gone, or its last image is.
     .onChange(of: images.isEmpty) { _, none in if none { nav.closeCanvas() } }
     #if os(iOS)

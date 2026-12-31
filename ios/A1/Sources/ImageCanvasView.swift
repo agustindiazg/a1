@@ -1,7 +1,7 @@
 import A1Kit
 import SwiftUI
 
-/// A board where a project's images stay where people put them (web: ImageCanvas).
+/// A board where a project's images (or your private ones) stay where people put them (web: ImageCanvas).
 struct ImageCanvasView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav

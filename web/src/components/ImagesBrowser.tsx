@@ -46,7 +46,7 @@ type BrowserProps = {
   onOpen: OnOpenImage;
   /** Goes beside the search. */
   filter?: ReactNode;
-  /** Goes at the end of the bar. */
+  /** Goes at the end of the bar; on a phone it floats over the pictures. */
   action?: ReactNode;
 };
 
@@ -68,7 +68,7 @@ export function ImagesBrowser({ images, onOpen, filter, action }: BrowserProps) 
         </div>
       </div>
       {found.length === 0 && <p role="status" className="mx-auto w-full max-w-[960px] px-5 pb-4 text-sm text-muted-foreground md:px-9">{t("images.noResults", locale)}</p>}
-      <div className="px-4 pb-6 md:px-8"><ImageColumns images={found} size={size} onOpen={onOpen} /></div>
+      <div className={cn("px-4 pb-6 md:px-8", action && "max-md:pb-16")}><ImageColumns images={found} size={size} onOpen={onOpen} /></div>
     </div>
   );
 }

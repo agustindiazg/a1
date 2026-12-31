@@ -1,17 +1,18 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
+import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { Maximize2Icon, XIcon } from "lucide-react";
 import { ImageCanvas } from "@/components/ImageCanvas";
 import { ImageColumns, savedSize } from "@/components/ImageColumns";
-import { useImageViewer } from "@/components/ImagesView";
+import { useImageViewer } from "@/components/use-image-viewer";
 import { t, useLocale } from "@/lib/i18n";
 import { storageGet, storageSet } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import type { SavedImage } from "../../../shared/images.ts";
 
 type Mode = "grid" | "canvas";
+const PRIVATE = "private";
 const SEEN_KEY = "canvasSeen";
-const modeKey = (projectId: number) => `imagesView:${projectId}`;
 
 const FLIGHT = { duration: 520, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
 const tilesIn = (root: HTMLElement | null) => [...(root?.querySelectorAll<HTMLElement>("[data-image-id]") ?? [])];
@@ -61,21 +62,21 @@ function ModeSwitch({ mode, onChange }: { mode: Mode; onChange: (mode: Mode) => 
   );
 }
 
-type StageProps = { projectId: number; name: string; images: SavedImage[]; onClose: () => void };
+type StageProps = { projectId: number | null; name: string; images: SavedImage[]; onClose: () => void };
 
-/** A project's images over the whole screen, as a grid or on their Canvas. Opens in the view it was left in. */
-function ImagesStage({ projectId, name, images, onClose }: StageProps) {
+/** A project's images, or your private ones, over the whole screen: on their Canvas, or as a grid. */
+function ImagesStage({ projectId, name, images: all, onClose }: StageProps) {
   const locale = useLocale();
   const bar = useRef<HTMLDivElement>(null);
-  const [mode, setMode] = useState<Mode>(() => (storageGet(modeKey(projectId)) === "grid" ? "grid" : "canvas"));
+  const [mode, setMode] = useState<Mode>("canvas");
   const { root, depart } = useFlight(mode);
+  const images = useMemo(() => all.filter((image) => image.projectId === projectId), [all, projectId]);
   const { viewer, onOpen } = useImageViewer(images);
 
   function changeMode(next: Mode) {
     if (next === mode) return;
     depart();
     setMode(next);
-    storageSet(modeKey(projectId), next);
   }
 
   return (
@@ -104,29 +105,57 @@ function ImagesStage({ projectId, name, images, onClose }: StageProps) {
   );
 }
 
-/** The button that opens a project's Canvas over the whole screen. */
-export function CanvasButton(props: Omit<StageProps, "onClose">) {
-  const locale = useLocale();
-  const [open, setOpen] = useState(false);
-  const [seen, setSeen] = useState(() => storageGet(SEEN_KEY) !== null);
+const canvasButton = cn(
+  "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full text-sm font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4",
+  "max-md:fixed max-md:bottom-[calc(72px+max(12px,env(safe-area-inset-bottom)-13px))] max-md:left-1/2 max-md:z-30 max-md:h-11 max-md:-translate-x-1/2 max-md:border max-md:bg-[var(--app-surface-elevated)] max-md:px-4.5 max-md:shadow-lg",
+  "md:h-9 md:border-0 md:bg-muted/70 md:px-3.5",
+);
 
-  function show() {
-    setOpen(true);
+/** A project, or your private images. */
+type CanvasPlace = { id: number | null; name: string };
+type CanvasButtonProps = {
+  /** The ones with images: with several, it asks which one to open. */
+  places: readonly CanvasPlace[];
+  images: SavedImage[];
+};
+
+/** The button that opens a Canvas over the whole screen. On a phone it floats above the dock. */
+export function CanvasButton({ places, images }: CanvasButtonProps) {
+  const locale = useLocale();
+  const [opened, setOpened] = useState<{ id: number | null } | null>(null);
+  const [seen, setSeen] = useState(() => storageGet(SEEN_KEY) !== null);
+  const open = opened && places.find((place) => place.id === opened.id);
+  const only = places.length === 1 ? places[0] : undefined;
+
+  function show(id: number | null) {
+    setOpened({ id });
     setSeen(true);
     storageSet(SEEN_KEY, "1");
   }
 
+  const label = (
+    <>
+      <Maximize2Icon aria-hidden="true" />
+      {t("canvas.name", locale)}
+      {!seen && <span className="rounded-full bg-[var(--app-accent-soft)] px-1.5 py-0.5 text-[11px] leading-none font-semibold text-[var(--app-accent-foreground)]">{t("canvas.new", locale)}</span>}
+    </>
+  );
   return (
     <>
-      <button
-        type="button" onClick={show} aria-haspopup="dialog"
-        className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border-0 bg-[var(--app-surface)] px-3.5 text-sm font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:bg-muted/70 [&_svg]:size-4"
-      >
-        <Maximize2Icon aria-hidden="true" />
-        {t("canvas.name", locale)}
-        {!seen && <span className="rounded-full bg-[var(--app-accent-soft)] px-1.5 py-0.5 text-[11px] leading-none font-semibold text-[var(--app-accent-foreground)]">{t("canvas.new", locale)}</span>}
-      </button>
-      {open && <ImagesStage {...props} onClose={() => setOpen(false)} />}
+      {only ? (
+        <button type="button" onClick={() => show(only.id)} aria-haspopup="dialog" className={canvasButton}>{label}</button>
+      ) : (
+        <Menu presentation="auto" onAction={(value) => show(value === PRIVATE ? null : Number(value))}>
+          <MenuTrigger className={canvasButton}>{label}</MenuTrigger>
+          <MenuContent align="end" collisionPadding={8}>
+            <MenuGroup>
+              <MenuGroupLabel>{t("canvas.openOf", locale)}</MenuGroupLabel>
+              {places.map(({ id, name }) => <MenuItem key={id ?? PRIVATE} value={id === null ? PRIVATE : String(id)}>{name}</MenuItem>)}
+            </MenuGroup>
+          </MenuContent>
+        </Menu>
+      )}
+      {open && <ImagesStage projectId={open.id} name={open.name} images={images} onClose={() => setOpened(null)} />}
     </>
   );
 }
