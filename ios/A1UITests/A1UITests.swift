@@ -640,7 +640,7 @@ final class A1UITests: XCTestCase {
     shot("gallery-\(layout)-05-closed")
   }
 
-  /// iPhone and iPad: a project's Canvas keeps images where a finger leaves them, and shows what others move.
+  /// iPhone and iPad: a project's Canvas takes the whole screen, keeps images where a finger leaves them, and shows what others move.
   func testProjectCanvas() async throws {
     var laptop: URLSession?
     var projectId = 0
@@ -672,9 +672,10 @@ final class A1UITests: XCTestCase {
     app.buttons["projectView.images"].tap()
     waitFor(image("Uno"))
     try await Task.sleep(for: .seconds(1))
-    shot("canvas-\(layout)-01-grid")
-    app.buttons["Canvas"].firstMatch.tap()
+    shot("canvas-\(layout)-01-page")
+    app.buttons["images.canvas"].tap()
     waitFor(tile("Seis"))
+    XCTAssertFalse(app.buttons["projectView.images"].isHittable, "the app is behind it")
     try await Task.sleep(for: .seconds(1))
     shot("canvas-\(layout)-02-open")
     let before = try await places()
@@ -723,26 +724,41 @@ final class A1UITests: XCTestCase {
     waitFor(app.buttons["image.details"])
     try await Task.sleep(for: .seconds(1))
     shot("canvas-\(layout)-06-viewer")
-    app.buttons["Cerrar"].firstMatch.tap()
+    app.buttons["image.close"].tap()
     XCTAssertTrue(app.buttons["image.details"].waitForNonExistence(timeout: 5))
     waitFor(tile("Dos"))
-    // It opens in the view it was left in.
+    app.buttons["Grilla"].firstMatch.tap()
+    XCTAssertTrue(tile("Dos").waitForNonExistence(timeout: 5))
+    try await Task.sleep(for: .seconds(1))
+    shot("canvas-\(layout)-07-grid")
+    app.swipeUp()
+    shot("canvas-\(layout)-08-grid-scrolled")
+    app.swipeDown()
+    image("Uno").tap()
+    waitFor(app.buttons["image.details"])
+    app.buttons["image.close"].tap()
+    XCTAssertTrue(app.buttons["image.details"].waitForNonExistence(timeout: 5))
+
+    // Closing it goes back to the project, and it opens in the view it was left in.
+    app.buttons["canvas.close"].tap()
+    XCTAssertTrue(app.buttons["canvas.close"].waitForNonExistence(timeout: 5))
+    app.buttons["images.canvas"].tap()
+    waitFor(app.buttons["canvas.close"])
+    XCTAssertTrue(app.buttons["Grilla"].firstMatch.isSelected)
+    app.buttons["canvas.close"].tap()
+    XCTAssertTrue(app.buttons["canvas.close"].waitForNonExistence(timeout: 5))
     app.buttons["projectView.tasks"].tap()
     waitFor(row("Pintar"))
-    app.buttons["projectView.images"].tap()
-    waitFor(tile("Dos"))
-    app.buttons["Grilla"].firstMatch.tap()
-    waitFor(image("Dos"))
   }
 
   /// A project with nothing but images shows them without choosing a view: it has the Canvas too.
   func testCanvasOfOnlyImages() async throws {
     try await signInWithTasks([], images: ["Uno", "Dos"], prefix: "onlyimg") { _, _ in }
     try await openMyTasks()
-    waitFor(app.buttons["Canvas"].firstMatch)
-    app.buttons["Canvas"].firstMatch.tap()
+    waitFor(app.buttons["images.canvas"])
+    app.buttons["images.canvas"].tap()
     waitFor(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'canvas.image.'")).firstMatch)
-    app.buttons["Grilla"].firstMatch.tap()
+    app.buttons["canvas.close"].tap()
     waitFor(image("Dos"))
   }
 

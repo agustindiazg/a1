@@ -1,53 +1,12 @@
 import A1Kit
 import SwiftUI
 
-/// "Grilla | Canvas", with "Nuevo" beside it until the Canvas has been opened once.
-struct ImagesModePicker: View {
-  @Binding var mode: ImagesMode
-  @AppStorage("a1.canvasSeen") private var seen = false
-
-  var body: some View {
-    HStack(spacing: 8) {
-      Picker("Vista", selection: $mode) {
-        Text("Grilla").tag(ImagesMode.grid)
-        Text("Canvas").tag(ImagesMode.canvas)
-      }
-      .pickerStyle(.segmented)
-      .labelsHidden()
-      #if os(macOS)
-      .fixedSize()
-      #else
-      .frame(width: 190)
-      #endif
-      .accessibilityIdentifier("images.mode")
-      if !seen {
-        Text("Nuevo")
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(Color.accentColor)
-          .padding(.horizontal, 8)
-          .padding(.vertical, 3)
-          .background(Color.accentColor.opacity(0.15), in: Capsule())
-          .accessibilityHidden(true)
-      }
-      Spacer(minLength: 0)
-    }
-    .onChange(of: mode, initial: true) { _, mode in if mode == .canvas { seen = true } }
-  }
-}
-
-/// A board where a project's images (or your private ones) stay where people put them (web: ImageCanvas).
+/// A board where a project's images stay where people put them (web: ImageCanvas).
 struct ImageCanvasView: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
-  /// The ones a search found; the others fade.
-  let matches: Set<ImageID>?
-  @State private var model: ImageCanvasModel
+  let model: ImageCanvasModel
   @State private var source = UUID()
-
-  init(place: ProjectID?, matches: Set<ImageID>? = nil) {
-    self.matches = matches
-    _model = State(initialValue: ImageCanvasModel(place: place))
-  }
 
   var body: some View {
     let images = store.images(in: model.place)
@@ -55,7 +14,7 @@ struct ImageCanvasView: View {
       CanvasDots(model: model)
       CanvasWorld(model: model) {
         ForEach(images) { image in
-          CanvasTile(image: image, model: model, source: source, dimmed: matches.map { !$0.contains(image.id) } ?? false)
+          CanvasTile(image: image, model: model, source: source)
         }
       }
       CanvasMarquee(model: model)
@@ -64,27 +23,37 @@ struct ImageCanvasView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .clipped()
     .background(Color.a1SurfaceBackground)
-    .overlay(alignment: .top) { Divider() }
-    .onGeometryChange(for: Space.self) { Space(size: $0.size, bottom: $0.safeAreaInsets.bottom) } action: { space in
-      model.resize(CGSize(width: space.size.width, height: space.size.height + space.bottom), covered: space.bottom + 64)
+    .ignoresSafeArea()
+    .background {
+      Color.clear.onGeometryChange(for: Space.self) { Space(size: $0.size, insets: $0.safeAreaInsets) } action: { space in
+        let (size, insets) = (space.size, space.insets)
+        model.resize(
+          CGSize(width: size.width + insets.leading + insets.trailing, height: size.height + insets.top + insets.bottom),
+          clear: CGRect(
+            x: insets.leading, y: insets.top + ImagesStageView.bar,
+            width: size.width, height: max(100, size.height - ImagesStageView.bar - Self.dock)))
+      }
     }
-    .ignoresSafeArea(edges: .bottom)
-    .overlay(alignment: .bottom) { CanvasDock(model: model).padding(.bottom, 12) }
+    .overlay(alignment: .bottom) { CanvasDock(model: model).padding(.bottom, Self.edge) }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("canvas")
     .onAppear {
       model.connect(store, nav)
       model.onOpen = { id in
-        let among = store.images(in: model.place)
-        let found = among.filter { model.matches?.contains($0.id) ?? true }
-        nav.viewer = ImageGallery(found.contains { $0.id == id } ? found : among, at: id, from: source)
+        nav.viewer = ImageGallery(store.images(in: model.place), at: id, from: source)
       }
     }
-    .onChange(of: matches, initial: true) { _, matches in model.matches = matches }
     .onChange(of: images, initial: true) { _, images in model.show(images) }
   }
 
-  private struct Space: Equatable { let size: CGSize; let bottom: CGFloat }
+  private struct Space: Equatable { let size: CGSize; let insets: EdgeInsets }
+  /// The dock is above the home indicator, where there is one.
+  #if os(macOS)
+  private static let edge = 12.0
+  #else
+  private static let edge = 4.0
+  #endif
+  private static let dock = edge + 52
 }
 
 /// Moves and zooms what's on the board, without making it again.
@@ -106,7 +75,6 @@ private struct CanvasTile: View {
   let image: SavedImage
   let model: ImageCanvasModel
   let source: UUID
-  let dimmed: Bool
   @State private var picture: CGImage?
 
   private struct Attempt: Equatable { let size: Double?; let online: Bool }
@@ -127,8 +95,6 @@ private struct CanvasTile: View {
       .modifier(ZoomSource(id: ImageTileID(source: source, image: image.id), namespace: zoom))
       .scaleEffect(taken == nil ? 1 : 1.04)
       .shadow(color: .black.opacity(taken == nil ? 0 : 0.28), radius: taken == nil ? 0 : 18, y: taken == nil ? 0 : 10)
-      .opacity(dimmed ? 0.15 : 1)
-      .animation(.easeOut(duration: 0.2), value: dimmed)
       .accessibilityElement()
       .accessibilityLabel(image.caption ?? "Imagen")
       .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

@@ -151,11 +151,10 @@ function LoadError() {
 
 function ImageResults({ images, place, onPlace, onOpen }: { images: SavedImage[]; place: string; onPlace: (value: string) => void; onOpen: OpenImages }) {
   if (images.length === 0) return <EmptyImages />;
-  const only = place === PRIVATE ? null : Number(place);
   return (
     <ImagesBrowser
       key={place} images={images.filter((image) => place === ALL || placeOf(image) === place)} onOpen={onOpen}
-      {...(place === ALL ? {} : { place: only })} filter={<PlaceFilter place={place} onPlace={onPlace} images={images} />}
+      filter={<PlaceFilter place={place} onPlace={onPlace} images={images} />}
     />
   );
 }

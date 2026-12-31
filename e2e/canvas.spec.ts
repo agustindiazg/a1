@@ -1,4 +1,4 @@
-// The Canvas: a project's images stay where they're put, for everyone and on every device.
+// The Canvas: over the whole screen, a project's images stay where they're put, for everyone and on every device.
 import type { Locator, Page } from "@playwright/test";
 import { expect, saveImages, test, waitUntilLive } from "./support";
 
@@ -7,6 +7,7 @@ test.skip(Boolean(process.env["A1_UI_BASE_URL"]), "needs the local in-memory sto
 type Place = { x: number; y: number };
 
 const openCanvas = (page: Page) => page.getByRole("main").getByRole("button", { name: /^Canvas/ }).click();
+const stage = (page: Page) => page.getByRole("dialog", { name: /^Images: / });
 const board = (page: Page) => page.getByRole("group", { name: "Canvas: drag images" });
 const tile = (page: Page, caption: string) => board(page).getByRole("button", { name: caption, exact: true });
 
@@ -67,20 +68,56 @@ test("images stay where they're put, on another device too, and undo takes them 
   await page.getByRole("toolbar", { name: "Canvas" }).getByRole("button", { name: "Redo" }).click();
   await expect.poll(() => savedPlaces(page)).toEqual(after);
 
-  // It opens in the view it was left in.
   await page.reload();
+  await openCanvas(page);
   await expect(tile(page, "Lamp")).toBeVisible();
   expect(await savedPlaces(page)).toEqual(after);
   await page.getByRole("toolbar", { name: "Canvas" }).getByRole("button", { name: "Tidy up" }).click();
   await expect.poll(() => savedPlaces(page)).not.toEqual(after);
 });
 
-test("pictures fly from their place in the grid, the first time too", async ({ signedInPage: page }) => {
+test("it covers the whole screen, opens in the view it was left in and closes with its button or Escape", async ({ signedInPage: page }) => {
+  await saveImages(page, ["Sofa", "Lamp"], Number(page.url().split("/").pop()));
+  await openCanvas(page);
+  await expect(tile(page, "Lamp")).toBeVisible();
+  expect(await stage(page).boundingBox()).toEqual({ x: 0, y: 0, ...page.viewportSize() });
+  await stage(page).getByRole("button", { name: "Grid" }).click();
+  await expect(board(page)).toHaveCount(0);
+  await stage(page).getByRole("button", { name: "Close" }).click();
+  await expect(stage(page)).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByRole("main").getByRole("button", { name: "Lamp" })).toBeVisible();
+  await expect(stage(page), "a project always opens on its page").toHaveCount(0);
+  await openCanvas(page);
+  await expect(stage(page).getByRole("button", { name: "Grid" })).toHaveAttribute("aria-pressed", "true");
+  await stage(page).getByRole("button", { name: "Lamp" }).click();
+  const viewer = page.getByRole("dialog", { name: "Image viewer" });
+  await expect(viewer).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(stage(page), "only the picture closes").toBeVisible();
+
+  await stage(page).getByRole("button", { name: "Canvas", exact: true }).click();
+  await tile(page, "Lamp").click();
+  await page.keyboard.press("Escape");
+  await expect(stage(page), "Escape lets go of the picture first").toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(stage(page)).toHaveCount(0);
+
+  await page.goto("/images");
+  await expect(page.getByRole("main").getByRole("button", { name: "Lamp" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Canvas/ }), "only projects have one").toHaveCount(0);
+});
+
+test("pictures fly from their place in the grid", async ({ signedInPage: page }) => {
   await saveImages(page, ["Sofa", "Lamp", "Rug"], Number(page.url().split("/").pop()));
-  await expect(page.locator("[data-image-id]")).toHaveCount(3);
+  await openCanvas(page);
+  await stage(page).getByRole("button", { name: "Grid" }).click();
+  await expect(stage(page).locator("[data-image-id]")).toHaveCount(3);
   // In the page, to look at the first frame: the flight takes half a second.
   const [before, after] = await page.evaluate<[number[][], number[][]]>(`(async () => {
-    const places = () => [...document.querySelectorAll("[data-image-id] [data-flight]")]
+    const places = () => [...document.querySelectorAll("[role=dialog] [data-image-id] [data-flight]")]
       .sort((a, b) => a.parentElement.dataset.imageId - b.parentElement.dataset.imageId)
       .map((element) => {
         for (const flight of element.getAnimations()) { flight.pause(); flight.currentTime = 0; }
@@ -88,8 +125,12 @@ test("pictures fly from their place in the grid, the first time too", async ({ s
         return [x, y, width];
       });
     const frame = () => new Promise(requestAnimationFrame);
+    // They may still be flying to the grid.
+    await frame();
+    await frame();
+    await Promise.all(document.getAnimations().map((flight) => flight.finished));
     const before = places();
-    [...document.querySelectorAll("main button")].find((button) => button.textContent.startsWith("Canvas")).click();
+    [...document.querySelectorAll("[role=dialog] button")].find((button) => button.textContent.startsWith("Canvas")).click();
     await frame();
     await frame();
     return [before, places()];
@@ -110,9 +151,6 @@ test("several images move together, and a double click opens one", async ({ sign
   const at = (name: string, dx = 0) => ({ x: (before[name]?.x ?? 0) + dx, y: before[name]?.y });
   await expect.poll(() => savedPlaces(page)).toEqual({ Sofa: at("Sofa", 10), Rug: at("Rug", 10), Lamp: at("Lamp") });
 
-  await page.getByRole("searchbox", { name: "Search images" }).fill("lamp");
-  await expect(tile(page, "Sofa")).toHaveCSS("opacity", "0.15");
-  await expect(tile(page, "Lamp")).toHaveCSS("opacity", "1");
   await tile(page, "Lamp").dblclick();
   const viewer = page.getByRole("dialog", { name: "Image viewer" });
   await expect(viewer.getByRole("img", { name: "Lamp" })).toBeInViewport();
