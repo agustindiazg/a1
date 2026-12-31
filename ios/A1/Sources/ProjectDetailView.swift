@@ -163,6 +163,9 @@ struct ProjectDetailView: View {
       }
       #endif
     }
+    .overlay(alignment: .bottom) {
+      if !listing, onlyImages(view, tagKey) { CanvasButton(projects: [project]) }
+    }
     .task(id: expiry) {
       guard let expiry else { return }
       let delay = max(0, expiry / 1000 - Date.now.timeIntervalSince1970)
@@ -359,7 +362,6 @@ struct ProjectDetailView: View {
 
         chips
 
-        if onlyImages(view, tagKey) { CanvasButton(projectId: projectId) }
         if view != .tasks {
           ProjectMuralView(projectId: projectId, view: view, tagKey: tagKey) { choose(.tasks) }
         } else {
@@ -435,7 +437,7 @@ struct ProjectDetailView: View {
       .frame(maxWidth: nav.selectedTaskId != nil ? .infinity : 960, alignment: .leading)
       .padding(.horizontal, nav.selectedTaskId != nil ? 24 : 32)
       .padding(.top, project.cover != nil && project.icon != nil ? 0 : 20)
-      .padding(.bottom, 40)
+      .padding(.bottom, onlyImages(view, tagKey) ? CanvasButton.room : 40)
       .frame(maxWidth: .infinity)
       }
     }
@@ -543,13 +545,10 @@ struct ProjectDetailView: View {
         ScrollView {
           VStack(spacing: 0) {
             header
-            if onlyImages(view, tagKey) {
-              CanvasButton(projectId: projectId).padding(.horizontal, pageInset).padding(.bottom, 10)
-            }
             ProjectMuralView(projectId: projectId, view: view, tagKey: tagKey) { choose(.tasks) }
               .padding(.horizontal, pageInset)
               .padding(.top, 4)
-              .padding(.bottom, 24)
+              .padding(.bottom, onlyImages(view, tagKey) ? CanvasButton.room : 24)
           }
         }
       }

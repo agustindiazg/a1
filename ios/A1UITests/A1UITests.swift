@@ -673,6 +673,11 @@ final class A1UITests: XCTestCase {
     waitFor(image("Uno"))
     try await Task.sleep(for: .seconds(1))
     shot("canvas-\(layout)-01-page")
+    let floating = app.buttons["images.canvas"].frame
+    app.swipeUp()
+    XCTAssertEqual(app.buttons["images.canvas"].frame, floating, "it floats over the images")
+    try await Task.sleep(for: .seconds(1))
+    shot("canvas-\(layout)-01-page-end")
     app.buttons["images.canvas"].tap()
     waitFor(tile("Seis"))
     XCTAssertFalse(app.buttons["projectView.images"].isHittable, "the app is behind it")
@@ -760,6 +765,42 @@ final class A1UITests: XCTestCase {
     waitFor(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'canvas.image.'")).firstMatch)
     app.buttons["canvas.close"].tap()
     waitFor(image("Dos"))
+  }
+
+  /// All the images open the Canvas of the project you choose.
+  func testCanvasFromAllImages() async throws {
+    try await signInWithTasks([], images: ["Uno", "Dos"], prefix: "allimg") { laptop, _ in
+      try await post(laptop, "/api/projects", ["name": "Jardín"])
+      let (data, _) = try await laptop.data(from: server.appending(path: "/api/state"))
+      let state = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+      let garden = (state["projects"] as! [[String: Any]]).first { $0["name"] as? String == "Jardín" }!
+      try await saveImage(laptop, "Helecho", number: 0, in: garden["id"] as! Int)
+    }
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    if let notNow = [app.buttons["Not Now"], springboard.buttons["Not Now"]].first(where: \.exists) { notNow.tap() }
+    try await Task.sleep(for: .seconds(1))
+    let all = app.buttons["Ver todas las imágenes (3)"]
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      row("Imágenes").tap()
+    } else {
+      for _ in 0..<4 where !all.isHittable { app.swipeUp() }
+      all.tap()
+    }
+    waitFor(image("Helecho"))
+    try await Task.sleep(for: .seconds(1))
+    let layout = UIDevice.current.userInterfaceIdiom == .pad ? "pad" : "phone"
+    shot("allimg-\(layout)-01")
+    app.buttons["images.canvas"].tap()
+    waitFor(app.buttons["Jardín"].firstMatch)
+    try await Task.sleep(for: .seconds(1))
+    shot("allimg-\(layout)-02-menu")
+    app.buttons["Jardín"].firstMatch.tap()
+    let tiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'canvas.image.'"))
+    waitFor(tiles.firstMatch)
+    XCTAssertEqual(tiles.count, 1)
+    XCTAssertEqual(tiles.firstMatch.label, "Helecho")
+    app.buttons["canvas.close"].tap()
+    waitFor(image("Uno"))
   }
 
   /// Opens "My tasks" from Inicio (or the sidebar) right after signing in.

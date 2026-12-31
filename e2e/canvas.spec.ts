@@ -107,7 +107,28 @@ test("it covers the whole screen, opens in the view it was left in and closes wi
 
   await page.goto("/images");
   await expect(page.getByRole("main").getByRole("button", { name: "Lamp" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Canvas/ }), "only projects have one").toHaveCount(0);
+  await openCanvas(page);
+  await expect(tile(page, "Lamp"), "the only project with images opens at once").toBeVisible();
+});
+
+test("from all the images it opens the Canvas of the project you choose", async ({ signedInPage: page }) => {
+  await saveImages(page, ["Sofa"], Number(page.url().split("/").pop()));
+  const garden: { id: number } = await (await page.request.post("/api/projects", { data: { name: "Garden" } })).json();
+  await saveImages(page, ["Fern"], garden.id);
+  await saveImages(page, ["Secret"], null);
+  await page.goto("/images");
+  await openCanvas(page);
+  await page.getByRole("menuitem", { name: "Garden" }).click();
+  await expect(tile(page, "Fern")).toBeVisible();
+  await expect(board(page).locator("[data-image-id]")).toHaveCount(1);
+  await stage(page).getByRole("button", { name: "Close" }).click();
+
+  await page.getByRole("combobox", { name: "Filter by place" }).selectOption({ label: "Garden" });
+  await openCanvas(page);
+  await expect(tile(page, "Fern"), "the one it shows").toBeVisible();
+  await stage(page).getByRole("button", { name: "Close" }).click();
+  await page.getByRole("combobox", { name: "Filter by place" }).selectOption({ label: "Private" });
+  await expect(page.getByRole("button", { name: /^Canvas/ }), "private images have none").toHaveCount(0);
 });
 
 test("pictures fly from their place in the grid", async ({ signedInPage: page }) => {
@@ -163,6 +184,9 @@ test("on a phone a finger moves around, holding an image picks it up and a tap o
   const projectId = Number(page.url().split("/").pop());
   await saveImages(page, ["Sofa", "Lamp", "Rug"], projectId);
   await page.setViewportSize({ width: 390, height: 844 });
+  const canvas = await page.getByRole("main").getByRole("button", { name: /^Canvas/ }).boundingBox();
+  const dock = await page.locator(".mobile-glass-dock").boundingBox();
+  expect((canvas?.y ?? 0) + (canvas?.height ?? 0), "its button floats just above the dock").toBeCloseTo((dock?.y ?? 0) - 12, -1);
   await openCanvas(page);
   const lamp = tile(page, "Lamp");
   const start = await restingPlace(lamp);

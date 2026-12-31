@@ -2,14 +2,16 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ImageIcon, PlusIcon } from "lucide-react";
 import { dropHandlers } from "@/components/ImageComposer";
 import { ImagesBrowser } from "@/components/ImagesBrowser";
-import { ImageViewer } from "@/components/ImageViewer";
+import type { OnOpenImage } from "@/components/ImageColumns";
+import { CanvasButton } from "@/components/ImagesStage";
+import { useImageViewer } from "@/components/use-image-viewer";
 import { fieldClass } from "@/components/ContainerPicker";
 import { NativeSelect } from "@/components/ui/native-select";
 import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { t, tf, useLocale } from "@/lib/i18n";
-import { gallery, imageFileIn, imageThumbnailUrl } from "@/lib/images";
+import { imageFileIn, imageThumbnailUrl } from "@/lib/images";
 import { askingForImages, imagesLoaded, knownPositions, subscribePositions, withPositions } from "@/lib/image-positions";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -54,27 +56,6 @@ export function useVisibleImages() {
   return { images: visible, projects, failed, /** They answer the latest request, not an earlier one. */ fresh: loadedFor === request };
 }
 
-type OpenImages = (id: number, among: SavedImage[]) => void;
-
-/** The viewer, over the pictures you were looking at when you opened it. */
-export function useImageViewer(images: SavedImage[] | null) {
-  const [opened, setOpened] = useState<{ ids: number[]; currentId: number } | null>(null);
-  const shown = useMemo(() => opened && images && gallery(opened.ids, opened.currentId, images), [opened, images]);
-  if (shown && !shown.current) setOpened(null); // the last one is gone
-  const viewer = opened && shown?.current && (
-    // A file dropped on the open image isn't for the page behind it.
-    <div className="contents" {...dropHandlers(() => undefined)}>
-      <ImageViewer
-        images={shown.images} current={shown.current}
-        onChange={(currentId) => setOpened({ ...opened, currentId })}
-        onClose={() => setOpened(null)}
-      />
-    </div>
-  );
-  const onOpen: OpenImages = (currentId, among) => setOpened({ ids: among.map((image) => image.id), currentId });
-  return { viewer, onOpen };
-}
-
 /** A custom view's row that scrolls sideways, or all of that row's: smaller, as the tasks come after. */
 const GRID = {
   strip: "overflow-x-auto p-1 [--row:8rem]",
@@ -82,7 +63,7 @@ const GRID = {
 } as const;
 
 /** Rows of pictures at their own shape: each takes width in proportion, so a row lines up without cropping. */
-function ImageGrid({ images, onOpen, layout }: { images: SavedImage[]; onOpen: OpenImages; layout: keyof typeof GRID }) {
+function ImageGrid({ images, onOpen, layout }: { images: SavedImage[]; onOpen: OnOpenImage; layout: keyof typeof GRID }) {
   const strip = layout === "strip";
   const locale = useLocale();
   return (
@@ -149,12 +130,16 @@ function LoadError() {
   );
 }
 
-function ImageResults({ images, place, onPlace, onOpen }: { images: SavedImage[]; place: string; onPlace: (value: string) => void; onOpen: OpenImages }) {
+function ImageResults({ images, place, onPlace, onOpen }: { images: SavedImage[]; place: string; onPlace: (value: string) => void; onOpen: OnOpenImage }) {
+  const { projects } = useStore();
   if (images.length === 0) return <EmptyImages />;
+  const used = new Set(images.map(placeOf));
+  const boards = [...projects.values()].filter(({ id }) => used.has(String(id)) && (place === ALL || place === String(id)));
   return (
     <ImagesBrowser
       key={place} images={images.filter((image) => place === ALL || placeOf(image) === place)} onOpen={onOpen}
       filter={<PlaceFilter place={place} onPlace={onPlace} images={images} />}
+      action={boards.length > 0 && <CanvasButton projects={boards} images={images} />}
     />
   );
 }
