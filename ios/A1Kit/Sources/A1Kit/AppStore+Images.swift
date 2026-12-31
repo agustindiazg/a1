@@ -8,10 +8,15 @@ extension AppStore {
   public func reloadImages() {
     imagesLoad?.cancel()
     imagesFresh = false
+    let asked = boardMoves.asked()
     imagesLoad = Task {
       do {
-        let fresh = try await api.images()
+        var fresh = try await api.images()
         guard !Task.isCancelled else { return }
+        let shown = Dictionary((images ?? []).map { ($0.id, $0) }) { $1 }
+        for i in fresh.indices where boardMoves.keeps(fresh[i].id, since: asked) {
+          if let now = shown[fresh[i].id], now.projectId == fresh[i].projectId { fresh[i].board = now.board }
+        }
         images = fresh
         imagesFailed = false
         imagesFresh = true
@@ -113,7 +118,10 @@ extension AppStore {
   }
 
   private func replace(_ image: SavedImage) {
-    if let i = images?.firstIndex(where: { $0.id == image.id }) { images?[i] = image }
+    guard let i = images?.firstIndex(where: { $0.id == image.id }), let now = images?[i] else { return }
+    var image = image
+    if now.projectId == image.projectId { image.board = now.board } // it may have moved on the Canvas meanwhile
+    images?[i] = image
   }
 
   /// Puts an image in its place: newest first, like the server's list.

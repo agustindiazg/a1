@@ -159,6 +159,36 @@ private func properties(_ data: Data) -> [CFString: Any] {
     #expect(store.images == nil)
   }
 
+  @Test func movesOnTheCanvasReachTheOtherDevice() async throws {
+    let one = AppStore(api: APIClient(baseURL: base, configuration: .ephemeral))
+    let name = "img_\(UUID().uuidString.prefix(8).lowercased())"
+    try await one.signup(username: name, password: "correct horse")
+    let project = try #require(await one.createProject(name: "Casa"))
+    let first = try await one.addImage(try #require(PreparedImage(picture(400, 200))), caption: "A", projectId: project.id)
+    let second = try await one.addImage(try #require(PreparedImage(picture(400, 200))), caption: "B", projectId: project.id)
+    #expect(first.board != nil && first.board != second.board)
+
+    let two = AppStore(api: APIClient(baseURL: base, configuration: .ephemeral))
+    try await two.login(username: name, password: "correct horse")
+    try await until("the other device's images") { two.images?.count == 2 && two.isUpToDate }
+
+    let moving = one.moveOnBoard(project.id, [BoardMove(id: first.id, x: 700, y: -80)])
+    #expect(one.image(first.id)?.board?.x == 700)
+    let answer = try #require(await moving.value)
+    try await until("the move") { two.image(first.id)?.position == answer.first }
+    #expect(one.image(first.id)?.position == answer.first)
+    #expect(one.image(second.id)?.board == second.board)
+
+    let tidied = try #require(await one.tidyBoard(project.id).value)
+    #expect(Set(tidied.map(\.id)) == [first.id, second.id])
+    try await until("the tidy board") { Set(two.images(in: project.id).map(\.position)) == Set(tidied) }
+
+    // What the server refuses goes back.
+    let place = one.image(first.id)?.board
+    #expect(await one.moveOnBoard(project.id, [BoardMove(id: first.id, x: 9_000_000, y: 0)]).value == nil)
+    #expect(one.image(first.id)?.board == place)
+  }
+
   /// The Share extension's client sends its cookie by hand: it must reach A1 and never the storage.
   @Test func theShareExtensionUploads() async throws {
     let config = URLSessionConfiguration.ephemeral

@@ -640,6 +640,101 @@ final class A1UITests: XCTestCase {
     shot("gallery-\(layout)-05-closed")
   }
 
+  /// iPhone and iPad: a project's Canvas keeps images where a finger leaves them, and shows what others move.
+  func testProjectCanvas() async throws {
+    var laptop: URLSession?
+    var projectId = 0
+    try await signInWithTasks([["title": "Pintar"]], images: ["Uno", "Dos", "Tres", "Cuatro", "Cinco", "Seis"], prefix: "canvas") {
+      (laptop, projectId) = ($0, $1)
+    }
+    func places() async throws -> [String: CGPoint] {
+      let (data, _) = try await laptop!.data(from: server.appending(path: "/api/images"))
+      let images = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
+      return Dictionary(uniqueKeysWithValues: images.map {
+        let board = $0["board"] as! [String: Double]
+        return ($0["caption"] as! String, CGPoint(x: board["x"]!, y: board["y"]!))
+      })
+    }
+    func eventually(_ what: String, _ done: ([String: CGPoint]) -> Bool) async throws {
+      for _ in 0..<20 {
+        if done(try await places()) { return }
+        try await Task.sleep(for: .milliseconds(250))
+      }
+      shot("FAIL-canvas-\(what)")
+      XCTFail(what)
+    }
+    let tile = { (caption: String) in
+      self.app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'canvas.image.' AND label == %@", caption)).firstMatch
+    }
+    let layout = UIDevice.current.userInterfaceIdiom == .pad ? "pad" : "phone"
+    try await openMyTasks()
+    waitFor(app.buttons["projectView.images"])
+    app.buttons["projectView.images"].tap()
+    waitFor(image("Uno"))
+    try await Task.sleep(for: .seconds(1))
+    shot("canvas-\(layout)-01-grid")
+    app.buttons["Canvas"].firstMatch.tap()
+    waitFor(tile("Seis"))
+    try await Task.sleep(for: .seconds(1))
+    shot("canvas-\(layout)-02-open")
+    let before = try await places()
+
+    // A finger that doesn't wait moves the board, not the images. To the right too: that isn't "back".
+    let start = tile("Seis").frame
+    let from = tile("Seis").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    from.press(forDuration: 0, thenDragTo: from.withOffset(CGVector(dx: 60, dy: 90)), withVelocity: .slow, thenHoldForDuration: 0.3)
+    try await Task.sleep(for: .seconds(1))
+    XCTAssertGreaterThan(tile("Seis").frame.minX, start.minX + 30)
+    XCTAssertGreaterThan(tile("Seis").frame.minY, start.minY + 60)
+    let unmoved = try await places()
+    XCTAssertEqual(unmoved, before)
+
+    // Holding it picks it up, and it stays where it's dropped.
+    let held = tile("Seis").frame
+    let grip = tile("Seis").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    grip.press(forDuration: 0.6, thenDragTo: grip.withOffset(CGVector(dx: 50, dy: 200)), withVelocity: .slow, thenHoldForDuration: 0.3)
+    try await eventually("moved") { $0["Seis"] != before["Seis"] }
+    XCTAssertEqual(tile("Seis").frame.minX, held.minX + 50, accuracy: 8)
+    XCTAssertEqual(tile("Seis").frame.minY, held.minY + 200, accuracy: 8)
+    let moved = try await places()
+    XCTAssertEqual(moved["Uno"], before["Uno"])
+    shot("canvas-\(layout)-03-moved")
+
+    app.buttons["Deshacer"].firstMatch.tap()
+    try await eventually("undone") { $0 == before }
+    app.buttons["Rehacer"].firstMatch.tap()
+    try await eventually("redone") { $0 == moved }
+
+    app.pinch(withScale: 1.6, velocity: 1)
+    try await Task.sleep(for: .seconds(1))
+    shot("canvas-\(layout)-04-zoomed")
+    app.buttons["Ver todo"].firstMatch.tap()
+    try await Task.sleep(for: .seconds(1))
+
+    // Someone else tidies up.
+    let there = tile("Seis").frame
+    try await post(laptop!, "/api/image-board/arrange", ["projectId": projectId])
+    for _ in 0..<20 where tile("Seis").frame == there { try await Task.sleep(for: .milliseconds(200)) }
+    XCTAssertNotEqual(tile("Seis").frame, there)
+    try await Task.sleep(for: .seconds(1))
+    shot("canvas-\(layout)-05-tidy")
+
+    tile("Dos").tap()
+    waitFor(app.buttons["image.details"])
+    try await Task.sleep(for: .seconds(1))
+    shot("canvas-\(layout)-06-viewer")
+    app.buttons["Cerrar"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["image.details"].waitForNonExistence(timeout: 5))
+    waitFor(tile("Dos"))
+    // It opens in the view it was left in.
+    app.buttons["projectView.tasks"].tap()
+    waitFor(row("Pintar"))
+    app.buttons["projectView.images"].tap()
+    waitFor(tile("Dos"))
+    app.buttons["Grilla"].firstMatch.tap()
+    waitFor(image("Dos"))
+  }
+
   /// Opens "My tasks" from Inicio (or the sidebar) right after signing in.
   func openMyTasks() async throws {
     let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")

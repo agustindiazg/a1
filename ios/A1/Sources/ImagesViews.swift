@@ -14,6 +14,12 @@ struct ImagesListView: View {
   @Environment(Nav.self) private var nav
   @State private var query = ""
   @State private var filter = Filter.all
+  @State private var mode = ImagesMode.grid
+
+  /// The one place it shows, which has a Canvas.
+  private var place: ProjectID?? {
+    if case let .place(id) = filter { .some(id) } else { nil }
+  }
 
   /// Projects with images, in your order.
   private var projects: [TaskProject] {
@@ -30,6 +36,46 @@ struct ImagesListView: View {
   }
 
   var body: some View {
+    Group {
+      if let place, mode == .canvas, !store.images(in: place).isEmpty {
+        canvas(place)
+      } else {
+        page
+      }
+    }
+    .refreshable { store.reloadImages() }
+    .toolbar { toolbar }
+    // The filtered project was deleted, or its last image moved.
+    .onChange(of: store.visibleImages) { _, images in
+      if case let .place(id) = filter, !images.contains(where: { $0.projectId == id }) { filter = .all }
+    }
+    .onChange(of: filter) { mode = place.map(ImagesMode.saved) ?? .grid }
+    .onChange(of: mode) { _, mode in if let place { mode.save(for: place) } }
+  }
+
+  private func canvas(_ place: ProjectID?) -> some View {
+    let title = place.flatMap { store.projects[$0]?.displayName } ?? "Privadas"
+    let needle = query.trimmingCharacters(in: .whitespaces)
+    return VStack(spacing: 0) {
+      HStack {
+        ImagesModePicker(mode: $mode)
+        #if os(macOS)
+        MacFilterField(text: $query, prompt: "Buscar imágenes")
+        #endif
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 8)
+      ImageCanvasView(place: place, matches: needle.isEmpty ? nil : Set(shown.map(\.id))).id(place)
+    }
+    .background(Color.a1SurfaceBackground)
+    .navigationTitle(title)
+    .inlineNavigationTitle()
+    #if os(iOS)
+    .a1Searchable(text: $query, prompt: "Buscar imágenes")
+    #endif
+  }
+
+  private var page: some View {
     Group {
       #if os(macOS)
       MacPage("Imágenes", count: store.visibleImages.count) {
@@ -49,38 +95,34 @@ struct ImagesListView: View {
       .a1Searchable(text: $query, prompt: "Buscar imágenes")
       #endif
     }
-    .refreshable { store.reloadImages() }
-    .toolbar {
-      ToolbarItem(placement: .a1Trailing) {
-        Menu {
-          Picker("Mostrar", selection: $filter) {
-            Label("Todas", systemImage: "photo.on.rectangle").tag(Filter.all)
-            Label("Privadas", systemImage: "lock").tag(Filter.place(nil))
-            ForEach(projects) { Text($0.displayName).tag(Filter.place($0.id)) }
-          }
-          .pickerStyle(.inline)
-        } label: {
-          Image(systemName: filter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+  }
+
+  @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+    ToolbarItem(placement: .a1Trailing) {
+      Menu {
+        Picker("Mostrar", selection: $filter) {
+          Label("Todas", systemImage: "photo.on.rectangle").tag(Filter.all)
+          Label("Privadas", systemImage: "lock").tag(Filter.place(nil))
+          ForEach(projects) { Text($0.displayName).tag(Filter.place($0.id)) }
         }
-        .menuIndicator(.hidden)
-        .help("Filtrar")
-        .accessibilityLabel("Filtrar")
-        .accessibilityIdentifier("images.filter")
+        .pickerStyle(.inline)
+      } label: {
+        Image(systemName: filter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
       }
-      // iPad/Mac, or pushed on Inicio when Imágenes isn't in the dock: the dock's main action makes tasks there.
-      if nav.split || !nav.dockTabs.contains(.images) {
-        ToolbarSpacer(.fixed, placement: .a1Trailing)
-        ToolbarItem(placement: .a1Trailing) {
-          Button(action: add) { Image(systemName: "plus") }
-            .a1PrimaryAction()
-            .help("Nueva imagen")
-            .accessibilityLabel("Nueva imagen")
-        }
-      }
+      .menuIndicator(.hidden)
+      .help("Filtrar")
+      .accessibilityLabel("Filtrar")
+      .accessibilityIdentifier("images.filter")
     }
-    // The filtered project was deleted, or its last image moved.
-    .onChange(of: store.visibleImages) { _, images in
-      if case let .place(id) = filter, !images.contains(where: { $0.projectId == id }) { filter = .all }
+    // iPad/Mac, or pushed on Inicio when Imágenes isn't in the dock: the dock's main action makes tasks there.
+    if nav.split || !nav.dockTabs.contains(.images) {
+      ToolbarSpacer(.fixed, placement: .a1Trailing)
+      ToolbarItem(placement: .a1Trailing) {
+        Button(action: add) { Image(systemName: "plus") }
+          .a1PrimaryAction()
+          .help("Nueva imagen")
+          .accessibilityLabel("Nueva imagen")
+      }
     }
   }
 
@@ -91,7 +133,10 @@ struct ImagesListView: View {
 
   @ViewBuilder private var content: some View {
     if !shown.isEmpty {
-      ImageGrid(images: shown)
+      VStack(spacing: 12) {
+        if place != nil { ImagesModePicker(mode: $mode) }
+        ImageGrid(images: shown)
+      }
     } else {
       #if os(macOS)
       emptyState.frame(maxWidth: .infinity).padding(.vertical, 64)
@@ -233,7 +278,7 @@ struct ImageButton<Content: View>: View {
   }
 }
 
-private struct ZoomSource: ViewModifier {
+struct ZoomSource: ViewModifier {
   let id: ImageTileID
   let namespace: Namespace.ID?
 

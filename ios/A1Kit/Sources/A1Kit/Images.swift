@@ -19,6 +19,8 @@ public struct SavedImage: Codable, Hashable, Sendable, Identifiable {
   public var height: Int
   /// Nil from a server from before thumbnails.
   public var hasThumbnail: Bool?
+  /// Its place on the Canvas. Nil from a server from before it.
+  public var board: BoardPlace?
   public var createdAt: Double
 
   public static let captionMax = 500

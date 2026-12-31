@@ -16,6 +16,9 @@ struct ProjectDetailView: View {
   /// This project shown as a calendar instead of a list (iPhone and iPad). Saved on this device: the view is the person's choice.
   @AppStorage private var asCalendar: Bool
 
+  /// Its images as a grid or on their Canvas.
+  @State private var imagesMode: ImagesMode
+
   @State private var filter: UserID?
   /// Keep the color sheet on the screen even when the title row scrolls away.
   @State private var coloringTags = false
@@ -44,6 +47,7 @@ struct ProjectDetailView: View {
 
   init(projectId: ProjectID) {
     self.projectId = projectId
+    _imagesMode = State(initialValue: .saved(for: projectId))
     _savedView = AppStorage(wrappedValue: "", "a1.projectView.\(projectId)")
     _asCalendar = AppStorage(wrappedValue: false, "a1.projectCalendar.\(projectId)")
   }
@@ -145,17 +149,24 @@ struct ProjectDetailView: View {
     let chips = views.isEmpty ? nil : ProjectViewChips(views: views, current: view, inset: pageInset, choose: choose)
     let tasksOnly = kinds == [.tasks] && store.links != nil && store.images != nil && filter == nil && tagKey == nil
 
+    let onCanvas = view == .images && !listing && tagKey == nil && imagesMode == .canvas && !store.images(in: projectId).isEmpty
+
     return Group {
-      #if os(macOS)
-      macContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tagMenu: tagMenu, activeTag: activeTag, canReorder: canReorder, view: listing ? .tasks : view, chips: chips, isEmpty: kinds.isEmpty, tasksOnly: tasksOnly)
-      #else
-      if listing && asCalendar {
-        PlanCalendarView(projectId: projectId, include: matches, tagMenu: tagMenu, chips: chips)
+      if onCanvas {
+        canvasContent(chips: chips)
       } else {
-        iosContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tagMenu: tagMenu, activeTag: activeTag, canReorder: canReorder, view: listing ? .tasks : view, chips: chips, isEmpty: kinds.isEmpty, tasksOnly: tasksOnly)
+        #if os(macOS)
+        macContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tagMenu: tagMenu, activeTag: activeTag, canReorder: canReorder, view: listing ? .tasks : view, chips: chips, isEmpty: kinds.isEmpty, tasksOnly: tasksOnly)
+        #else
+        if listing && asCalendar {
+          PlanCalendarView(projectId: projectId, include: matches, tagMenu: tagMenu, chips: chips)
+        } else {
+          iosContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tagMenu: tagMenu, activeTag: activeTag, canReorder: canReorder, view: listing ? .tasks : view, chips: chips, isEmpty: kinds.isEmpty, tasksOnly: tasksOnly)
+        }
+        #endif
       }
-      #endif
     }
+    .onChange(of: imagesMode) { _, mode in mode.save(for: projectId) }
     .task(id: expiry) {
       guard let expiry else { return }
       let delay = max(0, expiry / 1000 - Date.now.timeIntervalSince1970)
@@ -167,11 +178,11 @@ struct ProjectDetailView: View {
     .animation(.default, value: open.map(\.id))
     .animation(.default, value: done.map(\.id))
     #if os(macOS)
-    .navigationTitle("")
+    .navigationTitle(onCanvas ? project.displayName : "")
     #else
     // The big title is the editable header; the bar shows the name once it scrolls away.
     // The calendar shows the name big above the month, so the bar stays empty there.
-    .navigationTitle(headerScrolledAway && !(listing && asCalendar) ? project.displayName : "")
+    .navigationTitle(onCanvas || headerScrolledAway && !(listing && asCalendar) ? project.displayName : "")
     .navigationBarTitleDisplayMode(.inline)
     #endif
     .toolbar {
@@ -254,6 +265,22 @@ struct ProjectDetailView: View {
     .onChange(of: completedOpen) { _, open in
       UserDefaults.standard.set(open, forKey: "a1.completedOpen.\(projectId)")
     }
+  }
+
+  /// Its images' Canvas takes the page, up to the edges; the bar shows the project's name.
+  private func canvasContent(chips: ProjectViewChips?) -> some View {
+    VStack(spacing: 0) {
+      VStack(alignment: .leading, spacing: 8) {
+        chips
+        ImagesModePicker(mode: $imagesMode).padding(.horizontal, pageInset)
+      }
+      #if os(macOS)
+      .padding(.horizontal, 20)
+      #endif
+      .padding(.vertical, 8)
+      ImageCanvasView(place: projectId).id(projectId)
+    }
+    .background(Color.a1SurfaceBackground)
   }
 
   #if os(macOS)
@@ -352,6 +379,7 @@ struct ProjectDetailView: View {
 
         chips
 
+        if view == .images && tagKey == nil { ImagesModePicker(mode: $imagesMode) }
         if view != .tasks {
           ProjectMuralView(projectId: projectId, view: view, tagKey: tagKey) { choose(.tasks) }
         } else {
@@ -535,6 +563,9 @@ struct ProjectDetailView: View {
         ScrollView {
           VStack(spacing: 0) {
             header
+            if view == .images && tagKey == nil {
+              ImagesModePicker(mode: $imagesMode).padding(.horizontal, pageInset).padding(.bottom, 10)
+            }
             ProjectMuralView(projectId: projectId, view: view, tagKey: tagKey) { choose(.tasks) }
               .padding(.horizontal, pageInset)
               .padding(.top, 4)

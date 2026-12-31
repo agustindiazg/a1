@@ -282,6 +282,11 @@
         "request": null,
         "response": [
           {
+            "board": {
+              "x": "number",
+              "y": "number",
+              "z": "number"
+            },
             "bytes": "number",
             "caption": "string",
             "contentType": "string",
@@ -824,6 +829,11 @@
           "caption": "null"
         },
         "response": {
+          "board": {
+            "x": "number",
+            "y": "number",
+            "z": "number"
+          },
           "bytes": "number",
           "caption": "null",
           "contentType": "string",
@@ -844,6 +854,11 @@
           "projectId": "null"
         },
         "response": {
+          "board": {
+            "x": "number",
+            "y": "number",
+            "z": "number"
+          },
           "bytes": "number",
           "caption": "null",
           "contentType": "string",
@@ -1510,6 +1525,51 @@
         }
       }
     ],
+    "POST /api/image-board/arrange": [
+      {
+        "status": 200,
+        "request": {
+          "projectId": "number"
+        },
+        "response": {
+          "positions": [
+            {
+              "id": "number",
+              "x": "number",
+              "y": "number",
+              "z": "number"
+            }
+          ],
+          "projectId": "number"
+        }
+      }
+    ],
+    "POST /api/image-board/move": [
+      {
+        "status": 200,
+        "request": {
+          "images": [
+            {
+              "id": "number",
+              "x": "number",
+              "y": "number"
+            }
+          ],
+          "projectId": "number"
+        },
+        "response": {
+          "positions": [
+            {
+              "id": "number",
+              "x": "number",
+              "y": "number",
+              "z": "number"
+            }
+          ],
+          "projectId": "number"
+        }
+      }
+    ],
     "POST /api/images": [
       {
         "status": 201,
@@ -1527,6 +1587,11 @@
         },
         "response": {
           "image": {
+            "board": {
+              "x": "number",
+              "y": "number",
+              "z": "number"
+            },
             "bytes": "number",
             "caption": "string",
             "contentType": "string",
@@ -1572,6 +1637,11 @@
         },
         "response": {
           "image": {
+            "board": {
+              "x": "number",
+              "y": "number",
+              "z": "number"
+            },
             "bytes": "number",
             "caption": "null",
             "contentType": "string",
@@ -1604,6 +1674,11 @@
         "status": 200,
         "request": null,
         "response": {
+          "board": {
+            "x": "number",
+            "y": "number",
+            "z": "number"
+          },
           "bytes": "number",
           "caption": "string",
           "contentType": "string",
@@ -1624,6 +1699,11 @@
         "status": 200,
         "request": null,
         "response": {
+          "board": {
+            "x": "number",
+            "y": "number",
+            "z": "number"
+          },
           "bytes": "number",
           "caption": "null",
           "contentType": "string",
@@ -2737,6 +2817,17 @@
     ]
   },
   "events": {
+    "image-board": {
+      "positions": [
+        {
+          "id": "number",
+          "x": "number",
+          "y": "number",
+          "z": "number"
+        }
+      ],
+      "projectId": "number"
+    },
     "images-changed": {},
     "links-changed": {},
     "me": {
