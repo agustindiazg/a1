@@ -192,3 +192,37 @@ private func properties(_ data: Data) -> [CFString: Any] {
     #expect(show(1, []) == ([], nil))
   }
 }
+
+@MainActor @Suite struct ImageDraftTests {
+  @Test func aPictureThatCantBeReadKeepsTheOneChosenBefore() throws {
+    let draft = ImageDraft()
+    let good = try #require(PreparedImage(picture(300, 200)))
+    draft.show(good, choice: draft.startPreparing())
+    draft.show(nil, choice: draft.startPreparing())
+    #expect(draft.prepared == good)
+    #expect(draft.thumbnail != nil)
+    #expect(draft.error != nil)
+    #expect(!draft.preparing)
+  }
+
+  @Test func onlyTheLastPictureChosenShows() throws {
+    let draft = ImageDraft()
+    let slow = try #require(PreparedImage(picture(300, 200))), last = try #require(PreparedImage(picture(200, 300)))
+    let first = draft.startPreparing(), second = draft.startPreparing()
+    draft.show(last, choice: second)
+    draft.show(slow, choice: first)
+    #expect(draft.prepared == last)
+  }
+
+  @Test func takingThePictureOutKeepsTheNote() throws {
+    let draft = ImageDraft()
+    draft.caption = "Cascada"
+    draft.show(PreparedImage(picture(300, 200)), choice: draft.startPreparing())
+    let late = draft.startPreparing()
+    draft.removeImage()
+    draft.show(PreparedImage(picture(300, 200)), choice: late)
+    #expect(draft.prepared == nil)
+    #expect(draft.thumbnail == nil)
+    #expect(draft.caption == "Cascada")
+  }
+}

@@ -33,6 +33,7 @@ struct CaptureSheet: View {
   @State private var repeatChoice = "none"
   @State private var assignee: UserID?
   @State private var tags: [String] = []
+  @State private var imageDraft = ImageDraft()
   @State private var linkURL = ""
   @State private var linkProjectId: ProjectID?
   @State private var linkTags: [String] = []
@@ -58,7 +59,7 @@ struct CaptureSheet: View {
   var body: some View {
     Group {
       if kind == .image {
-        NewImageSheet(initialProjectId: here, kind: $kind)
+        NewImageSheet(initialProjectId: here, kind: $kind, shared: imageDraft)
       } else {
         form
       }
@@ -87,16 +88,7 @@ struct CaptureSheet: View {
 
     return NavigationStack {
       Form {
-        #if os(macOS)
-        Section {
-          // In a stack so the form doesn't keep an empty label column to its left.
-          HStack {
-            Spacer(minLength: 0)
-            CaptureKindPicker(kind: $kind).labelsHidden()
-            Spacer(minLength: 0)
-          }
-        }
-        #endif
+        CaptureKindSection(kind: $kind)
 
         #if os(iOS)
         if imageCopied { copiedImageSection }
@@ -215,6 +207,7 @@ struct CaptureSheet: View {
           #endif
         }
       }
+      .captureFormSpacing()
       .a1SheetFrame(minWidth: 460, minHeight: kind == .task && moreExpanded ? 600 : 420)
       .navigationTitle(kind == .task ? "Nueva tarea" : kind == .note ? "Nueva nota" : "Nuevo link")
       .inlineNavigationTitle()
@@ -223,9 +216,6 @@ struct CaptureSheet: View {
           Button(role: .cancel) { dismiss() } label: { SheetButtonLabel("Cancelar", systemImage: "xmark") }
             .accessibilityLabel("Cancelar")
         }
-        #if os(iOS)
-        ToolbarItem(placement: .principal) { CaptureKindPicker(kind: $kind) }
-        #endif
         ToolbarItem(placement: .confirmationAction) {
           Button(role: .confirm) {
             switch kind {
@@ -549,12 +539,42 @@ struct CaptureSheet: View {
   }
 }
 
-/// "Tarea | Nota | Link | Imagen": in the top bar on iPhone and iPad (like Calendar's "Evento | Recordatorio"),
-/// first in the form on Mac.
-struct CaptureKindPicker: View {
+extension View {
+  /// Less air above and between the sections on iPhone and iPad, so the selector's row doesn't push the fields
+  /// under the keyboard.
+  @ViewBuilder func captureFormSpacing() -> some View {
+    #if os(iOS)
+    contentMargins(.top, 8, for: .scrollContent).listSectionSpacing(16)
+    #else
+    self
+    #endif
+  }
+}
+
+/// "Tarea | Nota | Link | Imagen", first in the form. On iPhone and iPad it takes the whole width: between the
+/// top bar's two buttons there isn't room for four labels.
+struct CaptureKindSection: View {
   @Binding var kind: CaptureSheet.Kind
 
   var body: some View {
+    Section {
+      #if os(macOS)
+      // In a stack so the form doesn't keep an empty label column to its left.
+      HStack {
+        Spacer(minLength: 0)
+        picker.frame(width: 250) // roomy segments, not hugging the labels
+        Spacer(minLength: 0)
+      }
+      #else
+      picker
+        .controlSize(.large)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+      #endif
+    }
+  }
+
+  private var picker: some View {
     Picker("Crear", selection: $kind) {
       Text("Tarea").tag(CaptureSheet.Kind.task)
       Text("Nota").tag(CaptureSheet.Kind.note)
@@ -562,7 +582,7 @@ struct CaptureKindPicker: View {
       Text("Imagen").tag(CaptureSheet.Kind.image)
     }
     .pickerStyle(.segmented)
-    .frame(width: 250) // roomy segments, not hugging the labels
+    .labelsHidden()
     .accessibilityIdentifier("capture.kind")
   }
 }
