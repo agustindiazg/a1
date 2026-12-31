@@ -90,19 +90,19 @@ export function registerImageBoardRoutes(board: ImageBoardService): void {
     "POST",
     "/api/image-board/move",
     async (req, res, { user }) => {
-      const body = await readJson(req, BOARD_BODY_MAX);
+      const body = await readJson(req);
       json(res, 200, board.move(user, parseOptionalId(body["projectId"], "projectId"), body["images"]));
     },
-    { scope: "notes:write" },
+    { scope: "notes:write", maxBody: BOARD_BODY_MAX },
   );
 
   route(
     "POST",
     "/api/image-board/arrange",
     async (req, res, { user }) => {
-      const body = await readJson(req, BOARD_BODY_MAX);
+      const body = await readJson(req);
       json(res, 200, board.arrange(user, parseOptionalId(body["projectId"], "projectId"), body["imageIds"]));
     },
-    { scope: "notes:write" },
+    { scope: "notes:write", maxBody: BOARD_BODY_MAX },
   );
 }
