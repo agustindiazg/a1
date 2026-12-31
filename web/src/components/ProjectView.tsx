@@ -1,11 +1,9 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type FocusEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
@@ -33,6 +31,7 @@ import {
   PanelLeftOpenIcon,
   PanelRightIcon,
   PencilIcon,
+  PlusIcon,
   SettingsIcon,
   ShareIcon,
   Trash2Icon,
@@ -47,21 +46,22 @@ import { UserAvatar } from "@/components/ui/user-avatar";
 import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { DueDateDialog } from "@/components/DueDateDialog";
 import { ProjectTitle } from "@/components/ProjectTitle";
-import { AddMenu, EmptyProject } from "@/components/ProjectAdd";
+import { AddMenu, AddMore, EmptyProject } from "@/components/ProjectAdd";
+import { ProjectMural, ProjectViewChips } from "@/components/ProjectMural";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
-import { ProjectImages, useVisibleImages } from "@/components/ImagesView";
-import { ProjectLinks, useVisibleLinks } from "@/components/LinksView";
-import { ProjectNotes } from "@/components/NoteList";
+import { ImageGrid, useImageViewer, useVisibleImages } from "@/components/ImagesView";
+import { useVisibleLinks } from "@/components/LinksView";
 import { CoverIcon, PageCover } from "@/components/PageCover";
-import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
 import { TagFilterBanner } from "@/components/TagField";
 import { matchesTag, tagKey, uniqueTags } from "../../../shared/tags.ts";
 import { TaskComposer } from "@/components/TaskComposer";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, todayIso } from "@/lib/dates";
+import { useFocusFixup } from "@/lib/focus-fixup";
 import { t, tf, useLocale } from "@/lib/i18n";
+import { parseProjectView, projectViews, shownView, type ProjectKind, type ProjectViewName } from "@/lib/project-mural";
 import { projectColorVar } from "@/lib/project-style";
 import { useCanSplitDetail, useIsMobile } from "@/lib/media";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
@@ -90,7 +90,7 @@ function positionForInsert(orderedDesc: Task[], draggedId: number, insertIndex: 
 }
 
 export function ProjectView({ project, onOpenProjects }: { project: Project; onOpenProjects: () => void }) {
-  const { projects, tasks, notes, user, onlineUsers, flashing, settling, density, status, pendingOps, selectedTaskId, quickActions } = useStore();
+  const { projects, tasks, notes, user, onlineUsers, flashing, settling, density, status, pendingOps, selectedTaskId, quickActions, revealTaskId } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
   const canSplit = useCanSplitDetail(sidebarCollapsed);
@@ -99,7 +99,8 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   const shared = project.members.length > 1;
   const compact = density === "compact";
   const isMobile = useIsMobile();
-  const hasTasks = useMemo(() => [...tasks.values()].some((task) => task.projectId === project.id), [tasks, project.id]);
+  const projectTasks = useMemo(() => [...tasks.values()].filter((task) => task.projectId === project.id), [tasks, project.id]);
+  const hasTasks = projectTasks.length > 0;
 
   const sortKey = `projectSort:${project.id}`;
   const [sortMode, setSortMode] = useState<ProjectSortMode>(() => {
@@ -113,19 +114,48 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
     if (isMobile) setAssigneeFilter(null); // the phone's form doesn't assign it to the person filtered by
     actions.setCaptureOpen(true);
   }, [isMobile]);
-  const { links, failed: linksFailed } = useVisibleLinks();
-  const { images, failed: imagesFailed } = useVisibleImages();
+  const { links, failed: linksFailed, fresh: linksFresh } = useVisibleLinks();
+  const { images, failed: imagesFailed, fresh: imagesFresh } = useVisibleImages();
   const projectLinks = useMemo(() => (links ?? []).filter((link) => link.projectId === project.id), [links, project.id]);
   const projectNotes = useMemo(() => [...notes.values()].filter((note) => note.projectId === project.id), [notes, project.id]);
+  const projectImages = useMemo(() => (images ?? []).filter((image) => image.projectId === project.id), [images, project.id]);
+  const { viewer, onOpen: openImage } = useImageViewer(images);
   const filterTags = useMemo(() => uniqueTags([
-    ...[...tasks.values()].filter((task) => task.projectId === project.id).flatMap((task) => task.tags ?? []),
+    ...projectTasks.flatMap((task) => task.tags ?? []),
     ...projectNotes.flatMap((note) => note.tags ?? []),
     ...projectLinks.flatMap((link) => link.tags ?? []),
-  ]).sort((a, b) => a.localeCompare(b, locale)), [tasks, projectNotes, projectLinks, project.id, locale]);
+  ]).sort((a, b) => a.localeCompare(b, locale)), [projectTasks, projectNotes, projectLinks, locale]);
   // Links and images load on their own: don't call the project empty before they arrive.
   const isEmpty =
-    !hasTasks && projectNotes.length === 0 && projectLinks.length === 0 && (links !== null || linksFailed) &&
-    (images !== null || imagesFailed) && !images?.some((image) => image.projectId === project.id);
+    !hasTasks && projectNotes.length === 0 && projectLinks.length === 0 && projectImages.length === 0 &&
+    (links !== null || linksFailed) && (images !== null || imagesFailed);
+
+  // The view: the one last chosen here (on this device), or for a moment the list, to show some of its tasks.
+  const viewKey = `projectView:${project.id}`;
+  const [savedView, setSavedView] = useState(() => parseProjectView(storageGet(viewKey)));
+  const [showingTasks, setShowingTasks] = useState(false);
+  const revealing = revealTaskId !== null && tasks.get(revealTaskId)?.projectId === project.id;
+  if (revealing && !showingTasks) setShowingTasks(true);
+  useEffect(() => { if (revealing) actions.taskRevealed(); }, [revealing]);
+  const kinds = new Set<ProjectKind>();
+  if (hasTasks) kinds.add("tasks");
+  if (projectImages.length > 0 || (savedView === "images" && images === null && !imagesFailed)) kinds.add("images");
+  if (projectNotes.length > 0) kinds.add("notes");
+  if (projectLinks.length > 0 || (savedView === "links" && links === null && !linksFailed)) kinds.add("links");
+  const activeFilter = assigneeFilter !== null && project.members.some((m) => m.id === assigneeFilter) ? assigneeFilter : null;
+  // A person's tasks are in the list, until the filter is cleared.
+  const listed = showingTasks || activeFilter !== null;
+  const view = shownView(listed ? "tasks" : savedView, kinds);
+  // Once everything is up to date, the first one is kept too: a list of tasks doesn't turn into a mural when it gets its first note.
+  if (savedView === null && !listed && status === "live" && linksFresh && imagesFresh && kinds.size > 0) setSavedView(view);
+  useEffect(() => { if (savedView !== null) storageSet(viewKey, savedView); }, [viewKey, savedView]);
+
+  function changeView(next: ProjectViewName) {
+    setSavedView(next);
+    setShowingTasks(false);
+    if (next !== "tasks") setAssigneeFilter(null);
+  }
+
   const activeTag = tagFilter !== null && filterTags.some((tag) => tagKey(tag) === tagFilter) ? tagFilter : null;
   const shownNotes = projectNotes.filter((note) => matchesTag(note, activeTag));
   const shownLinks = projectLinks.filter((link) => matchesTag(link, activeTag));
@@ -158,9 +188,6 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   useEffect(() => {
     void actions.markProjectSeen(project.id);
   }, [project.id]);
-
-  // Clear assignee filter if the filtered member leaves the project.
-  const activeFilter = assigneeFilter !== null && project.members.some((m) => m.id === assigneeFilter) ? assigneeFilter : null;
 
   // Keyboard shortcut: `n` or `c` opens the new-task form when not typing.
   useEffect(() => {
@@ -201,6 +228,15 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
       done: mine.filter((task) => !isOpen(task)).sort(byPos),
     };
   }, [tasks, settling, project.id, activeFilter, sortMode]);
+
+  const shownTasks = all.filter((task) => matchesTag(task, activeTag));
+  const nothingTagged = activeTag !== null && {
+    all: !shownTasks.length && !shownNotes.length && !shownLinks.length,
+    tasks: !shownTasks.length,
+    images: true, // they have no tags
+    notes: !shownNotes.length,
+    links: !shownLinks.length,
+  }[view];
 
   const now = Date.now();
   const keepInline = mode === "inline" && !expanded;
@@ -403,6 +439,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
             aria-pressed={selected}
             aria-label={label}
             title={`${name} (@${m.username})${online ? ` · ${t("people.online", locale)}` : ""}`}
+            disabled={!hasTasks}
             onClick={() => setAssigneeFilter((cur) => (cur === m.id ? null : m.id))}
             className={cn(
               "relative rounded-full transition-transform outline-none hover:z-10 hover:scale-105 active:scale-95 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring",
@@ -464,9 +501,9 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         </button>
 
         <div className="ios-glass-cluster liquid-glass">
-          {(hasTasks || filterTags.length > 0) && (
+          {(view === "tasks" || filterTags.length > 0) && (
             <SortMenu
-              value={sortMode} onChange={changeSortMode} iconOnly triggerClassName="ios-glass-icon-btn" tagsOnly={!hasTasks}
+              value={sortMode} onChange={changeSortMode} iconOnly triggerClassName="ios-glass-icon-btn" tagsOnly={view !== "tasks"}
               tags={filterTags} activeTag={activeTag} onTagChange={setTagFilter} tagPlace={project.id}
             />
           )}
@@ -508,9 +545,9 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
 
           {/* Desktop-only header controls */}
           <div className="hidden items-center gap-2 md:flex">
-            {(hasTasks || filterTags.length > 0) && (
+            {(view === "tasks" || filterTags.length > 0) && (
               <SortMenu
-                value={sortMode} onChange={changeSortMode} tagsOnly={!hasTasks}
+                value={sortMode} onChange={changeSortMode} tagsOnly={view !== "tasks"}
                 tags={filterTags} activeTag={activeTag} onTagChange={setTagFilter} tagPlace={project.id}
               />
             )}
@@ -577,29 +614,39 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
 
       <TagFilterBanner tags={filterTags} active={activeTag} onClear={() => setTagFilter(null)} projectId={project.id} />
 
-      <ProjectNotes projectIds={[project.id]} tag={activeTag} />
-      <ProjectLinks projectIds={[project.id]} tag={activeTag} />
-      {activeTag === null && <ProjectImages projectIds={[project.id]} />}
+      <ProjectViewChips views={projectViews(kinds)} value={view} onChange={changeView} />
 
-      {activeTag !== null ? (
-        <div className="flex flex-col gap-3" {...focusFix}>
-          {all.some((task) => matchesTag(task, activeTag)) ? (
-            <section className="flex flex-col gap-2">
-              <ProjectSectionHeader title={t("project.tasks", locale)} />
-              <TaskCard label={t("project.tasks", locale)}>{all.filter((task) => matchesTag(task, activeTag)).map((task) => renderRow(task))}</TaskCard>
-            </section>
-          ) : !shownNotes.length && !shownLinks.length ? (
-            <p role="status" className="py-6 text-center text-sm text-muted-foreground">{t("tags.empty", locale)}</p>
-          ) : null}
+      {isEmpty ? (
+        <EmptyProject project={project} onTask={startTask} />
+      ) : nothingTagged ? (
+        <p role="status" className="py-6 text-center text-sm text-muted-foreground">{t("tags.empty", locale)}</p>
+      ) : view === "images" ? (
+        <section aria-label={t("nav.images", locale)}><ImageGrid images={projectImages} onOpen={openImage} /></section>
+      ) : view !== "tasks" ? (
+        <div {...focusFix}>
+          <ProjectMural
+            tasks={projectTasks}
+            notes={view === "links" ? [] : shownNotes}
+            links={view === "notes" ? [] : shownLinks}
+            images={view === "all" && activeTag === null ? projectImages : []}
+            taskSummary={view === "all" && shownTasks.length > 0 ? { tasks: shownTasks, onAll: () => changeView("tasks") } : undefined}
+            onOpenImage={(id) => openImage(id, projectImages)}
+          />
         </div>
-      ) : hasTasks ? (
-      <section className="flex flex-col gap-2" aria-label={t("project.tasks", locale)}>
-        <ProjectSectionHeader
-          title={t("project.tasks", locale)}
-          action={{ label: t("task.new", locale), onClick: startTask }}
-        />
+      ) : (
+        <section className="flex flex-col gap-4 md:gap-3" aria-label={t("project.tasks", locale)}>
+          <button
+            type="button" onClick={startTask}
+            className="hidden h-10 items-center gap-2 rounded-lg border bg-[var(--app-canvas)] px-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:flex"
+          >
+            <PlusIcon aria-hidden="true" className="size-4" />
+            {t("task.new", locale)}
+            <kbd aria-hidden="true" className="ml-auto rounded border bg-muted px-1 font-mono text-xs">N</kbd>
+          </button>
           <div className="flex flex-col gap-6" {...focusFix}>
-            {all.length === 0 ? (
+            {activeTag !== null ? (
+              <TaskCard label={t("project.tasks", locale)}>{shownTasks.map((task) => renderRow(task))}</TaskCard>
+            ) : all.length === 0 ? (
               <p className="py-12 text-center text-base font-medium text-foreground">
                 {tf("people.noneAssigned", { name: displayNameOf(activeFilter, t("common.deletedUser", locale)) }, locale)}
               </p>
@@ -624,10 +671,10 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
               </>
             )}
           </div>
-      </section>
-      ) : isEmpty ? (
-        <EmptyProject project={project} onTask={startTask} />
-      ) : null}
+          {kinds.size === 1 && links !== null && images !== null && <AddMore project={project} onTask={startTask} />}
+        </section>
+      )}
+      {viewer}
 
       <Menu
         controller={taskMenu}
@@ -853,40 +900,4 @@ function CompletedSection({
       </CollapsiblePanel>
     </Collapsible>
   );
-}
-
-type FocusedRow = { row: HTMLElement; project: HTMLElement; index: number };
-
-/**
- * When the focused task row leaves the DOM (checked into another section, hidden, removed by
- * someone else), focus the next row, else the previous one, else the project's heading.
- * Spread the returned handlers on the element around the task projects.
- */
-function useFocusFixup() {
-  const focused = useRef<FocusedRow | null>(null);
-
-  useLayoutEffect(() => {
-    const f = focused.current;
-    if (!f || f.row.isConnected) return;
-    focused.current = null;
-    if (document.activeElement && document.activeElement !== document.body) return;
-    const rows = f.project.isConnected ? [...f.project.querySelectorAll<HTMLElement>(":scope > li[data-task-id]")] : [];
-    (rows[f.index] ?? rows[f.index - 1] ?? document.querySelector<HTMLElement>("[data-list-heading]"))?.focus();
-  });
-
-  return {
-    onFocus(e: FocusEvent) {
-      const row = (e.target as HTMLElement).closest<HTMLElement>("li[data-task-id]");
-      const project = row?.parentElement;
-      focused.current = row && project ? { row, project, index: [...project.children].indexOf(row) } : null;
-    },
-    onBlur(e: FocusEvent) {
-      if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget)) return; // onFocus takes over
-      const row = focused.current?.row;
-      // A blur caused by the row's removal keeps the record, so the layout effect can move focus.
-      queueMicrotask(() => {
-        if (row?.isConnected && focused.current?.row === row) focused.current = null;
-      });
-    },
-  };
 }

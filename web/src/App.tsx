@@ -151,7 +151,7 @@ export function App() {
             <div className="app-main-frame flex min-h-0 min-w-0 flex-1 flex-col md:overflow-hidden md:rounded-xl md:border md:border-[var(--app-pane-border)] md:bg-[var(--app-surface)] md:shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
               <main
                 ref={mainRef}
-                className="app-main relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain"
+                className="app-main relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain [scrollbar-gutter:stable]"
               >
                 {view === "join" && joinToken ? (
                   <JoinScreen token={joinToken} />
@@ -182,7 +182,7 @@ export function App() {
                 ) : view === "today" || view === "upcoming" || view === "all" || view === "assigned" ? (
                   <SmartView key={view} mode={view} onOpenProjects={() => actions.selectView("projects")} />
                 ) : project ? (
-                  <ProjectView key={project.id} project={project} onOpenProjects={() => actions.selectView("projects")} />
+                  <ProjectView key={`${user?.id}:${project.id}`} project={project} onOpenProjects={() => actions.selectView("projects")} />
                 ) : (
                   <ProjectsHomeView />
                 )}

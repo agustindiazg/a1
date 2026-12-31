@@ -127,8 +127,8 @@ extension APIClient {
 
   /// The picture itself. The server answers with a signed storage URL, fetched apart so the session cookie
   /// never leaves for the storage host.
-  func imageData(id: ImageID) async throws -> Data {
-    let (data, response) = try await session.data(for: try request("GET", "/api/images/\(id)/file"), delegate: StayOnServer())
+  func pictureData(at path: String) async throws -> Data {
+    let (data, response) = try await session.data(for: try request("GET", path), delegate: StayOnServer())
     guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
     guard http.statusCode == 302 else {
       try Self.check(http, data: data)

@@ -1,15 +1,20 @@
 import Foundation
 
 extension AppStore {
+  /// Until then, a project without links or images may still have them.
+  public var linksAndImagesLoaded: Bool { (links != nil || linksFailed) && (images != nil || imagesFailed) }
+
   /// Reloads `images` (after connecting, and on every `images-changed`). A newer call replaces a running one.
   public func reloadImages() {
     imagesLoad?.cancel()
+    imagesFresh = false
     imagesLoad = Task {
       do {
         let fresh = try await api.images()
         guard !Task.isCancelled else { return }
         images = fresh
         imagesFailed = false
+        imagesFresh = true
         await imageFiles.keep(fresh)
       } catch {
         if !Task.isCancelled, images == nil { imagesFailed = true }

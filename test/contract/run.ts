@@ -68,7 +68,7 @@ async function recordStream(ctx: Ctx, a: Account): Promise<void> {
 export async function runContract(): Promise<Contract> {
   const dir = mkdtempSync(join(tmpdir(), "a1-contract-"));
   const storage = await startFakeStorage();
-  const srv = await startServer(join(dir, "db"), storage.env);
+  const srv = await startServer(join(dir, "db"), { ...storage.env, LINK_PREVIEWS: "local" });
   const ctx: Ctx = { rec: new Recorder(srv.base), base: srv.base, dbPath: join(dir, "db") };
   try {
     await authScenarios(ctx);

@@ -2,8 +2,25 @@ import Foundation
 
 public typealias LinkID = Int
 
+/// The picture on a link's card. Another `id` means another picture.
+public struct LinkPreview: Codable, Hashable, Sendable {
+  public var id: Int
+  public var width: Int
+  public var height: Int
+}
+
+public struct LinkPicture: StoredPicture, Hashable {
+  let linkId: LinkID
+  let preview: LinkPreview
+
+  public var aspectRatio: Double { Double(preview.width) / Double(max(1, preview.height)) }
+  /// Links to the same address share it.
+  public var fileName: String { "\(preview.id)-\(preview.width)x\(preview.height)" }
+  public var path: String { "/api/links/\(linkId)/preview?v=\(preview.id)" }
+}
+
 /// A saved URL (web: SavedLink). Private (`projectId` nil, only its owner sees it) or in a project, where
-/// every member sees it. The server never visits the URL: the title defaults to the host.
+/// every member sees it. The title defaults to the host.
 public struct SavedLink: Codable, Hashable, Sendable, Identifiable {
   public var id: LinkID
   public var projectId: ProjectID?
@@ -19,6 +36,11 @@ public struct SavedLink: Codable, Hashable, Sendable, Identifiable {
   public var createdAt: Double
   /// Optional labels (see `Tags`); nil when the link has none (the server leaves the key out).
   public var tags: [String]? = nil
+  /// nil until the server finds the picture its page offers (seconds after saving), or when there is none.
+  public var preview: LinkPreview? = nil
+
+  /// Its picture, to load from `AppStore.linkPreviews`.
+  public var picture: LinkPicture? { preview.map { LinkPicture(linkId: id, preview: $0) } }
 
   public var host: String? { URL(string: url)?.host() }
 

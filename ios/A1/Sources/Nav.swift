@@ -244,6 +244,8 @@ final class Nav {
   var toast: Toast?
   /// The project on screen, so "+" (new task) starts there, like the web's capture sheet.
   var currentProjectId: ProjectID?
+  /// The project whose list of tasks is up for now, whatever view it was left in (a task found from Search).
+  var showingTasksIn: ProjectID?
   /// Shared by each project's list, calendar and creation sheets. Keep the tag's original spelling.
   var projectTagFilters: [ProjectID: String] = [:]
   /// iOS: the project whose task list is picking tasks ("Seleccionar"), and the ones picked.
@@ -403,6 +405,7 @@ final class Nav {
 
   /// Jumps from Search to a task's project and opens its details when in split layout.
   func openTaskFromSearch(_ task: TaskItem) {
+    showingTasksIn = task.projectId
     if split {
       selection = .project(task.projectId)
       detailPath = []

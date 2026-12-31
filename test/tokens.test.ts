@@ -17,7 +17,7 @@ import {
   type Task,
   type TokenScope,
 } from "../shared/types.ts";
-import { type Client, asToken, client, newAccount, newGuest, PW, startServer, type TestServer } from "./helpers.ts";
+import { type Client, asToken, client, newAccount, newGuest, saveLinkWithPreview, PW, startServer, type TestServer } from "./helpers.ts";
 import type { ImageUpload, SavedImage } from "../shared/images.ts";
 import { startFakeStorage } from "./fake-storage.ts";
 
@@ -33,7 +33,7 @@ let srv: TestServer;
 let BASE = "";
 before(async () => {
   storage = await startFakeStorage();
-  srv = await startServer(":memory:", storage.env);
+  srv = await startServer(":memory:", { ...storage.env, LINK_PREVIEWS: "local" });
   BASE = srv.base;
 });
 after(async () => {
@@ -88,6 +88,7 @@ const EXPECTED_ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "DELETE /api/tasks/:id": "tasks:write",
   "POST /api/tasks/:id/restore": "tasks:write",
   "GET /api/links": "read",
+  "GET /api/links/:id/preview": "read",
   "POST /api/links": "notes:write",
   "PATCH /api/links/:id": "notes:write",
   "DELETE /api/links/:id": "notes:write",
@@ -220,6 +221,7 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
   const { body: link } = await alice.c<SavedLink>("POST", "/api/links", { url: "https://example.test/matrix" });
   const { body: linkDeleted } = await alice.c<SavedLink>("POST", "/api/links", { url: "https://example.test/deleted" });
   await alice.c("DELETE", `/api/links/${linkDeleted.id}`);
+  const pictured = await saveLinkWithPreview(alice.c, alice.projectId);
 
   const { body: reserved } = await alice.c<ImageUpload>("POST", "/api/images", IMAGE);
   await fetch(reserved.upload.url, { method: "PUT", headers: reserved.upload.headers, body: new Uint8Array(PNG) });
@@ -372,6 +374,8 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
         return { path: `/api/links/${link.id}/tags`, body: { add: ["sample"] } };
       case "GET /api/links":
         return { path: "/api/links" };
+      case "GET /api/links/:id/preview":
+        return { path: `/api/links/${pictured.id}/preview` };
       case "POST /api/links":
         return { path: "/api/links", body: { url: "https://example.test/" } };
       case "PATCH /api/links/:id":

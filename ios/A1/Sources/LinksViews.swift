@@ -167,7 +167,6 @@ struct LinksListView: View {
 struct LinkRow: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
-  @Environment(\.openURL) private var openURL
   let link: SavedLink
   /// In a list that isn't grouped by project: say where the link lives.
   var showPlace = false
@@ -199,18 +198,35 @@ struct LinkRow: View {
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier("link.\(link.id)")
-    .swipeToDelete { deleteLinkWithUndo(link.id) }
-    .contextMenu {
-      if let url = NoteLines.openableURL(link.url) {
-        Button("Abrir link", systemImage: "safari") { openURL(url) }
-        ShareLink(item: url) { Label("Compartir", systemImage: "square.and.arrow.up") }
-      }
-      Button("Copiar URL", systemImage: "doc.on.doc") { Pasteboard.copy(link.url) }
-      MoveMenu(projectId: link.projectId) { store.moveLink(link.id, to: $0) }
-      Divider()
-      Button("Eliminar link", systemImage: "trash", role: .destructive) { deleteLinkWithUndo(link.id) }
-    }
+    .swipeToDelete { deleteLinkWithUndo(link.id, store: store, nav: nav) }
+    .contextMenu { LinkMenuItems(link: link) }
   }
+}
+
+/// Long-press / right-click menu on any link row or card.
+struct LinkMenuItems: View {
+  @Environment(AppStore.self) private var store
+  @Environment(Nav.self) private var nav
+  @Environment(\.openURL) private var openURL
+  let link: SavedLink
+
+  var body: some View {
+    if let url = NoteLines.openableURL(link.url) {
+      Button("Abrir link", systemImage: "safari") { openURL(url) }
+      ShareLink(item: url) { Label("Compartir", systemImage: "square.and.arrow.up") }
+    }
+    Button("Copiar URL", systemImage: "doc.on.doc") { Pasteboard.copy(link.url) }
+    MoveMenu(projectId: link.projectId) { store.moveLink(link.id, to: $0) }
+    Divider()
+    Button("Eliminar link", systemImage: "trash", role: .destructive) { deleteLinkWithUndo(link.id, store: store, nav: nav) }
+  }
+}
+
+/// Like tasks and notes: deleted at once, with "Deshacer" in the toast.
+@MainActor
+private func deleteLinkWithUndo(_ id: LinkID, store: AppStore, nav: Nav) {
+  let undo = store.deleteLink(id)
+  nav.show("Link eliminado", actionTitle: "Deshacer", action: undo)
 }
 
 /// "Mover a" for a link or an image: private, or any of your projects.
@@ -329,7 +345,7 @@ struct LinkFormSections: View {
   }
 }
 
-/// "Nuevo link" (web: LinkEditor), from Links and a project's Links section.
+/// "Nuevo link" (web: LinkEditor), from Links and a project.
 struct NewLinkSheet: View {
   @Environment(Nav.self) private var nav
   @Environment(AppStore.self) private var store
@@ -476,93 +492,5 @@ struct LinkDetailSheet: View {
     } message: {
       Text("El link se eliminará para todos los que pueden verlo.")
     }
-  }
-}
-
-/// A project's links, above its tasks (iPhone/iPad list). Shows nothing until the project has one.
-struct ProjectLinksSection: View {
-  @Environment(AppStore.self) private var store
-  @Environment(Nav.self) private var nav
-  let projectId: ProjectID
-  var tagFilter: String? = nil
-  @Binding var collapsed: Bool
-
-  var body: some View {
-    let links = store.links(in: projectId).filter { Tags.matches($0.tags, tagFilter) }
-    if !links.isEmpty {
-      Section {
-        ProjectSectionHeader("Links · \(links.count)", collapsed: $collapsed) {
-          Button { nav.sheet = .newLink(projectId) } label: {
-            Image(systemName: "plus")
-              .font(.subheadline.weight(.semibold))
-              .frame(width: 28, height: 24, alignment: .trailing)
-              .contentShape(Rectangle())
-          }
-          .buttonStyle(.borderless)
-          .accessibilityLabel("Nuevo link")
-        }
-        .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 4, trailing: 20))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.a1SurfaceBackground)
-
-        if !collapsed {
-          ForEach(links) { link in
-            LinkRow(link: link)
-              .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
-              .listRowBackground(Color.a1SurfaceBackground)
-          }
-        }
-      }
-      .listSectionSeparator(.hidden)
-    }
-  }
-}
-
-/// macOS project page: the project's links in a card, like its notes.
-struct ProjectLinksStack: View {
-  @Environment(AppStore.self) private var store
-  @Environment(Nav.self) private var nav
-  let projectId: ProjectID
-  var tagFilter: String? = nil
-  @Binding var collapsed: Bool
-
-  var body: some View {
-    let links = store.links(in: projectId).filter { Tags.matches($0.tags, tagFilter) }
-    if !links.isEmpty {
-      VStack(alignment: .leading, spacing: 6) {
-        ProjectSectionHeader("Links · \(links.count)", collapsed: $collapsed) {
-          Button { nav.sheet = .newLink(projectId) } label: {
-            Image(systemName: "plus")
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(.secondary)
-              .frame(width: 22, height: 20)
-              .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .help("Nuevo link")
-          .accessibilityLabel("Nuevo link")
-        }
-        .padding(.horizontal, 4)
-
-        if !collapsed {
-          VStack(spacing: 0) {
-            ForEach(links) { link in
-              LinkRow(link: link).padding(.horizontal, 12).padding(.vertical, 8)
-              if link.id != links.last?.id { Divider() }
-            }
-          }
-          .background(Color.a1CardBackground, in: RoundedRectangle(cornerRadius: 10))
-          .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.07), lineWidth: 1))
-        }
-      }
-    }
-  }
-}
-
-extension LinkRow {
-  /// Like tasks and notes: deleted at once, with "Deshacer" in the toast.
-  fileprivate func deleteLinkWithUndo(_ id: LinkID) {
-    let undo = store.deleteLink(id)
-    nav.show("Link eliminado", actionTitle: "Deshacer", action: undo)
   }
 }

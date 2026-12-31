@@ -544,7 +544,6 @@ struct SettingsView: View {
   @Environment(Nav.self) private var nav
   @AppStorage("a1.theme") private var themeRaw = AppTheme.system.rawValue
   @AppStorage("a1.density") private var densityRaw = AppDensity.comfortable.rawValue
-  @AppStorage(ProjectNotesStyle.defaultKey) private var defaultNotesStyleRaw = ProjectNotesStyle.list.rawValue
 
   @State private var emailDraft = ""
   @State private var emailLoaded = false
@@ -602,11 +601,6 @@ struct SettingsView: View {
           Picker("Densidad", selection: $densityRaw) {
             ForEach(AppDensity.allCases) { density in
               Text(density.label).tag(density.rawValue)
-            }
-          }
-          Picker("Notas en proyectos", selection: $defaultNotesStyleRaw) {
-            ForEach(ProjectNotesStyle.allCases) { style in
-              Text(style.label).tag(style.rawValue)
             }
           }
           Picker("Tareas completadas", selection: Binding(

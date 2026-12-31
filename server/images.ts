@@ -34,7 +34,7 @@ const MAX_SIDE = 20_000;
  * Dev runs on a copy of prod's database, so its rows name prod's objects. Each deployment writes and
  * deletes only under its own prefix, even if both were given the same bucket. Anything but prod is dev.
  */
-const KEY_PREFIX = IS_PROD_DEPLOY ? "images/" : "dev/";
+export const STORAGE_PREFIX = IS_PROD_DEPLOY ? "images/" : "dev/";
 /** Storage is down rather than failing on one object: leave the rest for the next sweep. */
 const MAX_SWEEP_FAILURES = 3;
 
@@ -77,7 +77,8 @@ const q = {
   usedBy: db.prepare("SELECT COALESCE(SUM(bytes), 0) AS n FROM images WHERE uploaded_by = ?"),
   /** Counts bytes still waiting to be deleted from storage too. */
   usedByAll: db.prepare(`
-    SELECT (SELECT COALESCE(SUM(bytes), 0) FROM images) + (SELECT COALESCE(SUM(bytes), 0) FROM image_deletions) AS n`),
+    SELECT (SELECT COALESCE(SUM(bytes), 0) FROM images) + (SELECT COALESCE(SUM(bytes), 0) FROM link_previews)
+      + (SELECT COALESCE(SUM(bytes), 0) FROM image_deletions) AS n`),
   purgeTrash: db.prepare("DELETE FROM images WHERE deleted_at < ?"),
   purgeUnfinished: db.prepare("DELETE FROM images WHERE ready = 0 AND created_at < ?"),
   doomed: db.prepare("SELECT storage_key FROM image_deletions WHERE queued_at < ? ORDER BY queued_at LIMIT 200"),
@@ -183,6 +184,11 @@ function parseType(value: unknown): ImageType {
   return value;
 }
 
+/** Whether the bucket has room for this much more, counting link previews and everyone's images. */
+export function hasRoomFor(bytes: number): boolean {
+  return (one<{ n: number }>(q.usedByAll)?.n ?? 0) + bytes <= TOTAL_LIMIT_BYTES;
+}
+
 /** Images in the trash still count: their bytes are stored until they're purged. */
 function requireSpace(actor: ImageActor, bytes: number): void {
   const mine = one<{ n: number }>(q.usedBy, actor.id)?.n ?? 0;
@@ -190,9 +196,7 @@ function requireSpace(actor: ImageActor, bytes: number): void {
   if (mine + bytes > limit) {
     throw new HttpError(413, `Your images are using all of your ${limit / MB} MB. Delete some to save more`);
   }
-  if ((one<{ n: number }>(q.usedByAll)?.n ?? 0) + bytes > TOTAL_LIMIT_BYTES) {
-    throw new HttpError(507, "Image storage is full");
-  }
+  if (!hasRoomFor(bytes)) throw new HttpError(507, "Image storage is full");
 }
 
 /** Runs a storage request, turning its failures into an answer the person can act on. */
@@ -241,7 +245,7 @@ export class ImageService {
     requireStorage();
     this.deps.checkRateLimit(`image-upload:${actor.id}`, 60, 10 * 60_000);
     requireSpace(actor, file.bytes);
-    const key = KEY_PREFIX + randomBytes(24).toString("hex");
+    const key = STORAGE_PREFIX + randomBytes(24).toString("hex");
     const ownerId = projectId === null ? actor.id : null;
     const row = returned(
       one<ImageRow>(
@@ -345,14 +349,14 @@ export function purgeImages(cutoff: number): void {
 }
 
 async function deleteStored(key: string): Promise<void> {
-  if (key.startsWith(KEY_PREFIX)) await deleteObject(key);
+  if (key.startsWith(STORAGE_PREFIX)) await deleteObject(key);
   q.forgetDoomed.run(key);
 }
 
 let sweeping = false;
 
 /**
- * Deletes the stored bytes of images that are gone. A database trigger queues them however the row went
+ * Deletes the stored bytes of images and link previews that are gone. A database trigger queues them however the row went
  * (trash, a deleted project or account). They wait until no upload URL for them can still be valid, so a
  * late upload can't leave bytes behind. What storage fails to delete stays queued for the next sweep, and this throws.
  */

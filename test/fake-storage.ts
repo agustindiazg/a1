@@ -69,6 +69,7 @@ export async function startFakeStorage() {
     objects,
     state,
     env: {
+      LINK_PREVIEWS: "0", // tests don't visit real sites
       R2_ENDPOINT: `http://127.0.0.1:${address.port}`,
       R2_BUCKET: "bucket",
       R2_ACCESS_KEY_ID: "test-key",

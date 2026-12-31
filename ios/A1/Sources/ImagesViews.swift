@@ -172,7 +172,7 @@ struct ImageGrid: View {
   }
 }
 
-/// A row of pictures that scrolls sideways: a project's, a view's, or the latest ones on Inicio.
+/// A row of pictures that scrolls sideways: a view's, or the latest ones on Inicio.
 struct ImageStrip: View {
   let images: [SavedImage]
   /// What the viewer goes through, when there is more than the strip shows.
@@ -200,7 +200,7 @@ struct ImageStrip: View {
 }
 
 /// A picture you can tap to see it whole, or long-press for its actions.
-private struct ImageButton<Content: View>: View {
+struct ImageButton<Content: View>: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
   @Environment(\.openURL) private var openURL
@@ -242,7 +242,7 @@ private struct ZoomSource: ViewModifier {
   }
 }
 
-/// A project's or a view's pictures: a strip that "Ver todas" opens into a grid. Its parts are rows of their own, for a
+/// A view's pictures: a strip that "Ver todas" opens into a grid. Its parts are rows of their own, for a
 /// `List` (which loads only the ones on screen) or a stack.
 struct ProjectImageRows: View {
   let images: [SavedImage]
@@ -616,71 +616,6 @@ struct ImageDetailSheet: View {
         Button(role: .destructive, action: onDelete) {
           Label("Eliminar imagen", systemImage: "trash").foregroundStyle(.red) // the icon too
         }
-      }
-    }
-  }
-}
-
-/// A project's images, above its tasks (iPhone/iPad list). Shows nothing until the project has one.
-struct ProjectImagesSection: View {
-  @Environment(AppStore.self) private var store
-  @Environment(Nav.self) private var nav
-  let projectId: ProjectID
-  @Binding var collapsed: Bool
-
-  var body: some View {
-    let images = store.images(in: projectId)
-    if !images.isEmpty {
-      Section {
-        ProjectSectionHeader("Imágenes · \(images.count)", collapsed: $collapsed) {
-          Button { nav.sheet = .newImage(projectId) } label: {
-            Image(systemName: "plus")
-              .font(.subheadline.weight(.semibold))
-              .frame(width: 28, height: 24, alignment: .trailing)
-              .contentShape(Rectangle())
-          }
-          .buttonStyle(.borderless)
-          .accessibilityLabel("Nueva imagen")
-        }
-        .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 4, trailing: 20))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.a1SurfaceBackground)
-
-        if !collapsed {
-          ProjectImageRows(images: images, inset: 20)
-        }
-      }
-      .listSectionSeparator(.hidden)
-    }
-  }
-}
-
-/// macOS project page: the project's images in a strip, under its links.
-struct ProjectImagesStack: View {
-  @Environment(AppStore.self) private var store
-  @Environment(Nav.self) private var nav
-  let projectId: ProjectID
-  @Binding var collapsed: Bool
-
-  var body: some View {
-    let images = store.images(in: projectId)
-    if !images.isEmpty {
-      VStack(alignment: .leading, spacing: 6) {
-        ProjectSectionHeader("Imágenes · \(images.count)", collapsed: $collapsed) {
-          Button { nav.sheet = .newImage(projectId) } label: {
-            Image(systemName: "plus")
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(.secondary)
-              .frame(width: 22, height: 20)
-              .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .help("Nueva imagen")
-          .accessibilityLabel("Nueva imagen")
-        }
-        .padding(.horizontal, 4)
-
-        if !collapsed { ProjectImageRows(images: images) }
       }
     }
   }

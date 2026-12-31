@@ -44,8 +44,9 @@ struct A1App: App {
                   "a1.agenda.enabled", "a1.agenda.layout", "a1.agenda.hidden", "a1.sort.today", "noteLinksPanel"] {
         UserDefaults.standard.removeObject(forKey: key)
       }
-      // Per project: another test's server may have used the same ids.
-      for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("a1.projectCalendar.") {
+      // Per project or person: another test's server may have used the same ids.
+      for key in UserDefaults.standard.dictionaryRepresentation().keys
+      where key.hasPrefix("a1.projectCalendar.") || key.hasPrefix("a1.projectView.") || key.hasPrefix("a1.capture.") {
         UserDefaults.standard.removeObject(forKey: key)
       }
     }

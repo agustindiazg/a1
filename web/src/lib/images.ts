@@ -1,6 +1,7 @@
 // Preparing a picture in the browser and uploading it straight to storage (see shared/images.ts).
 import { api, ApiRequestError } from "./api.ts";
 import { IMAGE_MAX_BYTES, type ImageUpload, type SavedImage } from "../../../shared/images.ts";
+import type { LinkPreview } from "../../../shared/types.ts";
 
 const LONG_SIDE = 2000;
 /** Long enough for 4 MB on a slow phone; a dead connection gives the form back. */
@@ -42,6 +43,8 @@ export async function readCopiedImage(): Promise<File | null> {
 }
 
 export const imageFileUrl = (image: SavedImage) => `/api/images/${image.id}/file`;
+/** With the preview's id, so another picture is another address. */
+export const linkPreviewUrl = (linkId: number, preview: LinkPreview) => `/api/links/${linkId}/preview?v=${preview.id}`;
 
 /**
  * What a viewer opened on `ids` shows now: the pictures still there, in the order they had, so one added

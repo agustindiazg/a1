@@ -16,6 +16,8 @@ struct PlanCalendarView: View {
   /// A further filter on the tasks shown (a project's member and tag filters).
   var include: (TaskItem) -> Bool = { _ in true }
   var tagMenu: TagFilterMenu?
+  /// The way back to the project's other views.
+  var chips: ProjectViewChips?
   @State private var selected = DueDates.today()
   /// The week on screen, in weeks from this one.
   @State private var weekOffset = 0
@@ -220,7 +222,8 @@ struct PlanCalendarView: View {
           tagMenu
         }
         .padding(.horizontal, 20)
-        .padding(.bottom, 4)
+        .padding(.bottom, chips == nil ? 4 : 0)
+        chips.padding(.bottom, 4)
       }
       // The month's name and arrows only show with the month open; the week strip starts on today.
       if monthOpen {

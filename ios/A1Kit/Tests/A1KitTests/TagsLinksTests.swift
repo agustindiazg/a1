@@ -38,6 +38,18 @@ import Testing
     }
   }
 
+  @Test func aLinksPictureFollowsItsPreview() throws {
+    let json = #"[{"id":4,"projectId":3,"ownerId":null,"url":"https://example.com/","title":"Docs","createdAt":5,"preview":{"id":9,"width":1200,"height":600}},{"id":5,"projectId":3,"ownerId":null,"url":"https://example.org/","title":"None","createdAt":5}]"#
+    let links = try JSONDecoder().decode([SavedLink].self, from: Data(json.utf8))
+    let picture = try #require(links[0].picture)
+    #expect(picture.path == "/api/links/4/preview?v=9")
+    #expect(picture.aspectRatio == 2)
+    #expect(links[1].picture == nil)
+    var changed = links[0]
+    changed.preview?.id = 10
+    #expect(changed.picture?.fileName != picture.fileName)
+  }
+
   @Test func titledLinkShowsItsHost() throws {
     let json = #"{"id":4,"projectId":3,"ownerId":null,"url":"https://example.com/","title":"Docs","createdAt":5}"#
     let link = try JSONDecoder().decode(SavedLink.self, from: Data(json.utf8))
@@ -106,6 +118,26 @@ import Testing
     await #expect(throws: APIError.self) { try await phone.createLink(url: "ftp://nope", title: nil, projectId: nil) }
     await phone.logout()
     await laptop.logout()
+  }
+
+  @Test func aProjectYouJoinIsntUpToDateUntilItsLinksArrive() async throws {
+    let owner = device(), pal = device()
+    try await owner.signup(username: "owner_\(UUID().uuidString.prefix(8).lowercased())", password: "correct horse")
+    try await pal.signup(username: "pal_\(UUID().uuidString.prefix(8).lowercased())", password: "correct horse")
+    try await eventually("both up to date") { owner.isUpToDate && pal.isUpToDate }
+    let project = try #require(owner.inboxProjectId)
+    _ = try await owner.createLink(url: "https://example.com/sink", title: nil, projectId: project)
+
+    let palId = try #require(pal.me?.id)
+    #expect(await owner.addMember(palId, to: project))
+    let deadline = ContinuousClock.now + .seconds(5)
+    while pal.projects[project] == nil, ContinuousClock.now < deadline { await Task.yield() }
+    #expect(pal.projects[project] != nil)
+    #expect(!pal.isUpToDate) // its links are on their way
+    try await eventually("up to date again") { pal.isUpToDate }
+    #expect(pal.links(in: project).count == 1)
+    await owner.logout()
+    await pal.logout()
   }
 }
 

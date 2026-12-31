@@ -1,7 +1,7 @@
-// Saved links: a click on the row shows its details; the icon beside it opens the page.
+// Saved links: in Links, a click on the row shows its details and the icon beside it opens the page. In a project, the card opens the page and its menu has the details.
 import { expect, sidebar, test } from "./support.ts";
 
-test("a link's row shows its details and its icon opens the page, in its project and in Links", async ({ signedInPage: page }) => {
+test("a link opens its page and shows its details, in its project and in Links", async ({ signedInPage: page }) => {
   const url = "https://example.com/poster";
   await page.context().route(url, (route) => route.fulfill({ contentType: "text/html", body: "<title>Poster</title>" }));
   const projectId = Number(page.url().split("/").pop());
@@ -18,7 +18,11 @@ test("a link's row shows its details and its icon opens the page, in its project
     await tab.close();
     await expect(page.getByRole("dialog")).toHaveCount(0);
 
-    await main.getByRole("button", { name: /^Poster/ }).click();
+    if (place === "Links") await main.getByRole("button", { name: /^Poster/ }).click();
+    else {
+      await main.getByRole("button", { name: "Link options" }).click();
+      await page.getByRole("menuitem", { name: "Link details" }).click();
+    }
     const details = page.getByRole("dialog", { name: "Link details" });
     await expect(details.getByText(url)).toBeVisible();
     await page.keyboard.press("Escape");

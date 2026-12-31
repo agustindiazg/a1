@@ -19,6 +19,12 @@ export function json(res: ServerResponse, status: number, body?: unknown, header
   res.end(body === undefined ? "" : JSON.stringify(body));
 }
 
+/** To a signed storage URL. Not cached: each view checks access again. The file is cached under the URL it leads to. */
+export function redirectToFile(res: ServerResponse, url: string): void {
+  res.writeHead(302, { Location: url, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+  res.end();
+}
+
 /**
  * JSON bodies are read by the router BEFORE it authorizes the request (see createServer), so a
  * route's permission checks run against the database as it is once the whole request has arrived.

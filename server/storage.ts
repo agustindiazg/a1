@@ -1,6 +1,6 @@
 // Object storage for saved images: Cloudflare R2, or anything else that speaks the S3 API. The bucket
-// is private. Apps upload to it and read from it with short-lived signed URLs, so image bytes don't
-// pass through this server. Without the R2_* settings, storageConfigured() is false and uploads say so.
+// is private. Apps upload to it and read from it with short-lived signed URLs, so people's image bytes
+// don't pass through this server (link previews do: it's the one that downloads them). Without the R2_* settings, storageConfigured() is false and uploads say so.
 import { createHash, createHmac } from "node:crypto";
 import { env } from "./app-env.ts";
 
@@ -151,6 +151,19 @@ export async function readObject(key: string): Promise<Buffer> {
     throw new Error(`Storage answered ${res.status}`);
   }
   return Buffer.from(await res.arrayBuffer());
+}
+
+/** Stores bytes this server has itself. */
+export async function putObject(key: string, file: { contentType: string; body: Buffer }): Promise<void> {
+  const { url, headers } = uploadUrl(key, { contentType: file.contentType, bytes: file.body.length }, 60_000);
+  const res = await fetch(url, {
+    method: "PUT",
+    headers,
+    body: new Uint8Array(file.body),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  await res.body?.cancel();
+  if (!res.ok) throw new Error(`Storage answered ${res.status}`);
 }
 
 /** Deletes an object. One that's already gone is fine. */

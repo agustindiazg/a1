@@ -365,7 +365,6 @@ struct ProjectSettingsSheet: View {
 
           Section {
             CompletedModePicker(projectId: projectId, inForm: true)
-            ProjectNotesStylePicker(projectId: projectId, inForm: true)
             if project.members.count > 1 {
               Toggle("Silenciar alertas en vivo", isOn: Binding(
                 get: { store.prefs[projectId]?.muted ?? false },

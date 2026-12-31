@@ -104,6 +104,8 @@ export type State = {
   linkComposer: { projectId: number | null } | null;
   /** The open "new image" form, with the picture already pasted or dropped, if any. */
   imageComposer: { projectId: number | null; file: File | null } | null;
+  /** A task to point out: its project's page shows the list, and then calls `taskRevealed`. */
+  revealTaskId: number | null;
   /** The note open in the note view. */
   currentNoteId: number | null;
   /** Your custom views (pages joining several projects), in order. */
@@ -167,6 +169,7 @@ let state: State = {
   noteCommentRevision: 0,
   linkComposer: null,
   imageComposer: null,
+  revealTaskId: null,
   currentNoteId: initialRoute.kind === "note" ? initialRoute.noteId : null,
   customViews: [],
   currentCustomViewId: initialRoute.kind === "custom-view" ? initialRoute.viewId : null,
@@ -1577,11 +1580,18 @@ export const actions = {
   jumpToTask(taskId: number): void {
     const task = state.tasks.get(taskId);
     if (!task) return;
+    set({ revealTaskId: taskId });
     actions.selectProject(task.projectId);
     if (typeof matchMedia === "function" && !matchMedia("(max-width: 767px)").matches) {
       actions.selectTask(taskId);
     }
     flash(taskId);
+  },
+
+  /** The list is there now. Not before: a page transition may show it several frames later. */
+  taskRevealed(): void {
+    const taskId = state.revealTaskId;
+    set({ revealTaskId: null });
     requestAnimationFrame(() => {
       const row = document.querySelector<HTMLElement>(`li[data-task-id="${taskId}"]`);
       row?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });

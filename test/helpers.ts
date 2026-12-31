@@ -1,7 +1,8 @@
 // Shared helpers for end-to-end tests: start a real server, cookie-jar clients, SSE subscriptions.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import type { Me, Project, ServerEventName, ServerEvents, Snapshot } from "../shared/types.ts";
+import { createServer } from "node:http";
+import type { Me, Project, SavedLink, ServerEventName, ServerEvents, Snapshot } from "../shared/types.ts";
 
 export const PW = "password123";
 
@@ -79,6 +80,30 @@ export async function newGuest(base: string) {
   if (project.status !== 201) throw new Error(`guest project: ${project.status} ${JSON.stringify(project.body)}`);
   const { body } = await c<Me>("GET", "/api/me");
   return { c, id: body.id, projectId: project.body.id, username: body.username };
+}
+
+/** Saves a link to a picture on this machine and waits until the server (with LINK_PREVIEWS=local) has its preview. */
+export async function saveLinkWithPreview(c: Client, projectId: number): Promise<SavedLink> {
+  const png = Buffer.alloc(33);
+  png.write("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "latin1");
+  png.writeUInt32BE(1200, 16);
+  png.writeUInt32BE(630, 20);
+  const site = createServer((_req, res) => void res.setHeader("Content-Type", "image/png").end(png)).listen(0, "127.0.0.1");
+  await once(site, "listening");
+  try {
+    const address = site.address();
+    if (!address || typeof address === "string") throw new Error("Expected a TCP server");
+    const { id } = (await c<SavedLink>("POST", "/api/links", { url: `http://127.0.0.1:${address.port}/lamp.png`, projectId })).body;
+    for (let i = 0; i < 200; i++) {
+      const link = (await c<SavedLink[]>("GET", "/api/links")).body.find((l) => l.id === id);
+      if (link?.preview) return link;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error("The link never got its preview");
+  } finally {
+    site.closeAllConnections();
+    site.close();
+  }
 }
 
 /** Raw fetch as an API token (JSON body when given). */

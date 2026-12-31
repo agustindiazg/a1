@@ -17,6 +17,8 @@ import { registerProjectRoutes } from "./routes/projects.ts";
 import { registerSharingRoutes } from "./routes/sharing.ts";
 import { registerLinkRoutes, type LinkChange } from "./routes/links.ts";
 import { registerImageRoutes } from "./routes/images.ts";
+import { LinkPreviews, previewKey, previewOf, purgeLinkPreviews } from "./link-previews.ts";
+import { readUrl, storageConfigured } from "./storage.ts";
 import { ImageService, imagesVisibleTo, purgeImages, requireImage, sweepStoredImages, toSavedImage, type ImageRow } from "./images.ts";
 import { registerNoteRoutes } from "./routes/notes.ts";
 import { registerNoteCommentRoutes } from "./routes/note-comments.ts";
@@ -149,6 +151,7 @@ function purgeDeletedTasks(): void {
   db.prepare("DELETE FROM notes WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM links WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   purgeImages(cutoff);
+  purgeLinkPreviews();
   sweepStoredImages().catch((err: unknown) => logError("Couldn't delete old images from storage, will retry", err));
   db.prepare("DELETE FROM note_comments WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   db.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").run(cutoff);
@@ -2170,6 +2173,7 @@ function updateNote(actor: NoteActor, existing: NoteRow, change: NoteChange, opt
         requireLinkContainer(actor, existing.project_id);
         requireLinkContainer(actor, projectId);
         qLinks.movePinned.run(projectId, ownerId, existing.id);
+        linkPreviews.wake();
         linksChanged = true;
       }
     }
@@ -2230,6 +2234,7 @@ function restoreNote(actor: NoteActor, id: number): NoteRow {
     qNotes.restore.run(now, existing.id);
     for (const t of tasks) unmarkTaskDeleted(t.id, now);
     for (const l of links) qLinks.untrash.run(l.id);
+    linkPreviews.wake();
   });
   const row = one<NoteRow>(qNotes.any, existing.id)!;
   announceNote(row);
@@ -2523,9 +2528,11 @@ const qLinks = {
 };
 
 function toSavedLink(link: LinkRow): SavedLink {
+  const preview = previewOf(link);
   return {
     id: link.id, projectId: link.project_id, ownerId: link.owner_id, url: link.url, title: link.title,
     noteId: link.note_id, pinnedNoteId: link.pinned_note_id, createdAt: link.created_at, ...tagFields(link.tags),
+    ...(preview ? { preview } : {}),
   };
 }
 
@@ -2585,11 +2592,17 @@ function linkNoteId(link: LinkRow): number | null {
   return link.note_id ?? link.pinned_note_id;
 }
 
+/** A picture is ready for whoever can see the links in its place. */
+const linkPreviews = new LinkPreviews((link) => {
+  sendTo(linkAudience(link), "links-changed", {});
+}, (err) => logError("Couldn't save a link's preview", err));
+
 type NewLink = { url: string; title: string; noteId?: number; pinnedNoteId?: number; createdAt: number; tags?: string[] | undefined };
 
 function insertLink(place: LinkPlace, l: NewLink): LinkRow {
   const row = one<LinkRow>(qLinks.insert, place.project_id, place.owner_id, l.url, l.title, l.noteId ?? null, l.pinnedNoteId ?? null, l.createdAt, JSON.stringify(l.tags ?? []));
   if (!row) throw new Error("links insert returned no row");
+  linkPreviews.wake();
   return row;
 }
 
@@ -2682,6 +2695,7 @@ function changeLink(actor: NoteActor, id: number, change: LinkChange): LinkRow {
   const after = one<LinkRow>(qLinks.update, projectId, ownerId, url, title, before.note_id, pinAfterChange(before, { project_id: projectId, owner_id: ownerId }, url), before.id)!;
   unpinLineTwins(after);
   announceLinkChange(before, after);
+  linkPreviews.wake(); // the address or the place may be another
   return reread(after);
 }
 
@@ -2727,6 +2741,7 @@ function restoreLink(actor: NoteActor, id: number): LinkRow {
   if (access !== "edit") throw new HttpError(403, DENIED["edit-links"]);
   if (existing.deleted_at === null) throw new HttpError(409, "Link is not deleted");
   qLinks.untrash.run(existing.id);
+  linkPreviews.wake();
   unpinIfAway(existing);
   const row = one<LinkRow>(qLinks.any, existing.id)!;
   unpinLineTwins(row);
@@ -2823,6 +2838,7 @@ function reconcileNoteLinks(actor: NoteActor, noteId: number, place: Pick<LinkRo
       qLinks.update.run(place.project_id, place.owner_id, line.url, title, noteId, null, linkId);
       if (link.deleted_at !== null) qLinks.untrash.run(linkId);
       qLinks.unpinUrl.run(noteId, line.url, linkId); // see unpinLineTwins
+      linkPreviews.wake(); // the address or the place may be another
     }
     if (line.id !== linkId || line.title === null) lineEdits.set(line.index, renderLinkLine({ ...line, title, id: linkId }));
   }
@@ -2887,6 +2903,11 @@ registerLinkRoutes({
   change: (user, id, change) => toSavedLink(changeLink(user, id, change)),
   trash: (user, id, pinnedTo) => trashLink(user, id, { pinnedTo }),
   restore: (user, id) => toSavedLink(restoreLink(user, id)),
+  previewUrl: (user, id, previewId) => {
+    const key = previewKey(requireLink(user, id, "view"), previewId);
+    if (!key || !storageConfigured()) throw new HttpError(404, "This link has no preview");
+    return readUrl(key);
+  },
 });
 
 const imageService = new ImageService({ sendTo, checkRateLimit });
@@ -3942,6 +3963,9 @@ export async function listenForRequests(port: number, host: string | undefined):
   console.log(`Todo server on http://localhost:${address.port}`);
   cleanupInactiveGuests();
   setInterval(cleanupInactiveGuests, 6 * 60 * 60 * 1000).unref();
+  // Links saved before there were previews, and sites that didn't answer the last time.
+  linkPreviews.wake();
+  setInterval(() => linkPreviews.wake(), 10 * 60 * 1000).unref();
 
   // `docker stop` / a redeploy sends SIGTERM: stop accepting requests, end the live streams (clients
   // reconnect to the new container on their own), then close the database cleanly.

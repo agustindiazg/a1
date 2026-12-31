@@ -9,7 +9,6 @@ import { t, useLocale } from "@/lib/i18n";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { TagPills, useTagColors } from "@/components/TagField";
-import { matchesTag } from "../../../shared/tags.ts";
 import type { NoteMeta } from "../../../shared/types.ts";
 
 /** Newest first: the order notes show in everywhere. */
@@ -24,6 +23,28 @@ export function NoteIcon({ note, className }: { note: Pick<NoteMeta, "icon">; cl
     </span>
   ) : (
     <FileTextIcon aria-hidden="true" className={cn("text-muted-foreground", className)} />
+  );
+}
+
+/** Moves or deletes a note without opening it. Deleting doesn't ask first, like in the note itself: the notice that follows can undo it. */
+export function NoteMenu({ note, className }: { note: NoteMeta; className?: string }) {
+  const locale = useLocale();
+  return (
+    <Menu presentation="auto" onAction={(value) => value === "delete" && void actions.deleteNote(note.id)}>
+      <MenuTrigger aria-label={t("notes.options", locale)} className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "size-10 shrink-0 md:size-8", className)}>
+        <EllipsisIcon aria-hidden="true" />
+      </MenuTrigger>
+      <MenuContent align="end" collisionPadding={8}>
+        <NoteMoveMenu projectId={note.projectId} onMove={(projectId) => void actions.updateNoteMeta(note.id, { projectId })} />
+        <MenuSeparator />
+        <MenuItem value="delete" destructive>
+          <MenuItemIcon>
+            <Trash2Icon />
+          </MenuItemIcon>
+          {t("notes.delete", locale)}
+        </MenuItem>
+      </MenuContent>
+    </Menu>
   );
 }
 
@@ -42,22 +63,7 @@ function NoteRow({ note, snippet }: { note: NoteMeta; snippet?: string }) {
           trailing={formatRelativeTime(note.updatedAt, locale)}
         />
       </button>
-      {/* Deleting doesn't ask first, like in the note itself: the notice that follows can undo it. */}
-      <Menu presentation="auto" onAction={(value) => value === "delete" && void actions.deleteNote(note.id)}>
-        <MenuTrigger aria-label={t("notes.options", locale)} className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "mr-2 size-10 shrink-0 md:size-8")}>
-          <EllipsisIcon aria-hidden="true" />
-        </MenuTrigger>
-        <MenuContent align="end" collisionPadding={8}>
-          <NoteMoveMenu projectId={note.projectId} onMove={(projectId) => void actions.updateNoteMeta(note.id, { projectId })} />
-          <MenuSeparator />
-          <MenuItem value="delete" destructive>
-            <MenuItemIcon>
-              <Trash2Icon />
-            </MenuItemIcon>
-            {t("notes.delete", locale)}
-          </MenuItem>
-        </MenuContent>
-      </Menu>
+      <NoteMenu note={note} className="mr-2" />
     </div>
   );
 }
@@ -74,24 +80,17 @@ export function NoteList({ notes, snippets }: { notes: readonly NoteMeta[]; snip
   );
 }
 
-/** Shows nothing until the project has a note. */
-/** The notes of a project, or of all the projects a custom view joins (new ones go in the first). */
-export function ProjectNotes({ projectIds, tag = null }: { projectIds: readonly number[]; tag?: string | null }) {
+/** The notes of all the projects a custom view joins (new ones go in the first). Shows nothing until there is one. */
+export function ProjectNotes({ projectIds }: { projectIds: readonly number[] }) {
   const { notes } = useStore();
   const locale = useLocale();
-  const inProject = [...notes.values()]
-    .filter((n) => n.projectId !== null && projectIds.includes(n.projectId) && matchesTag(n, tag))
-    .sort(byRecent);
-  if (inProject.length === 0 || projectIds.length === 0) return null;
+  const inProject = [...notes.values()].filter((n) => n.projectId !== null && projectIds.includes(n.projectId)).sort(byRecent);
+  if (inProject.length === 0) return null;
   return (
     <section className="flex flex-col gap-2" aria-label={t("nav.notes", locale)}>
       <ProjectSectionHeader
         title={t("nav.notes", locale)}
-        action={
-          tag === null
-            ? { label: t("notes.new", locale), onClick: () => void actions.createNote(projectIds[0]!) }
-            : undefined
-        }
+        action={{ label: t("notes.new", locale), onClick: () => void actions.createNote(projectIds[0]!) }}
       />
       <NoteList notes={inProject} />
     </section>

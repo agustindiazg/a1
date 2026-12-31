@@ -51,7 +51,6 @@ struct ProjectMenuItems: View {
 
       Section {
         CompletedModePicker(projectId: projectId)
-        ProjectNotesStylePicker(projectId: projectId)
         if doneCount > 0 {
           Button { store.uncheckAll(in: projectId) } label: {
             Label("Desmarcar (\(doneCount))", systemImage: "arrow.counterclockwise")
