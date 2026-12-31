@@ -20,9 +20,10 @@ export function useVisibleImages() {
   const { projects, imageRevision, status, user } = useStore();
   const userId = user?.id;
   const [images, setImages] = useState(() => (lastImages?.userId === userId ? (lastImages?.images ?? null) : null));
-  const [fresh, setFresh] = useState(false);
+  const [loadedFor, setLoadedFor] = useState("");
   const [failed, setFailed] = useState(false);
   const membership = [...projects.keys()].sort((a, b) => a - b).join(",");
+  const request = `${imageRevision}:${status}:${membership}`;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -31,15 +32,15 @@ export function useVisibleImages() {
         if (controller.signal.aborted) return;
         lastImages = { userId, images: result };
         setImages(result);
-        setFresh(true);
+        setLoadedFor(request);
         setFailed(false);
       })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [imageRevision, status, membership, userId]);
+  }, [request, userId]);
 
   const visible = useMemo(() => images?.filter((image) => image.projectId === null || projects.has(image.projectId)) ?? null, [images, projects]);
-  return { images: visible, projects, failed, /** Not just the last ones loaded elsewhere. */ fresh };
+  return { images: visible, projects, failed, /** They answer the latest request, not an earlier one. */ fresh: loadedFor === request };
 }
 
 type OpenImages = (id: number, among: SavedImage[]) => void;

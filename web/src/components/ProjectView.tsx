@@ -90,7 +90,7 @@ function positionForInsert(orderedDesc: Task[], draggedId: number, insertIndex: 
 }
 
 export function ProjectView({ project, onOpenProjects }: { project: Project; onOpenProjects: () => void }) {
-  const { projects, tasks, notes, user, onlineUsers, flashing, settling, density, status, pendingOps, selectedTaskId, quickActions, revealTasksOf } = useStore();
+  const { projects, tasks, notes, user, onlineUsers, flashing, settling, density, status, pendingOps, selectedTaskId, quickActions, revealTaskId } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
   const canSplit = useCanSplitDetail(sidebarCollapsed);
@@ -134,7 +134,9 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   const viewKey = `projectView:${project.id}`;
   const [savedView, setSavedView] = useState(() => parseProjectView(storageGet(viewKey)));
   const [showingTasks, setShowingTasks] = useState(false);
-  if (revealTasksOf === project.id && !showingTasks) setShowingTasks(true);
+  const revealing = revealTaskId !== null && tasks.get(revealTaskId)?.projectId === project.id;
+  if (revealing && !showingTasks) setShowingTasks(true);
+  useEffect(() => { if (revealing) actions.taskRevealed(); }, [revealing]);
   const kinds = new Set<ProjectKind>();
   if (hasTasks) kinds.add("tasks");
   if (projectImages.length > 0 || (savedView === "images" && images === null && !imagesFailed)) kinds.add("images");
@@ -144,8 +146,8 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   // A person's tasks are in the list, until the filter is cleared.
   const listed = showingTasks || activeFilter !== null;
   const view = shownView(listed ? "tasks" : savedView, kinds);
-  // The first one is kept too: a list of tasks doesn't turn into a mural when it gets its first note.
-  if (savedView === null && !listed && linksFresh && imagesFresh && kinds.size > 0) setSavedView(view);
+  // Once everything is up to date, the first one is kept too: a list of tasks doesn't turn into a mural when it gets its first note.
+  if (savedView === null && !listed && status === "live" && linksFresh && imagesFresh && kinds.size > 0) setSavedView(view);
   useEffect(() => { if (savedView !== null) storageSet(viewKey, savedView); }, [viewKey, savedView]);
 
   function changeView(next: ProjectViewName) {

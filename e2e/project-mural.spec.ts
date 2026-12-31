@@ -86,6 +86,48 @@ test("a project first opened after its links changed elsewhere doesn't stay a li
   await expect(views(page).first()).toHaveAttribute("aria-pressed", "true");
 });
 
+test("a project isn't kept as a list by an answer from before its first link", async ({ signedInPage: page }) => {
+  const { id: projectId } = await (await page.request.post("/api/projects", { data: { name: "Kitchen" } })).json();
+  await page.request.post(`/api/projects/${projectId}/tasks`, { data: { title: "Paint" } });
+  // Holds the images, and the links once there is one.
+  let releaseImages = () => {};
+  let releaseLinks = () => {};
+  const imagesHeld = new Promise<void>((resolve) => { releaseImages = resolve; });
+  const linksHeld = new Promise<void>((resolve) => { releaseLinks = resolve; });
+  let added = false;
+  await page.route("**/api/images", async (route) => { await imagesHeld; await route.continue(); });
+  await page.route("**/api/links", async (route) => { if (added) await linksHeld; await route.continue(); });
+  await page.goto(`/projects/${projectId}`);
+  await waitUntilLive(page);
+  await expect(taskCheckbox(page, "Paint")).toBeVisible();
+  added = true;
+  const asked = page.waitForRequest((req) => req.url().endsWith("/api/links"));
+  await page.request.post("/api/links", { data: { projectId, url: "https://example.com/sink" } });
+  await asked;
+  const images = page.waitForResponse((res) => res.url().endsWith("/api/images"));
+  releaseImages();
+  await images;
+  await expect(page.getByRole("group", { name: "Also add" })).toBeVisible();
+  releaseLinks();
+  await expect(views(page).first()).toHaveAttribute("aria-pressed", "true");
+});
+
+test("on a phone, a task found in the search is shown in its project's list", async ({ signedInPage: page, browser }) => {
+  await fill(page, { notes: [{ title: "Plan" }], tasks: [1, 2, 3].map((n) => ({ title: `Due ${n}`, dueDate: `2090-01-0${n}` })) });
+  await fill(page, { tasks: [{ title: "Oldest" }] });
+  const phone = await browser.newContext({ storageState: await page.context().storageState(), hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  const screen = await phone.newPage();
+  await screen.goto(page.url());
+  await expect(screen.getByRole("main").getByRole("article")).toHaveCount(1);
+  await screen.goto("/search");
+  await screen.getByRole("searchbox", { name: "Search" }).fill("Oldest");
+  await screen.getByRole("main").getByRole("button", { name: /Oldest/ }).first().tap();
+  const row = screen.getByRole("main").getByRole("listitem").filter({ hasText: "Oldest" });
+  await expect(row).toBeInViewport();
+  await expect(row).toBeFocused();
+  await phone.close();
+});
+
 test("a tag filters the mural, and a task found in the search is shown in the list", async ({ signedInPage: page }) => {
   await fill(page, {
     tasks: [{ title: "Oldest" }, { title: "One" }, { title: "Two" }, { title: "Three" }],

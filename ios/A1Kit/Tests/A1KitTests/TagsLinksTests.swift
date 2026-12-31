@@ -119,6 +119,26 @@ import Testing
     await phone.logout()
     await laptop.logout()
   }
+
+  @Test func aProjectYouJoinIsntUpToDateUntilItsLinksArrive() async throws {
+    let owner = device(), pal = device()
+    try await owner.signup(username: "owner_\(UUID().uuidString.prefix(8).lowercased())", password: "correct horse")
+    try await pal.signup(username: "pal_\(UUID().uuidString.prefix(8).lowercased())", password: "correct horse")
+    try await eventually("both up to date") { owner.isUpToDate && pal.isUpToDate }
+    let project = try #require(owner.inboxProjectId)
+    _ = try await owner.createLink(url: "https://example.com/sink", title: nil, projectId: project)
+
+    let palId = try #require(pal.me?.id)
+    #expect(await owner.addMember(palId, to: project))
+    let deadline = ContinuousClock.now + .seconds(5)
+    while pal.projects[project] == nil, ContinuousClock.now < deadline { await Task.yield() }
+    #expect(pal.projects[project] != nil)
+    #expect(!pal.isUpToDate) // its links are on their way
+    try await eventually("up to date again") { pal.isUpToDate }
+    #expect(pal.links(in: project).count == 1)
+    await owner.logout()
+    await pal.logout()
+  }
 }
 
 @Suite struct SharedTagsTests {

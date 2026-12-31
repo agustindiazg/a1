@@ -111,12 +111,14 @@ const answers: Record<string, (res: ServerResponse) => void> = {
   "/huge.png": picture(png(4000, 4000, 3 * 1024 * 1024)),
   "/svg.png": picture("<svg xmlns='http://www.w3.org/2000/svg'/>"),
   "/moved": redirect("/lamp"),
+  "/moved-heavy": redirect("/large.png"),
   "/loop": redirect("/loop"),
   "/inside": redirect("http://169.254.169.254/latest/meta-data/"),
   "/switch": (res) => void res.socket?.end("HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n"),
   "/hang-up": (res) => void res.socket?.destroy(),
   "/vast.png": picture(png(6000, 6000)),
   "/heavy.png": picture(png(1200, 630, 1.9 * 1024 * 1024)),
+  "/large.png": picture(png(1200, 600, 1.5 * 1024 * 1024)),
   "/plain": html("<title>Nothing</title>"),
   "/lamp": (res) => page(res, "/lamp.png"),
   "/page-icon": (res) => page(res, "/icon.png"),
@@ -243,6 +245,8 @@ test("pages without a picture worth showing leave the link without one, and aren
   }
   const direct = await save(c, "/lamp.png");
   await eventually("a link to a picture shows that picture", async () => (await linkOf(c, direct.id))?.preview);
+  const moved = await save(c, "/moved-heavy");
+  await eventually("one too large for a page, after a redirect", async () => (await linkOf(c, moved.id))?.preview);
 });
 
 test("a guest's previews stop at their limit, and don't hold up anyone else's", async () => {
@@ -290,13 +294,14 @@ test("a picture that no longer fits after the visit isn't stored", async () => {
   await save(c, "/slow?full");
   await eventually("the visit", () => slow.length === visit + 1);
   const uploads = storage.objects.size;
-  // Meanwhile, somebody's images take the space that was left.
+  // Meanwhile, other previews on their way take the space that was left.
   const file = new DatabaseSync(database);
-  file.prepare("INSERT INTO image_deletions (storage_key, bytes, queued_at) VALUES ('filler', ?, ?)").run(9 * 1024 ** 3, Date.now());
+  file.prepare("INSERT INTO image_deletions (storage_key, bytes, queued_at) VALUES ('dev/previews/filler', ?, ?)").run(1024 ** 3, Date.now());
   slow[visit]?.();
-  const row = await eventually("an answer", () => rowOf("/slow?full"));
-  file.exec("DELETE FROM image_deletions WHERE storage_key = 'filler'");
-  file.close();
+  const row = await eventually("an answer", () => rowOf("/slow?full")).finally(() => {
+    file.exec("DELETE FROM image_deletions WHERE storage_key = 'dev/previews/filler'");
+    file.close();
+  });
   assert.equal(row["storage_key"], null);
   assert.equal(row["attempts"], 0);
   assert.ok(Number(row["next_try_at"]) > Date.now() + 60 * 60_000);

@@ -23,11 +23,16 @@ public final class AppStore {
   public private(set) var links: [SavedLink]?
   /// The last load of `links` failed and there's nothing to show.
   public private(set) var linksFailed = false
+  /// `links` answers the latest request. A project you just joined isn't in the ones from before.
+  private var linksFresh = false
   private var linksLoad: Task<Void, Never>?
   /// Images you can see (private and in your projects), newest first (see AppStore+Images.swift). nil until the first load.
   public internal(set) var images: [SavedImage]?
   /// The last load of `images` failed and there's nothing to show.
   public internal(set) var imagesFailed = false
+  var imagesFresh = false
+  /// Everything in a project is here, as the server has it.
+  public var isUpToDate: Bool { connection == .live && linksFresh && imagesFresh }
   var imagesLoad: Task<Void, Never>?
   /// Edits of each image still on their way, sent one after the other (see `change`).
   var imageWrites: [ImageID: ImageWrites] = [:]
@@ -270,8 +275,8 @@ public final class AppStore {
     phase = .signedOut
     me = nil
     projects = [:]; tasks = [:]; notes = [:]; prefs = [:]; users = [:]; lastSeen = [:]; onlineUsers = []
-    linksLoad?.cancel(); links = nil; linksFailed = false
-    imagesLoad?.cancel(); images = nil; imagesFailed = false; imageWrites = [:]; unsavedImageCaptions = [:]
+    linksLoad?.cancel(); links = nil; linksFailed = false; linksFresh = false
+    imagesLoad?.cancel(); images = nil; imagesFailed = false; imagesFresh = false; imageWrites = [:]; unsavedImageCaptions = [:]
     Task { [imageFiles, linkPreviews] in
       await imageFiles.clear()
       await linkPreviews.clear()
@@ -1025,12 +1030,14 @@ public final class AppStore {
   /// Reloads `links` (after connecting, and on every `links-changed`). A newer call replaces a running one.
   public func reloadLinks() {
     linksLoad?.cancel()
+    linksFresh = false
     linksLoad = Task {
       do {
         let fresh = try await api.links()
         guard !Task.isCancelled else { return }
         links = fresh
         linksFailed = false
+        linksFresh = true
         await linkPreviews.keep(fresh.compactMap(\.picture))
       } catch {
         if !Task.isCancelled, links == nil { linksFailed = true }

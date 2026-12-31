@@ -102,7 +102,7 @@ struct ProjectDetailView: View {
 
   /// The first view it shows is kept, once everything has loaded: a list doesn't become a mural by adding a note.
   private func viewToKeep(_ kinds: Set<ProjectViewName>) -> ProjectViewName? {
-    savedView.isEmpty && !kinds.isEmpty && store.links != nil && store.images != nil ? keptView(kinds) : nil
+    savedView.isEmpty && !kinds.isEmpty && store.isUpToDate ? keptView(kinds) : nil
   }
 
   private func choose(_ view: ProjectViewName) {

@@ -271,9 +271,10 @@ export function useVisibleLinks() {
   const { projects, linkRevision, status, user } = useStore();
   const userId = user?.id;
   const [links, setLinks] = useState(() => (lastLinks?.userId === userId ? (lastLinks?.links ?? null) : null));
-  const [fresh, setFresh] = useState(false);
+  const [loadedFor, setLoadedFor] = useState("");
   const [failed, setFailed] = useState(false);
   const membership = [...projects.keys()].sort((a, b) => a - b).join(",");
+  const request = `${linkRevision}:${status}:${membership}`;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -283,15 +284,15 @@ export function useVisibleLinks() {
         if (controller.signal.aborted) return;
         lastLinks = { userId, links: result };
         setLinks(result);
-        setFresh(true);
+        setLoadedFor(request);
       })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [linkRevision, status, membership, userId]);
+  }, [request, userId]);
 
   // Same array until the links or projects change, so callers can memoize on it.
   const visible = useMemo(() => links?.filter((link) => link.projectId === null || projects.has(link.projectId)) ?? null, [links, projects]);
-  return { links: visible, projects, failed, /** Not just the last ones loaded elsewhere. */ fresh };
+  return { links: visible, projects, failed, /** They answer the latest request, not an earlier one. */ fresh: loadedFor === request };
 }
 
 const groupHeading = "flex items-center gap-2 px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:px-0";
