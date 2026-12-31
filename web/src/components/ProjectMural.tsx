@@ -5,7 +5,7 @@ import { NoteMenu } from "@/components/NoteList";
 import { TagPills, useTagColors } from "@/components/TagField";
 import { formatDueDateTime, formatRelativeTime } from "@/lib/dates";
 import { t, tf, useLocale, type I18nKey } from "@/lib/i18n";
-import { imageFileUrl } from "@/lib/images";
+import { imageFileUrl, linkPreviewUrl } from "@/lib/images";
 import { muralColumns, muralLayout, nextTasks, noteColor, siteColor, siteOf, type ProjectViewName } from "@/lib/project-mural";
 import { projectColorVar } from "@/lib/project-style";
 import { actions } from "@/lib/store";
@@ -49,6 +49,9 @@ const cardTarget = "outline-none after:absolute after:inset-0 after:rounded-2xl 
 const cardMenu =
   "absolute top-1 right-1 z-10 text-inherit pointer-fine:opacity-0 pointer-fine:group-focus-within/card:opacity-100 pointer-fine:group-hover/card:opacity-100 pointer-fine:aria-expanded:opacity-100";
 
+/** A disc behind the menu, to see it over any picture. */
+const overPicture = "before:absolute before:inset-1 before:-z-10 before:rounded-full before:bg-[var(--app-surface)]/85 hover:bg-transparent pointer-coarse:before:inset-1.5";
+
 function NoteCard({ note, tasks }: { note: NoteMeta; tasks: readonly Task[] }) {
   const locale = useLocale();
   const done = tasks.filter((task) => task.done).length;
@@ -76,21 +79,42 @@ function NoteCard({ note, tasks }: { note: NoteMeta; tasks: readonly Task[] }) {
   );
 }
 
+/** The picture its page offers, or the site's initial when there is none or it can't load. */
+function LinkTile({ link, site }: { link: SavedLink; site: string }) {
+  const [state, setState] = useState<"loading" | "loaded" | "failed">("loading");
+  const { preview } = link;
+  if (preview && state !== "failed") {
+    return (
+      <span className="block bg-muted" style={{ aspectRatio: Math.min(2, Math.max(1, preview.width / preview.height)) }}>
+        <img
+          src={linkPreviewUrl(link.id, preview)} alt="" loading="lazy" decoding="async"
+          onLoad={() => setState("loaded")} onError={() => setState("failed")}
+          // White behind it: many are logos on a transparent background.
+          className={cn("size-full object-cover", state === "loaded" && "bg-white")}
+        />
+      </span>
+    );
+  }
+  const color = projectColorVar(siteColor(site));
+  return (
+    <span
+      aria-hidden="true" className="flex h-20 items-center justify-center text-4xl font-bold uppercase md:h-24"
+      style={{ color, background: `color-mix(in srgb, ${color} 20%, var(--app-surface))` }}
+    >
+      {site.charAt(0)}
+    </span>
+  );
+}
+
 function LinkCard({ link }: { link: SavedLink }) {
   const locale = useLocale();
   const colors = useTagColors(link.projectId);
   const site = siteOf(link.url);
   const { hostname, pathname } = new URL(link.url);
   const untitled = link.title === hostname;
-  const color = projectColorVar(siteColor(site));
   return (
     <article className={cn(card, "bg-[var(--app-surface)] md:border")}>
-      <span
-        aria-hidden="true" className="flex h-20 items-center justify-center text-4xl font-bold uppercase md:h-24"
-        style={{ color, background: `color-mix(in srgb, ${color} 20%, var(--app-surface))` }}
-      >
-        {site.charAt(0)}
-      </span>
+      <LinkTile key={link.preview?.id ?? "none"} link={link} site={site} />
       <div className="flex min-w-0 flex-col gap-0.5 px-3.5 py-3">
         <h3 className="line-clamp-3 text-sm leading-snug font-semibold [overflow-wrap:anywhere]">
           <a href={link.url} target="_blank" rel="noopener noreferrer" title={link.url} aria-label={`${t("links.open", locale)}: ${link.title}`} className={cn(cardTarget, "text-inherit no-underline")}>
@@ -100,7 +124,7 @@ function LinkCard({ link }: { link: SavedLink }) {
         {(!untitled || pathname !== "/") && <p className="truncate text-xs text-muted-foreground">{untitled ? pathname : site}</p>}
         <TagPills tags={link.tags} colors={colors} size="sm" className="mt-1" />
       </div>
-      <LinkMenu link={link} className={cardMenu} />
+      <LinkMenu link={link} className={cn(cardMenu, overPicture)} />
     </article>
   );
 }

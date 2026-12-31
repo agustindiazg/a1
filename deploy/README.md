@@ -104,6 +104,7 @@ The [Dockerfile](../Dockerfile) sets the following defaults.
 | `RESEND_API_KEY`, `MAIL_FROM` | Unset | Send password reset emails through Resend. Without them, "Forgot your password?" says email reset isn't set up. |
 | `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Unset | Store saved images in Cloudflare R2 ([setup](#image-storage)). Without all four, saving an image says storage isn't set up. |
 | `IMAGE_STORAGE_LIMIT_GB` | `9` | Total size of everyone's images. R2's free tier is 10 GB. |
+| `LINK_PREVIEWS` | On | With image storage set up, the server visits the links people save to get a picture for their cards. `0` turns it off. |
 | `MAIL_OUTBOX` | Unset | Local development: write outgoing mail to this file as JSON lines instead of sending it. |
 
 Use `TRUST_PROXY=1` behind a single trusted proxy that appends the client IP to
@@ -112,7 +113,7 @@ through Cloudflare, which sets `CF-Connecting-IP`.
 
 ### Image storage
 
-Saved images live in a private [Cloudflare R2](https://developers.cloudflare.com/r2/) bucket. Backups of the
+Saved images and the pictures on links' cards live in a private [Cloudflare R2](https://developers.cloudflare.com/r2/) bucket. Backups of the
 database don't include them.
 
 1. In Cloudflare, create a bucket. Keep public access off.
@@ -131,7 +132,8 @@ and without `A1_ENV=development` writes under `images/`; any other uses `dev/`.
 Replacing a database loses track of the objects saved since that copy: they stay in the bucket. For dev, which is
 refreshed often, add a lifecycle rule in Cloudflare that deletes objects under `dev/` after 30 days. After restoring
 prod from a backup, pictures saved later are left under `images/` without a row, and ones deleted for good since then
-show as broken. Nothing cleans these up on its own: compare the bucket with `SELECT storage_key FROM images`.
+show as broken. Nothing cleans these up on its own: compare the bucket with
+`SELECT storage_key FROM images` and `SELECT storage_key FROM link_previews` (under `images/previews/`).
 
 
 ### Scaling beyond one instance

@@ -63,10 +63,12 @@ public final class AppStore {
 
   /// The pictures of `images`, kept on this device once seen.
   public let imageFiles: ImageFiles
+  public let linkPreviews: ImageFiles
 
   public init(api: APIClient) {
     self.api = api
     imageFiles = ImageFiles(api: api)
+    linkPreviews = ImageFiles(api: api, folder: .cachesDirectory.appending(path: "a1-link-previews", directoryHint: .isDirectory))
   }
 
   // MARK: derived
@@ -270,7 +272,10 @@ public final class AppStore {
     projects = [:]; tasks = [:]; notes = [:]; prefs = [:]; users = [:]; lastSeen = [:]; onlineUsers = []
     linksLoad?.cancel(); links = nil; linksFailed = false
     imagesLoad?.cancel(); images = nil; imagesFailed = false; imageWrites = [:]; unsavedImageCaptions = [:]
-    Task { [imageFiles] in await imageFiles.clear() }
+    Task { [imageFiles, linkPreviews] in
+      await imageFiles.clear()
+      await linkPreviews.clear()
+    }
     noteComments = [:]; noteCommentsFailed = []
     customViews = []
     pendingCreates = [:]
@@ -1026,6 +1031,7 @@ public final class AppStore {
         guard !Task.isCancelled else { return }
         links = fresh
         linksFailed = false
+        await linkPreviews.keep(fresh.compactMap(\.picture))
       } catch {
         if !Task.isCancelled, links == nil { linksFailed = true }
       }

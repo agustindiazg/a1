@@ -91,45 +91,57 @@ public enum ImageDecoder {
   }
 }
 
-/// The pictures already seen on this device. An image's bytes never change, so a file is kept until the
-/// image is gone from your list or you sign out.
+/// A picture kept in object storage, reached through the server.
+public protocol StoredPicture: Sendable {
+  /// Names its file on this device: another picture, another name.
+  var fileName: String { get }
+  /// Where the server redirects to its bytes.
+  var path: String { get }
+}
+
+extension SavedImage: StoredPicture {
+  /// With `createdAt`, so another server's image with the same id isn't taken for this one.
+  public var fileName: String { "\(id)-\(Int(createdAt))" }
+  public var path: String { "/api/images/\(id)/file" }
+}
+
+/// The pictures already seen on this device. Their bytes never change, so a file is kept until the
+/// picture is gone from your list or you sign out.
 public actor ImageFiles {
   private let api: APIClient
   private let folder: URL
-  private var loading: [ImageID: Task<Data, Error>] = [:]
+  private var loading: [String: Task<Data, Error>] = [:]
   /// Goes up on sign-out: a download that was on its way isn't kept.
   private var generation = 0
-  /// Decoded pictures, by image and size; the system empties it when memory runs low. (NSCache is thread-safe.)
+  /// Decoded pictures, by name and size; the system empties it when memory runs low. (NSCache is thread-safe.)
   private nonisolated(unsafe) let decoded = NSCache<NSString, CGImage>()
 
-  init(api: APIClient, folder: URL? = nil) {
+  init(api: APIClient, folder: URL = .cachesDirectory.appending(path: "a1-images", directoryHint: .isDirectory)) {
     self.api = api
-    self.folder = folder ?? URL.cachesDirectory.appending(path: "a1-images", directoryHint: .isDirectory)
+    self.folder = folder
     decoded.totalCostLimit = 96 * 1024 * 1024
   }
 
-  /// With `createdAt`, so another server's image with the same id isn't taken for this one.
-  private static func name(_ image: SavedImage) -> String { "\(image.id)-\(Int(image.createdAt))" }
-
-  public func data(for image: SavedImage) async throws -> Data {
-    let file = folder.appending(path: Self.name(image))
+  public func data(for picture: some StoredPicture) async throws -> Data {
+    let name = picture.fileName
+    let file = folder.appending(path: name)
     if let saved = try? Data(contentsOf: file) { return saved }
-    if let running = loading[image.id] { return try await running.value }
-    let api = api
-    let task = Task { try await api.imageData(id: image.id) }
+    if let running = loading[name] { return try await running.value }
+    let (api, path) = (api, picture.path)
+    let task = Task { try await api.pictureData(at: path) }
     let started = generation
-    loading[image.id] = task
-    defer { if started == generation { loading[image.id] = nil } }
+    loading[name] = task
+    defer { if started == generation { loading[name] = nil } }
     let data = try await task.value
     if started == generation { store(data, at: file) }
     return data
   }
 
   /// The picture decoded at the size it's shown, off the main thread (and off the actor, so several go at once).
-  public nonisolated func thumbnail(for image: SavedImage, maxPixel: Double) async throws -> CGImage {
-    let key = "\(Self.name(image))@\(Int(maxPixel))" as NSString
+  public nonisolated func thumbnail(for stored: some StoredPicture, maxPixel: Double) async throws -> CGImage {
+    let key = "\(stored.fileName)@\(Int(maxPixel))" as NSString
     if let ready = decoded.object(forKey: key) { return ready }
-    let data = try await data(for: image)
+    let data = try await data(for: stored)
     try Task.checkCancellation()
     guard let picture = ImageDecoder.thumbnail(data, maxPixel: maxPixel) else { throw CocoaError(.fileReadCorruptFile) }
     decoded.setObject(picture, forKey: key, cost: picture.bytesPerRow * picture.height)
@@ -138,12 +150,12 @@ public actor ImageFiles {
 
   /// A picture just uploaded from here: no need to download it.
   func add(_ data: Data, for image: SavedImage) {
-    store(data, at: folder.appending(path: Self.name(image)))
+    store(data, at: folder.appending(path: image.fileName))
   }
 
-  /// Drops the files of images you no longer see.
-  func keep(_ images: [SavedImage]) {
-    let names = Set(images.map(Self.name))
+  /// Drops the files of pictures you no longer see.
+  func keep(_ pictures: [some StoredPicture]) {
+    let names = Set(pictures.map(\.fileName))
     for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
     where !names.contains(file.lastPathComponent) {
       try? FileManager.default.removeItem(at: file)

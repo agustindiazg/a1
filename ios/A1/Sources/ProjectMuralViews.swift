@@ -224,7 +224,7 @@ struct ProjectMuralView: View {
       return 52 + (note.icon == nil ? 0 : 36) + lines(note.title, 9, 3) * 21
         + (note.excerpt.isEmpty ? 0 : lines(note.excerpt, 7.5, 5) * 20) + (tasks[note.id] == nil ? 0 : 36)
     case .link(let link):
-      return 124 + lines(link.title, 8.5, 3) * 20 + (link.tags?.isEmpty == false ? 24 : 0)
+      return (link.picture.map { width / LinkTile.ratio($0) } ?? 80) + 44 + lines(link.title, 8.5, 3) * 20 + (link.tags?.isEmpty == false ? 24 : 0)
     }
   }
 }
@@ -356,6 +356,48 @@ private struct NoteCard: View {
   }
 }
 
+/// The picture its page offers, or the site's initial when there is none or it can't load.
+private struct LinkTile: View {
+  @Environment(AppStore.self) private var store
+  let link: SavedLink
+  let site: String
+  @State private var loaded: CGImage?
+  @State private var failed = false
+
+  static func ratio(_ picture: LinkPicture) -> Double { min(2, max(1, picture.aspectRatio)) }
+
+  var body: some View {
+    Group {
+      if let picture = link.picture, !failed {
+        // White behind it: many are logos on a transparent background.
+        (loaded == nil ? Color.a1TertiaryFill : .white)
+          .aspectRatio(Self.ratio(picture), contentMode: .fit)
+          .overlay {
+            if let loaded { Image(decorative: loaded, scale: 1).resizable().scaledToFill() }
+          }
+          .clipped()
+          .task {
+            guard loaded == nil else { return }
+            do {
+              loaded = try await store.linkPreviews.thumbnail(for: picture, maxPixel: 800)
+            } catch {
+              if !Task.isCancelled { failed = true }
+            }
+          }
+      } else {
+        let color = ProjectMural.siteColor(site).color
+        Text(site.prefix(1).uppercased())
+          .font(.system(size: 36, weight: .bold))
+          .foregroundStyle(color)
+          .frame(maxWidth: .infinity)
+          .frame(height: 80)
+          .background(color.opacity(0.2))
+      }
+    }
+    .accessibilityHidden(true)
+  }
+}
+
 private struct LinkCard: View {
   @Environment(Nav.self) private var nav
   @Environment(\.openURL) private var openURL
@@ -372,7 +414,6 @@ private struct LinkCard: View {
 
   var body: some View {
     let site = ProjectMural.site(of: link.url)
-    let color = ProjectMural.siteColor(site).color
     // Without a title of its own, a link is its site and its page.
     let untitled = link.title == link.host
     let line = untitled ? link.subtitle : site
@@ -380,13 +421,7 @@ private struct LinkCard: View {
       if let url = NoteLines.openableURL(link.url) { openURL(url) } else { nav.sheet = .link(link.id) }
     } label: {
       VStack(alignment: .leading, spacing: 0) {
-        Text(site.prefix(1).uppercased())
-          .font(.system(size: 36, weight: .bold))
-          .foregroundStyle(color)
-          .frame(maxWidth: .infinity)
-          .frame(height: 80)
-          .background(color.opacity(0.2))
-          .accessibilityHidden(true)
+        LinkTile(link: link, site: site).id(link.preview)
         VStack(alignment: .leading, spacing: 3) {
           Text(untitled ? site : link.title).font(MuralFont.text.weight(.semibold)).lineLimit(3)
           if let line {
@@ -406,6 +441,8 @@ private struct LinkCard: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(cardFill)
       .clipShape(MuralCardStyle.shape)
+      // The page is white, and so are many pictures.
+      .overlay { MuralCardStyle.shape.strokeBorder(Color.primary.opacity(0.1)) }
     }
     .buttonStyle(MuralCardStyle())
     .accessibilityHint("Abre el link")

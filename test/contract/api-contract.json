@@ -315,11 +315,28 @@
             "noteId": "null",
             "ownerId": "null | number",
             "pinnedNoteId": "null | number",
+            "preview": {
+              "anyOf": [
+                "absent",
+                {
+                  "height": "number",
+                  "id": "number",
+                  "width": "number"
+                }
+              ]
+            },
             "projectId": "null | number",
             "title": "string",
             "url": "string"
           }
         ]
+      }
+    ],
+    "GET /api/links/:id/preview": [
+      {
+        "status": 302,
+        "request": null,
+        "response": "none"
       }
     ],
     "GET /api/me/deletion-preview": [

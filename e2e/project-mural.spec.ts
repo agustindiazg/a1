@@ -132,3 +132,30 @@ test("filtering by a person shows the list, and going back to the mural clears i
     await other.close();
   }
 });
+
+test("a link shows its page's picture, and its site's initial when there is none or it doesn't load", async ({ signedInPage: page }) => {
+  // The test server doesn't visit real sites: the previews are added to its answer.
+  await page.route("**/api/links", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const links: { id: number; title: string }[] = await response.json();
+    const size = { width: 1200, height: 600 };
+    await route.fulfill({ response, json: links.map((link) => (link.title === "Plain" ? link : { ...link, preview: { id: link.title === "Lamp" ? 1 : 2, ...size } })) });
+  });
+  const picture = '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="600"><rect width="1200" height="600" fill="teal"/></svg>';
+  await page.route("**/api/links/*/preview?v=1", (route) => route.fulfill({ contentType: "image/svg+xml", body: picture }));
+  await page.route("**/api/links/*/preview?v=2", (route) => route.fulfill({ status: 404 }));
+  await fill(page, {
+    notes: [{ title: "Plan" }],
+    links: [{ url: "https://example.com/lamp", title: "Lamp" }, { url: "https://example.org/", title: "Broken" }, { url: "https://example.net/", title: "Plain" }],
+  });
+  await reload(page);
+  const cardOf = (title: string) => page.getByRole("main").getByRole("article").filter({ hasText: title });
+  await expect.poll(() => page.evaluate("document.querySelector('main article img')?.naturalWidth ?? 0")).toBeGreaterThan(0);
+  const box = await cardOf("Lamp").locator("img").boundingBox();
+  expect(box && box.width / box.height).toBeCloseTo(2, 1);
+  for (const title of ["Broken", "Plain"]) {
+    await expect(cardOf(title).locator("img")).toHaveCount(0);
+    await expect(cardOf(title).getByText("e", { exact: true })).toBeVisible();
+  }
+});

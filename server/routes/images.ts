@@ -1,4 +1,4 @@
-import { HttpError, json, readJson } from "../http.ts";
+import { HttpError, json, readJson, redirectToFile } from "../http.ts";
 import { imagesVisibleTo, toSavedImage, type ImageChange, type ImageService } from "../images.ts";
 import { route } from "../router.ts";
 import { parseOptionalId } from "../validation.ts";
@@ -35,15 +35,7 @@ export function registerImageRoutes(images: ImageService): void {
   route(
     "GET",
     "/api/images/:id/file",
-    (_req, res, { user, params }) => {
-      // Not cached: each view checks access again. The image itself is cached under the URL it leads to.
-      res.writeHead(302, {
-        Location: images.fileUrl(user, Number(params["id"])),
-        "Cache-Control": "no-store",
-        "Referrer-Policy": "no-referrer",
-      });
-      res.end();
-    },
+    (_req, res, { user, params }) => redirectToFile(res, images.fileUrl(user, Number(params["id"]))),
     { scope: "read" },
   );
 

@@ -1,6 +1,6 @@
 import type { SavedLink } from "../../shared/types.ts";
 import { parseOptionalId, parseTags } from "../validation.ts";
-import { HttpError, json, readJson } from "../http.ts";
+import { HttpError, json, readJson, redirectToFile } from "../http.ts";
 import { route, type SessionUser } from "../router.ts";
 
 export type LinkChange = { projectId?: number | null; title?: unknown; url?: unknown };
@@ -14,6 +14,7 @@ type LinkRoutes = {
   change(user: SessionUser, id: number, change: LinkChange): SavedLink;
   trash(user: SessionUser, id: number, pinnedTo: number | null): void;
   restore(user: SessionUser, id: number): SavedLink;
+  previewUrl(user: SessionUser, id: number): string;
 };
 
 export function registerLinkRoutes(links: LinkRoutes): void {
@@ -67,6 +68,13 @@ export function registerLinkRoutes(links: LinkRoutes): void {
       json(res, 200, { ok: true });
     },
     { scope: "notes:write" },
+  );
+
+  route(
+    "GET",
+    "/api/links/:id/preview",
+    (_req, res, { user, params }) => redirectToFile(res, links.previewUrl(user, Number(params["id"]))),
+    { scope: "read" },
   );
 
   route(

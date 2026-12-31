@@ -38,6 +38,18 @@ import Testing
     }
   }
 
+  @Test func aLinksPictureFollowsItsPreview() throws {
+    let json = #"[{"id":4,"projectId":3,"ownerId":null,"url":"https://example.com/","title":"Docs","createdAt":5,"preview":{"id":9,"width":1200,"height":600}},{"id":5,"projectId":3,"ownerId":null,"url":"https://example.org/","title":"None","createdAt":5}]"#
+    let links = try JSONDecoder().decode([SavedLink].self, from: Data(json.utf8))
+    let picture = try #require(links[0].picture)
+    #expect(picture.path == "/api/links/4/preview")
+    #expect(picture.aspectRatio == 2)
+    #expect(links[1].picture == nil)
+    var changed = links[0]
+    changed.preview?.id = 10
+    #expect(changed.picture?.fileName != picture.fileName)
+  }
+
   @Test func titledLinkShowsItsHost() throws {
     let json = #"{"id":4,"projectId":3,"ownerId":null,"url":"https://example.com/","title":"Docs","createdAt":5}"#
     let link = try JSONDecoder().decode(SavedLink.self, from: Data(json.utf8))

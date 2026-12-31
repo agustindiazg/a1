@@ -2,6 +2,7 @@
 // send (APIClient+More.swift, APIClient+Notes.swift, NoteComments.swift, Links.swift, Images.swift, Tags.swift, CustomViews.swift, Admin.swift).
 import type { CustomView, Note, NoteComment, SavedLink, Task } from "../../shared/types.ts";
 import type { ImageUpload } from "../../shared/images.ts";
+import { saveLinkWithPreview } from "../helpers.ts";
 import { bodyOf, makeSuperAdmin, signup, type Account, type Ctx } from "./context.ts";
 
 /** Shares `projectId` with b (by username and by id), and has b come online and rename itself. */
@@ -49,7 +50,9 @@ export async function linkScenarios(ctx: Ctx, a: Account, projectId: number): Pr
   const pinned = bodyOf(await rec.call<SavedLink>(a.c, "POST /api/links", { url: "https://example.com/pinned", noteId: note.id }), "pinned link");
   bodyOf(await rec.call(a.c, `DELETE /api/links/${pinned.id}?pinnedTo=${note.id}`), "remove from the note's panel");
   bodyOf(await rec.call(a.c, `POST /api/links/${pinned.id}/restore`), "undo the panel removal");
+  const pictured = await saveLinkWithPreview(a.c, projectId);
   await rec.call(a.c, "GET /api/links");
+  await rec.fetchRaw(a.c, `/api/links/${pictured.id}/preview`);
   await rec.call(a.c, `PATCH /api/links/${link.id}`, { projectId: null });
   bodyOf(await rec.call(a.c, `DELETE /api/links/${link.id}`), "delete link");
   bodyOf(await rec.call(a.c, `POST /api/links/${link.id}/restore`), "restore link");

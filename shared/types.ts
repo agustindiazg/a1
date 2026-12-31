@@ -445,6 +445,9 @@ export type UserSearchResponse = { users: UserSearchResult[] };
 
 /** PATCH /api/projects/:id/prefs  body: Partial<ProjectPrefs>  → ProjectPrefs */
 
+/** The picture a link's page offers, once the server has found it. Another `id` means another picture. */
+export type LinkPreview = { id: number; width: number; height: number };
+
 /**
  * A saved URL. Exactly one container is set: a project, or a private owner.
  * A `🔗` line in a note ("- 🔗 [Title](https://…) ^l45") is a saved link too (`noteId` is that note):
@@ -458,6 +461,7 @@ export type UserSearchResponse = { users: UserSearchResult[] };
  *   DELETE /api/links/:id          soft delete, restorable for 24 hours (?pinnedTo=<noteId>: a note's
  *                                  links panel; 409 unless the link is still pinned to that note)
  *   POST   /api/links/:id/restore  → SavedLink
+ *   GET    /api/links/:id/preview  → 302 to a signed URL of its picture (see SavedImage's /file); 404 without `preview`
  */
 export type SavedLink = {
   tags?: string[];
@@ -474,6 +478,8 @@ export type SavedLink = {
    */
   pinnedNoteId?: number | null;
   createdAt: number;
+  /** Left out while there is none. It arrives seconds after saving the link, with a `links-changed` event. */
+  preview?: LinkPreview;
 };
 
 /**

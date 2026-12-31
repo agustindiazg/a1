@@ -155,7 +155,7 @@ private func properties(_ data: Data) -> [CFString: Any] {
       try #require(PreparedImage(picture(100, 100))), caption: nil, sourceUrl: "https://example.com/post", projectId: nil
     )
     #expect(image.sourceHost == "example.com")
-    #expect(try await client.imageData(id: image.id).prefix(2) == Data([0xFF, 0xD8]))
+    #expect(try await client.pictureData(at: image.path).prefix(2) == Data([0xFF, 0xD8]))
   }
 }
 

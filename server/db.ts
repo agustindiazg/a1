@@ -549,6 +549,27 @@ db.exec(`
   END;
 `);
 
+// Link previews (link-previews.ts): the picture on a saved link's card, one per address. storage_key is NULL while the
+// address has no picture: next_try_at says when to ask again, NULL for never. Goes with the last link to the address.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS link_previews (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    url         TEXT NOT NULL UNIQUE,
+    storage_key TEXT UNIQUE,
+    bytes       INTEGER NOT NULL,
+    width       INTEGER,
+    height      INTEGER,
+    attempts    INTEGER NOT NULL,
+    next_try_at INTEGER,
+    updated_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS links_url ON links(url);
+  CREATE TRIGGER IF NOT EXISTS link_previews_deleted AFTER DELETE ON link_previews WHEN OLD.storage_key IS NOT NULL BEGIN
+    INSERT OR IGNORE INTO image_deletions (storage_key, bytes, queued_at)
+      VALUES (OLD.storage_key, OLD.bytes, unixepoch() * 1000);
+  END;
+`);
+
 // Custom views: one person's own page that joins several projects (e.g. "Compras" = Súper + Verdulería).
 // Personal: other members never see them. project_ids is a JSON array of ids, in the order chosen; ids of
 // projects the person left or that were deleted stay stored and are filtered out when read.
