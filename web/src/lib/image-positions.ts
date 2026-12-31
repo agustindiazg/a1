@@ -56,7 +56,7 @@ export function withPositions(images: readonly SavedImage[], positions: Readonly
 export const askingForImages = () => ++clock;
 
 export function imagesLoaded(asked: number): void {
-  listed = asked;
+  listed = Math.max(listed, asked);
   const kept = [...known].filter(([id, { since }]) => since > asked || flights.has(id));
   if (kept.length < known.size) publish(new Map(kept));
 }
@@ -88,25 +88,35 @@ function placeAfter({ base, heard }: Flight, answer: Known | undefined): Known |
   return last && last.since > listed ? last : undefined; // or the list has something newer
 }
 
-function land(ids: readonly number[], answers: readonly Known[]): void {
+/** One request of an image was answered. Its place, unless there are others on their way. */
+function landOne(id: number, answer: Known | undefined): Known | undefined | "flying" {
+  const flight = flights.get(id);
+  if (!flight) return answer;
+  flight.count--;
+  if (flight.count === 0) {
+    flights.delete(id);
+    return placeAfter(flight, answer);
+  }
+  if (answer) Object.assign(flight, { base: placeAfter(flight, answer), heard: [] });
+  return "flying";
+}
+
+/** `sent`: when, in `clock`. */
+function land(ids: readonly number[], answers: readonly Known[], sent: number): void {
   const answered = new Map(answers.map((place) => [place.position.id, place]));
   const next = new Map(known);
   for (const id of ids) {
-    const flight = flights.get(id);
-    if (!flight) continue;
-    const answer = answered.get(id);
-    flight.count--;
-    if (flight.count > 0) {
-      if (answer) Object.assign(flight, { base: placeAfter(flight, answer), heard: [] });
-      continue;
-    }
-    flights.delete(id);
-    const place = placeAfter(flight, answer);
-    if (place) next.set(id, place);
+    const landed = landOne(id, answered.get(id));
+    if (landed === "flying") continue;
+    if (landed) next.set(id, landed);
     else next.delete(id);
   }
-  // Tidying also moves images this device hadn't heard of.
-  for (const [id, place] of answered) if (!ids.includes(id) && !flights.has(id)) next.set(id, place);
+  // Tidying also moves images this device didn't have. What it heard of them meanwhile stays: if that was from before
+  // tidying, tidying's own event is still to come.
+  const asked = new Set(ids);
+  for (const [id, place] of answered) {
+    if (!asked.has(id) && !flights.has(id) && (known.get(id)?.since ?? 0) <= sent) next.set(id, place);
+  }
   publish(next);
 }
 
@@ -120,19 +130,19 @@ function takeOff(ids: readonly number[]): void {
 
 /** Null if the server didn't take it. */
 function sendPositions(projectId: number | null, ids: readonly number[], request: () => Promise<BoardResult>): Promise<BoardResult | null> {
-  const mine = session;
+  const [mine, sent] = [session, clock];
   const nothing: BoardResult = { projectId, positions: [], previous: [] };
   const answer = lastRequest
     .then(() => (mine === session ? request() : nothing))
     .then(
       (result) => {
         if (mine !== session) return nothing;
-        land(ids, placesFrom(result));
+        land(ids, placesFrom(result), sent);
         return result;
       },
       () => {
         if (mine !== session) return nothing;
-        land(ids, []);
+        land(ids, [], sent);
         return null;
       },
     );

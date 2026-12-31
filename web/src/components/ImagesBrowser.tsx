@@ -67,21 +67,28 @@ const FLIGHT = { duration: 520, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
 const tilesIn = (root: HTMLElement | null) => [...(root?.querySelectorAll<HTMLElement>("[data-image-id]") ?? [])];
 const onScreen = (box: DOMRect) => box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth;
 
+function fly(root: HTMLElement | null, from: ReadonlyMap<string, DOMRect>) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const tile of tilesIn(root)) {
+    const [start, end] = [from.get(tile.dataset["imageId"] ?? ""), tile.getBoundingClientRect()];
+    if (!start || end.width === 0 || !(onScreen(start) || onScreen(end))) continue;
+    const scale = end.width / tile.offsetWidth; // the Canvas may be zoomed
+    const move = `translate(${(start.left - end.left) / scale}px, ${(start.top - end.top) / scale}px) scale(${start.width / end.width})`;
+    tile.querySelector("[data-flight]")?.animate([{ transform: move, transformOrigin: "0 0" }, { transform: "none", transformOrigin: "0 0" }], FLIGHT);
+  }
+}
+
 /** Each picture goes from where it was in one view to where it is in the other. Call `depart` before changing. */
 function useFlight(mode: Mode) {
   const root = useRef<HTMLDivElement>(null);
   const from = useRef<Map<string, DOMRect> | null>(null);
   useLayoutEffect(() => {
-    const was = from.current;
-    from.current = null;
-    if (!was || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    for (const tile of tilesIn(root.current)) {
-      const [start, end] = [was.get(tile.dataset["imageId"] ?? ""), tile.getBoundingClientRect()];
-      if (!start || end.width === 0 || !(onScreen(start) || onScreen(end))) continue;
-      const scale = end.width / tile.offsetWidth; // the Canvas may be zoomed
-      const move = `translate(${(start.left - end.left) / scale}px, ${(start.top - end.top) / scale}px) scale(${start.width / end.width})`;
-      tile.querySelector("[data-flight]")?.animate([{ transform: move, transformOrigin: "0 0" }, { transform: "none", transformOrigin: "0 0" }], FLIGHT);
-    }
+    // Before the next paint, but once the view knows its size: the grid counts its columns, and the Canvas its zoom.
+    const frame = requestAnimationFrame(() => {
+      if (from.current) fly(root.current, from.current);
+      from.current = null;
+    });
+    return () => cancelAnimationFrame(frame);
   }, [mode]);
   const depart = () => { from.current = new Map(tilesIn(root.current).map((tile) => [tile.dataset["imageId"] ?? "", tile.getBoundingClientRect()])); };
   return { root, depart };

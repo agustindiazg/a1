@@ -82,7 +82,7 @@ import {
   type OAuthDeps,
 } from "./oauth.ts";
 import { isOneOf } from "../shared/decode.ts";
-import { BOARD_MOVE_MAX } from "../shared/images.ts";
+import { BOARD_AGENT_MOVE_MAX } from "../shared/images.ts";
 import { createUatGate } from "./uat.ts";
 import { IS_DEV_DEPLOY, devIndexHtml, devManifest } from "./app-env.ts";
 import { notifyProjectPush, notifyReminderPush } from "./push.ts";
@@ -3840,7 +3840,7 @@ const mcpService: McpService = {
 
   arrangeImages(user, { projectId, images, imageIds }) {
     const { positions, previous } = images === undefined ? imageBoard.arrange(user, projectId, imageIds) : imageBoard.move(user, projectId, images);
-    const undoable = previous.length > 0 && previous.length <= BOARD_MOVE_MAX;
+    const undoable = previous.length > 0 && previous.length <= BOARD_AGENT_MOVE_MAX;
     return { projectId, images: positions, undo: undoable ? { tool: "arrange_images", arguments: { projectId, images: previous } } : null };
   },
 

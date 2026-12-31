@@ -180,12 +180,17 @@ test("no layer or tidying leaves the board out of its limits", async () => {
   const far = { x: BOARD_LIMIT, y: BOARD_LIMIT };
   assert.equal((await move([{ id: a.id, ...far, z: BOARD_LAYER_MAX }])).status, 200);
   assert.equal((await move([{ id: b.id, ...far }])).status, 200);
+  const [pastA, pastB] = [await boardOf(c, a.id), await boardOf(c, b.id)];
+  assert.ok(pastA && pastB && pastB.z > pastA.z && pastB.z < 10, "a huge layer only means on top");
   await saveImage(c, projectId);
+  assert.deepEqual(overlapping((await listOf(c)).filter((image) => image.id !== a.id)), [], "a new one isn't put over others");
   assert.equal((await c("POST", "/api/image-board/arrange", { projectId })).status, 200);
   const images = await listOf(c);
   assert.deepEqual(overlapping(images), []);
   const back = await move(images.map((image) => ({ id: image.id, ...image.board })));
   assert.equal(back.status, 200, "every place it gives can be sent back");
+  const many = Array.from({ length: 5000 }, (_, i) => ({ id: 1_000_000 + i, x: -BOARD_LIMIT, y: -BOARD_LIMIT, z: BOARD_LAYER_MAX }));
+  assert.equal((await move(many)).status, 404, "a whole big board fits in a request, to undo tidying it");
 });
 
 test("images from before the Canvas start in tidy columns", async () => {

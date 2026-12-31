@@ -75,6 +75,29 @@ test("images stay where they're put, on another device too, and undo takes them 
   await expect.poll(() => savedPlaces(page)).not.toEqual(after);
 });
 
+test("pictures fly from their place in the grid, the first time too", async ({ signedInPage: page }) => {
+  await saveImages(page, ["Sofa", "Lamp", "Rug"], Number(page.url().split("/").pop()));
+  await expect(page.locator("[data-image-id]")).toHaveCount(3);
+  // In the page, to look at the first frame: the flight takes half a second.
+  const [before, after] = await page.evaluate<[number[][], number[][]]>(`(async () => {
+    const places = () => [...document.querySelectorAll("[data-image-id] [data-flight]")]
+      .sort((a, b) => a.parentElement.dataset.imageId - b.parentElement.dataset.imageId)
+      .map((element) => {
+        for (const flight of element.getAnimations()) { flight.pause(); flight.currentTime = 0; }
+        const { x, y, width } = element.getBoundingClientRect();
+        return [x, y, width];
+      });
+    const frame = () => new Promise(requestAnimationFrame);
+    const before = places();
+    [...document.querySelectorAll("main button")].find((button) => button.textContent.startsWith("Canvas")).click();
+    await frame();
+    await frame();
+    return [before, places()];
+  })()`);
+  expect(before).toHaveLength(3);
+  after.flat().forEach((value, i) => { expect(value).toBeCloseTo(before.flat()[i] ?? NaN, 0); });
+});
+
 test("several images move together, and a double click opens one", async ({ signedInPage: page }) => {
   const projectId = Number(page.url().split("/").pop());
   await saveImages(page, ["Sofa", "Lamp", "Rug"], projectId);

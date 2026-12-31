@@ -99,6 +99,16 @@ test("tidying doesn't take back a move made while it was on its way", async () =
   assert.equal(at(1), 7);
 });
 
+test("tidying doesn't take back what others did to an image this screen didn't have", async () => {
+  const requests = heldRequests();
+  const tidied = tidyImages(1, [1], true);
+  await settled();
+  positionsArrived(changed(2, 800));
+  requests[0]?.(200, { projectId: 1, positions: [1, 2, 3].map((id) => ({ id, x: 264, y: 0, z: id })), previous: [] });
+  await tidied;
+  assert.deepEqual([at(1), at(2), at(3)], [264, 800, 264]);
+});
+
 test("a place counts only on the board it's from", () => {
   positionsArrived(changed(1, 10));
   const image: SavedImage = {

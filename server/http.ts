@@ -36,10 +36,10 @@ export async function prereadJson(req: IncomingMessage, maxChars?: number): Prom
   prereadBodies.set(req, await parseJsonBody(req, maxChars));
 }
 
-export async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+export async function readJson(req: IncomingMessage, maxChars?: number): Promise<Record<string, unknown>> {
   const preread = prereadBodies.get(req);
   if (preread) return preread;
-  return parseJsonBody(req);
+  return parseJsonBody(req, maxChars);
 }
 
 async function parseJsonBody(req: IncomingMessage, maxChars = 64_000): Promise<Record<string, unknown>> {

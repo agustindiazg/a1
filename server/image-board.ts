@@ -76,18 +76,19 @@ function freeSpot(taken: readonly Box[], size: { width: number; height: number }
     );
   for (const y of rows) {
     for (let column = 0; column < columns; column++) {
-      if (free(left + column * STEP, y)) return { x: left + column * STEP, y };
+      const x = left + column * STEP;
+      if (x <= BOARD_LIMIT && y <= BOARD_LIMIT && free(x, y)) return { x, y };
     }
   }
-  // Not reached: nothing is below the last row.
-  return { x: left, y: rows.at(-1) ?? top };
+  // Nothing is below the last row, unless that's off the board; nothing is above the first one either.
+  return { x: left, y: Math.floor(top - GAP - size.height) };
 }
 
 /** Gives an image that just arrived (saved, or moved from elsewhere) its place, above the others. */
 export function placeOnBoard(row: BoardRow): void {
   const taken = boardRows(row).filter((other) => other.id !== row.id && other.board_z > 0);
   const { x, y } = freeSpot(taken.map(boxOf), boardSize(row));
-  putOnBoard({ id: row.id, x: Math.min(x, BOARD_LIMIT), y: Math.min(y, BOARD_LIMIT), z: Math.min(topOf(row) + 1, BOARD_LAYER_MAX) });
+  putOnBoard({ id: row.id, x, y, z: Math.min(topOf(row) + 1, BOARD_LAYER_MAX) });
 }
 
 /** Where the board's top left image starts. */

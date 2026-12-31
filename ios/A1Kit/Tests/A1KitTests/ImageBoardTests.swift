@@ -61,7 +61,7 @@ private func at(_ id: ImageID, _ x: Double) -> BoardPosition { BoardPosition(id:
     #expect(history.canRedo && !history.canUndo)
     let redoing = history.redo(before)
     let redone = try #require(redoing)
-    #expect(redone.moves.map(\.x) == [50, 350])
+    #expect(redone.moves.map(\.id) == [1]) // the skipped one stays where someone put it
     #expect(!redone.skipped)
 
     // The server didn't take it: it can be done again.
@@ -94,7 +94,7 @@ private func at(_ id: ImageID, _ x: Double) -> BoardPosition { BoardPosition(id:
     moves.show([at(1, 100)], in: 1)
     for x in [5.0, 100, 300] { moves.arrived([at(1, x)], in: 1) } // the second is this move's own
     #expect(moves.place(of: 1, in: 1, since: -1)?.x == 100)
-    moves.land([1], [at(1, 100)], in: 1)
+    moves.land([1], [at(1, 100)], in: 1, sent: 99)
     #expect(moves.place(of: 1, in: 1, since: -1)?.x == 300)
   }
 
@@ -103,7 +103,7 @@ private func at(_ id: ImageID, _ x: Double) -> BoardPosition { BoardPosition(id:
     moves.takeOff([try image(1, x: 10), try image(2, x: 20)])
     moves.show([at(1, 100), at(2, 100)], in: 1)
     moves.arrived([at(2, 30)], in: 1)
-    moves.land([1, 2], [], in: 1)
+    moves.land([1, 2], [], in: 1, sent: 99)
     #expect(moves.place(of: 1, in: 1, since: -1)?.x == 10)
     #expect(moves.place(of: 2, in: 1, since: -1)?.x == 30)
   }
@@ -113,9 +113,18 @@ private func at(_ id: ImageID, _ x: Double) -> BoardPosition { BoardPosition(id:
     moves.takeOff([try image(1, x: 0), try image(2, x: 0)]) // tidying
     moves.takeOff([try image(1, x: 0)])
     moves.show([at(1, 100)], in: 1)
-    moves.land([1, 2], [at(1, 7), at(2, 7), at(3, 7)], in: 1)
+    moves.land([1, 2], [at(1, 7), at(2, 7), at(3, 7)], in: 1, sent: 99)
     #expect([1, 2, 3].map { moves.place(of: $0, in: 1, since: -1)?.x } == [100, 7, 7])
-    moves.land([1], [], in: 1)
+    moves.land([1], [], in: 1, sent: 99)
     #expect(moves.place(of: 1, in: 1, since: -1)?.x == 7)
+  }
+
+  @Test func tidyingKeepsWhatOthersDidToAnImageThisDeviceDidNotHave() throws {
+    var moves = BoardMoves()
+    moves.takeOff([try image(1, x: 0)])
+    let time = moves.time
+    moves.arrived([at(2, 800)], in: 1)
+    moves.land([1], [at(1, 264), at(2, 264), at(3, 264)], in: 1, sent: time)
+    #expect([1, 2, 3].map { moves.place(of: $0, in: 1, since: -1)?.x } == [264, 800, 264])
   }
 }

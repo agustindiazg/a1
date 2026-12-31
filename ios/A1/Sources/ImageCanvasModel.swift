@@ -21,7 +21,10 @@ enum ImagesMode: String, CaseIterable {
   private static let ahead = 0.5
   private static let edge = 48.0
   /// Where each board was left, until the app closes.
-  private static var left: [ProjectID?: BoardCamera] = [:]
+  private static var left: [Board: BoardCamera] = [:]
+  /// Everyone's private images are a board of their own.
+  private struct Board: Hashable { let place: ProjectID?; let owner: UserID? }
+  private var board: Board { Board(place: place, owner: images.first?.ownerId) }
 
   private(set) var camera = BoardCamera()
   private(set) var selected: Set<ImageID> = []
@@ -80,13 +83,13 @@ enum ImagesMode: String, CaseIterable {
   private func openIfReady() {
     guard !opened, screen.width > 0, !images.isEmpty else { return }
     opened = true
-    camera = Self.left[place] ?? .opening(bounds, in: clear)
+    camera = Self.left[board] ?? .opening(bounds, in: clear)
   }
 
   func move(to camera: BoardCamera) {
     guard camera != self.camera else { return }
     self.camera = camera
-    Self.left[place] = camera
+    Self.left[board] = camera
     if !held.isEmpty { follow() }
     loadAround()
   }
@@ -240,7 +243,7 @@ enum ImagesMode: String, CaseIterable {
 
   /// From the message, which may still be there after doing something else.
   private func undo(tidying step: Int) {
-    if history.isLast(step) { undo() } else { nav?.show("Hiciste otros cambios después: deshacelos primero.") }
+    if history.isLast(step) { undo() } else if history.canStillUndo(step) { nav?.show("Hiciste otros cambios después: deshacelos primero.") }
   }
 
   func undo() { apply(history.undo(images)) }

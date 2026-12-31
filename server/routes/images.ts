@@ -82,12 +82,15 @@ export function registerImageRoutes(images: ImageService): void {
   );
 }
 
+/** Room for BOARD_MOVE_MAX places. */
+const BOARD_BODY_MAX = 1_000_000;
+
 export function registerImageBoardRoutes(board: ImageBoardService): void {
   route(
     "POST",
     "/api/image-board/move",
     async (req, res, { user }) => {
-      const body = await readJson(req);
+      const body = await readJson(req, BOARD_BODY_MAX);
       json(res, 200, board.move(user, parseOptionalId(body["projectId"], "projectId"), body["images"]));
     },
     { scope: "notes:write" },
@@ -97,7 +100,7 @@ export function registerImageBoardRoutes(board: ImageBoardService): void {
     "POST",
     "/api/image-board/arrange",
     async (req, res, { user }) => {
-      const body = await readJson(req);
+      const body = await readJson(req, BOARD_BODY_MAX);
       json(res, 200, board.arrange(user, parseOptionalId(body["projectId"], "projectId"), body["imageIds"]));
     },
     { scope: "notes:write" },

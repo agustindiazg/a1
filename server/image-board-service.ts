@@ -47,6 +47,9 @@ function parseList<T extends { id: number } | number>(value: unknown, field: str
 
 const positionOf = (row: BoardRow): BoardPosition => ({ id: row.id, x: row.board_x, y: row.board_y, z: row.board_z });
 
+/** Without one it goes above all. */
+const layerOf = (move: Move) => move.z ?? BOARD_LAYER_MAX + 1;
+
 type SendTo = (userIds: number[], event: "image-board", data: BoardChange) => void;
 
 export class ImageBoardService {
@@ -61,8 +64,12 @@ export class ImageBoardService {
     return this.change(actor, projectId, (rows, place) => {
       const byId = new Map(rows.map((row) => [row.id, row]));
       if (!moves.every((move) => byId.has(move.id))) throw new HttpError(404, "Image not found");
-      let top = Math.min(topOf(place), BOARD_LAYER_MAX - moves.length);
-      return moves.map(({ z, ...move }) => ({ ...move, z: z ?? ++top }));
+      const highest = topOf(place);
+      let top = Math.min(highest, BOARD_LAYER_MAX - moves.length);
+      // A layer higher than all only means on top, or one huge number would leave no room above it.
+      const rising = moves.filter(({ z }) => z === null || z > highest).sort((a, b) => layerOf(a) - layerOf(b));
+      const raised = new Map(rising.map((move) => [move.id, ++top]));
+      return moves.map((move) => ({ ...move, z: raised.get(move.id) ?? move.z ?? highest }));
     });
   }
 

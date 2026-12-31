@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { BoardGestures, HOLD_MS, type BoardActions } from "./board-gestures.ts";
 import { boxOf, rectBetween, toBoard, touchedBy, zoomAt, type Box, type Point } from "./image-board.ts";
+import { getState } from "./store.ts";
 import { useBoardCamera, type BoardStage } from "./use-board-camera.ts";
 import type { SavedImage } from "../../../shared/images.ts";
 
@@ -51,7 +52,7 @@ export function useBoardPointers({ stage, projectId, images, selected, setSelect
     carry({ ...now, by: { x: at.x - now.from.x, y: at.y - now.from.y } });
   };
   // The wheel moves the board under an image that's being held.
-  const view = useBoardCamera(stage, { name: String(projectId), boxes: images.map(boxOf), onMoved: follow });
+  const view = useBoardCamera(stage, { name: `${getState().user?.id}:${projectId}`, boxes: images.map(boxOf), onMoved: follow });
 
   const actions: BoardActions = {
     pan: (by) => view.move((camera) => ({ ...camera, x: camera.x + by.x, y: camera.y + by.y })),

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { toast } from "@/components/ui/toaster";
 import { t, type I18nKey } from "./i18n.ts";
-import { undoable, type BoardStep } from "./image-board.ts";
+import { stepOf, undoable, type BoardStep } from "./image-board.ts";
 import { moveImages, tidyImages } from "./image-positions.ts";
 import { actions, getState } from "./store.ts";
 import type { BoardPosition, BoardResult, SavedImage } from "../../../shared/images.ts";
@@ -59,17 +59,14 @@ export function useBoardEditing(projectId: number | null, images: readonly Saved
     if (!step || step.after.length === 0) return;
     const [was, target] = from === "done" ? [step.after, step.before] : [step.before, step.after];
     const moves = undoable(was, target, images);
-    setHistory(({ done, undone }) => from === "done"
-      ? { done: done.slice(0, -1), undone: [...undone, step] }
-      : { done: [...done, step], undone: undone.slice(0, -1) });
+    const to = from === "done" ? "undone" : "done";
+    const moved = stepOf(step, moves);
+    setHistory((old) => ({ ...old, [from]: old[from].filter((other) => other !== step), [to]: moves.length > 0 ? [...old[to], moved] : old[to] }));
     if (moves.length < target.length) toast.info(t("canvas.movedByOthers"));
     if (moves.length === 0 || (await moveImages(projectId, moves, top)) !== null) return;
     failed("canvas.moveError");
-    // Not done: it can be tried again.
-    setHistory(({ done, undone }) => {
-      const others = { done: done.filter((other) => other !== step), undone: undone.filter((other) => other !== step) };
-      return { ...others, [from]: [...others[from], step] };
-    });
+    // It can be tried again, unless something else was done meanwhile.
+    setHistory((old) => old[to].includes(moved) ? { ...old, [to]: old[to].filter((other) => other !== moved), [from]: [...old[from], moved] } : old);
   }
 
   return {

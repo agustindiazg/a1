@@ -95,6 +95,13 @@ export function touchedBy(rect: Box, images: readonly SavedImage[]): number[] {
 /** One thing done on the board: where its images were, and where it left them. */
 export type BoardStep = { before: BoardPosition[]; after: BoardPosition[] };
 
+/** The part of a step that undoing (or redoing) moved: going back on that leaves the rest alone too. */
+export function stepOf(step: BoardStep, moves: readonly BoardPosition[]): BoardStep {
+  const moved = new Set(moves.map((position) => position.id));
+  const only = (positions: BoardPosition[]) => positions.filter((position) => moved.has(position.id));
+  return { before: only(step.before), after: only(step.after) };
+}
+
 /** What undoing puts back: only images that are still where the step left them, not ones somebody moved since. */
 export function undoable(from: BoardPosition[], to: BoardPosition[], images: readonly SavedImage[]): BoardPosition[] {
   const now = new Map(images.map((image) => [image.id, image.board]));

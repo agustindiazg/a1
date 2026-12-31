@@ -80,6 +80,9 @@ struct BoardMoves {
   /// One request at a time, so they arrive in order.
   var last: Task<BoardResult?, Never>?
 
+  /// Now, to pass to `land`.
+  var time: Int { clock }
+
   mutating func asked() -> Int { clock += 1; return clock }
 
   /// The place that's newer than what was asked for at `asked`.
@@ -118,7 +121,8 @@ struct BoardMoves {
   }
 
   /// `positions` is empty if the server refused: they go back to the last place heard, or the one before.
-  mutating func land(_ ids: [ImageID], _ positions: [BoardPosition], in projectId: ProjectID?) {
+  /// `sent` is the `time` of the request.
+  mutating func land(_ ids: [ImageID], _ positions: [BoardPosition], in projectId: ProjectID?, sent time: Int) {
     let answers = places(positions, projectId)
     let answered = Dictionary(answers.map { ($0.position.id, $0) }) { $1 }
     for id in ids {
@@ -135,9 +139,10 @@ struct BoardMoves {
         known[id] = place
       }
     }
-    // Tidying also moves images this device hadn't heard of.
-    let sent = Set(ids)
-    for (id, place) in answered where !sent.contains(id) && flights[id] == nil { known[id] = place }
+    // Tidying also moves images this device didn't have. What it heard of them meanwhile stays: if that was from before
+    // tidying, tidying's own event is still to come.
+    let asked = Set(ids)
+    for (id, place) in answered where !asked.contains(id) && flights[id] == nil && (known[id]?.since ?? 0) <= time { known[id] = place }
   }
 }
 
@@ -183,7 +188,7 @@ extension AppStore {
   private func sendBoard(
     _ projectId: ProjectID?, _ ids: [ImageID], _ request: @escaping @Sendable () async throws -> BoardResult
   ) -> Task<BoardResult?, Never> {
-    let (session, previous) = (boardMoves.session, boardMoves.last)
+    let (session, previous, time) = (boardMoves.session, boardMoves.last, boardMoves.time)
     let nothing = BoardResult(positions: [], previous: [])
     let task = Task { () -> BoardResult? in
       _ = await previous?.value
@@ -191,12 +196,12 @@ extension AppStore {
       do {
         let result = try await request()
         guard boardMoves.session == session else { return nothing }
-        boardMoves.land(ids, result.positions, in: projectId)
+        boardMoves.land(ids, result.positions, in: projectId, sent: time)
         placeImages(ids + result.positions.map(\.id))
         return result
       } catch {
         guard boardMoves.session == session else { return nothing }
-        boardMoves.land(ids, [], in: projectId)
+        boardMoves.land(ids, [], in: projectId, sent: time)
         placeImages(ids)
         reloadImages() // it may be gone, or moved by someone else
         fail(error)
@@ -273,6 +278,14 @@ public struct BoardHistory: Sendable {
     let id: Int
     /// Nil until the server answers.
     var moved: BoardResult?
+
+    /// The part that undoing (or redoing) moved: going back on that leaves the rest alone too.
+    func only(_ moves: [BoardMove]) -> Step? {
+      guard let moved, !moves.isEmpty else { return nil }
+      let ids = Set(moves.map(\.id))
+      let part = BoardResult(positions: moved.positions.filter { ids.contains($0.id) }, previous: moved.previous.filter { ids.contains($0.id) })
+      return Step(id: id, moved: part)
+    }
   }
 
   /// Going back on a step, or doing it again.
@@ -308,18 +321,21 @@ public struct BoardHistory: Sendable {
   }
 
   public func isLast(_ step: Int) -> Bool { done.last?.id == step }
+  public func canStillUndo(_ step: Int) -> Bool { done.contains { $0.id == step } }
 
   public mutating func undo(_ images: [SavedImage]) -> Travel? {
     guard let step = done.last, let moved = step.moved else { return nil }
     done.removeLast()
-    undone.append(step)
-    return Self.travel(step.id, from: moved.positions, to: moved.previous, images)
+    let travel = Self.travel(step.id, from: moved.positions, to: moved.previous, images)
+    if let part = step.only(travel.moves) { undone.append(part) }
+    return travel
   }
 
   public mutating func redo(_ images: [SavedImage]) -> Travel? {
     guard let step = undone.popLast(), let moved = step.moved else { return nil }
-    done.append(step)
-    return Self.travel(step.id, from: moved.previous, to: moved.positions, images)
+    let travel = Self.travel(step.id, from: moved.previous, to: moved.positions, images)
+    if let part = step.only(travel.moves) { done.append(part) }
+    return travel
   }
 
   /// The server didn't take an undo or a redo: it can be tried again.

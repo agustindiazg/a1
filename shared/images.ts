@@ -77,10 +77,12 @@ export type BoardPosition = { id: number; x: number; y: number; z: number };
 export const BOARD_WIDTH = 250;
 /** Positions go from -BOARD_LIMIT to BOARD_LIMIT. */
 export const BOARD_LIMIT = 1_000_000;
-/** The highest `z`: far from the numbers SQLite and JavaScript can't share. */
-export const BOARD_LAYER_MAX = 1_000_000_000_000;
-/** Images moved by one request. */
-export const BOARD_MOVE_MAX = 1000;
+/** The highest `z`: browsers stop telling layers apart soon after twice this, which is what they use while dragging. */
+export const BOARD_LAYER_MAX = 1_000_000_000;
+/** Images moved by one request: more than a board has, so tidying it can be undone. */
+export const BOARD_MOVE_MAX = 10_000;
+/** The same for an agent's call, which has to fit in a message. */
+export const BOARD_AGENT_MOVE_MAX = 1000;
 
 /** Very long or very wide pictures are cropped on the board. The Apple apps use the same limits. */
 export function boardSize(image: { width: number; height: number }): { width: number; height: number } {

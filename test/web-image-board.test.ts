@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BoardGestures, type BoardActions, type PointerDown } from "../web/src/lib/board-gestures.ts";
-import { fitCamera, revealCamera, startCamera, toBoard, touchedBy, undoable, zoomAt } from "../web/src/lib/image-board.ts";
+import { fitCamera, revealCamera, startCamera, stepOf, toBoard, touchedBy, undoable, zoomAt } from "../web/src/lib/image-board.ts";
 import type { SavedImage } from "../shared/images.ts";
 
 const image = (id: number, x: number, y: number): SavedImage => ({
@@ -44,6 +44,8 @@ test("undoing leaves alone what somebody moved since", () => {
   const after = before.map((position) => ({ ...position, x: 50 }));
   // 2 was moved again, and 3 was deleted.
   assert.deepEqual(undoable(after, before, [image(1, 50, 0), image(2, 80, 0)]), [before[0]]);
+  // And doing it again doesn't move them either.
+  assert.deepEqual(stepOf({ before, after }, [{ id: 1, x: 0, y: 0, z: 1 }]), { before: [before[0]], after: [after[0]] });
 });
 
 /** Records what the gestures ask for. */

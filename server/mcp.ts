@@ -17,7 +17,7 @@ import {
   type TaskPriority,
   type TokenScope,
 } from "../shared/types.ts";
-import { BOARD_LAYER_MAX, BOARD_LIMIT, BOARD_MOVE_MAX, BOARD_WIDTH, IMAGE_CAPTION_MAX, type BoardPosition } from "../shared/images.ts";
+import { BOARD_LAYER_MAX, BOARD_LIMIT, BOARD_AGENT_MOVE_MAX, BOARD_WIDTH, IMAGE_CAPTION_MAX, type BoardPosition } from "../shared/images.ts";
 import { isRecord } from "../shared/decode.ts";
 import { TAG_COLORS, TAG_LIMIT, TAG_MAX_LENGTH, type TagColor } from "../shared/tags.ts";
 
@@ -2445,8 +2445,8 @@ const TOOLS: readonly ToolDef[] = [
       type: "object",
       properties: {
         projectId: { type: ["integer", "null"], minimum: 1, description: "null = your private images." },
-        images: { ...CANVAS_IMAGES_SCHEMA, minItems: 1, maxItems: BOARD_MOVE_MAX },
-        imageIds: { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1, maxItems: BOARD_MOVE_MAX, description: "Only line up these. Not with images." },
+        images: { ...CANVAS_IMAGES_SCHEMA, minItems: 1, maxItems: BOARD_AGENT_MOVE_MAX },
+        imageIds: { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1, maxItems: BOARD_AGENT_MOVE_MAX, description: "Only line up these. Not with images." },
       },
       required: ["projectId"],
       additionalProperties: false,
