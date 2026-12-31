@@ -83,7 +83,7 @@ enum ImagesMode: String, CaseIterable {
   private func openIfReady() {
     guard !opened, screen.width > 0, !images.isEmpty else { return }
     opened = true
-    camera = Self.left[board] ?? .opening(bounds, in: clear)
+    camera = Self.left[board] ?? .opening(images.map(\.boardBox), in: clear)
   }
 
   func move(to camera: BoardCamera) {
@@ -97,7 +97,7 @@ enum ImagesMode: String, CaseIterable {
   func pan(by delta: CGSize) { move(to: BoardCamera(x: camera.x + delta.width, y: camera.y + delta.height, zoom: camera.zoom)) }
 
   func seeAll() {
-    withAnimation(.smooth(duration: 0.4)) { move(to: .fitting(bounds, in: clear)) }
+    withAnimation(.smooth(duration: 0.4)) { move(to: .fitting(images.map(\.boardBox), in: clear)) }
   }
 
   private func loadAround() {
@@ -254,6 +254,6 @@ enum ImagesMode: String, CaseIterable {
     if travel.skipped { nav?.show("Algunas imágenes quedaron igual: se movieron después.") }
     guard !travel.moves.isEmpty else { return }
     let request = store.moveOnBoard(place, travel.moves)
-    Task { if await request.value == nil { history.refused(travel.step) } }
+    Task { if await request.value == nil { history.refused(travel) } }
   }
 }

@@ -88,7 +88,7 @@ export async function prepareImage(file: Blob): Promise<PreparedImage> {
     const blob = await toJpeg(canvas, IMAGE_MAX_BYTES);
     if (!blob) throw new UnreadableImageError("Too large");
     const small = scaledSize(size.width, size.height, THUMBNAIL_SIDE);
-    const thumbnail = small.width < size.width ? await toJpeg(drawn(canvas, small), THUMBNAIL_MAX_BYTES) : null;
+    const thumbnail = small.width < size.width || small.height < size.height ? await toJpeg(drawn(canvas, small), THUMBNAIL_MAX_BYTES) : null;
     return { blob, ...size, thumbnail };
   } finally {
     bitmap.close();

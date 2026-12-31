@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { toast } from "@/components/ui/toaster";
 import { t, type I18nKey } from "./i18n.ts";
-import { stepOf, undoable, type BoardStep } from "./image-board.ts";
+import { refused, travel, type History } from "./board-history.ts";
+import type { BoardStep } from "./image-board.ts";
 import { moveImages, tidyImages } from "./image-positions.ts";
 import { actions, getState } from "./store.ts";
 import type { BoardPosition, BoardResult, SavedImage } from "../../../shared/images.ts";
 
-type History = { done: BoardStep[]; undone: BoardStep[] };
+let lastStep = 0;
 
 const positionsOf = (images: readonly SavedImage[], ids: ReadonlySet<number>): BoardPosition[] =>
   images.filter((image) => ids.has(image.id)).map((image) => ({ id: image.id, ...image.board }));
@@ -24,7 +25,7 @@ export function useBoardEditing(projectId: number | null, images: readonly Saved
 
   async function record(request: Promise<BoardResult | null>) {
     // Kept from now, in the order things were done; where images were and are comes with the answer.
-    const step: BoardStep = { before: [], after: [] };
+    const step: BoardStep = { id: ++lastStep, before: [], after: [] };
     setHistory(({ done }) => ({ done: [...done, step], undone: [] }));
     const result = await request;
     if (result === null) failed("canvas.moveError");
@@ -54,19 +55,15 @@ export function useBoardEditing(projectId: number | null, images: readonly Saved
     return tidied;
   }
 
-  async function travel(from: "done" | "undone") {
-    const step = history[from].at(-1);
-    if (!step || step.after.length === 0) return;
-    const [was, target] = from === "done" ? [step.after, step.before] : [step.before, step.after];
-    const moves = undoable(was, target, images);
-    const to = from === "done" ? "undone" : "done";
-    const moved = stepOf(step, moves);
-    setHistory((old) => ({ ...old, [from]: old[from].filter((other) => other !== step), [to]: moves.length > 0 ? [...old[to], moved] : old[to] }));
-    if (moves.length < target.length) toast.info(t("canvas.movedByOthers"));
+  async function go(from: keyof History) {
+    const going = travel(history, from, images);
+    if (!going) return;
+    const { moves, skipped } = going.travel;
+    setHistory(going.history);
+    if (skipped) toast.info(t("canvas.movedByOthers"));
     if (moves.length === 0 || (await moveImages(projectId, moves, top)) !== null) return;
     failed("canvas.moveError");
-    // It can be tried again, unless something else was done meanwhile.
-    setHistory((old) => old[to].includes(moved) ? { ...old, [to]: old[to].filter((other) => other !== moved), [from]: [...old[from], moved] } : old);
+    setHistory((old) => refused(old, going.travel));
   }
 
   return {
@@ -74,7 +71,7 @@ export function useBoardEditing(projectId: number | null, images: readonly Saved
     // The last one can be, once it's answered.
     canUndo: Boolean(history.done.at(-1)?.after.length),
     canRedo: history.undone.length > 0,
-    undo: () => void travel("done"),
-    redo: () => void travel("undone"),
+    undo: () => void go("done"),
+    redo: () => void go("undone"),
   };
 }

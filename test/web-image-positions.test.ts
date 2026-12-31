@@ -107,6 +107,15 @@ test("tidying doesn't take back what others did to an image this screen didn't h
   requests[0]?.(200, { projectId: 1, positions: [1, 2, 3].map((id) => ({ id, x: 264, y: 0, z: id })), previous: [] });
   await tidied;
   assert.deepEqual([at(1), at(2), at(3)], [264, 800, 264]);
+
+  // Nor if a list brought it.
+  const again = tidyImages(1, [1], true);
+  await settled();
+  positionsArrived(changed(2, 900));
+  imagesLoaded(askingForImages());
+  requests[1]?.(200, { projectId: 1, positions: [1, 2].map((id) => ({ id, x: 264, y: 0, z: id })), previous: [] });
+  await again;
+  assert.equal(at(2), undefined, "the list's place");
 });
 
 test("a place counts only on the board it's from", () => {

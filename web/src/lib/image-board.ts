@@ -39,16 +39,36 @@ function boundsOf(boxes: readonly Box[]): Box {
   return { x, y, width: right - x, height: bottom - y };
 }
 
+/** The same camera, or the one that shows the image nearest to its middle if it would show none. */
+function notEmpty(camera: Camera, boxes: readonly Box[], screen: Size): Camera {
+  const { zoom } = camera;
+  const middle = toBoard(camera, { x: screen.width / 2, y: screen.height / 2 });
+  // How far each image is from the middle, to its edge.
+  const away = (box: Box) => ({
+    x: Math.max(0, Math.abs(box.x + box.width / 2 - middle.x) - box.width / 2),
+    y: Math.max(0, Math.abs(box.y + box.height / 2 - middle.y) - box.height / 2),
+  });
+  if (boxes.some((box) => away(box).x * zoom < screen.width / 2 && away(box).y * zoom < screen.height / 2)) return camera;
+  const [nearest] = [...boxes].sort((a, b) => Math.hypot(away(a).x, away(a).y) - Math.hypot(away(b).x, away(b).y));
+  if (!nearest) return camera;
+  return {
+    zoom,
+    x: screen.width / 2 - (nearest.x + nearest.width / 2) * zoom,
+    y: screen.height / 2 - (nearest.y + nearest.height / 2) * zoom,
+  };
+}
+
 /** Everything, in the middle of the screen. */
 export function fitCamera(boxes: readonly Box[], screen: Size): Camera {
   const all = boundsOf(boxes);
   const room = Math.min((screen.width - MARGIN * 2) / all.width, (screen.height - MARGIN * 2) / all.height);
   const zoom = clampZoom(Math.min(FIT_ZOOM, room));
-  return {
+  const camera = {
     zoom,
     x: (screen.width - all.width * zoom) / 2 - all.x * zoom,
     y: (screen.height - all.height * zoom) / 2 - all.y * zoom,
   };
+  return notEmpty(camera, boxes, screen); // they may be too far apart
 }
 
 /** Where the board opens: everything if it can be seen, or else its top left corner. */
@@ -58,7 +78,8 @@ export function startCamera(boxes: readonly Box[], screen: Size): Camera {
   const all = boundsOf(boxes);
   const start = (from: number, length: number, room: number) =>
     length * START_ZOOM + MARGIN * 2 > room ? MARGIN - from * START_ZOOM : (room - length * START_ZOOM) / 2 - from * START_ZOOM;
-  return { zoom: START_ZOOM, x: start(all.x, all.width, screen.width), y: start(all.y, all.height, screen.height) };
+  const camera = { zoom: START_ZOOM, x: start(all.x, all.width, screen.width), y: start(all.y, all.height, screen.height) };
+  return notEmpty(camera, boxes, screen);
 }
 
 /** Moves the least needed to see all of `box`. */
@@ -92,14 +113,14 @@ export function touchedBy(rect: Box, images: readonly SavedImage[]): number[] {
     .map((image) => image.id);
 }
 
-/** One thing done on the board: where its images were, and where it left them. */
-export type BoardStep = { before: BoardPosition[]; after: BoardPosition[] };
+/** One thing done on the board: where its images were, and where it left them. A later one has a higher `id`. */
+export type BoardStep = { id: number; before: BoardPosition[]; after: BoardPosition[] };
 
 /** The part of a step that undoing (or redoing) moved: going back on that leaves the rest alone too. */
 export function stepOf(step: BoardStep, moves: readonly BoardPosition[]): BoardStep {
   const moved = new Set(moves.map((position) => position.id));
   const only = (positions: BoardPosition[]) => positions.filter((position) => moved.has(position.id));
-  return { before: only(step.before), after: only(step.after) };
+  return { id: step.id, before: only(step.before), after: only(step.after) };
 }
 
 /** What undoing puts back: only images that are still where the step left them, not ones somebody moved since. */

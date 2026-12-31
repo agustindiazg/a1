@@ -23,7 +23,7 @@ function missing(after: number): MissingThumbnail[] {
   const large = rows.flatMap((row) => {
     const { width, height } = scaledSize(row.width, row.height, THUMBNAIL_SIDE);
     // Dev has rows copied from prod, whose pictures it doesn't have.
-    if (width >= row.width || !row.storage_key.startsWith(STORAGE_PREFIX)) return [];
+    if ((width >= row.width && height >= row.height) || !row.storage_key.startsWith(STORAGE_PREFIX)) return [];
     return [{ row, longSide: Math.max(width, height) }];
   });
   return large.slice(0, BATCH).map(({ row, longSide }) => ({ id: row.id, url: readUrl(row.storage_key), longSide }));

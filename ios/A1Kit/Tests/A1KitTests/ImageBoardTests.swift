@@ -38,12 +38,54 @@ private func at(_ id: ImageID, _ x: Double) -> BoardPosition { BoardPosition(id:
 
   @Test func opensWholeOrAtItsCorner() {
     let screen = CGSize(width: 400, height: 700)
-    let small = BoardCamera.opening(CGRect(x: 100, y: 100, width: 250, height: 250), in: screen)
+    let small = BoardCamera.opening([CGRect(x: 100, y: 100, width: 250, height: 250)], in: screen)
     #expect(small.zoom == 1.2)
     #expect(small.onBoard(CGPoint(x: 200, y: 350)) == CGPoint(x: 225, y: 225))
-    let big = BoardCamera.opening(CGRect(x: -500, y: 0, width: 5000, height: 300), in: screen)
+    let big = BoardCamera.opening([CGRect(x: -500, y: 0, width: 5000, height: 300)], in: screen)
     #expect(big.zoom == 0.42)
     #expect(abs(big.x - (24 + 500 * 0.42)) < 0.001)
+  }
+
+  @Test func neverShowsAnEmptyPart() {
+    let phone = CGSize(width: 390, height: 600)
+    let far = [CGRect(x: 0, y: 6000, width: 250, height: 250), CGRect(x: 6000, y: 0, width: 250, height: 250)]
+    for camera in [BoardCamera.fitting(far, in: phone), .opening(far, in: phone)] {
+      let seen = camera.onBoard(CGRect(origin: .zero, size: phone))
+      #expect(far.contains { $0.intersects(seen) })
+    }
+  }
+
+  /// Image 1 went from 0 to 100, and then to 200.
+  private func twoMoves() -> BoardHistory {
+    var history = BoardHistory()
+    for x in [0.0, 100] {
+      let step = history.record()
+      history.answered(step, BoardResult(positions: [at(1, x + 100)], previous: [at(1, x)]))
+    }
+    return history
+  }
+
+  @Test func refusedUndosComeBackInTheirOrder() throws {
+    var history = twoMoves()
+    let second = history.undo([try image(1, x: 200)])
+    let first = history.undo([try image(1, x: 100)])
+    history.refused(try #require(second))
+    history.refused(try #require(first))
+    let again = history.undo([try image(1, x: 200)])
+    #expect(again?.moves.map(\.x) == [100])
+    let last = history.undo([try image(1, x: 100)])
+    #expect(last?.moves.map(\.x) == [0])
+  }
+
+  @Test func aRefusedUndoOrRedoDoesNotComeBackOverSomethingNewer() throws {
+    var history = twoMoves()
+    let undone = history.undo([try image(1, x: 200)])
+    let redone = history.redo([try image(1, x: 100)])
+    history.refused(try #require(undone)) // it was redone since
+    #expect(history.canUndo && !history.canRedo)
+    let newer = history.record()
+    history.refused(try #require(redone))
+    #expect(!history.canRedo && history.isLast(newer))
   }
 
   @Test func undoLeavesAloneWhatSomeoneMovedSince() throws {
@@ -65,7 +107,7 @@ private func at(_ id: ImageID, _ x: Double) -> BoardPosition { BoardPosition(id:
     #expect(!redone.skipped)
 
     // The server didn't take it: it can be done again.
-    history.refused(redone.step)
+    history.refused(redone)
     #expect(history.canRedo && !history.canUndo)
   }
 
@@ -126,5 +168,13 @@ private func at(_ id: ImageID, _ x: Double) -> BoardPosition { BoardPosition(id:
     moves.arrived([at(2, 800)], in: 1)
     moves.land([1], [at(1, 264), at(2, 264), at(3, 264)], in: 1, sent: time)
     #expect([1, 2, 3].map { moves.place(of: $0, in: 1, since: -1)?.x } == [264, 800, 264])
+
+    // Nor if a list brought it.
+    moves.takeOff([try image(1, x: 264)])
+    let again = moves.time
+    moves.arrived([at(2, 900)], in: 1)
+    moves.listed(moves.asked())
+    moves.land([1], [at(1, 264), at(2, 264)], in: 1, sent: again)
+    #expect(moves.place(of: 2, in: 1, since: -1) == nil)
   }
 }

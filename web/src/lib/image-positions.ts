@@ -111,11 +111,11 @@ function land(ids: readonly number[], answers: readonly Known[], sent: number): 
     if (landed) next.set(id, landed);
     else next.delete(id);
   }
-  // Tidying also moves images this device didn't have. What it heard of them meanwhile stays: if that was from before
-  // tidying, tidying's own event is still to come.
+  // Tidying also moves images this device didn't have. What it heard of them meanwhile, live or in a list, stays:
+  // if that was from before tidying, tidying's own event is still to come.
   const asked = new Set(ids);
   for (const [id, place] of answered) {
-    if (!asked.has(id) && !flights.has(id) && (known.get(id)?.since ?? 0) <= sent) next.set(id, place);
+    if (!asked.has(id) && !flights.has(id) && Math.max(listed, known.get(id)?.since ?? 0) <= sent) next.set(id, place);
   }
   publish(next);
 }

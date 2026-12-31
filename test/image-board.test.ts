@@ -140,6 +140,7 @@ test("agents arrange a board and can put it back; a token limited to projects st
   assert.deepEqual(await boardOf(c, image.id), image.board);
   assert.equal((await call("arrange_images", { projectId, images: [{ id: image.id, x: 0, y: 0 }], imageIds: [image.id] })).isError, true);
   assert.equal((await call("arrange_images", { projectId: null })).isError, false);
+  assert.equal((await call("arrange_images", { projectId, imageIds: Array.from({ length: 1001 }, (_, i) => i + 1) })).isError, true);
 
   const limited = await token({ allowedProjectIds: [projectId] });
   const rest = asToken(server.base, limited);

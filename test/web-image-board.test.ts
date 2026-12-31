@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BoardGestures, type BoardActions, type PointerDown } from "../web/src/lib/board-gestures.ts";
 import { fitCamera, revealCamera, startCamera, stepOf, toBoard, touchedBy, undoable, zoomAt } from "../web/src/lib/image-board.ts";
+import { refused, travel, type History } from "../web/src/lib/board-history.ts";
 import type { SavedImage } from "../shared/images.ts";
 
 const image = (id: number, x: number, y: number): SavedImage => ({
@@ -45,7 +46,48 @@ test("undoing leaves alone what somebody moved since", () => {
   // 2 was moved again, and 3 was deleted.
   assert.deepEqual(undoable(after, before, [image(1, 50, 0), image(2, 80, 0)]), [before[0]]);
   // And doing it again doesn't move them either.
-  assert.deepEqual(stepOf({ before, after }, [{ id: 1, x: 0, y: 0, z: 1 }]), { before: [before[0]], after: [after[0]] });
+  assert.deepEqual(stepOf({ id: 1, before, after }, [{ id: 1, x: 0, y: 0, z: 1 }]), { id: 1, before: [before[0]], after: [after[0]] });
+});
+
+/** Image 1 went from 0 to 100, and then to 200. */
+const twoMoves = (): History => ({
+  done: [1, 2].map((id) => ({ id, before: [{ id: 1, x: (id - 1) * 100, y: 0, z: 1 }], after: [{ id: 1, x: id * 100, y: 0, z: 1 }] })),
+  undone: [],
+});
+const ids = ({ done, undone }: History) => [done.map((step) => step.id), undone.map((step) => step.id)];
+
+function go(history: History, from: keyof History, x: number) {
+  const going = travel(history, from, [image(1, x, 0)]);
+  assert.ok(going);
+  return going;
+}
+
+test("undos the server refuses can be tried again, in their order", () => {
+  const second = go(twoMoves(), "done", 200);
+  const first = go(second.history, "done", 100);
+  assert.deepEqual(ids(first.history), [[], [2, 1]]);
+  assert.deepEqual(ids(refused(refused(first.history, second.travel), first.travel)), [[1, 2], []]);
+  const redone = go(first.history, "undone", 0);
+  const both = go(redone.history, "undone", 100);
+  assert.deepEqual(ids(refused(refused(both.history, redone.travel), both.travel)), [[], [2, 1]]);
+});
+
+test("a refused undo or redo doesn't come back over something newer", () => {
+  const undone = go(twoMoves(), "done", 200);
+  const redone = go(undone.history, "undone", 100);
+  assert.deepEqual(ids(refused(redone.history, undone.travel)), [[1, 2], []], "it was redone since");
+  const newer = { id: 3, before: [], after: [{ id: 1, x: 300, y: 0, z: 1 }] };
+  assert.deepEqual(ids(refused({ done: [...undone.history.done, newer], undone: [] }, undone.travel)), [[1, 3], []]);
+  assert.deepEqual(ids(refused({ done: [...redone.history.done, newer], undone: [] }, redone.travel)), [[1, 3], []]);
+});
+
+test("a board never opens or fits on an empty part", () => {
+  const phone = { width: 390, height: 600 };
+  const far = [{ x: 0, y: 6000, width: 250, height: 250 }, { x: 6000, y: 0, width: 250, height: 250 }];
+  for (const camera of [fitCamera(far, phone), startCamera(far, phone)]) {
+    const [from, to] = [toBoard(camera, { x: 0, y: 0 }), toBoard(camera, { x: phone.width, y: phone.height })];
+    assert.ok(far.some((box) => box.x < to.x && box.x + box.width > from.x && box.y < to.y && box.y + box.height > from.y));
+  }
 });
 
 /** Records what the gestures ask for. */

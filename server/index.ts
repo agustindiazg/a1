@@ -3839,6 +3839,9 @@ const mcpService: McpService = {
   },
 
   arrangeImages(user, { projectId, images, imageIds }) {
+    for (const list of [images, imageIds]) {
+      if (Array.isArray(list) && list.length > BOARD_AGENT_MOVE_MAX) throw new HttpError(400, `Up to ${BOARD_AGENT_MOVE_MAX} images at a time`);
+    }
     const { positions, previous } = images === undefined ? imageBoard.arrange(user, projectId, imageIds) : imageBoard.move(user, projectId, images);
     const undoable = previous.length > 0 && previous.length <= BOARD_AGENT_MOVE_MAX;
     return { projectId, images: positions, undo: undoable ? { tool: "arrange_images", arguments: { projectId, images: previous } } : null };

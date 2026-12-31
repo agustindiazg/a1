@@ -75,6 +75,8 @@ struct BoardMoves {
   private var clock = 0
   private var known: [ImageID: Place] = [:]
   private var flights: [ImageID: Flight] = [:]
+  /// When the list on screen was asked for.
+  private var listed = 0
   /// Another one after signing out: what was still waiting belonged to that account.
   let session = UUID()
   /// One request at a time, so they arrive in order.
@@ -92,7 +94,10 @@ struct BoardMoves {
   }
 
   /// A list replaces what was known before it was asked for.
-  mutating func listed(_ asked: Int) { known = known.filter { $1.since > asked || flights[$0] != nil } }
+  mutating func listed(_ asked: Int) {
+    listed = asked
+    known = known.filter { $1.since > asked || flights[$0] != nil }
+  }
 
   private mutating func places(_ positions: [BoardPosition], _ projectId: ProjectID?) -> [Place] {
     clock += 1
@@ -139,10 +144,10 @@ struct BoardMoves {
         known[id] = place
       }
     }
-    // Tidying also moves images this device didn't have. What it heard of them meanwhile stays: if that was from before
-    // tidying, tidying's own event is still to come.
+    // Tidying also moves images this device didn't have. What it heard of them meanwhile, live or in a list,
+    // stays: if that was from before tidying, tidying's own event is still to come.
     let asked = Set(ids)
-    for (id, place) in answered where !asked.contains(id) && flights[id] == nil && (known[id]?.since ?? 0) <= time { known[id] = place }
+    for (id, place) in answered where !asked.contains(id) && flights[id] == nil && max(listed, known[id]?.since ?? 0) <= time { known[id] = place }
   }
 }
 
@@ -252,23 +257,40 @@ public struct BoardCamera: Equatable, Sendable {
     return BoardCamera(x: point.x - board.x * zoom, y: point.y - board.y * zoom, zoom: zoom)
   }
 
+  /// The same camera, or the one that shows the image nearest to its middle if it would show none.
+  private func notEmpty(_ boxes: [CGRect], in screen: CGSize) -> BoardCamera {
+    let seen = onBoard(CGRect(origin: .zero, size: screen))
+    guard !boxes.contains(where: { $0.intersects(seen) }) else { return self }
+    let away = { (box: CGRect) in
+      hypot(max(0, abs(box.midX - seen.midX) - box.width / 2), max(0, abs(box.midY - seen.midY) - box.height / 2))
+    }
+    guard let nearest = boxes.min(by: { away($0) < away($1) }) else { return self }
+    return BoardCamera(x: screen.width / 2 - nearest.midX * zoom, y: screen.height / 2 - nearest.midY * zoom, zoom: zoom)
+  }
+
+  static func around(_ boxes: [CGRect]) -> CGRect { boxes.reduce(.null) { $0.union($1) } }
+
   /// Everything, in the middle of the screen.
-  public static func fitting(_ all: CGRect, in screen: CGSize) -> BoardCamera {
+  public static func fitting(_ boxes: [CGRect], in screen: CGSize) -> BoardCamera {
+    let all = around(boxes)
     guard all.width > 0, all.height > 0 else { return BoardCamera() }
     let room = min((screen.width - margin * 2) / all.width, (screen.height - margin * 2) / all.height)
     let zoom = max(zooms.lowerBound, min(fitZoom, room))
-    return BoardCamera(
+    let camera = BoardCamera(
       x: (screen.width - all.width * zoom) / 2 - all.minX * zoom, y: (screen.height - all.height * zoom) / 2 - all.minY * zoom, zoom: zoom)
+    return camera.notEmpty(boxes, in: screen) // they may be too far apart
   }
 
   /// Where a board opens: everything if it can be seen, or else its top left corner.
-  public static func opening(_ all: CGRect, in screen: CGSize) -> BoardCamera {
-    let fit = fitting(all, in: screen)
+  public static func opening(_ boxes: [CGRect], in screen: CGSize) -> BoardCamera {
+    let all = around(boxes)
+    let fit = fitting(boxes, in: screen)
     if fit.zoom >= startZoom { return fit }
     let start = { (from: Double, length: Double, room: Double) in
       length * startZoom + margin * 2 > room ? margin - from * startZoom : (room - length * startZoom) / 2 - from * startZoom
     }
     return BoardCamera(x: start(all.minX, all.width, screen.width), y: start(all.minY, all.height, screen.height), zoom: startZoom)
+      .notEmpty(boxes, in: screen)
   }
 }
 
@@ -294,7 +316,10 @@ public struct BoardHistory: Sendable {
     public let moves: [BoardMove]
     /// There were some.
     public let skipped: Bool
-    public let step: Int
+    let step: Int
+    let undoing: Bool
+    /// The last thing done by then.
+    let newest: Int
   }
 
   private var done: [Step] = []
@@ -326,34 +351,41 @@ public struct BoardHistory: Sendable {
   public mutating func undo(_ images: [SavedImage]) -> Travel? {
     guard let step = done.last, let moved = step.moved else { return nil }
     done.removeLast()
-    let travel = Self.travel(step.id, from: moved.positions, to: moved.previous, images)
+    let travel = travel(step.id, undoing: true, from: moved.positions, to: moved.previous, images)
     if let part = step.only(travel.moves) { undone.append(part) }
     return travel
   }
 
   public mutating func redo(_ images: [SavedImage]) -> Travel? {
     guard let step = undone.popLast(), let moved = step.moved else { return nil }
-    let travel = Self.travel(step.id, from: moved.previous, to: moved.positions, images)
+    let travel = travel(step.id, undoing: false, from: moved.previous, to: moved.positions, images)
     if let part = step.only(travel.moves) { done.append(part) }
     return travel
   }
 
-  /// The server didn't take an undo or a redo: it can be tried again.
-  public mutating func refused(_ step: Int) {
-    if let i = undone.firstIndex(where: { $0.id == step }) {
+  /// The server didn't take an undo or a redo: it can be tried again, unless something else was done meanwhile.
+  public mutating func refused(_ travel: Travel) {
+    if travel.undoing {
+      guard let i = undone.firstIndex(where: { $0.id == travel.step }) else { return }
       done.append(undone.remove(at: i))
-    } else if let i = done.firstIndex(where: { $0.id == step }) {
-      undone.append(done.remove(at: i))
+      done.sort { $0.id < $1.id }
+    } else {
+      guard let i = done.firstIndex(where: { $0.id == travel.step }) else { return }
+      let step = done.remove(at: i)
+      guard next == travel.newest else { return }
+      undone.append(step)
+      undone.sort { $0.id > $1.id }
     }
   }
 
-  private static func travel(_ step: Int, from: [BoardPosition], to: [BoardPosition], _ images: [SavedImage]) -> Travel {
+  private func travel(_ step: Int, undoing: Bool, from: [BoardPosition], to: [BoardPosition], _ images: [SavedImage]) -> Travel {
     let now = Dictionary(images.map { ($0.id, $0.position) }) { $1 }
     let left = Dictionary(from.map { ($0.id, $0) }) { $1 }
     let moves = to.filter { position in
       guard let now = now[position.id], let left = left[position.id] else { return false }
       return now.x == left.x && now.y == left.y
     }
-    return Travel(moves: moves.map { BoardMove(id: $0.id, x: $0.x, y: $0.y, z: $0.z) }, skipped: moves.count < to.count, step: step)
+    return Travel(moves: moves.map { BoardMove(id: $0.id, x: $0.x, y: $0.y, z: $0.z) }, skipped: moves.count < to.count, step: step,
+      undoing: undoing, newest: next)
   }
 }
