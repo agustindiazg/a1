@@ -87,22 +87,35 @@ public enum AgentContext: Sendable, Equatable {
 }
 
 public enum AgentPrompt {
-  /// The first message for the agent: which project(s) to work on, by name and id, how to load them with
-  /// A1's MCP tools, and what the person asked for (or a summary when they asked for nothing).
+  /// The first message for the agent: which project(s) to work on, by name and id, how to load everything
+  /// they hold with A1's MCP tools, and what the person asked for (or a summary when they asked for nothing).
   /// `today` is the person's local date (YYYY-MM-DD), so "overdue" means the same to the agent.
-  public static func make(_ context: AgentContext, request: String, today: String) -> String {
+  ///
+  /// `agent` is where it's going (nil: copied, for any agent) and `access` what the app knows of its
+  /// connector (nil: unknown yet). When the connector is missing or can't see the project, the message
+  /// opens with how to connect A1 to that agent with `mcpURL`; otherwise it only says what to do if the
+  /// tools aren't there, since an agent set up with an API token looks unconnected to the app.
+  public static func make(
+    _ context: AgentContext, request: String, today: String,
+    agent: Agent? = nil, access: AgentAccess? = nil, mcpURL: String
+  ) -> String {
     let asked = request.trimmingCharacters(in: .whitespacesAndNewlines)
     var lines: [String] = []
+
+    if let access, access != .connected {
+      lines += setup(agent, access: access, mcpURL: mcpURL)
+      lines.append("")
+    }
+
     switch context {
     case let .project(project):
       lines.append("Trabajemos con mi proyecto «\(label(project.icon, project.name))» de A1 (projectId \(project.id)).")
       lines.append("")
-      lines.append("Antes de responder, cargá su contexto con el conector de A1:")
-      lines.append("- Tareas abiertas: get_tasks con projectId \(project.id) y today \(today).")
-      lines.append("- Notas: list_notes con projectId \(project.id), y get_note para leer las que importen.")
+      lines.append("Antes de responder, cargá su contexto con el conector de A1 (projectId \(project.id) en cada llamada):")
+      lines += loading(today: today)
       lines.append("")
       lines.append(asked.isEmpty
-        ? "Después resumime en qué está: lo pendiente, lo vencido y lo que dicen las notas. Y esperá mis instrucciones."
+        ? "Después resumime en qué está: lo pendiente, lo vencido, lo que dicen las notas y lo que hay guardado. Y esperá mis instrucciones."
         : asked)
     case let .view(view, projects):
       lines.append("Trabajemos con mi vista «\(label(view.icon, view.name))» de A1, que junta estos proyectos:")
@@ -110,15 +123,52 @@ public enum AgentPrompt {
         lines.append("- «\(label(project.icon, project.name))» (projectId \(project.id))")
       }
       lines.append("")
-      lines.append("Antes de responder, cargá el contexto de cada uno con el conector de A1:")
-      lines.append("- Tareas abiertas: get_tasks con su projectId y today \(today).")
-      lines.append("- Notas: list_notes con su projectId, y get_note para leer las que importen.")
+      lines.append("Antes de responder, cargá el contexto de cada uno con el conector de A1 (su projectId en cada llamada):")
+      lines += loading(today: today)
       lines.append("")
       lines.append(asked.isEmpty
-        ? "Después resumime en qué están, juntos: lo pendiente, lo vencido y lo que dicen las notas. Y esperá mis instrucciones."
+        ? "Después resumime en qué están, juntos: lo pendiente, lo vencido, lo que dicen las notas y lo que hay guardado. Y esperá mis instrucciones."
         : asked)
     }
+
+    if access == nil || access == .connected {
+      lines.append("")
+      lines.append("Si no tenés las herramientas de A1 (get_tasks, list_notes…), no inventes el contenido: avisame y guiame para conectar A1 con la URL MCP \(mcpURL).")
+    }
     return lines.joined(separator: "\n")
+  }
+
+  /// Everything a project holds, as the MCP exposes it: tasks, notes and their comments, links, images, tags.
+  private static func loading(today: String) -> [String] {
+    [
+      "- Tareas abiertas: get_tasks con today \(today).",
+      "- Notas: list_notes, y get_note para leer las que importen. Si una línea termina en ^c…, tiene comentarios: list_note_comments.",
+      "- Links guardados: list_links.",
+      "- Imágenes: list_images (view_image para mirar una).",
+      "- Etiquetas en uso: list_tags.",
+    ]
+  }
+
+  /// How to connect A1 to `agent` before anything else, for a connector the app knows is missing or limited.
+  private static func setup(_ agent: Agent?, access: AgentAccess, mcpURL: String) -> [String] {
+    let name = agent?.name ?? "este agente"
+    if access == .restricted {
+      return ["Primero: A1 está conectado en \(name), pero sin acceso a lo que te paso. Si no lo ves con las herramientas de A1, guiame para reconectarlo y elegir estos proyectos (o todos) al aprobar el acceso."]
+    }
+    var lines = ["Primero: no tengo A1 conectado en \(name). Si no tenés las herramientas de A1 (get_tasks, list_notes…), ayudame a conectarlo antes de seguir. No inventes el contenido."]
+    lines.append("URL MCP: \(mcpURL) (remota, Streamable HTTP, con OAuth: no lleva Client ID ni Secret).")
+    switch agent {
+    case .claude:
+      lines.append("En Claude: Plugins en la barra lateral (o Configuración → Conectores) → + → Add custom connector, pegar la URL y tocar Connect. Se abre A1 para aprobar el acceso. Después, en el chat, + → Conectores para activar A1.")
+    case .chatgpt:
+      lines.append("En ChatGPT (web): Configuración → Apps y conectores → crear un conector personalizado con esta URL (puede pedir activar el modo desarrollador en Configuración avanzada). Se abre A1 para aprobar el acceso.")
+    case .codex:
+      lines.append("En Codex: si podés correr comandos, agregalo vos con `codex mcp add a1-todo --url \(mcpURL)` y autorizá con `codex mcp login a1-todo`. Si no, Settings → Plugins → Add, servidor remoto Streamable HTTP, con la URL.")
+    case nil:
+      lines.append("En Claude Code: `claude mcp add --transport http a1-todo \(mcpURL)`. En otros agentes, agregala como servidor MCP remoto en su configuración.")
+    }
+    lines.append("Si hace falta, decime que abra un chat nuevo cuando esté conectado y seguimos con esto:")
+    return lines
   }
 
   private static func label(_ icon: String?, _ name: String) -> String {
