@@ -592,20 +592,13 @@ final class A1UITests: XCTestCase {
     waitFor(image("Cascada azul"))
   }
 
-  /// iPhone and iPad: a project's strip opens into a grid, and the viewer goes through that project's pictures.
+  /// iPhone and iPad: a project's pictures have a view of their own, and the viewer goes through them.
   func testProjectImages() async throws {
     try await signInWithTasks([["title": "Pintar"]], images: ["Uno", "Dos", "Tres", "Cuatro", "Cinco"], prefix: "gal")
-    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-    if let notNow = [app.buttons["Not Now"], springboard.buttons["Not Now"]].first(where: \.exists) { notNow.tap() }
-    waitFor(row("My tasks"))
-    try await Task.sleep(for: .seconds(1)) // signing in is still settling on iPad
-    row("My tasks").tap()
-    waitFor(app.buttons["Ver todas (5)"])
-    try await Task.sleep(for: .seconds(1))
+    try await openMyTasks()
     let layout = UIDevice.current.userInterfaceIdiom == .pad ? "pad" : "phone"
-    shot("gallery-\(layout)-01-strip")
-    app.buttons["Ver todas (5)"].tap()
-    waitFor(app.buttons["Ver menos"])
+    waitFor(app.buttons["projectView.images"])
+    app.buttons["projectView.images"].tap()
     waitFor(image("Uno"))
     try await Task.sleep(for: .seconds(1))
     shot("gallery-\(layout)-02-grid")
@@ -638,11 +631,103 @@ final class A1UITests: XCTestCase {
     }
     app.buttons["Cerrar"].firstMatch.tap() // Escape closes it too, but the simulator doesn't pass it on from a test
     XCTAssertTrue(app.buttons["image.details"].waitForNonExistence(timeout: 5))
-    waitFor(app.buttons["Ver menos"])
+    waitFor(image("Tres"))
     try await Task.sleep(for: .seconds(1))
     shot("gallery-\(layout)-05-closed")
-    app.buttons["Ver menos"].tap()
-    waitFor(app.buttons["Ver todas (5)"])
+  }
+
+  /// Opens "My tasks" from Inicio (or the sidebar) right after signing in.
+  func openMyTasks() async throws {
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    if let notNow = [app.buttons["Not Now"], springboard.buttons["Not Now"]].first(where: \.exists) { notNow.tap() }
+    waitFor(row("My tasks"))
+    try await Task.sleep(for: .seconds(1)) // signing in is still settling on iPad
+    row("My tasks").tap()
+  }
+
+  /// iPhone and iPad: a project with more than tasks opens as a mural, and each project reopens in the view it was left in.
+  func testProjectMural() async throws {
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    let layout = pad ? "pad" : "phone"
+    if pad { XCUIDevice.shared.orientation = .landscapeLeft }
+    let tasks = [["title": "Elegir la lámpara del living"], ["title": "Comprar pintura", "dueDate": "1"], ["title": "Medir la pared", "dueDate": "0"], ["title": "Llamar al electricista"]]
+    try await signInWithTasks(tasks, images: ["Living", "Rincón"], prefix: "mural") { laptop, id in
+      try await post(laptop, "/api/projects/\(id)", ["icon": "🛋️", "cover": "peach"], method: "PATCH")
+      try await post(laptop, "/api/notes", ["title": "Ideas para el living", "projectId": id, "body": "Colores tierra, mucha luz indirecta y una biblioteca que llegue hasta el techo.", "tags": ["deco"]])
+      try await post(laptop, "/api/links", ["url": "https://www.ikea.com/lamparas", "title": "Lámparas de pie", "projectId": id])
+      try await post(laptop, "/api/links", ["url": "https://example.com/paleta", "projectId": id, "tags": ["deco"]])
+      try await post(laptop, "/api/notes", ["title": "Medidas", "icon": "📐", "projectId": id, "body": "- [x] Pared norte\n- [ ] Ventana"])
+    }
+    try await openMyTasks()
+    waitFor(app.buttons["projectView.all"])
+    XCTAssertTrue(app.buttons["projectView.all"].isSelected)
+    waitFor(row("Ideas para el living"))
+    waitFor(row("Medir la pared"))
+    XCTAssertTrue(row("Lámparas de pie").exists)
+    try await Task.sleep(for: .seconds(1))
+    shot("mural-\(layout)-01-all")
+    app.swipeUp()
+    waitFor(image("Living"))
+    try await Task.sleep(for: .seconds(1))
+    shot("mural-\(layout)-02-below")
+    app.swipeDown(velocity: .fast)
+
+    // Checking a task off here leaves it crossed out for a moment, then the next one comes up.
+    let all = app.buttons["mural.allTasks"]
+    XCTAssertEqual(all.label, "Ver todas (5)")
+    app.buttons["Completar Medir la pared"].tap()
+    XCTAssertTrue(app.buttons["Reabrir Medir la pared"].waitForNonExistence(timeout: 5))
+    XCTAssertEqual(all.label, "Ver todas (4)")
+
+    // One kind of thing, and a tag, which images don't have.
+    app.buttons["projectView.notes"].tap()
+    waitFor(row("Medidas"))
+    XCTAssertFalse(all.exists)
+    XCTAssertFalse(row("Lámparas de pie").exists)
+    app.buttons["projectView.links"].tap()
+    row("Lámparas de pie").press(forDuration: 1)
+    waitFor(app.buttons["Detalles"])
+    app.buttons["Detalles"].tap()
+    waitFor(app.navigationBars["Detalle del link"])
+    app.navigationBars["Detalle del link"].buttons.firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["Detalle del link"].waitForNonExistence(timeout: 5))
+    app.buttons["projectView.all"].tap()
+    app.buttons["tags.filter"].tap()
+    app.buttons["deco"].tap()
+    waitFor(app.buttons["Quitar"])
+    XCTAssertFalse(row("Medidas").exists)
+    XCTAssertFalse(image("Living").exists)
+    shot("mural-\(layout)-03-tag")
+    app.buttons["Quitar"].tap()
+
+    // The list of tasks, as a calendar too, keeps the way back.
+    all.tap()
+    waitFor(app.buttons["action.viewMode"])
+    XCTAssertTrue(app.buttons["projectView.tasks"].isSelected)
+    waitFor(row("Llamar al electricista"))
+    try await Task.sleep(for: .seconds(1))
+    shot("mural-\(layout)-04-tasks")
+    app.buttons["action.viewMode"].tap()
+    app.buttons["Calendario"].tap()
+    waitFor(app.descendants(matching: .any)["calendar.header"])
+    try await Task.sleep(for: .seconds(1))
+    shot("mural-\(layout)-05-calendar")
+    app.buttons["projectView.all"].tap()
+    waitFor(all)
+    XCTAssertFalse(app.buttons["action.viewMode"].exists)
+
+    // It opens where it was left, also after closing the app.
+    app.buttons["projectView.notes"].tap()
+    app.terminate()
+    app.launchArguments = ["-a1.theme", "dark"]
+    app.launch()
+    // The iPhone opens the last project by itself.
+    if !app.buttons["projectView.notes"].waitForExistence(timeout: 5) { row("My tasks").tap() }
+    waitFor(app.buttons["projectView.notes"])
+    XCTAssertTrue(app.buttons["projectView.notes"].isSelected)
+    app.buttons["projectView.all"].tap()
+    try await Task.sleep(for: .seconds(1))
+    shot("mural-\(layout)-06-dark")
   }
 
   /// iPhone and iPad: an empty project offers all it can hold, and so does "+", which on Inicio is beside the titles.
@@ -689,6 +774,18 @@ final class A1UITests: XCTestCase {
     app.buttons["Agregar"].tap()
     waitFor(row("Comprar pintura azul"))
     XCTAssertFalse(app.buttons["empty.Tarea"].exists)
+
+    // With only tasks it's the list, which stays when it gets a note; the note brings the other views.
+    XCTAssertFalse(app.buttons["projectView.all"].exists)
+    Thread.sleep(forTimeInterval: 1)
+    shot("add-\(layout)-05-only-tasks")
+    app.buttons["addMore.Nota"].tap()
+    waitFor(app.textViews["note.editor"])
+    app.navigationBars.buttons.element(boundBy: pad ? 1 : 0).tap()
+    waitFor(app.buttons["projectView.tasks"])
+    XCTAssertTrue(app.buttons["projectView.tasks"].isSelected)
+    XCTAssertFalse(app.buttons["addMore.Nota"].exists)
+    shot("add-\(layout)-06-with-note")
   }
 
   /// A picture copied in another app (with its page's address, as Safari does) is pasted into "Nueva imagen".
@@ -1042,7 +1139,10 @@ final class A1UITests: XCTestCase {
 
   /// Signs up a new user over HTTP with `seed` tasks in their first project (`dueDate` as a day offset from
   /// today, e.g. "+0"), then signs in to the app as them.
-  func signInWithTasks(_ seed: [[String: String]], images: [String] = [], prefix: String) async throws {
+  func signInWithTasks(
+    _ seed: [[String: String]], images: [String] = [], prefix: String,
+    more: (_ laptop: URLSession, _ projectId: Int) async throws -> Void = { _, _ in }
+  ) async throws {
     let username = "\(prefix)_\(UUID().uuidString.prefix(8).lowercased())"
     let password = "correct horse"
     let laptop = URLSession(configuration: .ephemeral)
@@ -1060,6 +1160,7 @@ final class A1UITests: XCTestCase {
       try await post(laptop, "/api/projects/\(projectId)/tasks", body)
     }
     for (i, caption) in images.enumerated() { try await saveImage(laptop, caption, number: i, in: projectId) }
+    try await more(laptop, projectId)
 
     waitFor(app.textFields["Usuario"])
     app.textFields["Usuario"].tap()
@@ -1861,9 +1962,9 @@ final class A1UITests: XCTestCase {
   }
 
   @discardableResult
-  func post(_ session: URLSession, _ path: String, _ body: [String: String]) async throws -> Int {
+  func post(_ session: URLSession, _ path: String, _ body: [String: Any], method: String = "POST") async throws -> Int {
     var req = URLRequest(url: server.appending(path: path))
-    req.httpMethod = "POST"
+    req.httpMethod = method
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
     req.httpBody = try JSONSerialization.data(withJSONObject: body)
     let (_, response) = try await session.data(for: req)

@@ -48,6 +48,12 @@ test("a link is known by its site", () => {
   assert.notEqual(siteColor("maps.google.com"), "gray");
 });
 
+// The same values as ios/A1Kit/Tests/A1KitTests/ProjectMuralTests.swift.
+test("colors match the Apple apps", () => {
+  assert.deepEqual([1, 2, 7, 12, -3].map(noteColor), ["orange", "yellow", "red", "purple", "green"]);
+  assert.deepEqual(["example.com", "maps.google.com", "ikea.com", "pinterest.com"].map(siteColor), ["purple", "blue", "green", "purple"]);
+});
+
 test("each card goes where it ends up highest, without overlapping", () => {
   const box = (height: number, span = 1) => ({ span, height });
   const places = (boxes: ReturnType<typeof box>[], columns: number) => muralLayout(boxes, columns, 10).placed.map(({ column, top }) => [column, top]);

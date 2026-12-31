@@ -45,7 +45,8 @@ struct A1App: App {
         UserDefaults.standard.removeObject(forKey: key)
       }
       // Per project: another test's server may have used the same ids.
-      for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("a1.projectCalendar.") {
+      for key in UserDefaults.standard.dictionaryRepresentation().keys
+      where key.hasPrefix("a1.projectCalendar.") || key.hasPrefix("a1.projectView.") {
         UserDefaults.standard.removeObject(forKey: key)
       }
     }

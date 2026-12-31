@@ -11,12 +11,8 @@ struct ProjectDetailView: View {
   #endif
   let projectId: ProjectID
 
-  @AppStorage(ProjectNotesStyle.defaultKey) private var defaultNotesStyleRaw = ProjectNotesStyle.list.rawValue
-  @AppStorage private var notesStyleOverrideRaw: String
-  @AppStorage private var notesCollapsed: Bool
-  @AppStorage private var tasksCollapsed: Bool
-  @AppStorage private var linksCollapsed: Bool
-  @AppStorage private var imagesCollapsed: Bool
+  /// The view this project was left in (web: projectView:<id>); empty until it has shown something.
+  @AppStorage private var savedView: String
   /// This project shown as a calendar instead of a list (iPhone and iPad). Saved on this device: the view is the person's choice.
   @AppStorage private var asCalendar: Bool
 
@@ -48,16 +44,8 @@ struct ProjectDetailView: View {
 
   init(projectId: ProjectID) {
     self.projectId = projectId
-    _notesStyleOverrideRaw = AppStorage(wrappedValue: "", ProjectNotesStyle.overrideKey(for: projectId))
-    _notesCollapsed = AppStorage(wrappedValue: false, "a1.notesCollapsed.\(projectId)")
-    _tasksCollapsed = AppStorage(wrappedValue: false, "a1.tasksCollapsed.\(projectId)")
-    _linksCollapsed = AppStorage(wrappedValue: false, "a1.linksCollapsed.\(projectId)")
-    _imagesCollapsed = AppStorage(wrappedValue: false, "a1.imagesCollapsed.\(projectId)")
+    _savedView = AppStorage(wrappedValue: "", "a1.projectView.\(projectId)")
     _asCalendar = AppStorage(wrappedValue: false, "a1.projectCalendar.\(projectId)")
-  }
-
-  private var notesStyle: ProjectNotesStyle {
-    ProjectNotesStyle.effective(defaultRaw: defaultNotesStyleRaw, overrideRaw: notesStyleOverrideRaw)
   }
 
   /// iPhone: the bar only has room for a few buttons, and iOS hides the rest behind its own unlabeled ⋯ (the
@@ -67,6 +55,15 @@ struct ProjectDetailView: View {
     sizeClass == .compact
     #else
     false
+    #endif
+  }
+
+  /// Between the page's edge and what's in it, where the page itself doesn't leave it.
+  private var pageInset: CGFloat {
+    #if os(iOS)
+    20
+    #else
+    0
     #endif
   }
 
@@ -87,14 +84,30 @@ struct ProjectDetailView: View {
     )
   }
 
-  private func hasNotes(_ tagKey: String?) -> Bool {
-    store.notes(in: projectId).contains { Tags.matches($0.tags, tagKey) }
+  /// What it holds, whatever is filtered.
+  private var kinds: Set<ProjectViewName> {
+    var kinds: Set<ProjectViewName> = []
+    if store.tasks.values.contains(where: { $0.projectId == projectId }) { kinds.insert(.tasks) }
+    if !store.images(in: projectId).isEmpty { kinds.insert(.images) }
+    if !store.notes(in: projectId).isEmpty { kinds.insert(.notes) }
+    if !store.links(in: projectId).isEmpty { kinds.insert(.links) }
+    return kinds
   }
 
-  /// Nothing of any kind in it, whatever is filtered.
-  private var isEmpty: Bool {
-    !store.tasks.values.contains { $0.projectId == projectId }
-      && store.notes(in: projectId).isEmpty && store.links(in: projectId).isEmpty && store.images(in: projectId).isEmpty
+  /// The view it was left in. A project already kept as a calendar opens there.
+  private func keptView(_ kinds: Set<ProjectViewName>) -> ProjectViewName {
+    ProjectViewName.shown(ProjectViewName(rawValue: savedView) ?? (asCalendar ? .tasks : nil), kinds: kinds)
+  }
+
+  /// The first view it shows is kept, once everything has loaded: a list doesn't become a mural by adding a note.
+  private func viewToKeep(_ kinds: Set<ProjectViewName>) -> ProjectViewName? {
+    savedView.isEmpty && !kinds.isEmpty && store.links != nil && store.images != nil ? keptView(kinds) : nil
+  }
+
+  private func choose(_ view: ProjectViewName) {
+    filter = nil
+    nav.showingTasksIn = nil
+    savedView = view.rawValue
   }
 
   private func toggleCompleted(_ mode: CompletedMode) {
@@ -123,15 +136,22 @@ struct ProjectDetailView: View {
     let expiry = recent.map { $0.updatedAt + duration }.min()
     // Manual order, like the web: only the whole list (no member or tag filter) can be dragged.
     let canReorder = filter == nil && tagKey == nil && rows.count > 1
+    let kinds = kinds
+    // A person's tasks and one found from Search are in the list, without changing the view it was left in.
+    let view = filter != nil || nav.showingTasksIn == projectId ? .tasks : keptView(kinds)
+    let listing = view == .tasks || kinds.isEmpty
+    let views = ProjectViewName.offered(kinds)
+    let chips = views.isEmpty ? nil : ProjectViewChips(views: views, current: view, inset: pageInset, choose: choose)
+    let tasksOnly = kinds == [.tasks] && filter == nil && tagKey == nil
 
     return Group {
       #if os(macOS)
-      macContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tagMenu: tagMenu, activeTag: activeTag, canReorder: canReorder)
+      macContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tagMenu: tagMenu, activeTag: activeTag, canReorder: canReorder, view: listing ? .tasks : view, chips: chips, isEmpty: kinds.isEmpty, tasksOnly: tasksOnly)
       #else
-      if asCalendar {
-        PlanCalendarView(projectId: projectId, include: matches, tagMenu: tagMenu)
+      if listing && asCalendar {
+        PlanCalendarView(projectId: projectId, include: matches, tagMenu: tagMenu, chips: chips)
       } else {
-        iosContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tagMenu: tagMenu, activeTag: activeTag, canReorder: canReorder)
+        iosContent(project: project, shared: shared, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tagMenu: tagMenu, activeTag: activeTag, canReorder: canReorder, view: listing ? .tasks : view, chips: chips, isEmpty: kinds.isEmpty, tasksOnly: tasksOnly)
       }
       #endif
     }
@@ -150,7 +170,7 @@ struct ProjectDetailView: View {
     #else
     // The big title is the editable header; the bar shows the name once it scrolls away.
     // The calendar shows the name big above the month, so the bar stays empty there.
-    .navigationTitle(headerScrolledAway && !asCalendar ? project.displayName : "")
+    .navigationTitle(headerScrolledAway && !(listing && asCalendar) ? project.displayName : "")
     .navigationBarTitleDisplayMode(.inline)
     #endif
     .toolbar {
@@ -167,7 +187,7 @@ struct ProjectDetailView: View {
           .accessibilityIdentifier("project.settings")
         Menu {
           #if os(iOS)
-          if !asCalendar && !rows.isEmpty && nav.selectingTasksIn != projectId {
+          if listing && !asCalendar && !rows.isEmpty && nav.selectingTasksIn != projectId {
             Section {
               Button { nav.startSelectingTasks(in: projectId) } label: {
                 Label("Seleccionar tareas", systemImage: "checklist")
@@ -192,8 +212,10 @@ struct ProjectDetailView: View {
       }
       #if os(iOS)
       // Lista / Calendario: its own capsule after the project's actions, where Próximos has it.
-      ToolbarSpacer(.fixed, placement: .a1Trailing)
-      ToolbarItem(placement: .a1Trailing) { ViewModeMenu(asCalendar: $asCalendar) }
+      if listing {
+        ToolbarSpacer(.fixed, placement: .a1Trailing)
+        ToolbarItem(placement: .a1Trailing) { ViewModeMenu(asCalendar: $asCalendar) }
+      }
       #endif
       if nav.split {
         ToolbarSpacer(.fixed, placement: .a1Trailing)
@@ -215,10 +237,18 @@ struct ProjectDetailView: View {
       if nav.currentProjectId == projectId { nav.currentProjectId = nil }
       if nav.selectingTasksIn == projectId { nav.stopSelectingTasks() }
       if nav.projectOnScreen != projectId { nav.projectTagFilters[projectId] = nil }
+      if nav.showingTasksIn == projectId && nav.projectOnScreen != projectId { nav.showingTasksIn = nil }
       store.markSeen(projectId)
     }
     .onChange(of: asCalendar) { _, _ in
       if nav.selectingTasksIn == projectId { nav.stopSelectingTasks() }
+    }
+    .onChange(of: view) { _, _ in
+      if nav.selectingTasksIn == projectId { nav.stopSelectingTasks() }
+      headerScrolledAway = false
+    }
+    .onChange(of: viewToKeep(kinds), initial: true) { _, view in
+      if let view { savedView = view.rawValue }
     }
     .onChange(of: completedOpen) { _, open in
       UserDefaults.standard.set(open, forKey: "a1.completedOpen.\(projectId)")
@@ -229,7 +259,8 @@ struct ProjectDetailView: View {
   private func macContent(
     project: TaskProject, shared: Bool, mode: CompletedMode,
     open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool,
-    tagMenu: TagFilterMenu, activeTag: String?, canReorder: Bool
+    tagMenu: TagFilterMenu, activeTag: String?, canReorder: Bool,
+    view: ProjectViewName, chips: ProjectViewChips?, isEmpty: Bool, tasksOnly: Bool
   ) -> some View {
     let tagKey = activeTag.map(Tags.key)
     return ScrollView {
@@ -318,19 +349,12 @@ struct ProjectDetailView: View {
           TagFilterBanner(tag: tag, projectId: projectId) { nav.projectTagFilters[projectId] = nil }
         }
 
-        let hasNotes = hasNotes(tagKey)
-        ProjectNotesStack(projectId: projectId, style: notesStyle, tagFilter: tagKey, collapsed: $notesCollapsed)
-        ProjectLinksStack(projectId: projectId, tagFilter: tagKey, collapsed: $linksCollapsed)
-        // Images have no tags: a tag filter leaves them out.
-        if tagKey == nil { ProjectImagesStack(projectId: projectId, collapsed: $imagesCollapsed) }
+        chips
 
-        VStack(alignment: .leading, spacing: 14) {
-          if hasNotes {
-            ProjectSectionHeader(open.isEmpty ? "Tareas" : "Tareas · \(open.count)", collapsed: $tasksCollapsed)
-              .padding(.horizontal, 4)
-          }
-
-          if !hasNotes || !tasksCollapsed {
+        if view != .tasks {
+          ProjectMuralView(projectId: projectId, view: view, tagKey: tagKey) { choose(.tasks) }
+        } else {
+          VStack(alignment: .leading, spacing: 14) {
             // Inline quick-add bar (same as A1 web on desktop).
             quickAddBar
 
@@ -353,7 +377,7 @@ struct ProjectDetailView: View {
                 }
               }
               .frame(maxWidth: .infinity)
-              .padding(.vertical, hasNotes ? 28 : 48)
+              .padding(.vertical, 48)
             } else {
               if rows.isEmpty {
                 Text("Todo listo.")
@@ -394,6 +418,7 @@ struct ProjectDetailView: View {
                 }
                 .padding(.top, 8)
               }
+              if tasksOnly { ProjectAddMore(projectId: projectId).padding(.top, 8) }
             }
           }
         }
@@ -495,13 +520,64 @@ struct ProjectDetailView: View {
   private func iosContent(
     project: TaskProject, shared: Bool, mode: CompletedMode,
     open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool,
-    tagMenu: TagFilterMenu, activeTag: String?, canReorder: Bool
+    tagMenu: TagFilterMenu, activeTag: String?, canReorder: Bool,
+    view: ProjectViewName, chips: ProjectViewChips?, isEmpty: Bool, tasksOnly: Bool
   ) -> some View {
     let tagKey = activeTag.map(Tags.key)
-    return List {
+    let header = iosHeader(project: project, shared: shared, tagMenu: tagMenu, activeTag: activeTag, chips: chips)
+    return Group {
+      if view == .tasks {
+        iosTaskList(
+          project: project, mode: mode, open: open, done: done, rows: rows, expanded: expanded, tagKey: tagKey,
+          canReorder: canReorder, isEmpty: isEmpty, tasksOnly: tasksOnly, header: header)
+      } else {
+        ScrollView {
+          VStack(spacing: 0) {
+            header
+            ProjectMuralView(projectId: projectId, view: view, tagKey: tagKey) { choose(.tasks) }
+              .padding(.horizontal, pageInset)
+              .padding(.top, 4)
+              .padding(.bottom, 24)
+          }
+        }
+      }
+    }
+    .background {
+      GeometryReader { proxy in
+        let topInset = scroll.topInset > 0 ? scroll.topInset : proxy.safeAreaInsets.top
+        ZStack(alignment: .top) {
+          Color.a1SurfaceBackground
+          if let cover = project.cover {
+            let baseHeight = topInset + visibleCoverHeight
+            let height = baseHeight + max(0, -scroll.offset)
+            let yOffset = scroll.offset > 0 ? -scroll.offset : 0
+            CoverFill(cover: cover)
+              .frame(height: height + 16)
+              .offset(y: yOffset)
+          }
+        }
+        .ignoresSafeArea()
+      }
+    }
+    .onScrollGeometryChange(for: ScrollMetrics.self) { geo in
+      ScrollMetrics(
+        offset: geo.contentOffset.y + geo.contentInsets.top,
+        topInset: geo.contentInsets.top
+      )
+    } action: { _, metrics in
+      scroll = metrics
+      // Past the big title (taller with a cover): the bar shows the name.
+      let threshold: CGFloat = project.cover == nil ? 56 : visibleCoverHeight + 48
+      headerScrolledAway = metrics.offset > threshold
+    }
+  }
+
+  /// What every view of the project starts with: rows of the list, or the top of the mural.
+  @ViewBuilder private func iosHeader(
+    project: TaskProject, shared: Bool, tagMenu: TagFilterMenu, activeTag: String?, chips: ProjectViewChips?
+  ) -> some View {
+    Group {
       ProjectCoverHeader(project: project, tagMenu: tagMenu, coverHeight: visibleCoverHeight)
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
 
       if shared {
@@ -515,9 +591,7 @@ struct ProjectDetailView: View {
           .buttonStyle(.plain)
           Spacer(minLength: 0)
         }
-        .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 10, trailing: 20))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.a1SurfaceBackground)
+        .padding(EdgeInsets(top: 2, leading: 20, bottom: 10, trailing: 20))
       }
 
       if let filter {
@@ -541,84 +615,79 @@ struct ProjectDetailView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(Color.a1TertiaryFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 10, trailing: 20))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.a1SurfaceBackground)
+        .padding(EdgeInsets(top: 0, leading: 20, bottom: 10, trailing: 20))
       }
 
       if let tag = activeTag {
         TagFilterBanner(tag: tag, projectId: projectId) { nav.projectTagFilters[projectId] = nil }
-          .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 10, trailing: 20))
-          .listRowSeparator(.hidden)
-          .listRowBackground(Color.a1SurfaceBackground)
+          .padding(EdgeInsets(top: 0, leading: 20, bottom: 10, trailing: 20))
       }
 
-      let hasNotes = hasNotes(tagKey)
-      ProjectNotesSection(projectId: projectId, style: notesStyle, tagFilter: tagKey, collapsed: $notesCollapsed)
-      ProjectLinksSection(projectId: projectId, tagFilter: tagKey, collapsed: $linksCollapsed)
-      // Images have no tags: a tag filter leaves them out.
-      if tagKey == nil { ProjectImagesSection(projectId: projectId, collapsed: $imagesCollapsed) }
+      chips.padding(.bottom, 10)
+    }
+    .listRowInsets(EdgeInsets())
+    .listRowSeparator(.hidden)
+    .listRowBackground(Color.a1SurfaceBackground)
+  }
+
+  private func iosTaskList(
+    project: TaskProject, mode: CompletedMode, open: [TaskItem], done: [TaskItem], rows: [TaskItem], expanded: Bool,
+    tagKey: String?, canReorder: Bool, isEmpty: Bool, tasksOnly: Bool, header: some View
+  ) -> some View {
+    List {
+      header
 
       Section {
-        if hasNotes {
-          ProjectSectionHeader(open.isEmpty ? "Tareas" : "Tareas · \(open.count)", collapsed: $tasksCollapsed)
-            .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 4, trailing: 20))
+        if isEmpty {
+          EmptyProjectChoices(projectId: projectId)
+            .listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 20, trailing: 20))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.a1SurfaceBackground)
-        }
-
-        if !hasNotes || !tasksCollapsed {
-          if isEmpty {
-            EmptyProjectChoices(projectId: projectId)
-              .listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 20, trailing: 20))
-              .listRowSeparator(.hidden)
-              .listRowBackground(Color.a1SurfaceBackground)
-          } else if open.isEmpty && done.isEmpty {
-            VStack(spacing: 6) {
-              if tagKey != nil {
-                Text("No hay tareas con este tag.")
-                  .font(.subheadline)
-                  .foregroundStyle(.secondary)
-              } else if let filter {
-                Text("No hay tareas asignadas a \(store.profile(filter)?.name ?? "Usuario eliminado") en este proyecto.")
-                  .font(.subheadline)
-                  .foregroundStyle(.secondary)
-                  .multilineTextAlignment(.center)
-              } else {
-                Text("Todavía no hay tareas acá.").font(.headline)
-                Text("Tocá + para agregar tu primera tarea.")
-                  .font(.subheadline)
-                  .foregroundStyle(.secondary)
-              }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, hasNotes ? 28 : 56)
-            .listRowInsets(EdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 24))
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.a1SurfaceBackground)
-          } else {
-            if rows.isEmpty {
-              Text("Todo listo.")
+        } else if open.isEmpty && done.isEmpty {
+          VStack(spacing: 6) {
+            if tagKey != nil {
+              Text("No hay tareas con este tag.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.a1SurfaceBackground)
+            } else if let filter {
+              Text("No hay tareas asignadas a \(store.profile(filter)?.name ?? "Usuario eliminado") en este proyecto.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            } else {
+              Text("Todavía no hay tareas acá.").font(.headline)
+              Text("Tocá + para agregar tu primera tarea.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             }
-            // Long-press and drag a task to reorder it (with the subtasks closed: open ones are rows of their own).
-            // In selection mode, dragging a picked task brings the other picked ones along.
-            ForEach(rows) { TaskRow(task: $0, showProject: false) }
-              .onMove(perform: canReorder ? { from, to in
-                let together = nav.selectingTasksIn == projectId ? nav.selectedTasks : []
-                store.moveTasks(rows, from: from, to: to, together: together)
-              } : nil)
           }
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, 56)
+          .listRowInsets(EdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 24))
+          .listRowSeparator(.hidden)
+          .listRowBackground(Color.a1SurfaceBackground)
+        } else {
+          if rows.isEmpty {
+            Text("Todo listo.")
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 24)
+              .listRowSeparator(.hidden)
+              .listRowBackground(Color.a1SurfaceBackground)
+          }
+          // Long-press and drag a task to reorder it (with the subtasks closed: open ones are rows of their own).
+          // In selection mode, dragging a picked task brings the other picked ones along.
+          ForEach(rows) { TaskRow(task: $0, showProject: false) }
+            .onMove(perform: canReorder ? { from, to in
+              let together = nav.selectingTasksIn == projectId ? nav.selectedTasks : []
+              store.moveTasks(rows, from: from, to: to, together: together)
+            } : nil)
         }
       }
       .listSectionSeparator(.hidden)
 
-      if !done.isEmpty && (!hasNotes || !tasksCollapsed) {
+      if !done.isEmpty {
         Section {
           HStack(spacing: 8) {
             Button {
@@ -650,38 +719,17 @@ struct ProjectDetailView: View {
         }
         .listSectionSeparator(.hidden)
       }
+
+      if tasksOnly && nav.selectingTasksIn != projectId {
+        ProjectAddMore(projectId: projectId)
+          .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 12, trailing: 20))
+          .listRowSeparator(.hidden)
+          .listRowBackground(Color.a1SurfaceBackground)
+      }
     }
     .listStyle(.plain)
     .environment(\.defaultMinListRowHeight, 0)
     .scrollContentBackground(.hidden)
-    .background {
-      GeometryReader { proxy in
-        let topInset = scroll.topInset > 0 ? scroll.topInset : proxy.safeAreaInsets.top
-        ZStack(alignment: .top) {
-          Color.a1SurfaceBackground
-          if let cover = project.cover {
-            let baseHeight = topInset + visibleCoverHeight
-            let height = baseHeight + max(0, -scroll.offset)
-            let yOffset = scroll.offset > 0 ? -scroll.offset : 0
-            CoverFill(cover: cover)
-              .frame(height: height + 16)
-              .offset(y: yOffset)
-          }
-        }
-        .ignoresSafeArea()
-      }
-    }
-    .onScrollGeometryChange(for: ScrollMetrics.self) { geo in
-      ScrollMetrics(
-        offset: geo.contentOffset.y + geo.contentInsets.top,
-        topInset: geo.contentInsets.top
-      )
-    } action: { _, metrics in
-      scroll = metrics
-      // Past the big title (taller with a cover): the bar shows the name.
-      let threshold: CGFloat = project.cover == nil ? 56 : visibleCoverHeight + 48
-      headerScrolledAway = metrics.offset > threshold
-    }
     // Selection mode: the list's edit mode gives each task a ≡ handle to drag (a long press only drags through the
     // task menu, which is off while picking), and its actions take the tab bar's place.
     .environment(\.editMode, .constant(nav.selectingTasksIn == projectId ? .active : .inactive))
