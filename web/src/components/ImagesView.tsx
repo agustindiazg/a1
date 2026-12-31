@@ -13,9 +13,13 @@ import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type { SavedImage } from "../../../shared/images.ts";
 
+/** The last ones loaded, so another project's page starts with its images instead of filling in. */
+let lastImages: { userId: number | undefined; images: SavedImage[] } | null = null;
+
 export function useVisibleImages() {
-  const { projects, imageRevision, status } = useStore();
-  const [images, setImages] = useState<SavedImage[] | null>(null);
+  const { projects, imageRevision, status, user } = useStore();
+  const userId = user?.id;
+  const [images, setImages] = useState(() => (lastImages?.userId === userId ? (lastImages?.images ?? null) : null));
   const [failed, setFailed] = useState(false);
   const membership = [...projects.keys()].sort((a, b) => a - b).join(",");
 
@@ -24,12 +28,13 @@ export function useVisibleImages() {
     api<SavedImage[]>("GET", "/api/images", undefined, { signal: controller.signal })
       .then((result) => {
         if (controller.signal.aborted) return;
+        lastImages = { userId, images: result };
         setImages(result);
         setFailed(false);
       })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [imageRevision, status, membership]);
+  }, [imageRevision, status, membership, userId]);
 
   const visible = useMemo(() => images?.filter((image) => image.projectId === null || projects.has(image.projectId)) ?? null, [images, projects]);
   return { images: visible, projects, failed };
@@ -38,7 +43,7 @@ export function useVisibleImages() {
 type OpenImages = (id: number, among: SavedImage[]) => void;
 
 /** The viewer, over the pictures you were looking at when you opened it. */
-function useImageViewer(images: SavedImage[] | null) {
+export function useImageViewer(images: SavedImage[] | null) {
   const [opened, setOpened] = useState<{ ids: number[]; currentId: number } | null>(null);
   const shown = useMemo(() => opened && images && gallery(opened.ids, opened.currentId, images), [opened, images]);
   if (shown && !shown.current) setOpened(null); // the last one is gone
@@ -56,7 +61,7 @@ function useImageViewer(images: SavedImage[] | null) {
   return { viewer, onOpen };
 }
 
-/** A whole page, a project's row that scrolls sideways, or all of a project's: smaller, as its tasks come after. */
+/** A whole page, a custom view's row that scrolls sideways, or all of that row's: smaller, as the tasks come after. */
 const GRID = {
   page: "flex-wrap [--row:9rem] md:[--row:13rem]",
   strip: "overflow-x-auto p-1 [--row:8rem]",
@@ -64,7 +69,7 @@ const GRID = {
 } as const;
 
 /** Rows of pictures at their own shape: each takes width in proportion, so a row lines up without cropping. */
-function ImageGrid({ images, onOpen, layout = "page" }: { images: SavedImage[]; onOpen: OpenImages; layout?: keyof typeof GRID }) {
+export function ImageGrid({ images, onOpen, layout = "page" }: { images: SavedImage[]; onOpen: OpenImages; layout?: keyof typeof GRID }) {
   const strip = layout === "strip";
   const locale = useLocale();
   return (
@@ -220,7 +225,7 @@ export function ImagesHomeView() {
   return <ImagesHome key={useStore().user?.id} />;
 }
 
-/** With more than these, a project's strip offers to show them all. */
+/** With more than these, a custom view's strip offers to show them all. */
 const STRIP_ENOUGH = 3;
 
 function ImagesOf({ projectIds }: { projectIds: readonly number[] }) {
@@ -252,7 +257,7 @@ function ImagesOf({ projectIds }: { projectIds: readonly number[] }) {
   );
 }
 
-/** The images of a project, or of all the projects a custom view joins (new ones go in the first). */
+/** The images of all the projects a custom view joins (new ones go in the first). */
 export function ProjectImages({ projectIds }: { projectIds: readonly number[] }) {
   return <ImagesOf key={useStore().user?.id} projectIds={projectIds} />;
 }

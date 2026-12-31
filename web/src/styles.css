@@ -108,6 +108,18 @@
   --project-blue: light-dark(#007aff, #0a84ff);
   --project-purple: light-dark(#af52de, #bf5af2);
   --project-pink: light-dark(#ff2d55, #ff375f);
+
+  /* The mural's notes: bright paper, a little dimmer in the dark, always with dark ink */
+  --paper-red: light-dark(#ffb8ad, #f0a196);
+  --paper-orange: light-dark(#ffcb94, #f2b779);
+  --paper-yellow: light-dark(#ffe07a, #f2cf5b);
+  --paper-green: light-dark(#bfe9cc, #a3d6b3);
+  --paper-blue: light-dark(#bcdffc, #9fcaee);
+  --paper-purple: light-dark(#d3c8ff, #b9adf5);
+  --paper-pink: light-dark(#ffcae0, #f2aecb);
+  --paper-ink: #1f1d17;
+  --mural-tasks: light-dark(#e6e5ff, #2b2c4f);
+  --mural-tasks-accent: light-dark(#4338ca, #b4b7ff);
 }
 
 :root[data-theme="light"] {

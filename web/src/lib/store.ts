@@ -104,6 +104,8 @@ export type State = {
   linkComposer: { projectId: number | null } | null;
   /** The open "new image" form, with the picture already pasted or dropped, if any. */
   imageComposer: { projectId: number | null; file: File | null } | null;
+  /** The project whose page has to show its list, because one of its tasks is about to be pointed out there. */
+  revealTasksOf: number | null;
   /** The note open in the note view. */
   currentNoteId: number | null;
   /** Your custom views (pages joining several projects), in order. */
@@ -167,6 +169,7 @@ let state: State = {
   noteCommentRevision: 0,
   linkComposer: null,
   imageComposer: null,
+  revealTasksOf: null,
   currentNoteId: initialRoute.kind === "note" ? initialRoute.noteId : null,
   customViews: [],
   currentCustomViewId: initialRoute.kind === "custom-view" ? initialRoute.viewId : null,
@@ -1577,12 +1580,14 @@ export const actions = {
   jumpToTask(taskId: number): void {
     const task = state.tasks.get(taskId);
     if (!task) return;
+    set({ revealTasksOf: task.projectId });
     actions.selectProject(task.projectId);
     if (typeof matchMedia === "function" && !matchMedia("(max-width: 767px)").matches) {
       actions.selectTask(taskId);
     }
     flash(taskId);
     requestAnimationFrame(() => {
+      set({ revealTasksOf: null });
       const row = document.querySelector<HTMLElement>(`li[data-task-id="${taskId}"]`);
       row?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
       row?.focus();

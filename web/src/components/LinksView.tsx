@@ -2,7 +2,7 @@ import { DraftTags, EntityTags, TagPills, useTagColors } from "@/components/TagF
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerHandle, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { CheckIcon, ChevronRightIcon, EllipsisIcon, ExternalLinkIcon, FolderInputIcon, LinkIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, EllipsisIcon, ExternalLinkIcon, FolderInputIcon, InfoIcon, LinkIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { GroupedEntryContent, groupedEntryTargetClass } from "@/components/GroupedEntry";
 import { ContainerPicker } from "@/components/ContainerPicker";
 import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
@@ -17,7 +17,6 @@ import { t, useLocale } from "@/lib/i18n";
 import { useIsMobile } from "@/lib/media";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import { matchesTag } from "../../../shared/tags.ts";
 import type { SavedLink } from "../../../shared/types.ts";
 
 const captureInput = "w-full border-0 bg-transparent px-4 py-3 text-base leading-snug text-foreground outline-none placeholder:text-muted-foreground";
@@ -164,13 +163,19 @@ export function LinkComposerDialog() {
   return linkComposer && <LinkEditor key={String(linkComposer.projectId)} projectId={linkComposer.projectId} onClose={() => actions.closeLinkComposer()} />;
 }
 
-function LinkRow({ link }: { link: SavedLink }) {
+type LinkSheet = "details" | "move" | null;
+
+/** A link's menu and the sheets it opens. With `sheet`, the place it is in opens them too; else the menu offers the details. */
+export function LinkMenu({ link, className, sheet: outer }: {
+  link: SavedLink;
+  className?: string;
+  sheet?: { value: LinkSheet; onChange: (sheet: LinkSheet) => void };
+}) {
   const locale = useLocale();
-  const target = new URL(link.url);
-  const subtitle = link.title === target.hostname ? (target.pathname === "/" ? undefined : target.pathname) : target.hostname;
-  const [sheet, setSheet] = useState<"details" | "move" | null>(null);
+  const [own, setOwn] = useState<LinkSheet>(null);
+  const sheet = outer?.value ?? own;
+  const setSheet = outer?.onChange ?? setOwn;
   const [deleting, setDeleting] = useState(false);
-  const colors = useTagColors(link.projectId);
 
   async function remove() {
     if (deleting) return;
@@ -193,6 +198,43 @@ function LinkRow({ link }: { link: SavedLink }) {
   }
 
   return (
+    <>
+      <Menu presentation="auto" onAction={(value) => {
+        if (value === "details" || value === "move") setSheet(value);
+        if (value === "delete") void remove();
+      }}>
+        <MenuTrigger aria-label={t("links.options", locale)} className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "size-10 shrink-0 md:size-8", className)} disabled={deleting}>
+          <EllipsisIcon aria-hidden="true" />
+        </MenuTrigger>
+        <MenuContent align="end" collisionPadding={8}>
+          {!outer && (
+            <MenuItem value="details">
+              <MenuItemIcon><InfoIcon /></MenuItemIcon>{t("links.details", locale)}
+            </MenuItem>
+          )}
+          <MenuItem value="move">
+            <MenuItemIcon><FolderInputIcon /></MenuItemIcon>{t("notes.moveTo", locale)}
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem value="delete" destructive>
+            <MenuItemIcon><Trash2Icon /></MenuItemIcon>{t("links.delete", locale)}
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+      {sheet === "details" && <LinkDetails link={link} onClose={() => setSheet(null)} onMove={() => setSheet("move")} />}
+      {sheet === "move" && <LinkEditor projectId={link.projectId} link={link} onClose={() => setSheet(null)} />}
+    </>
+  );
+}
+
+function LinkRow({ link }: { link: SavedLink }) {
+  const locale = useLocale();
+  const target = new URL(link.url);
+  const subtitle = link.title === target.hostname ? (target.pathname === "/" ? undefined : target.pathname) : target.hostname;
+  const [sheet, setSheet] = useState<LinkSheet>(null);
+  const colors = useTagColors(link.projectId);
+
+  return (
     <div className="ios-grouped-row flex min-w-0 items-center active:bg-muted/50 md:hover:bg-muted/40">
       <button type="button" onClick={() => setSheet("details")} className={cn(groupedEntryTargetClass, "flex-1")}>
         <GroupedEntryContent
@@ -209,25 +251,7 @@ function LinkRow({ link }: { link: SavedLink }) {
       >
         <ExternalLinkIcon aria-hidden="true" />
       </a>
-      <Menu presentation="auto" onAction={(value) => {
-        if (value === "move") setSheet(value);
-        if (value === "delete") void remove();
-      }}>
-        <MenuTrigger aria-label={t("links.options", locale)} className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "mr-2 size-10 shrink-0 md:size-8")} disabled={deleting}>
-          <EllipsisIcon aria-hidden="true" />
-        </MenuTrigger>
-        <MenuContent align="end" collisionPadding={8}>
-          <MenuItem value="move">
-            <MenuItemIcon><FolderInputIcon /></MenuItemIcon>{t("notes.moveTo", locale)}
-          </MenuItem>
-          <MenuSeparator />
-          <MenuItem value="delete" destructive>
-            <MenuItemIcon><Trash2Icon /></MenuItemIcon>{t("links.delete", locale)}
-          </MenuItem>
-        </MenuContent>
-      </Menu>
-      {sheet === "details" && <LinkDetails link={link} onClose={() => setSheet(null)} onMove={() => setSheet("move")} />}
-      {sheet === "move" && <LinkEditor projectId={link.projectId} link={link} onClose={() => setSheet(null)} />}
+      <LinkMenu link={link} className="mr-2" sheet={{ value: sheet, onChange: setSheet }} />
     </div>
   );
 }
@@ -240,9 +264,13 @@ function LinkList({ links }: { links: SavedLink[] }) {
   );
 }
 
+/** The last ones loaded, so another project's page starts with its links instead of filling in. */
+let lastLinks: { userId: number | undefined; links: SavedLink[] } | null = null;
+
 export function useVisibleLinks() {
-  const { projects, linkRevision, status } = useStore();
-  const [links, setLinks] = useState<SavedLink[] | null>(null);
+  const { projects, linkRevision, status, user } = useStore();
+  const userId = user?.id;
+  const [links, setLinks] = useState(() => (lastLinks?.userId === userId ? (lastLinks?.links ?? null) : null));
   const [failed, setFailed] = useState(false);
   const membership = [...projects.keys()].sort((a, b) => a - b).join(",");
 
@@ -250,10 +278,14 @@ export function useVisibleLinks() {
     const controller = new AbortController();
     setFailed(false);
     api<SavedLink[]>("GET", "/api/links", undefined, { signal: controller.signal })
-      .then((result) => { if (!controller.signal.aborted) setLinks(result); })
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        lastLinks = { userId, links: result };
+        setLinks(result);
+      })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [linkRevision, status, membership]);
+  }, [linkRevision, status, membership, userId]);
 
   // Same array until the links or projects change, so callers can memoize on it.
   const visible = useMemo(() => links?.filter((link) => link.projectId === null || projects.has(link.projectId)) ?? null, [links, projects]);
@@ -339,21 +371,17 @@ export function LinksHomeView() {
   );
 }
 
-/** The links of a project, or of all the projects a custom view joins (new ones go in the first). */
-export function ProjectLinks({ projectIds, tag = null }: { projectIds: readonly number[]; tag?: string | null }) {
+/** The links of all the projects a custom view joins (new ones go in the first). */
+export function ProjectLinks({ projectIds }: { projectIds: readonly number[] }) {
   const locale = useLocale();
   const { links } = useVisibleLinks();
-  const inProject = links?.filter((link) => link.projectId !== null && projectIds.includes(link.projectId) && matchesTag(link, tag));
-  if (!inProject?.length || projectIds.length === 0) return null;
+  const inProject = links?.filter((link) => link.projectId !== null && projectIds.includes(link.projectId));
+  if (!inProject?.length) return null;
   return (
     <section className="flex flex-col gap-2" aria-label={t("nav.links", locale)}>
       <ProjectSectionHeader
         title={t("nav.links", locale)}
-        action={
-          tag !== null
-            ? undefined
-            : { label: t("links.new", locale), onClick: () => actions.openLinkComposer(projectIds[0]) }
-        }
+        action={{ label: t("links.new", locale), onClick: () => actions.openLinkComposer(projectIds[0]) }}
       />
       <LinkList links={inProject} />
     </section>

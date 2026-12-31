@@ -91,3 +91,21 @@ export function EmptyProject(target: AddProps) {
     </section>
   );
 }
+
+/** Under a list of tasks and nothing else: what the project can also hold. */
+export function AddMore(target: AddProps) {
+  const locale = useLocale();
+  return (
+    <div role="group" aria-labelledby="add-more" className="flex flex-wrap items-center gap-2 border-t border-[var(--app-separator)] px-1 pt-4 md:px-0">
+      <span id="add-more" className="mr-1 w-full text-sm md:w-auto text-muted-foreground">{t("add.also", locale)}</span>
+      {KINDS.filter(({ value }) => value !== "new-task").map(({ value, icon: Icon, label }) => (
+        <button
+          key={value} type="button" onClick={() => add(value, target)}
+          className={buttonVariants({ variant: "secondary", size: "sm", className: "inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 md:h-8" })}
+        >
+          <Icon aria-hidden="true" />{t(label, locale)}
+        </button>
+      ))}
+    </div>
+  );
+}

@@ -70,6 +70,10 @@ export async function openTaskBox(page: Page): Promise<Locator> {
   return newTaskBox(page);
 }
 
+/** Chooses one of a project's views: everything, or one kind of thing. */
+export const chooseView = (page: Page, view: "All" | "Tasks" | "Images" | "Notes" | "Links") =>
+  page.getByRole("group", { name: "View" }).getByRole("button", { name: view, exact: true }).click();
+
 export const taskList = (page: Page) => page.getByRole("list", { name: "Tasks" });
 export const sidebar = (page: Page) => page.getByRole("navigation", { name: "Projects" });
 export const pageTitle = (page: Page) => page.getByRole("heading", { level: 1 });

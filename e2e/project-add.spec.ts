@@ -1,5 +1,5 @@
 // Adding to a project: tasks are one of the things it can hold, so a project without them doesn't mention them.
-import { addFromMenu, addTask, expect, newTaskBox, pageTitle, reload, taskCheckbox, test } from "./support.ts";
+import { addFromMenu, addTask, chooseView, expect, newTaskBox, pageTitle, reload, taskCheckbox, test } from "./support.ts";
 
 test("a project shows tasks only once it has one, or one is being added", async ({ signedInPage: page }) => {
   const main = page.getByRole("main");
@@ -13,7 +13,7 @@ test("a project shows tasks only once it has one, or one is being added", async 
   const form = page.getByRole("dialog", { name: "New link" });
   await form.getByLabel("URL").fill("https://example.com/poster");
   await form.getByRole("button", { name: "Save link" }).click();
-  await expect(main.getByRole("region", { name: "Links" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "Open link: example.com" })).toBeVisible();
   await expect(prompt).toHaveCount(0);
   await expect(tasks).toHaveCount(0);
 
@@ -26,9 +26,10 @@ test("a project shows tasks only once it has one, or one is being added", async 
 
   await addTask(page, "Print it");
   await reload(page);
+  await chooseView(page, "Tasks");
   await expect(main.getByRole("button", { name: "Sort" })).toBeVisible();
 
-  // The last task takes the section with it.
+  // The last task takes its view with it.
   await main.getByRole("listitem").filter({ hasText: "Print it" }).press("Backspace");
   await expect(tasks).toHaveCount(0);
   await expect(pageTitle(page)).toBeFocused();
@@ -88,7 +89,7 @@ test("the new-task form reads the title into its fields and adds several in a ro
   await expect(taskCheckbox(page, "Call the printer (Priority: High)")).toBeVisible();
   await expect(taskCheckbox(page, "Pay")).toBeVisible();
 
-  // The section has the same + as the others.
+  // The list starts with another way to add one.
   await page.getByRole("region", { name: "Tasks" }).getByRole("button", { name: "New task" }).click();
   await expect(newTaskBox(page)).toBeFocused();
 });

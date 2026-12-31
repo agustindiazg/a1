@@ -33,6 +33,7 @@ import {
   PanelLeftOpenIcon,
   PanelRightIcon,
   PencilIcon,
+  PlusIcon,
   SettingsIcon,
   ShareIcon,
   Trash2Icon,
@@ -47,21 +48,21 @@ import { UserAvatar } from "@/components/ui/user-avatar";
 import { AssigneeMenuItem } from "@/components/AssigneeMenuItem";
 import { DueDateDialog } from "@/components/DueDateDialog";
 import { ProjectTitle } from "@/components/ProjectTitle";
-import { AddMenu, EmptyProject } from "@/components/ProjectAdd";
+import { AddMenu, AddMore, EmptyProject } from "@/components/ProjectAdd";
+import { ProjectMural, ProjectViewChips } from "@/components/ProjectMural";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
-import { ProjectImages, useVisibleImages } from "@/components/ImagesView";
-import { ProjectLinks, useVisibleLinks } from "@/components/LinksView";
-import { ProjectNotes } from "@/components/NoteList";
+import { ImageGrid, useImageViewer, useVisibleImages } from "@/components/ImagesView";
+import { useVisibleLinks } from "@/components/LinksView";
 import { CoverIcon, PageCover } from "@/components/PageCover";
-import { ProjectSectionHeader } from "@/components/ProjectSectionHeader";
 import { TagFilterBanner } from "@/components/TagField";
 import { matchesTag, tagKey, uniqueTags } from "../../../shared/tags.ts";
 import { TaskComposer } from "@/components/TaskComposer";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, todayIso } from "@/lib/dates";
 import { t, tf, useLocale } from "@/lib/i18n";
+import { parseProjectView, projectViews, shownView, type ProjectKind, type ProjectViewName } from "@/lib/project-mural";
 import { projectColorVar } from "@/lib/project-style";
 import { useCanSplitDetail, useIsMobile } from "@/lib/media";
 import { toggleSidebarKeepingFocus, useSidebarCollapsed } from "@/lib/sidebar";
@@ -90,7 +91,7 @@ function positionForInsert(orderedDesc: Task[], draggedId: number, insertIndex: 
 }
 
 export function ProjectView({ project, onOpenProjects }: { project: Project; onOpenProjects: () => void }) {
-  const { projects, tasks, notes, user, onlineUsers, flashing, settling, density, status, pendingOps, selectedTaskId, quickActions } = useStore();
+  const { projects, tasks, notes, user, onlineUsers, flashing, settling, density, status, pendingOps, selectedTaskId, quickActions, revealTasksOf } = useStore();
   const locale = useLocale();
   const sidebarCollapsed = useSidebarCollapsed();
   const canSplit = useCanSplitDetail(sidebarCollapsed);
@@ -99,7 +100,8 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   const shared = project.members.length > 1;
   const compact = density === "compact";
   const isMobile = useIsMobile();
-  const hasTasks = useMemo(() => [...tasks.values()].some((task) => task.projectId === project.id), [tasks, project.id]);
+  const projectTasks = useMemo(() => [...tasks.values()].filter((task) => task.projectId === project.id), [tasks, project.id]);
+  const hasTasks = projectTasks.length > 0;
 
   const sortKey = `projectSort:${project.id}`;
   const [sortMode, setSortMode] = useState<ProjectSortMode>(() => {
@@ -117,15 +119,39 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   const { images, failed: imagesFailed } = useVisibleImages();
   const projectLinks = useMemo(() => (links ?? []).filter((link) => link.projectId === project.id), [links, project.id]);
   const projectNotes = useMemo(() => [...notes.values()].filter((note) => note.projectId === project.id), [notes, project.id]);
+  const projectImages = useMemo(() => (images ?? []).filter((image) => image.projectId === project.id), [images, project.id]);
+  const { viewer, onOpen: openImage } = useImageViewer(images);
   const filterTags = useMemo(() => uniqueTags([
-    ...[...tasks.values()].filter((task) => task.projectId === project.id).flatMap((task) => task.tags ?? []),
+    ...projectTasks.flatMap((task) => task.tags ?? []),
     ...projectNotes.flatMap((note) => note.tags ?? []),
     ...projectLinks.flatMap((link) => link.tags ?? []),
-  ]).sort((a, b) => a.localeCompare(b, locale)), [tasks, projectNotes, projectLinks, project.id, locale]);
+  ]).sort((a, b) => a.localeCompare(b, locale)), [projectTasks, projectNotes, projectLinks, locale]);
   // Links and images load on their own: don't call the project empty before they arrive.
   const isEmpty =
-    !hasTasks && projectNotes.length === 0 && projectLinks.length === 0 && (links !== null || linksFailed) &&
-    (images !== null || imagesFailed) && !images?.some((image) => image.projectId === project.id);
+    !hasTasks && projectNotes.length === 0 && projectLinks.length === 0 && projectImages.length === 0 &&
+    (links !== null || linksFailed) && (images !== null || imagesFailed);
+
+  // The view: the one last chosen here (on this device), or for a moment the list, to show some of its tasks.
+  const viewKey = `projectView:${project.id}`;
+  const [savedView, setSavedView] = useState(() => parseProjectView(storageGet(viewKey)));
+  const [showingTasks, setShowingTasks] = useState(false);
+  if (revealTasksOf === project.id && !showingTasks) setShowingTasks(true);
+  const kinds = new Set<ProjectKind>();
+  if (hasTasks) kinds.add("tasks");
+  if (projectImages.length > 0 || (savedView === "images" && images === null && !imagesFailed)) kinds.add("images");
+  if (projectNotes.length > 0) kinds.add("notes");
+  if (projectLinks.length > 0 || (savedView === "links" && links === null && !linksFailed)) kinds.add("links");
+  const view = shownView(showingTasks ? "tasks" : savedView, kinds);
+  // The first one is kept too: a list of tasks doesn't turn into a mural when it gets its first note.
+  if (savedView === null && !showingTasks && links !== null && images !== null && kinds.size > 0) setSavedView(view);
+  useEffect(() => { if (savedView !== null) storageSet(viewKey, savedView); }, [viewKey, savedView]);
+
+  function changeView(next: ProjectViewName) {
+    setSavedView(next);
+    setShowingTasks(false);
+    if (next !== "tasks") setAssigneeFilter(null);
+  }
+
   const activeTag = tagFilter !== null && filterTags.some((tag) => tagKey(tag) === tagFilter) ? tagFilter : null;
   const shownNotes = projectNotes.filter((note) => matchesTag(note, activeTag));
   const shownLinks = projectLinks.filter((link) => matchesTag(link, activeTag));
@@ -201,6 +227,15 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
       done: mine.filter((task) => !isOpen(task)).sort(byPos),
     };
   }, [tasks, settling, project.id, activeFilter, sortMode]);
+
+  const shownTasks = all.filter((task) => matchesTag(task, activeTag));
+  const nothingTagged = activeTag !== null && {
+    all: !shownTasks.length && !shownNotes.length && !shownLinks.length,
+    tasks: !shownTasks.length,
+    images: true, // they have no tags
+    notes: !shownNotes.length,
+    links: !shownLinks.length,
+  }[view];
 
   const now = Date.now();
   const keepInline = mode === "inline" && !expanded;
@@ -403,7 +438,11 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
             aria-pressed={selected}
             aria-label={label}
             title={`${name} (@${m.username})${online ? ` · ${t("people.online", locale)}` : ""}`}
-            onClick={() => setAssigneeFilter((cur) => (cur === m.id ? null : m.id))}
+            disabled={!hasTasks}
+            onClick={() => {
+              setAssigneeFilter((cur) => (cur === m.id ? null : m.id));
+              setShowingTasks(true);
+            }}
             className={cn(
               "relative rounded-full transition-transform outline-none hover:z-10 hover:scale-105 active:scale-95 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring",
               selected && "z-10",
@@ -464,9 +503,9 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         </button>
 
         <div className="ios-glass-cluster liquid-glass">
-          {(hasTasks || filterTags.length > 0) && (
+          {(view === "tasks" || filterTags.length > 0) && (
             <SortMenu
-              value={sortMode} onChange={changeSortMode} iconOnly triggerClassName="ios-glass-icon-btn" tagsOnly={!hasTasks}
+              value={sortMode} onChange={changeSortMode} iconOnly triggerClassName="ios-glass-icon-btn" tagsOnly={view !== "tasks"}
               tags={filterTags} activeTag={activeTag} onTagChange={setTagFilter} tagPlace={project.id}
             />
           )}
@@ -508,9 +547,9 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
 
           {/* Desktop-only header controls */}
           <div className="hidden items-center gap-2 md:flex">
-            {(hasTasks || filterTags.length > 0) && (
+            {(view === "tasks" || filterTags.length > 0) && (
               <SortMenu
-                value={sortMode} onChange={changeSortMode} tagsOnly={!hasTasks}
+                value={sortMode} onChange={changeSortMode} tagsOnly={view !== "tasks"}
                 tags={filterTags} activeTag={activeTag} onTagChange={setTagFilter} tagPlace={project.id}
               />
             )}
@@ -577,29 +616,39 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
 
       <TagFilterBanner tags={filterTags} active={activeTag} onClear={() => setTagFilter(null)} projectId={project.id} />
 
-      <ProjectNotes projectIds={[project.id]} tag={activeTag} />
-      <ProjectLinks projectIds={[project.id]} tag={activeTag} />
-      {activeTag === null && <ProjectImages projectIds={[project.id]} />}
+      <ProjectViewChips views={projectViews(kinds)} value={view} onChange={changeView} />
 
-      {activeTag !== null ? (
-        <div className="flex flex-col gap-3" {...focusFix}>
-          {all.some((task) => matchesTag(task, activeTag)) ? (
-            <section className="flex flex-col gap-2">
-              <ProjectSectionHeader title={t("project.tasks", locale)} />
-              <TaskCard label={t("project.tasks", locale)}>{all.filter((task) => matchesTag(task, activeTag)).map((task) => renderRow(task))}</TaskCard>
-            </section>
-          ) : !shownNotes.length && !shownLinks.length ? (
-            <p role="status" className="py-6 text-center text-sm text-muted-foreground">{t("tags.empty", locale)}</p>
-          ) : null}
+      {isEmpty ? (
+        <EmptyProject project={project} onTask={startTask} />
+      ) : nothingTagged ? (
+        <p role="status" className="py-6 text-center text-sm text-muted-foreground">{t("tags.empty", locale)}</p>
+      ) : view === "images" ? (
+        <section aria-label={t("nav.images", locale)}><ImageGrid images={projectImages} onOpen={openImage} /></section>
+      ) : view !== "tasks" ? (
+        <div {...focusFix}>
+          <ProjectMural
+            tasks={projectTasks}
+            notes={view === "links" ? [] : shownNotes}
+            links={view === "notes" ? [] : shownLinks}
+            images={view === "all" && activeTag === null ? projectImages : []}
+            taskSummary={view === "all" && shownTasks.length > 0 ? { tasks: shownTasks, onAll: () => changeView("tasks") } : undefined}
+            onOpenImage={(id) => openImage(id, projectImages)}
+          />
         </div>
-      ) : hasTasks ? (
-      <section className="flex flex-col gap-2" aria-label={t("project.tasks", locale)}>
-        <ProjectSectionHeader
-          title={t("project.tasks", locale)}
-          action={{ label: t("task.new", locale), onClick: startTask }}
-        />
+      ) : (
+        <section className="flex flex-col gap-4 md:gap-3" aria-label={t("project.tasks", locale)}>
+          <button
+            type="button" onClick={startTask}
+            className="hidden h-10 items-center gap-2 rounded-lg border bg-[var(--app-canvas)] px-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:flex"
+          >
+            <PlusIcon aria-hidden="true" className="size-4" />
+            {t("task.new", locale)}
+            <kbd aria-hidden="true" className="ml-auto rounded border bg-muted px-1 font-mono text-xs">N</kbd>
+          </button>
           <div className="flex flex-col gap-6" {...focusFix}>
-            {all.length === 0 ? (
+            {activeTag !== null ? (
+              <TaskCard label={t("project.tasks", locale)}>{shownTasks.map((task) => renderRow(task))}</TaskCard>
+            ) : all.length === 0 ? (
               <p className="py-12 text-center text-base font-medium text-foreground">
                 {tf("people.noneAssigned", { name: displayNameOf(activeFilter, t("common.deletedUser", locale)) }, locale)}
               </p>
@@ -624,10 +673,10 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
               </>
             )}
           </div>
-      </section>
-      ) : isEmpty ? (
-        <EmptyProject project={project} onTask={startTask} />
-      ) : null}
+          {kinds.size === 1 && links !== null && images !== null && <AddMore project={project} onTask={startTask} />}
+        </section>
+      )}
+      {viewer}
 
       <Menu
         controller={taskMenu}

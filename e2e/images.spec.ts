@@ -1,6 +1,6 @@
 // Images: choose or drop a picture, see it in the grid and its project, edit, delete and undo.
 import type { Page } from "@playwright/test";
-import { expect, pageTitle, sidebar, test } from "./support";
+import { chooseView, expect, pageTitle, sidebar, test } from "./support";
 
 test.skip(Boolean(process.env["A1_UI_BASE_URL"]), "needs the local in-memory storage");
 
@@ -73,11 +73,11 @@ test("saves a picture from the web and manages it", async ({ signedInPage: page 
   await expect(main.getByRole("button", { name: "Red poster" })).toBeVisible();
 
   await sidebar(page).getByRole("button", { name: project }).first().click();
-  await main.getByRole("region", { name: "Images" }).getByRole("button", { name: "Red poster" }).click();
+  await main.getByRole("button", { name: "Red poster" }).click();
   await openDetails(page);
   await details.getByRole("button", { name: "Delete image" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete image" }).click();
-  await expect(main.getByRole("region", { name: "Images" })).toHaveCount(0);
+  await expect(main.getByRole("button", { name: "Red poster" })).toHaveCount(0);
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(main.getByRole("button", { name: "Red poster" })).toBeVisible();
 });
@@ -195,11 +195,9 @@ test("goes through a project's pictures one by one", async ({ signedInPage: page
   const projectId = Number(page.url().split("/").pop());
   await saveImages(page, ["Private one"], null);
   const [oldest] = await saveImages(page, ["One", "Two", "Three", "Four"], projectId);
-  const section = page.getByRole("main").getByRole("region", { name: "Images" });
-  await section.getByRole("button", { name: "Show all (4)" }).click();
-  await expect(section.getByRole("button", { name: "Show less" })).toBeVisible();
-
-  await section.getByRole("button", { name: "Three" }).click();
+  await page.request.post(`/api/projects/${projectId}/tasks`, { data: { title: "Hang them" } });
+  await chooseView(page, "Images");
+  await page.getByRole("main").getByRole("region", { name: "Images" }).getByRole("button", { name: "Three" }).click();
   const viewer = viewerOf(page);
   const shows = async (position: string, caption: string) => {
     await expect(viewer.getByText(position, { exact: true })).toBeVisible();

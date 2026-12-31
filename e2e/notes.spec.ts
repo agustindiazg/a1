@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { addFromMenu, expect, pageTitle, reload, sidebar, taskCheckbox, taskList, test } from "./support.ts";
+import { addFromMenu, chooseView, expect, pageTitle, reload, sidebar, taskCheckbox, taskList, test } from "./support.ts";
 
 test("checkbox lines in a note become tasks in its project, and checking one in the list updates it", async ({ signedInPage: page }) => {
   await addFromMenu(page, "Note");
@@ -16,6 +16,7 @@ test("checkbox lines in a note become tasks in its project, and checking one in 
   await expect(pageTitle(page)).toHaveText("My tasks");
   await expect(taskCheckbox(page, "Passport")).toBeVisible();
   await expect(taskCheckbox(page, "Sunscreen")).toBeVisible();
+  await chooseView(page, "Tasks");
   await expect(taskList(page).getByText("Trip plan").first()).toBeVisible();
 
   await taskCheckbox(page, "Passport").check();
@@ -331,6 +332,7 @@ test("a new note keeps the title typed before its text has loaded", async ({ sig
   await page.getByRole("main").getByRole("button", { name: "My tasks", exact: true }).click();
   await expect(pageTitle(page)).toHaveText("My tasks");
   await expect(taskCheckbox(page, "Passport")).toBeVisible();
+  await chooseView(page, "Tasks");
   await expect(taskList(page).getByText("Trip plan").first()).toBeVisible();
   await expect(taskList(page).getByText("Untitled", { exact: true })).toHaveCount(0);
 });
