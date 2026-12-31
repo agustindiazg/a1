@@ -125,6 +125,10 @@ test("pictures fly from their place in the grid", async ({ signedInPage: page })
         return [x, y, width];
       });
     const frame = () => new Promise(requestAnimationFrame);
+    // They may still be flying to the grid.
+    await frame();
+    await frame();
+    await Promise.all(document.getAnimations().map((flight) => flight.finished));
     const before = places();
     [...document.querySelectorAll("[role=dialog] button")].find((button) => button.textContent.startsWith("Canvas")).click();
     await frame();
