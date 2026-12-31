@@ -132,14 +132,18 @@ function LoadError() {
 
 function ImageResults({ images, place, onPlace, onOpen }: { images: SavedImage[]; place: string; onPlace: (value: string) => void; onOpen: OnOpenImage }) {
   const { projects } = useStore();
+  const locale = useLocale();
   if (images.length === 0) return <EmptyImages />;
   const used = new Set(images.map(placeOf));
-  const boards = [...projects.values()].filter(({ id }) => used.has(String(id)) && (place === ALL || place === String(id)));
+  const boards = [{ id: null, name: t("links.privateGroup", locale) }, ...projects.values()].filter(({ id }) => {
+    const key = id === null ? PRIVATE : String(id);
+    return used.has(key) && (place === ALL || place === key);
+  });
   return (
     <ImagesBrowser
       key={place} images={images.filter((image) => place === ALL || placeOf(image) === place)} onOpen={onOpen}
       filter={<PlaceFilter place={place} onPlace={onPlace} images={images} />}
-      action={boards.length > 0 && <CanvasButton projects={boards} images={images} />}
+      action={boards.length > 0 && <CanvasButton places={boards} images={images} />}
     />
   );
 }

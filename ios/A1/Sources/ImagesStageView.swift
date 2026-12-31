@@ -1,24 +1,32 @@
 import A1Kit
 import SwiftUI
 
-/// Opens a project's Canvas over the whole screen, with "Nuevo" beside it until it has been opened once. It floats over
-/// the images. With several projects, it asks which one.
+/// Opens a Canvas over the whole screen, with "Nuevo" beside it until it has been opened once. It floats over
+/// the images. With several places, it asks which one.
 struct CanvasButton: View {
   /// What the images leave free below them.
   static let room = 76.0
 
   @Environment(Nav.self) private var nav
-  let projects: [TaskProject]
+  @Environment(AppStore.self) private var store
+  /// Projects, or nil for your private images.
+  let places: [ProjectID?]
   @AppStorage("a1.canvasSeen") private var seen = false
 
   var body: some View {
     Group {
-      if projects.count == 1 {
-        Button { open(projects[0].id) } label: { label }
+      if places.count == 1 {
+        Button { open(places[0]) } label: { label }
       } else {
         Menu {
           Section("Abrir el Canvas de") {
-            ForEach(projects) { project in Button(project.displayName) { open(project.id) } }
+            ForEach(places, id: \.self) { place in
+              if let place {
+                Button(store.projects[place]?.displayName ?? "") { open(place) }
+              } else {
+                Button("Privadas", systemImage: "lock") { open(nil) }
+              }
+            }
           }
         } label: { label }
         .menuIndicator(.hidden)
@@ -32,7 +40,7 @@ struct CanvasButton: View {
     .accessibilityIdentifier("images.canvas")
   }
 
-  private func open(_ id: ProjectID) {
+  private func open(_ id: ProjectID?) {
     seen = true
     nav.canvas = Nav.CanvasPlace(id: id)
   }
@@ -59,24 +67,23 @@ struct CanvasButton: View {
   }
 }
 
-/// A project's images over the whole app, as a grid or on their Canvas (web: ImagesStage). It opens in the view it was
-/// left in.
+/// A project's images, or your private ones, over the whole app: on their Canvas, or as a grid (web: ImagesStage).
 struct ImagesStageView: View {
+  private enum ImagesMode { case canvas, grid }
   /// What the buttons at the top take, below the status bar.
   static let bar = 60.0
 
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
-  let projectId: ProjectID
-  @State private var mode: ImagesMode
+  let projectId: ProjectID?
+  @State private var mode = ImagesMode.canvas
   @State private var model: ImageCanvasModel
   #if os(iOS)
   @Namespace private var imageZoom
   #endif
 
-  init(projectId: ProjectID) {
+  init(projectId: ProjectID?) {
     self.projectId = projectId
-    _mode = State(initialValue: .saved(for: projectId))
     _model = State(initialValue: ImageCanvasModel(place: projectId))
   }
 
@@ -94,7 +101,6 @@ struct ImagesStageView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background { Color.a1SurfaceBackground.ignoresSafeArea() }
     .overlay(alignment: .top) { controls }
-    .onChange(of: mode) { _, mode in mode.save(for: projectId) }
     // The project is gone, or its last image is.
     .onChange(of: images.isEmpty) { _, none in if none { nav.closeCanvas() } }
     #if os(iOS)

@@ -164,7 +164,7 @@ struct ProjectDetailView: View {
       #endif
     }
     .overlay(alignment: .bottom) {
-      if !listing, onlyImages(view, tagKey) { CanvasButton(projects: [project]) }
+      if !listing, onlyImages(view, tagKey) { CanvasButton(places: [projectId]) }
     }
     .task(id: expiry) {
       guard let expiry else { return }

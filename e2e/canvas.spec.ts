@@ -76,7 +76,7 @@ test("images stay where they're put, on another device too, and undo takes them 
   await expect.poll(() => savedPlaces(page)).not.toEqual(after);
 });
 
-test("it covers the whole screen, opens in the view it was left in and closes with its button or Escape", async ({ signedInPage: page }) => {
+test("it covers the whole screen, always opens on the board and closes with its button or Escape", async ({ signedInPage: page }) => {
   await saveImages(page, ["Sofa", "Lamp"], Number(page.url().split("/").pop()));
   await openCanvas(page);
   await expect(tile(page, "Lamp")).toBeVisible();
@@ -90,7 +90,9 @@ test("it covers the whole screen, opens in the view it was left in and closes wi
   await expect(page.getByRole("main").getByRole("button", { name: "Lamp" })).toBeVisible();
   await expect(stage(page), "a project always opens on its page").toHaveCount(0);
   await openCanvas(page);
-  await expect(stage(page).getByRole("button", { name: "Grid" })).toHaveAttribute("aria-pressed", "true");
+  await expect(tile(page, "Lamp"), "it was left as a grid").toBeVisible();
+  await stage(page).getByRole("button", { name: "Grid" }).click();
+  await expect(board(page)).toHaveCount(0);
   await stage(page).getByRole("button", { name: "Lamp" }).click();
   const viewer = page.getByRole("dialog", { name: "Image viewer" });
   await expect(viewer).toBeVisible();
@@ -111,7 +113,7 @@ test("it covers the whole screen, opens in the view it was left in and closes wi
   await expect(tile(page, "Lamp"), "the only project with images opens at once").toBeVisible();
 });
 
-test("from all the images it opens the Canvas of the project you choose", async ({ signedInPage: page }) => {
+test("from all the images it opens the Canvas you choose, private images too", async ({ signedInPage: page }) => {
   await saveImages(page, ["Sofa"], Number(page.url().split("/").pop()));
   const garden: { id: number } = await (await page.request.post("/api/projects", { data: { name: "Garden" } })).json();
   await saveImages(page, ["Fern"], garden.id);
@@ -128,7 +130,12 @@ test("from all the images it opens the Canvas of the project you choose", async 
   await expect(tile(page, "Fern"), "the one it shows").toBeVisible();
   await stage(page).getByRole("button", { name: "Close" }).click();
   await page.getByRole("combobox", { name: "Filter by place" }).selectOption({ label: "Private" });
-  await expect(page.getByRole("button", { name: /^Canvas/ }), "private images have none").toHaveCount(0);
+  await openCanvas(page);
+  await expect(tile(page, "Secret")).toBeVisible();
+  await expect(board(page).locator("[data-image-id]")).toHaveCount(1);
+  const before = await savedPlaces(page);
+  await dragBy(page, tile(page, "Secret"), { x: 60, y: 40 });
+  await expect.poll(async () => (await savedPlaces(page))["Secret"]).not.toEqual(before["Secret"]);
 });
 
 test("pictures fly from their place in the grid", async ({ signedInPage: page }) => {

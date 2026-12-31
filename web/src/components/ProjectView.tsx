@@ -848,7 +848,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
     </div>
     {showsImages && images !== null && (
       <section aria-label={t("nav.images", locale)}>
-        <ImagesBrowser images={projectImages} onOpen={openImage} action={<CanvasButton projects={[project]} images={projectImages} />} />
+        <ImagesBrowser images={projectImages} onOpen={openImage} action={<CanvasButton places={[project]} images={projectImages} />} />
       </section>
     )}
     </>

@@ -11,8 +11,8 @@ import { cn } from "@/lib/utils";
 import type { SavedImage } from "../../../shared/images.ts";
 
 type Mode = "grid" | "canvas";
+const PRIVATE = "private";
 const SEEN_KEY = "canvasSeen";
-const modeKey = (projectId: number) => `imagesView:${projectId}`;
 
 const FLIGHT = { duration: 520, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
 const tilesIn = (root: HTMLElement | null) => [...(root?.querySelectorAll<HTMLElement>("[data-image-id]") ?? [])];
@@ -62,13 +62,13 @@ function ModeSwitch({ mode, onChange }: { mode: Mode; onChange: (mode: Mode) => 
   );
 }
 
-type StageProps = { projectId: number; name: string; images: SavedImage[]; onClose: () => void };
+type StageProps = { projectId: number | null; name: string; images: SavedImage[]; onClose: () => void };
 
-/** A project's images over the whole screen, as a grid or on their Canvas. Opens in the view it was left in. */
+/** A project's images, or your private ones, over the whole screen: on their Canvas, or as a grid. */
 function ImagesStage({ projectId, name, images: all, onClose }: StageProps) {
   const locale = useLocale();
   const bar = useRef<HTMLDivElement>(null);
-  const [mode, setMode] = useState<Mode>(() => (storageGet(modeKey(projectId)) === "grid" ? "grid" : "canvas"));
+  const [mode, setMode] = useState<Mode>("canvas");
   const { root, depart } = useFlight(mode);
   const images = useMemo(() => all.filter((image) => image.projectId === projectId), [all, projectId]);
   const { viewer, onOpen } = useImageViewer(images);
@@ -77,7 +77,6 @@ function ImagesStage({ projectId, name, images: all, onClose }: StageProps) {
     if (next === mode) return;
     depart();
     setMode(next);
-    storageSet(modeKey(projectId), next);
   }
 
   return (
@@ -112,22 +111,24 @@ const canvasButton = cn(
   "md:h-9 md:border-0 md:bg-muted/70 md:px-3.5",
 );
 
+/** A project, or your private images. */
+type CanvasPlace = { id: number | null; name: string };
 type CanvasButtonProps = {
   /** The ones with images: with several, it asks which one to open. */
-  projects: readonly { id: number; name: string }[];
+  places: readonly CanvasPlace[];
   images: SavedImage[];
 };
 
-/** The button that opens a project's Canvas over the whole screen. On a phone it floats above the dock. */
-export function CanvasButton({ projects, images }: CanvasButtonProps) {
+/** The button that opens a Canvas over the whole screen. On a phone it floats above the dock. */
+export function CanvasButton({ places, images }: CanvasButtonProps) {
   const locale = useLocale();
-  const [openId, setOpenId] = useState<number | null>(null);
+  const [opened, setOpened] = useState<{ id: number | null } | null>(null);
   const [seen, setSeen] = useState(() => storageGet(SEEN_KEY) !== null);
-  const open = projects.find((project) => project.id === openId);
-  const only = projects.length === 1 ? projects[0] : undefined;
+  const open = opened && places.find((place) => place.id === opened.id);
+  const only = places.length === 1 ? places[0] : undefined;
 
-  function show(id: number) {
-    setOpenId(id);
+  function show(id: number | null) {
+    setOpened({ id });
     setSeen(true);
     storageSet(SEEN_KEY, "1");
   }
@@ -144,17 +145,17 @@ export function CanvasButton({ projects, images }: CanvasButtonProps) {
       {only ? (
         <button type="button" onClick={() => show(only.id)} aria-haspopup="dialog" className={canvasButton}>{label}</button>
       ) : (
-        <Menu presentation="auto" onAction={(value) => show(Number(value))}>
+        <Menu presentation="auto" onAction={(value) => show(value === PRIVATE ? null : Number(value))}>
           <MenuTrigger className={canvasButton}>{label}</MenuTrigger>
           <MenuContent align="end" collisionPadding={8}>
             <MenuGroup>
               <MenuGroupLabel>{t("canvas.openOf", locale)}</MenuGroupLabel>
-              {projects.map((project) => <MenuItem key={project.id} value={String(project.id)}>{project.name}</MenuItem>)}
+              {places.map(({ id, name }) => <MenuItem key={id ?? PRIVATE} value={id === null ? PRIVATE : String(id)}>{name}</MenuItem>)}
             </MenuGroup>
           </MenuContent>
         </Menu>
       )}
-      {open && <ImagesStage projectId={open.id} name={open.name} images={images} onClose={() => setOpenId(null)} />}
+      {open && <ImagesStage projectId={open.id} name={open.name} images={images} onClose={() => setOpened(null)} />}
     </>
   );
 }

@@ -1,19 +1,6 @@
 import A1Kit
 import SwiftUI
 
-/// Whether a project's images were left as a grid or on their Canvas, on this device (web: imagesView:<id>).
-enum ImagesMode: String, CaseIterable {
-  case grid, canvas
-
-  private static func key(_ place: ProjectID) -> String { "a1.imagesView.\(place)" }
-
-  static func saved(for place: ProjectID) -> ImagesMode {
-    UserDefaults.standard.string(forKey: key(place)).flatMap(ImagesMode.init) ?? .canvas
-  }
-
-  func save(for place: ProjectID) { UserDefaults.standard.set(rawValue, forKey: Self.key(place)) }
-}
-
 /// What's happening on a Canvas: what it shows, what's selected and what's in your hand. The fingers and the mouse
 /// (`CanvasInput`) call it with points of the screen.
 @MainActor @Observable final class ImageCanvasModel {
@@ -21,7 +8,10 @@ enum ImagesMode: String, CaseIterable {
   private static let ahead = 0.5
   private static let edge = 48.0
   /// Where each board was left, until the app closes.
-  private static var left: [ProjectID: BoardCamera] = [:]
+  private static var left: [Board: BoardCamera] = [:]
+  /// Everyone's private images are a board of their own.
+  private struct Board: Hashable { let place: ProjectID?; let owner: UserID? }
+  private var board: Board { Board(place: place, owner: images.first?.ownerId) }
 
   private(set) var camera = BoardCamera()
   private(set) var selected: Set<ImageID> = []
@@ -34,7 +24,7 @@ enum ImagesMode: String, CaseIterable {
   private(set) var detail: [ImageID: Double] = [:]
   private(set) var history = BoardHistory()
 
-  @ObservationIgnored let place: ProjectID
+  @ObservationIgnored let place: ProjectID?
   @ObservationIgnored private(set) var images: [SavedImage] = []
   @ObservationIgnored private var store: AppStore?
   @ObservationIgnored private var nav: Nav?
@@ -49,7 +39,7 @@ enum ImagesMode: String, CaseIterable {
   @ObservationIgnored private var selectedBefore: Set<ImageID> = []
   @ObservationIgnored var onOpen: (ImageID) -> Void = { _ in }
 
-  init(place: ProjectID) { self.place = place }
+  init(place: ProjectID?) { self.place = place }
 
   // MARK: what it shows
 
@@ -82,13 +72,13 @@ enum ImagesMode: String, CaseIterable {
   private func openIfReady() {
     guard !opened, screen.width > 0, !images.isEmpty else { return }
     opened = true
-    camera = Self.left[place] ?? placed(BoardCamera.opening)
+    camera = Self.left[board] ?? placed(BoardCamera.opening)
   }
 
   func move(to camera: BoardCamera) {
     guard camera != self.camera else { return }
     self.camera = camera
-    Self.left[place] = camera
+    Self.left[board] = camera
     if !held.isEmpty { follow() }
     loadAround()
   }
@@ -235,7 +225,7 @@ enum ImagesMode: String, CaseIterable {
         self.show(store.images(in: self.place))
         self.seeAll()
       }
-      let shared = (store.projects[self.place]?.members.count ?? 0) > 1
+      let shared = (self.place.flatMap { store.projects[$0] }?.members.count ?? 0) > 1
       if shared { self.nav?.show("Quedó ordenado para todo el proyecto", actionTitle: "Deshacer") { self.undo(tidying: step) } }
     }
   }

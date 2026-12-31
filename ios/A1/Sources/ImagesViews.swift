@@ -21,9 +21,10 @@ struct ImagesListView: View {
     return store.orderedProjects.filter { ids.contains($0.id) }
   }
 
-  /// The ones whose Canvas opens from here: all, or the one you're looking at. Private images have none.
-  private var boards: [TaskProject] {
-    if case let .place(id) = filter { projects.filter { $0.id == id } } else { projects }
+  /// The ones whose Canvas opens from here: all with images, or the one you're looking at.
+  private var boards: [ProjectID?] {
+    if case let .place(id) = filter { return [id] }
+    return (store.images(in: nil).isEmpty ? [] : [nil]) + projects.map(\.id)
   }
 
   private var shown: [SavedImage] {
@@ -36,7 +37,7 @@ struct ImagesListView: View {
 
   var body: some View {
     page
-      .overlay(alignment: .bottom) { if !shown.isEmpty, !boards.isEmpty { CanvasButton(projects: boards) } }
+      .overlay(alignment: .bottom) { if !shown.isEmpty, !boards.isEmpty { CanvasButton(places: boards) } }
       .refreshable { store.reloadImages() }
       .toolbar { toolbar }
       // The filtered project was deleted, or its last image moved.
