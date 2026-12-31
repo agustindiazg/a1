@@ -1,17 +1,17 @@
 import A1Kit
 import SwiftUI
 
-/// Whether a place's images were left as a grid or on their Canvas, on this device (web: imagesView:<place>).
+/// Whether a project's images were left as a grid or on their Canvas, on this device (web: imagesView:<id>).
 enum ImagesMode: String, CaseIterable {
   case grid, canvas
 
-  private static func key(_ place: ProjectID?) -> String { "a1.imagesView.\(place.map(String.init) ?? "private")" }
+  private static func key(_ place: ProjectID) -> String { "a1.imagesView.\(place)" }
 
-  static func saved(for place: ProjectID?) -> ImagesMode {
-    UserDefaults.standard.string(forKey: key(place)).flatMap(ImagesMode.init) ?? .grid
+  static func saved(for place: ProjectID) -> ImagesMode {
+    UserDefaults.standard.string(forKey: key(place)).flatMap(ImagesMode.init) ?? .canvas
   }
 
-  func save(for place: ProjectID?) { UserDefaults.standard.set(rawValue, forKey: Self.key(place)) }
+  func save(for place: ProjectID) { UserDefaults.standard.set(rawValue, forKey: Self.key(place)) }
 }
 
 /// What's happening on a Canvas: what it shows, what's selected and what's in your hand. The fingers and the mouse
@@ -21,10 +21,7 @@ enum ImagesMode: String, CaseIterable {
   private static let ahead = 0.5
   private static let edge = 48.0
   /// Where each board was left, until the app closes.
-  private static var left: [Board: BoardCamera] = [:]
-  /// Everyone's private images are a board of their own.
-  private struct Board: Hashable { let place: ProjectID?; let owner: UserID? }
-  private var board: Board { Board(place: place, owner: images.first?.ownerId) }
+  private static var left: [ProjectID: BoardCamera] = [:]
 
   private(set) var camera = BoardCamera()
   private(set) var selected: Set<ImageID> = []
@@ -37,24 +34,22 @@ enum ImagesMode: String, CaseIterable {
   private(set) var detail: [ImageID: Double] = [:]
   private(set) var history = BoardHistory()
 
-  @ObservationIgnored let place: ProjectID?
+  @ObservationIgnored let place: ProjectID
   @ObservationIgnored private(set) var images: [SavedImage] = []
   @ObservationIgnored private var store: AppStore?
   @ObservationIgnored private var nav: Nav?
   @ObservationIgnored private var screen = CGSize.zero
-  /// What the dock covers at the bottom.
-  @ObservationIgnored private var covered = 0.0
+  /// What's free of it, between the buttons at the top and the dock.
+  @ObservationIgnored private var clear = CGRect.zero
   @ObservationIgnored private var opened = false
   /// The point of the board an image was taken by, and where the finger is.
   @ObservationIgnored private var grip = CGPoint.zero
   @ObservationIgnored private var hand = CGPoint.zero
   @ObservationIgnored private var edgeScroll: Task<Void, Never>?
   @ObservationIgnored private var selectedBefore: Set<ImageID> = []
-  /// The ones a search found, or nil without one.
-  @ObservationIgnored var matches: Set<ImageID>?
   @ObservationIgnored var onOpen: (ImageID) -> Void = { _ in }
 
-  init(place: ProjectID?) { self.place = place }
+  init(place: ProjectID) { self.place = place }
 
   // MARK: what it shows
 
@@ -69,13 +64,17 @@ enum ImagesMode: String, CaseIterable {
     loadAround()
   }
 
-  func resize(_ size: CGSize, covered: Double) {
-    (screen, self.covered) = (size, covered)
+  func resize(_ size: CGSize, clear: CGRect) {
+    (screen, self.clear) = (size, clear)
     openIfReady()
     loadAround()
   }
 
-  private var clear: CGSize { CGSize(width: screen.width, height: max(100, screen.height - covered)) }
+  /// A camera made for what's free of the screen, where it is.
+  private func placed(_ make: ([CGRect], CGSize) -> BoardCamera) -> BoardCamera {
+    let camera = make(images.map(\.boardBox), clear.size)
+    return BoardCamera(x: camera.x + clear.minX, y: camera.y + clear.minY, zoom: camera.zoom)
+  }
 
   /// Around all the images.
   var bounds: CGRect { images.reduce(CGRect.null) { $0.union($1.boardBox) } }
@@ -83,13 +82,13 @@ enum ImagesMode: String, CaseIterable {
   private func openIfReady() {
     guard !opened, screen.width > 0, !images.isEmpty else { return }
     opened = true
-    camera = Self.left[board] ?? .opening(images.map(\.boardBox), in: clear)
+    camera = Self.left[place] ?? placed(BoardCamera.opening)
   }
 
   func move(to camera: BoardCamera) {
     guard camera != self.camera else { return }
     self.camera = camera
-    Self.left[board] = camera
+    Self.left[place] = camera
     if !held.isEmpty { follow() }
     loadAround()
   }
@@ -97,7 +96,7 @@ enum ImagesMode: String, CaseIterable {
   func pan(by delta: CGSize) { move(to: BoardCamera(x: camera.x + delta.width, y: camera.y + delta.height, zoom: camera.zoom)) }
 
   func seeAll() {
-    withAnimation(.smooth(duration: 0.4)) { move(to: .fitting(images.map(\.boardBox), in: clear)) }
+    withAnimation(.smooth(duration: 0.4)) { move(to: placed(BoardCamera.fitting)) }
   }
 
   private func loadAround() {
@@ -183,12 +182,12 @@ enum ImagesMode: String, CaseIterable {
   }
 
   private var edgePush: CGSize {
-    func push(_ at: Double, _ length: Double) -> Double {
-      if at < Self.edge { return min(5, (Self.edge - at) / 10) }
-      if at > length - Self.edge { return -min(5, (at - length + Self.edge) / 10) }
+    func push(_ at: Double, _ start: Double, _ end: Double) -> Double {
+      if at < start + Self.edge { return min(5, (start + Self.edge - at) / 10) }
+      if at > end - Self.edge { return -min(5, (at - end + Self.edge) / 10) }
       return 0
     }
-    return CGSize(width: push(hand.x, screen.width), height: push(hand.y, clear.height))
+    return CGSize(width: push(hand.x, 0, screen.width), height: push(hand.y, clear.minY, clear.maxY))
   }
 
   func drop() {
@@ -236,7 +235,7 @@ enum ImagesMode: String, CaseIterable {
         self.show(store.images(in: self.place))
         self.seeAll()
       }
-      let shared = self.place.flatMap { store.projects[$0] }.map { $0.members.count > 1 } ?? false
+      let shared = (store.projects[self.place]?.members.count ?? 0) > 1
       if shared { self.nav?.show("Quedó ordenado para todo el proyecto", actionTitle: "Deshacer") { self.undo(tidying: step) } }
     }
   }

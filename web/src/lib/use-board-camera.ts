@@ -4,11 +4,16 @@ import { startCamera, zoomAt, type Box, type Camera, type Point } from "./image-
 /** The part of the page the board is on. */
 export type BoardStage = {
   ref: RefObject<HTMLDivElement | null>;
-  /** It has its real size. */
-  ready: boolean;
-  /** What's free of it, above the bar with the buttons. */
-  room: () => { width: number; height: number };
+  /** What's free of it, between the bars above and below. */
+  room: () => Room;
 };
+type Room = { top: number; width: number; height: number };
+
+/** A camera made for what's free of the board, where it is on screen. */
+export function within(room: Room, camera: (screen: Room) => Camera): Camera {
+  const made = camera(room);
+  return { ...made, y: made.y + room.top };
+}
 
 /** Where each board was left, until the app closes. */
 const left = new Map<string, Camera>();
@@ -24,7 +29,7 @@ const wheelBy = (event: WheelEvent): Point => {
 };
 
 /** What a board's screen shows, moved with the wheel or a trackpad too. `onMoved` runs after each of those. */
-export function useBoardCamera({ ref: stage, ready, room }: BoardStage, { name, boxes, onMoved }: { name: string; boxes: readonly Box[]; onMoved: () => void }) {
+export function useBoardCamera({ ref: stage, room }: BoardStage, { name, boxes, onMoved }: { name: string; boxes: readonly Box[]; onMoved: () => void }) {
   const [camera, setCamera] = useState<Camera>(() => left.get(name) ?? { x: 0, y: 0, zoom: 1 });
   const current = useRef(camera);
   const [gliding, setGliding] = useState(false);
@@ -42,8 +47,8 @@ export function useBoardCamera({ ref: stage, ready, room }: BoardStage, { name, 
 
   const opening = useRef(boxes);
   useLayoutEffect(() => {
-    if (ready && !left.has(name)) move(() => startCamera(opening.current, room()));
-  }, [ready, room, name, move]);
+    if (!left.has(name)) move(() => within(room(), (screen) => startCamera(opening.current, screen)));
+  }, [room, name, move]);
 
   const moved = useRef(onMoved);
   useEffect(() => { moved.current = onMoved; });

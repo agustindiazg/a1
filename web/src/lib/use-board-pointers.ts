@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type TouchEvent } from "react";
 import { BoardGestures, HOLD_MS, type BoardActions } from "./board-gestures.ts";
 import { boxOf, rectBetween, toBoard, touchedBy, zoomAt, type Box, type Point } from "./image-board.ts";
 import { getState } from "./store.ts";
@@ -114,6 +114,8 @@ export function useBoardPointers({ stage, projectId, images, selected, setSelect
       onPointerMove: (event: PointerEvent) => gestures.move(event.pointerId, pointOf(event)),
       onPointerUp: (event: PointerEvent) => up(event, false),
       onPointerCancel: (event: PointerEvent) => up(event, true),
+      // Or the click that follows a tap lands on the viewer it opened, and closes it.
+      onTouchEnd: (event: TouchEvent) => { if (event.cancelable) event.preventDefault(); },
     }),
   };
 }

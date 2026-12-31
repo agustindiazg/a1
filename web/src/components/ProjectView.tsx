@@ -52,6 +52,7 @@ import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
 import { ImagesBrowser } from "@/components/ImagesBrowser";
+import { CanvasButton } from "@/components/ImagesStage";
 import { useImageViewer, useVisibleImages } from "@/components/ImagesView";
 import { useVisibleLinks } from "@/components/LinksView";
 import { CoverIcon, PageCover } from "@/components/PageCover";
@@ -845,7 +846,9 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
       </p>
     </div>
     {showsImages && images !== null && (
-      <section aria-label={t("nav.images", locale)}><ImagesBrowser images={projectImages} place={project.id} onOpen={openImage} /></section>
+      <section aria-label={t("nav.images", locale)}>
+        <ImagesBrowser images={projectImages} onOpen={openImage} action={<CanvasButton projectId={project.id} name={project.name} images={projectImages} />} />
+      </section>
     )}
     </>
   );

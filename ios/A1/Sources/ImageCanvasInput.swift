@@ -204,8 +204,6 @@ extension CanvasInput: NSViewRepresentable {
       }
     }
 
-    override func cancelOperation(_ sender: Any?) { model.select(nil) }
-
     /// Before the menus, which would undo a text field's typing.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
       guard window?.firstResponder === self, event.modifierFlags.contains(.command) else { return false }

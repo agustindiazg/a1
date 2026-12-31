@@ -140,6 +140,7 @@ struct ImageViewer: View {
         }
       Button { nav.viewer = nil } label: { Label("Cerrar", systemImage: "xmark") }
         .modifier(ViewerButton())
+        .accessibilityIdentifier("image.close")
         #if os(macOS)
         .keyboardShortcut(.cancelAction)
         #endif

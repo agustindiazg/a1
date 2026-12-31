@@ -14,12 +14,6 @@ struct ImagesListView: View {
   @Environment(Nav.self) private var nav
   @State private var query = ""
   @State private var filter = Filter.all
-  @State private var mode = ImagesMode.grid
-
-  /// The one place it shows, which has a Canvas.
-  private var place: ProjectID?? {
-    if case let .place(id) = filter { .some(id) } else { nil }
-  }
 
   /// Projects with images, in your order.
   private var projects: [TaskProject] {
@@ -36,43 +30,13 @@ struct ImagesListView: View {
   }
 
   var body: some View {
-    Group {
-      if let place, mode == .canvas, !store.images(in: place).isEmpty {
-        canvas(place)
-      } else {
-        page
+    page
+      .refreshable { store.reloadImages() }
+      .toolbar { toolbar }
+      // The filtered project was deleted, or its last image moved.
+      .onChange(of: store.visibleImages) { _, images in
+        if case let .place(id) = filter, !images.contains(where: { $0.projectId == id }) { filter = .all }
       }
-    }
-    .refreshable { store.reloadImages() }
-    .toolbar { toolbar }
-    // The filtered project was deleted, or its last image moved.
-    .onChange(of: store.visibleImages) { _, images in
-      if case let .place(id) = filter, !images.contains(where: { $0.projectId == id }) { filter = .all }
-    }
-    .onChange(of: filter) { mode = place.map(ImagesMode.saved) ?? .grid }
-    .onChange(of: mode) { _, mode in if let place { mode.save(for: place) } }
-  }
-
-  private func canvas(_ place: ProjectID?) -> some View {
-    let title = place.flatMap { store.projects[$0]?.displayName } ?? "Privadas"
-    let needle = query.trimmingCharacters(in: .whitespaces)
-    return VStack(spacing: 0) {
-      HStack {
-        ImagesModePicker(mode: $mode)
-        #if os(macOS)
-        MacFilterField(text: $query, prompt: "Buscar imágenes")
-        #endif
-      }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 8)
-      ImageCanvasView(place: place, matches: needle.isEmpty ? nil : Set(shown.map(\.id))).id(place)
-    }
-    .background(Color.a1SurfaceBackground)
-    .navigationTitle(title)
-    .inlineNavigationTitle()
-    #if os(iOS)
-    .a1Searchable(text: $query, prompt: "Buscar imágenes")
-    #endif
   }
 
   private var page: some View {
@@ -133,10 +97,7 @@ struct ImagesListView: View {
 
   @ViewBuilder private var content: some View {
     if !shown.isEmpty {
-      VStack(spacing: 12) {
-        if place != nil { ImagesModePicker(mode: $mode) }
-        ImageGrid(images: shown)
-      }
+      ImageGrid(images: shown)
     } else {
       #if os(macOS)
       emptyState.frame(maxWidth: .infinity).padding(.vertical, 64)

@@ -28,7 +28,7 @@
   },
   "server/mcp.ts": {
     "eslint(complexity)": 4,
-    "eslint(max-depth)": 2,
+    "eslint(max-depth)": 1,
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 3,
     "eslint(max-params)": 1,
@@ -79,7 +79,7 @@
     "typescript(no-non-null-assertion)": 10
   },
   "test/account.test.ts": {
-    "typescript(no-non-null-assertion)": 12,
+    "typescript(no-non-null-assertion)": 11,
     "typescript(no-unsafe-type-assertion)": 1,
     "typescript(require-array-sort-compare)": 3,
     "unicorn(no-new-array)": 1
@@ -103,7 +103,7 @@
     "typescript(no-misused-promises)": 1
   },
   "test/lifecycle.test.ts": {
-    "typescript(no-non-null-assertion)": 7,
+    "typescript(no-non-null-assertion)": 6,
     "typescript(no-unsafe-type-assertion)": 3,
     "typescript(require-array-sort-compare)": 10
   },
@@ -130,7 +130,7 @@
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 2,
     "eslint(max-params)": 3,
-    "typescript(no-non-null-assertion)": 35,
+    "typescript(no-non-null-assertion)": 34,
     "typescript(no-unnecessary-condition)": 11,
     "typescript(no-unsafe-type-assertion)": 3
   },
@@ -188,7 +188,7 @@
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 2,
     "eslint(max-params)": 1,
-    "typescript(no-non-null-assertion)": 11,
+    "typescript(no-non-null-assertion)": 10,
     "typescript(no-unnecessary-condition)": 1,
     "typescript(no-unsafe-type-assertion)": 1
   },
@@ -340,16 +340,14 @@
     "typescript(no-unsafe-type-assertion)": 1
   },
   "web/src/components/ProjectView.tsx": {
-    "eslint(complexity)": 7,
+    "eslint(complexity)": 5,
     "eslint(max-lines)": 1,
     "eslint(max-lines-per-function)": 2,
     "react(purity)": 1,
     "react(refs)": 1,
     "react(set-state-in-effect)": 1,
-    "typescript(no-misused-promises)": 2,
     "typescript(no-non-null-assertion)": 9,
-    "typescript(no-unsafe-type-assertion)": 2,
-    "typescript(prefer-nullish-coalescing)": 2
+    "typescript(no-unsafe-type-assertion)": 1
   },
   "web/src/components/ProjectsHomeView.tsx": {
     "eslint(complexity)": 2,

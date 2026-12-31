@@ -230,6 +230,15 @@ final class Nav {
   var sheet: Sheet?
   /// The pictures open full screen.
   var viewer: ImageGallery?
+  /// The project whose images take the whole app, as a grid or on their Canvas.
+  var canvas: CanvasPlace?
+  struct CanvasPlace: Identifiable { let id: ProjectID }
+
+  func closeCanvas() {
+    guard canvas != nil else { return }
+    (canvas, viewer) = (nil, nil)
+  }
+
   /// A picture pasted in "+", for the "Nueva imagen" it opens.
   var pastedImage: PreparedImage?
   /// Optional prefill when opening `.capture` from Siri, Shortcuts, Quick Actions, or `a1://new`.
@@ -292,6 +301,7 @@ final class Nav {
 
   /// Shows a top-level place in whichever layout is on screen.
   func go(_ place: Place) {
+    closeCanvas()
     if place != selection {
       selectedTaskId = nil
       detailFocusField = nil
@@ -353,12 +363,14 @@ final class Nav {
   /// Search (the magnifying glass in the top bar): pushed over the screen you're on, so Back returns there.
   /// On iPad and Mac it's in the sidebar.
   func openSearch() {
+    closeCanvas()
     if split { selection = .search; detailPath = []; return }
     if currentPath.last != .search { currentPath.append(.search) }
   }
 
   /// Opens a note on top of whatever is on screen (from a project, a task, search), or in Notas.
   func openNote(_ id: NoteID) {
+    closeCanvas()
     if split {
       if selection == .profile || selection == nil { selection = .notes }
       detailPath.append(.note(id))
@@ -426,6 +438,7 @@ final class Nav {
 
   /// Opens a place on top of the screen you're on (iPhone), or selects it in the sidebar (iPad, Mac).
   func push(_ route: Route) {
+    closeCanvas()
     if split { go(Place(route)) } else { currentPath.append(route) }
   }
 
@@ -585,7 +598,7 @@ final class Nav {
     tab = .home; selection = .today
     selectedTaskId = nil; detailFocusField = nil
     sheet = nil
-    viewer = nil
+    viewer = nil; canvas = nil
     capturePrefill = nil
     pastedImage = nil
     projectTagFilters = [:]

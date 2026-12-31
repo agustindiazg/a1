@@ -135,7 +135,7 @@ struct A1App: App {
         #else
         Divider()
         Button("Cerrar detalles") { nav.selectTask(nil) }.keyboardShortcut(.escape, modifiers: [])
-          .disabled(nav.selectedTaskId == nil)
+          .disabled(nav.selectedTaskId == nil || nav.canvas != nil)
         Button("Actualizar") { store.resume() }.keyboardShortcut("r")
           .disabled(store.phase != .ready)
         #endif

@@ -32,9 +32,18 @@ struct AppShell: View {
 
   @ViewBuilder private var app: some View {
     #if os(macOS)
-    SplitRootView()
-      .modifier(AppPresentations())
-      .onAppear { nav.setSplit(true) }
+    // Swapped in one step too.
+    Group {
+      if let place = nav.canvas {
+        ImagesStageView(projectId: place.id)
+          .toolbar(removing: .title)
+          .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+      } else {
+        SplitRootView()
+      }
+    }
+    .modifier(AppPresentations())
+    .onAppear { nav.setSplit(true) }
     #else
     let split = sizeClass == .regular
     Group {
@@ -286,7 +295,7 @@ struct AppPresentations: ViewModifier {
       .environment(\.imageZoom, imageZoom)
       // Above the bottom dock, so it never covers the back button or the top actions.
       .overlay(alignment: .bottom) {
-        if FloatingSessionPill.needed(split: nav.split) {
+        if nav.canvas == nil, FloatingSessionPill.needed(split: nav.split) {
           FloatingSessionPill().padding(.bottom, nav.split ? 16 : 82)
         }
       }
@@ -316,10 +325,20 @@ struct AppPresentations: ViewModifier {
       #if os(macOS)
       .sheet(item: $nav.viewer) { ImageViewer(gallery: $0) }
       #else
-      .fullScreenCover(item: $nav.viewer) { ImageViewer(gallery: $0).environment(\.imageZoom, imageZoom) }
+      // The Canvas opens its own pictures: only what's in front can show something else.
+      .fullScreenCover(item: Binding(get: { nav.canvas == nil ? nav.viewer : nil }, set: { if nav.canvas == nil { nav.viewer = $0 } })) {
+        ImageViewer(gallery: $0).environment(\.imageZoom, imageZoom)
+      }
+      .fullScreenCover(item: $nav.canvas) { ImagesStageView(projectId: $0.id) }
       #endif
       // Something else to show (a session's notification was tapped): it can't open over the pictures.
-      .onChange(of: nav.sheet?.id) { _, id in if id != nil { nav.viewer = nil } }
+      .onChange(of: nav.sheet?.id) { _, id in
+        guard id != nil else { return }
+        nav.viewer = nil
+        #if os(iOS)
+        nav.closeCanvas()
+        #endif
+      }
       // An alert, not a confirmationDialog: since iOS 26 that one is a popover pointing at its source,
       // and from the app root it floats mid-screen with no Cancel button.
       .alert(confirmTitle, isPresented: confirmPresented, presenting: nav.confirm) { confirm in
@@ -375,6 +394,7 @@ struct AppPresentations: ViewModifier {
 
   /// Above the dock, and above the session's line when it shows.
   private var toastInset: CGFloat {
+    if nav.canvas != nil { return 72 }
     let base: CGFloat = nav.split ? 24 : (nav.isEditingNote ? 16 : 82)
     return SessionController.shared.session != nil && !nav.isEditingNote ? base + 56 : base
   }

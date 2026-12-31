@@ -1,20 +1,20 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { LayoutGridIcon, MaximizeIcon, Redo2Icon, Undo2Icon } from "lucide-react";
 import { t, useLocale } from "@/lib/i18n";
 import { boxOf, fitCamera, revealCamera, type Camera, type Point } from "@/lib/image-board";
 import { imageThumbnailUrl } from "@/lib/images";
 import { useBoardEditing } from "@/lib/use-board-editing";
-import type { BoardStage } from "@/lib/use-board-camera";
+import { within, type BoardStage } from "@/lib/use-board-camera";
 import { useBoardPointers } from "@/lib/use-board-pointers";
 import { cn } from "@/lib/utils";
 import type { SavedImage } from "../../../shared/images.ts";
 
-type TileProps = { image: SavedImage; dx: number; dy: number; selected: boolean; dimmed: boolean; onOpen: (id: number) => void; onFocus: (id: number) => void };
+type TileProps = { image: SavedImage; dx: number; dy: number; selected: boolean; onOpen: (id: number) => void; onFocus: (id: number) => void };
 
 /** Puts what's being dragged above everything, in the order it had. */
 const LIFTED = 1_000_000_000;
 
-const Tile = memo(function Tile({ image, dx, dy, selected, dimmed, onOpen, onFocus }: TileProps) {
+const Tile = memo(function Tile({ image, dx, dy, selected, onOpen, onFocus }: TileProps) {
   const locale = useLocale();
   const { x, y, width, height } = boxOf(image);
   const lifted = dx !== 0 || dy !== 0;
@@ -26,8 +26,7 @@ const Tile = memo(function Tile({ image, dx, dy, selected, dimmed, onOpen, onFoc
       onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) onFocus(image.id); }}
       className={cn(
         "group absolute top-0 left-0 cursor-default outline-none select-none [-webkit-touch-callout:none]",
-        lifted ? "cursor-grabbing" : "transition-[translate,opacity] duration-300 motion-reduce:transition-none",
-        dimmed && "opacity-15",
+        lifted ? "cursor-grabbing" : "transition-[translate] duration-300 motion-reduce:transition-none",
       )}
       style={{ width, height, translate: `${x + dx}px ${y + dy}px`, zIndex: image.board.z + (lifted ? LIFTED : 0) }}
     >
@@ -55,7 +54,7 @@ function Dock({ zoom, canUndo, canRedo, onUndo, onRedo, onTidy, onFit }: DockPro
     <button type="button" className={dockButton} aria-label={label} title={label} onClick={onClick} disabled={disabled}>{icon}</button>
   );
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center max-md:bottom-[calc(6rem+env(safe-area-inset-bottom))]">
+    <div className="pointer-events-none absolute inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-10 flex justify-center">
       <div role="toolbar" aria-label="Canvas" className="pointer-events-auto flex items-center gap-0.5 rounded-full border bg-[var(--app-surface-elevated)] p-1 shadow-lg">
         {button(t("common.undo", locale), <Undo2Icon />, onUndo, !canUndo)}
         {button(t("canvas.redo", locale), <Redo2Icon />, onRedo, !canRedo)}
@@ -70,29 +69,14 @@ function Dock({ zoom, canUndo, canRedo, onUndo, onRedo, onTidy, onFit }: DockPro
   );
 }
 
-/** From where the stage starts to the bottom of the page, under the phone's dock too. */
-function useStage(stage: RefObject<HTMLDivElement | null>): BoardStage & { style: CSSProperties } {
-  const [size, setSize] = useState({ height: 420, under: 0, ready: false });
-  // Before the first paint, so the board opens for the size it will have.
-  useLayoutEffect(() => {
-    const page = stage.current?.closest("main");
-    if (!page) return;
-    const measure = () => {
-      if (!stage.current) return;
-      const top = stage.current.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop;
-      setSize({ height: Math.max(420, page.clientHeight - top), under: parseFloat(getComputedStyle(page).paddingBottom), ready: true });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(page);
-    if (stage.current?.previousElementSibling) observer.observe(stage.current.previousElementSibling);
-    return () => observer.disconnect();
-  }, [stage]);
+/** What's free of the stage, between `bar` and its own bar with the buttons. */
+function useStage(stage: RefObject<HTMLDivElement | null>, bar: RefObject<HTMLElement | null>): BoardStage {
   const room = useCallback(() => {
-    const [box, bar] = [stage.current, stage.current?.querySelector("[role=toolbar]")].map((element) => element?.getBoundingClientRect());
-    return { width: box?.width ?? 0, height: box && bar ? bar.top - box.top : 0 };
-  }, [stage]);
-  return { ref: stage, ready: size.ready, room, style: { height: size.height, marginBottom: -size.under } };
+    const [box, above, below] = [stage.current, bar.current, stage.current?.querySelector("[role=toolbar]")].map((element) => element?.getBoundingClientRect());
+    if (!box || !above || !below) return { top: 0, width: 0, height: 0 };
+    return { top: above.bottom - box.top, width: box.width, height: below.top - above.bottom };
+  }, [stage, bar]);
+  return { ref: stage, room };
 }
 
 /** Dots that stay about as far apart at any zoom. */
@@ -115,22 +99,22 @@ type CanvasProps = {
   projectId: number | null;
   /** All the board's images. */
   images: SavedImage[];
-  /** The ones the search found; the others fade. */
-  matches: ReadonlySet<number> | null;
+  /** Covers its top. */
+  bar: RefObject<HTMLElement | null>;
   onOpen: (id: number) => void;
 };
 
 /** A board where a project's images stay where people put them. */
-export function ImageCanvas({ projectId, images, matches, onOpen }: CanvasProps) {
+export function ImageCanvas({ projectId, images, bar, onOpen }: CanvasProps) {
   const locale = useLocale();
   const element = useRef<HTMLDivElement>(null);
-  const { style, ...stage } = useStage(element);
+  const stage = useStage(element, bar);
   const board = useBoard({ stage, projectId, images, onOpen });
   const { camera, selected, drag, marquee } = board;
   return (
     <div
       ref={element} role="group" aria-label={t("canvas.label", locale)} tabIndex={-1} onKeyDown={board.onKeyDown} onKeyUp={board.onKeyUp} onBlur={board.onBlur}
-      className="relative touch-none overflow-hidden border-t bg-[radial-gradient(circle,var(--app-separator)_1.2px,transparent_1.5px)] outline-none" style={{ ...style, ...dots(camera) }}
+      className="relative h-full touch-none overflow-hidden bg-[radial-gradient(circle,var(--app-separator)_1.2px,transparent_1.5px)] outline-none" style={dots(camera)}
       // The browser scrolls to what has the focus; here the camera does.
       onScroll={(event) => { event.currentTarget.scrollTo(0, 0); }}
     >
@@ -144,7 +128,7 @@ export function ImageCanvas({ projectId, images, matches, onOpen }: CanvasProps)
             return (
               <Tile
                 key={image.id} image={image} dx={by?.x ?? 0} dy={by?.y ?? 0} selected={selected.has(image.id)}
-                dimmed={matches !== null && !matches.has(image.id)} onOpen={onOpen} onFocus={board.reveal}
+                onOpen={onOpen} onFocus={board.reveal}
               />
             );
           })}
@@ -156,7 +140,7 @@ export function ImageCanvas({ projectId, images, matches, onOpen }: CanvasProps)
   );
 }
 
-type BoardInput = Omit<CanvasProps, "matches"> & { stage: BoardStage };
+type BoardInput = Omit<CanvasProps, "bar"> & { stage: BoardStage };
 
 function useBoard({ stage, projectId, images, onOpen }: BoardInput) {
   const editing = useBoardEditing(projectId, images);
@@ -166,12 +150,15 @@ function useBoard({ stage, projectId, images, onOpen }: BoardInput) {
   const { drag, marquee, view, handlers } = useBoardPointers({ stage, projectId, images, onOpen, selected, setSelected, onDrop: editing.moveBy });
   const { move } = view;
   const { room } = stage;
-  const fit = (among: readonly SavedImage[]) => { move(() => fitCamera(among.map(boxOf), room()), true); };
+  const fit = (among: readonly SavedImage[]) => { move(() => within(room(), (screen) => fitCamera(among.map(boxOf), screen)), true); };
   const latest = useRef(images);
   useEffect(() => { latest.current = images; });
   const reveal = useCallback((id: number) => {
     const image = latest.current.find((other) => other.id === id);
-    if (image) move((camera) => revealCamera(camera, boxOf(image), room()), true);
+    if (image) move((camera) => {
+      const space = room();
+      return within(space, (screen) => revealCamera({ ...camera, y: camera.y - space.top }, boxOf(image), screen));
+    }, true);
     setSelected(new Set([id]));
   }, [move, room]);
   const [grabbing, setGrabbing] = useState(false);
