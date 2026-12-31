@@ -71,6 +71,8 @@ export async function imageScenarios(ctx: Ctx, a: Account, projectId: number): P
   await rec.call(a.c, "GET /api/images");
   await rec.fetchRaw(a.c, `/api/images/${image.id}/file`);
   await rec.fetchRaw(a.c, `/api/images/${image.id}/thumbnail`);
+  bodyOf(await rec.call(a.c, "POST /api/image-board/move", { projectId, images: [{ id: image.id, x: 300, y: 40 }] }), "move on the board");
+  bodyOf(await rec.call(a.c, "POST /api/image-board/arrange", { projectId }), "tidy the board");
   await rec.call(a.c, `PATCH /api/images/${image.id}`, { caption: null });
   await rec.call(a.c, `PATCH /api/images/${image.id}`, { projectId: null });
   bodyOf(await rec.call(a.c, `DELETE /api/images/${image.id}`), "delete image");

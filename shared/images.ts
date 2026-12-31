@@ -54,8 +54,35 @@ export type SavedImage = {
   height: number;
   /** False for a small picture, and for one saved by an app from before thumbnails. */
   hasThumbnail: boolean;
+  /** Its place on the Canvas. */
+  board: { x: number; y: number; z: number };
   createdAt: number;
 };
+
+/**
+ * The Canvas: a board per project, the same for everyone in it, and one per person for their private images. Every
+ * image is BOARD_WIDTH wide and as tall as boardSize says; x and y are its top left corner, and a higher z is above.
+ *
+ *   POST   /api/image-board/move     { projectId, images: { id, x, y, z? }[] } → BoardChange. Without z it goes on top.
+ *          All of them or none; 404 if one isn't there anymore.
+ *   POST   /api/image-board/arrange  { projectId, imageIds? } → BoardChange. Lines up all of them, or only those.
+ *
+ * Everyone who sees the board gets the same BoardChange as an `image-board` event. The server places new images.
+ */
+export type BoardChange = { projectId: number | null; positions: BoardPosition[] };
+export type BoardPosition = { id: number; x: number; y: number; z: number };
+
+export const BOARD_WIDTH = 250;
+/** Positions go from -BOARD_LIMIT to BOARD_LIMIT. */
+export const BOARD_LIMIT = 1_000_000;
+/** Images moved by one request. */
+export const BOARD_MOVE_MAX = 1000;
+
+/** Very long or very wide pictures are cropped on the board. The Apple apps use the same limits. */
+export function boardSize(image: { width: number; height: number }): { width: number; height: number } {
+  const ratio = Math.min(2.5, Math.max(0.4, image.width / image.height));
+  return { width: BOARD_WIDTH, height: BOARD_WIDTH / ratio };
+}
 
 type UploadTarget = { method: "PUT"; url: string; headers: Record<string, string>; expiresAt: number };
 

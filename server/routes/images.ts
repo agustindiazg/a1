@@ -1,5 +1,7 @@
 import { HttpError, json, readJson, redirectToFile } from "../http.ts";
+import type { BoardResult, ImageBoardService } from "../image-board-service.ts";
 import { imagesVisibleTo, toSavedImage, type ImageChange, type ImageService } from "../images.ts";
+import type { BoardChange } from "../../shared/images.ts";
 import { route } from "../router.ts";
 import { parseOptionalId } from "../validation.ts";
 
@@ -76,6 +78,30 @@ export function registerImageRoutes(images: ImageService): void {
     "/api/images/:id/restore",
     (_req, res, { user, params }) => {
       json(res, 200, toSavedImage(images.restore(user, Number(params["id"]))));
+    },
+    { scope: "notes:write" },
+  );
+}
+
+export function registerImageBoardRoutes(board: ImageBoardService): void {
+  const changed = ({ projectId, positions }: BoardResult): BoardChange => ({ projectId, positions });
+
+  route(
+    "POST",
+    "/api/image-board/move",
+    async (req, res, { user }) => {
+      const body = await readJson(req);
+      json(res, 200, changed(board.move(user, parseOptionalId(body["projectId"], "projectId"), body["images"])));
+    },
+    { scope: "notes:write" },
+  );
+
+  route(
+    "POST",
+    "/api/image-board/arrange",
+    async (req, res, { user }) => {
+      const body = await readJson(req);
+      json(res, 200, changed(board.arrange(user, parseOptionalId(body["projectId"], "projectId"), body["imageIds"])));
     },
     { scope: "notes:write" },
   );

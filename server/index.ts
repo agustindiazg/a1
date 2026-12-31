@@ -16,9 +16,10 @@ import {
 import { registerProjectRoutes } from "./routes/projects.ts";
 import { registerSharingRoutes } from "./routes/sharing.ts";
 import { registerLinkRoutes, type LinkChange } from "./routes/links.ts";
-import { registerImageRoutes } from "./routes/images.ts";
+import { registerImageBoardRoutes, registerImageRoutes } from "./routes/images.ts";
 import { LinkPreviews, previewKey, previewOf, purgeLinkPreviews } from "./link-previews.ts";
 import { readUrl, storageConfigured } from "./storage.ts";
+import { ImageBoardService } from "./image-board-service.ts";
 import { ImageService, imagesVisibleTo, purgeImages, requireImage, sweepStoredImages, toSavedImage, type ImageRow } from "./images.ts";
 import { registerNoteRoutes } from "./routes/notes.ts";
 import { registerNoteCommentRoutes } from "./routes/note-comments.ts";
@@ -81,6 +82,7 @@ import {
   type OAuthDeps,
 } from "./oauth.ts";
 import { isOneOf } from "../shared/decode.ts";
+import { BOARD_MOVE_MAX } from "../shared/images.ts";
 import { createUatGate } from "./uat.ts";
 import { IS_DEV_DEPLOY, devIndexHtml, devManifest } from "./app-env.ts";
 import { notifyProjectPush, notifyReminderPush } from "./push.ts";
@@ -2912,6 +2914,8 @@ registerLinkRoutes({
 
 const imageService = new ImageService({ sendTo, checkRateLimit });
 registerImageRoutes(imageService);
+const imageBoard = new ImageBoardService(sendTo);
+registerImageBoardRoutes(imageBoard);
 
 registerViewRoutes((userId, views) => sendTo([userId], "views", { views }));
 
@@ -3235,6 +3239,7 @@ function toMcpImage(r: ImageRow): McpImage {
     projectName: r.project_id !== null ? one<ProjectRow>(q.project, r.project_id)?.name ?? null : null,
     width: r.width,
     height: r.height,
+    canvas: { x: r.board_x, y: r.board_y, z: r.board_z },
     createdAt: new Date(r.created_at).toISOString(),
   };
 }
@@ -3831,6 +3836,12 @@ const mcpService: McpService = {
 
   updateImage(user, { imageId, ...change }) {
     return toMcpImage(imageService.change(user, imageId, change));
+  },
+
+  arrangeImages(user, { projectId, images, imageIds }) {
+    const { positions, previous } = images === undefined ? imageBoard.arrange(user, projectId, imageIds) : imageBoard.move(user, projectId, images);
+    const undoable = previous.length > 0 && previous.length <= BOARD_MOVE_MAX;
+    return { projectId, images: positions, undo: undoable ? { tool: "arrange_images", arguments: { projectId, images: previous } } : null };
   },
 
   deleteImage(user, imageId) {

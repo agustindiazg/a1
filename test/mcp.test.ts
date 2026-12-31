@@ -276,9 +276,9 @@ test("tools/list filters by scopes, carries title/outputSchema/annotations, /mcp
     "list_notes", "get_note", "search_notes", "get_note_history", "list_note_comments", "list_links", "list_images", "view_image", "list_tags", "set_tag_color",
   ]);
 
-  // Full token gets all 48 tools — still never delete_project, remove_member, or transfer_ownership.
+  // Full token gets all 49 tools — still never delete_project, remove_member, or transfer_ownership.
   const fullTools = (await mcpRpc<ToolList>(fullTok.secret, "tools/list")).rpc.result!.tools;
-  assert.equal(fullTools.length, 48);
+  assert.equal(fullTools.length, 49);
   for (const tool of fullTools) {
     assert.equal(tool.outputSchema?.type, "object", `${tool.name} missing outputSchema`);
   }

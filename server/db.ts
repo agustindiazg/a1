@@ -557,6 +557,16 @@ if (!hasColumn("images", "thumb_key")) {
     `);
   });
 }
+// images.board_*: its place on the Canvas. board_z is 0 until image-board.ts gives it one.
+if (!hasColumn("images", "board_z")) {
+  tx(() => {
+    db.exec(`
+      ALTER TABLE images ADD COLUMN board_x INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE images ADD COLUMN board_y INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE images ADD COLUMN board_z INTEGER NOT NULL DEFAULT 0;
+    `);
+  });
+}
 db.exec(`
   CREATE TRIGGER IF NOT EXISTS images_deleted AFTER DELETE ON images BEGIN
     INSERT OR IGNORE INTO image_deletions (storage_key, bytes, queued_at)

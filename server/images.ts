@@ -17,6 +17,7 @@ import {
 import { IS_PROD_DEPLOY } from "./app-env.ts";
 import { all, db, one, tx } from "./db.ts";
 import { HttpError } from "./http.ts";
+import { placeOnBoard, placeWaitingImages, type BoardRow } from "./image-board.ts";
 import { DENIED, can, requireCan } from "./permissions.ts";
 import { memberIds } from "./projects.ts";
 import { deleteObject, peekObject, readObject, readUrl, storageConfigured, uploadUrl } from "./storage.ts";
@@ -44,16 +45,11 @@ export const newThumbnailKey = () => `${STORAGE_PREFIX}thumbs/${randomBytes(24).
 export type ImageActor = { id: number; guest: boolean; allowedProjectIds: ReadonlySet<number> | null };
 export type ImageChange = { projectId?: number | null; caption?: unknown; sourceUrl?: unknown };
 
-export type ImageRow = {
-  id: number;
-  project_id: number | null;
-  owner_id: number | null;
+export type ImageRow = BoardRow & {
   uploaded_by: number | null;
   storage_key: string;
   mime: ImageType;
   bytes: number;
-  width: number;
-  height: number;
   thumb_key: string | null;
   thumb_bytes: number;
   caption: string | null;
@@ -106,6 +102,7 @@ export function toSavedImage(row: ImageRow): SavedImage {
     width: row.width,
     height: row.height,
     hasThumbnail: row.thumb_key !== null,
+    board: { x: row.board_x, y: row.board_y, z: row.board_z },
     createdAt: row.created_at,
   };
 }
@@ -139,7 +136,7 @@ export function requireImage(actor: ImageActor, id: number, need: "view" | "edit
 }
 
 /** Where an image may be saved: a project the actor can edit images in, or (null) their private images. */
-function requireContainer(actor: ImageActor, projectId: number | null): void {
+export function requireContainer(actor: ImageActor, projectId: number | null): void {
   if (projectId !== null) requireCan(actor, projectId, "edit-images");
   else if (actor.allowedProjectIds) {
     throw new HttpError(403, "This token is limited to specific projects, so it can't use private images");
@@ -324,7 +321,8 @@ export class ImageService {
         q.queueDeletion.run(row.thumb_key, row.thumb_bytes, Date.now());
         q.dropThumbnail.run(row.id);
       }
-      return returned(one<ImageRow>(q.finish, row.id));
+      placeOnBoard(returned(one<ImageRow>(q.finish, row.id)));
+      return returned(one<ImageRow>(q.byId, row.id));
     });
     this.announce(ready);
     return toSavedImage(ready);
@@ -361,7 +359,12 @@ export class ImageService {
     const caption = change.caption === undefined ? before.caption : parseCaption(change.caption);
     const sourceUrl = change.sourceUrl === undefined ? before.source_url : parseSourceUrl(change.sourceUrl);
     if (place === before && caption === before.caption && sourceUrl === before.source_url) return before;
-    const after = returned(one<ImageRow>(q.update, place.project_id, place.owner_id, caption, sourceUrl, id));
+    const after = tx(() => {
+      const row = returned(one<ImageRow>(q.update, place.project_id, place.owner_id, caption, sourceUrl, id));
+      if (place === before) return row;
+      placeOnBoard(row);
+      return returned(one<ImageRow>(q.byId, id));
+    });
     this.announce(before, after);
     return after;
   }
@@ -381,6 +384,8 @@ export class ImageService {
     return row;
   }
 }
+
+placeWaitingImages();
 
 // ---------- cleanup ----------
 

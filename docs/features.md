@@ -73,7 +73,7 @@ Pictures saved privately or in a project, with an optional caption and the page 
 - **Where:** **Imágenes** (a grid, filtered by project), a project's mural and its **Imágenes** view, and a strip in custom views. **Ver todas** opens the strip into a grid. A picture opens full screen (a large sheet on the Mac), where you go through the ones you were looking at: swipe, or use the arrow keys or buttons on larger screens. **Detalles** opens over the picture to change its note, move it or delete it. On the Apple apps you can also zoom in (pinch or double tap), and pull down to close on iPhone and iPad. The Apple apps also have **Imágenes recientes** on Inicio, and it can be one of the two tabs you choose for the dock.
 - **Limits:** JPEG, PNG or WebP up to 4 MB, 500 MB per person (50 MB for guests) and 9 GB in total, thumbnails included. Images in the trash count until they're purged.
 - **Cleanup:** a database trigger queues the bytes of every image that's gone for good, including those of deleted projects and accounts. An hourly job deletes them from R2.
-- **Agents:** `list_images`, `view_image` (returns the picture itself), `update_image`, `delete_image` and `restore_image`. Agents can't add images.
+- **Agents:** `list_images`, `view_image` (returns the picture itself), `update_image`, `arrange_images` (moves or lines up images on the Canvas), `delete_image` and `restore_image`. Agents can't add images.
 
 ## Tags
 

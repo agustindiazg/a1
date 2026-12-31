@@ -118,6 +118,7 @@ test("an image uploads straight to storage and appears for project members only 
     sourceUrl: "https://example.test/post",
     ...announced,
     hasThumbnail: false,
+    board: { x: 0, y: 0, z: 1 },
     createdAt: body.image.createdAt,
   });
   assert.deepEqual(await bobStream.next("images-changed"), {});
