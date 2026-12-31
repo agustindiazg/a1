@@ -72,6 +72,20 @@ test("with only tasks it is a list that offers the rest, and stays one when it g
   await expect(views(page).nth(1)).toHaveAttribute("aria-pressed", "true");
 });
 
+test("a project first opened after its links changed elsewhere doesn't stay a list", async ({ signedInPage: page }) => {
+  const { id: projectId } = await (await page.request.post("/api/projects", { data: { name: "Kitchen" } })).json();
+  await page.request.post(`/api/projects/${projectId}/tasks`, { data: { title: "Paint" } });
+  const loaded = page.waitForResponse((res) => res.url().endsWith("/api/links"));
+  await reload(page);
+  await loaded;
+  await sidebar(page).getByRole("button", { name: "Today" }).first().click();
+  // No screen is showing links, so the ones it loaded before are now old.
+  await page.request.post("/api/links", { data: { projectId, url: "https://example.com/sink" } });
+  await sidebar(page).getByRole("button", { name: /^Kitchen/ }).click();
+  await expect(views(page)).toHaveText(["All", "Tasks", "Links"]);
+  await expect(views(page).first()).toHaveAttribute("aria-pressed", "true");
+});
+
 test("a tag filters the mural, and a task found in the search is shown in the list", async ({ signedInPage: page }) => {
   await fill(page, {
     tasks: [{ title: "Oldest" }, { title: "One" }, { title: "Two" }, { title: "Three" }],
@@ -148,6 +162,7 @@ test("a link shows its page's picture, and its site's initial when there is none
   await page.route("**/api/links", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
     const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response }); // the account is deleted at the end
     const links: { id: number; title: string }[] = await response.json();
     const size = { width: 1200, height: 600 };
     await route.fulfill({ response, json: links.map((link) => (link.title === "Plain" ? link : { ...link, preview: { id: link.title === "Lamp" ? 1 : 2, ...size } })) });

@@ -114,8 +114,8 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
     if (isMobile) setAssigneeFilter(null); // the phone's form doesn't assign it to the person filtered by
     actions.setCaptureOpen(true);
   }, [isMobile]);
-  const { links, failed: linksFailed } = useVisibleLinks();
-  const { images, failed: imagesFailed } = useVisibleImages();
+  const { links, failed: linksFailed, fresh: linksFresh } = useVisibleLinks();
+  const { images, failed: imagesFailed, fresh: imagesFresh } = useVisibleImages();
   const projectLinks = useMemo(() => (links ?? []).filter((link) => link.projectId === project.id), [links, project.id]);
   const projectNotes = useMemo(() => [...notes.values()].filter((note) => note.projectId === project.id), [notes, project.id]);
   const projectImages = useMemo(() => (images ?? []).filter((image) => image.projectId === project.id), [images, project.id]);
@@ -145,7 +145,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   const listed = showingTasks || activeFilter !== null;
   const view = shownView(listed ? "tasks" : savedView, kinds);
   // The first one is kept too: a list of tasks doesn't turn into a mural when it gets its first note.
-  if (savedView === null && !listed && links !== null && images !== null && kinds.size > 0) setSavedView(view);
+  if (savedView === null && !listed && linksFresh && imagesFresh && kinds.size > 0) setSavedView(view);
   useEffect(() => { if (savedView !== null) storageSet(viewKey, savedView); }, [viewKey, savedView]);
 
   function changeView(next: ProjectViewName) {

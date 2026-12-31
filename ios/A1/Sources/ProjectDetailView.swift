@@ -143,7 +143,7 @@ struct ProjectDetailView: View {
     let listing = view == .tasks || kinds.isEmpty
     let views = ProjectViewName.offered(kinds)
     let chips = views.isEmpty ? nil : ProjectViewChips(views: views, current: view, inset: pageInset, choose: choose)
-    let tasksOnly = kinds == [.tasks] && filter == nil && tagKey == nil
+    let tasksOnly = kinds == [.tasks] && store.links != nil && store.images != nil && filter == nil && tagKey == nil
 
     return Group {
       #if os(macOS)

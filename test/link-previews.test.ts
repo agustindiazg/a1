@@ -284,6 +284,25 @@ test("a project that changes hands during a visit keeps one picture, and no stra
   assert.ok(extra !== key && queued.includes(extra ?? ""), "the unused upload is deleted later");
 });
 
+test("a picture that no longer fits after the visit isn't stored", async () => {
+  const { c } = await newAccount(server.base, "prev_full");
+  const visit = slow.length;
+  await save(c, "/slow?full");
+  await eventually("the visit", () => slow.length === visit + 1);
+  const uploads = storage.objects.size;
+  // Meanwhile, somebody's images take the space that was left.
+  const file = new DatabaseSync(database);
+  file.prepare("INSERT INTO image_deletions (storage_key, bytes, queued_at) VALUES ('filler', ?, ?)").run(9 * 1024 ** 3, Date.now());
+  slow[visit]?.();
+  const row = await eventually("an answer", () => rowOf("/slow?full"));
+  file.exec("DELETE FROM image_deletions WHERE storage_key = 'filler'");
+  file.close();
+  assert.equal(row["storage_key"], null);
+  assert.equal(row["attempts"], 0);
+  assert.ok(Number(row["next_try_at"]) > Date.now() + 60 * 60_000);
+  assert.equal(storage.objects.size, uploads);
+});
+
 test("a site or storage that's down is tried again later, and bytes nobody uses are deleted", async () => {
   const { c, username } = await newAccount(server.base, "prev_retry");
   await save(c, "/hang-up");

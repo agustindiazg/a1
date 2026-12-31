@@ -61,7 +61,7 @@ const q = {
       next_try_at = excluded.next_try_at, updated_at = excluded.updated_at
     WHERE link_previews.storage_key IS NULL`),
   used: db.prepare(`
-    SELECT COALESCE(SUM(p.bytes), 0) AS total, COALESCE(SUM(p.bytes) FILTER (WHERE COALESCE(p.owner_id, pr.owner_id) = ?1), 0) AS mine,
+    SELECT COALESCE(SUM(p.bytes), 0) + (SELECT COALESCE(SUM(bytes), 0) FROM image_deletions WHERE storage_key LIKE '%previews/%') AS total, COALESCE(SUM(p.bytes) FILTER (WHERE COALESCE(p.owner_id, pr.owner_id) = ?1), 0) AS mine,
       (SELECT is_guest FROM users WHERE id = ?1) AS guest
     FROM link_previews p LEFT JOIN projects pr ON pr.id = p.project_id`),
   queueDeletion: db.prepare("INSERT INTO image_deletions (storage_key, bytes, queued_at) VALUES (?, ?, ?)"),
@@ -106,7 +106,7 @@ async function findPicture(url: string): Promise<Picture | null> {
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   // A page is read up to its first MB. A picture may be larger, so a cut one is asked for again whole.
   const page = await fetchPublic(url, { accept: "text/html,application/xhtml+xml,image/*;q=0.8", maxBytes: PAGE_MAX_BYTES, signal });
-  if (page.contentType.startsWith("image/")) return page.cut ? download(url, signal) : asPicture(page.body);
+  if (page.contentType.startsWith("image/")) return page.cut ? download(page.url, signal) : asPicture(page.body);
   if (!/^(text\/html|application\/xhtml\+xml)\b/.test(page.contentType)) return null;
   let failure: Error | null = null;
   for (const address of pageImages(page.body.toString("utf8"), page.url)) {
@@ -126,17 +126,17 @@ function save(link: Pending, picture: { key: string; bytes: number; width: numbe
   return q.save.run(link.project_id, link.owner_id, link.url, key, bytes, width, height, attempts, nextTryAt, Date.now()).changes === 1;
 }
 
-/** Room for a picture of any size: sites aren't visited for one that may not fit. */
-function hasRoom(account: number): boolean {
+function hasRoom(account: number, bytes: number): boolean {
   const used = one<{ total: number; mine: number; guest: 0 | 1 | null }>(q.used, account);
   if (!used) return false;
   const limit = used.guest ? GUEST_MAX_BYTES : ACCOUNT_MAX_BYTES;
-  return used.total + PICTURE_MAX_BYTES <= TOTAL_MAX_BYTES && used.mine + PICTURE_MAX_BYTES <= limit && hasRoomFor(PICTURE_MAX_BYTES);
+  return used.total + bytes <= TOTAL_MAX_BYTES && used.mine + bytes <= limit && hasRoomFor(bytes);
 }
 
 async function store(link: Pending, { bytes, type, width, height }: Picture): Promise<boolean> {
   const key = `${STORAGE_PREFIX}previews/${randomBytes(24).toString("hex")}`;
-  // Queued for deletion until its row exists: if the server stops halfway, the sweep takes the bytes away.
+  // Queued for deletion until its row exists: if the server stops halfway, the sweep takes the bytes away. They count
+  // as used from here on.
   q.queueDeletion.run(key, bytes.length, Date.now());
   await putObject(key, { contentType: type, body: bytes });
   return tx(() => {
@@ -149,14 +149,17 @@ async function store(link: Pending, { bytes, type, width, height }: Picture): Pr
 /** Whether the link got its picture. Without one it still leaves a row, so an address is never asked for in a loop. */
 async function findPreview(link: Pending): Promise<boolean> {
   const { account, url, attempts } = link;
-  if (!hasRoom(account)) {
-    save(link, null, attempts, Date.now() + DAY_MS); // space may be freed by tomorrow
+  const waitForRoom = () => save(link, null, attempts, Date.now() + DAY_MS); // space may be freed by tomorrow
+  // Sites aren't visited for a picture that may not fit.
+  if (!hasRoom(account, PICTURE_MAX_BYTES)) {
+    waitForRoom();
     return false;
   }
   try {
     const picture = await findPicture(url);
-    if (picture) return await store(link, picture);
-    save(link, null, attempts, null);
+    if (!picture) save(link, null, attempts, null);
+    else if (hasRoom(account, picture.bytes.length)) return await store(link, picture);
+    else waitForRoom(); // something else took it during the visit
   } catch (err) {
     const wait = err instanceof RefusedError ? undefined : RETRY_AFTER_MS[attempts];
     save(link, null, attempts + 1, wait === undefined ? null : Date.now() + wait);

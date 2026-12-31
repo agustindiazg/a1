@@ -20,6 +20,7 @@ export function useVisibleImages() {
   const { projects, imageRevision, status, user } = useStore();
   const userId = user?.id;
   const [images, setImages] = useState(() => (lastImages?.userId === userId ? (lastImages?.images ?? null) : null));
+  const [fresh, setFresh] = useState(false);
   const [failed, setFailed] = useState(false);
   const membership = [...projects.keys()].sort((a, b) => a - b).join(",");
 
@@ -30,6 +31,7 @@ export function useVisibleImages() {
         if (controller.signal.aborted) return;
         lastImages = { userId, images: result };
         setImages(result);
+        setFresh(true);
         setFailed(false);
       })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
@@ -37,7 +39,7 @@ export function useVisibleImages() {
   }, [imageRevision, status, membership, userId]);
 
   const visible = useMemo(() => images?.filter((image) => image.projectId === null || projects.has(image.projectId)) ?? null, [images, projects]);
-  return { images: visible, projects, failed };
+  return { images: visible, projects, failed, /** Not just the last ones loaded elsewhere. */ fresh };
 }
 
 type OpenImages = (id: number, among: SavedImage[]) => void;
