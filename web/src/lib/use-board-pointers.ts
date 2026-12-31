@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { BoardGestures, HOLD_MS, type BoardActions } from "./board-gestures.ts";
 import { boxOf, rectBetween, toBoard, touchedBy, zoomAt, type Box, type Point } from "./image-board.ts";
-import { useBoardCamera } from "./use-board-camera.ts";
+import { useBoardCamera, type BoardStage } from "./use-board-camera.ts";
 import type { SavedImage } from "../../../shared/images.ts";
 
 type Ids = ReadonlySet<number>;
@@ -9,7 +9,7 @@ type Ids = ReadonlySet<number>;
 type Drag = { ids: Ids; from: Point; at: Point; by: Point };
 
 type Input = {
-  stage: RefObject<HTMLDivElement | null>;
+  stage: BoardStage;
   projectId: number | null;
   images: readonly SavedImage[];
   selected: Ids;
@@ -70,6 +70,7 @@ export function useBoardPointers({ stage, projectId, images, selected, setSelect
       carry(null);
       if (done) onDrop(done.ids, done.by);
     },
+    letGo: () => carry(null),
     marquee(from, to, adding) {
       if (!marquee) before.current = adding ? selected : NOTHING;
       setMarquee(rectBetween(from, to));

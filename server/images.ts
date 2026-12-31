@@ -379,7 +379,12 @@ export class ImageService {
 
   restore(actor: ImageActor, id: number): ImageRow {
     if (requireAny(actor, id, "edit").deleted_at === null) throw new HttpError(409, "Image is not deleted");
-    const row = returned(one<ImageRow>(q.setDeleted, null, id));
+    const row = tx(() => {
+      const back = returned(one<ImageRow>(q.setDeleted, null, id));
+      if (back.board_z > 0) return back;
+      placeOnBoard(back); // it was in the trash when the Canvas arrived
+      return returned(one<ImageRow>(q.byId, id));
+    });
     this.announce(row);
     return row;
   }

@@ -99,6 +99,11 @@ struct ProjectDetailView: View {
     return kinds
   }
 
+  /// Only images: they can also be a Canvas. A project that has nothing else shows them without choosing "Imágenes".
+  private func onlyImages(_ view: ProjectViewName, _ tagKey: String?) -> Bool {
+    (view == .images || view == .all && kinds == [.images]) && tagKey == nil
+  }
+
   /// The view it was left in. A project already kept as a calendar opens there.
   private func keptView(_ kinds: Set<ProjectViewName>) -> ProjectViewName {
     ProjectViewName.shown(ProjectViewName(rawValue: savedView) ?? (asCalendar ? .tasks : nil), kinds: kinds)
@@ -149,7 +154,7 @@ struct ProjectDetailView: View {
     let chips = views.isEmpty ? nil : ProjectViewChips(views: views, current: view, inset: pageInset, choose: choose)
     let tasksOnly = kinds == [.tasks] && store.links != nil && store.images != nil && filter == nil && tagKey == nil
 
-    let onCanvas = view == .images && !listing && tagKey == nil && imagesMode == .canvas && !store.images(in: projectId).isEmpty
+    let onCanvas = onlyImages(view, tagKey) && !listing && imagesMode == .canvas && !store.images(in: projectId).isEmpty
 
     return Group {
       if onCanvas {
@@ -379,7 +384,7 @@ struct ProjectDetailView: View {
 
         chips
 
-        if view == .images && tagKey == nil { ImagesModePicker(mode: $imagesMode) }
+        if onlyImages(view, tagKey) { ImagesModePicker(mode: $imagesMode) }
         if view != .tasks {
           ProjectMuralView(projectId: projectId, view: view, tagKey: tagKey) { choose(.tasks) }
         } else {
@@ -563,7 +568,7 @@ struct ProjectDetailView: View {
         ScrollView {
           VStack(spacing: 0) {
             header
-            if view == .images && tagKey == nil {
+            if onlyImages(view, tagKey) {
               ImagesModePicker(mode: $imagesMode).padding(.horizontal, pageInset).padding(.bottom, 10)
             }
             ProjectMuralView(projectId: projectId, view: view, tagKey: tagKey) { choose(.tasks) }

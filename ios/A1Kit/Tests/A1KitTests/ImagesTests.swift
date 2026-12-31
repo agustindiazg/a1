@@ -175,18 +175,32 @@ private func properties(_ data: Data) -> [CFString: Any] {
     let moving = one.moveOnBoard(project.id, [BoardMove(id: first.id, x: 700, y: -80)])
     #expect(one.image(first.id)?.board?.x == 700)
     let answer = try #require(await moving.value)
-    try await until("the move") { two.image(first.id)?.position == answer.first }
-    #expect(one.image(first.id)?.position == answer.first)
+    try await until("the move") { two.image(first.id)?.position == answer.positions.first }
+    #expect(one.image(first.id)?.position == answer.positions.first)
+    #expect(answer.previous == [first.position])
     #expect(one.image(second.id)?.board == second.board)
 
     let tidied = try #require(await one.tidyBoard(project.id).value)
-    #expect(Set(tidied.map(\.id)) == [first.id, second.id])
-    try await until("the tidy board") { Set(two.images(in: project.id).map(\.position)) == Set(tidied) }
+    #expect(Set(tidied.positions.map(\.id)) == [first.id, second.id])
+    try await until("the tidy board") { Set(two.images(in: project.id).map(\.position)) == Set(tidied.positions) }
 
     // What the server refuses goes back.
     let place = one.image(first.id)?.board
     #expect(await one.moveOnBoard(project.id, [BoardMove(id: first.id, x: 9_000_000, y: 0)]).value == nil)
     #expect(one.image(first.id)?.board == place)
+
+    // In another project it takes the place the server finds there, not the one it had.
+    let other = try #require(await one.createProject(name: "Otra"))
+    #expect(await one.moveImage(first.id, to: other.id)?.value == true)
+    try await until("its new place") { one.image(first.id).map { $0.position.x == 0 && $0.position.y == 0 } == true }
+
+    // After signing out, what was waiting isn't sent.
+    let late = one.moveOnBoard(project.id, [BoardMove(id: second.id, x: 1, y: 1)])
+    let later = one.moveOnBoard(project.id, [BoardMove(id: second.id, x: 2, y: 2)])
+    one.signedOutLocally()
+    #expect(await late.value?.positions.isEmpty == true)
+    #expect(await later.value?.positions.isEmpty == true)
+    #expect(two.image(second.id)?.board?.x != 2)
   }
 
   /// The Share extension's client sends its cookie by hand: it must reach A1 and never the storage.

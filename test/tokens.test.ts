@@ -392,8 +392,9 @@ test("route scope enforcement matrix: missing scope returns 403 + WWW-Authentica
       case "POST /api/images":
         return { path: "/api/images", body: IMAGE };
       case "GET /api/images/:id/file":
-      case "GET /api/images/:id/thumbnail":
         return { path: `/api/images/${image.id}/file` };
+      case "GET /api/images/:id/thumbnail":
+        return { path: `/api/images/${image.id}/thumbnail` };
       case "POST /api/images/:id/complete":
         return { path: `/api/images/${image.id}/complete` };
       case "PATCH /api/images/:id":

@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isRecord } from "../shared/decode.ts";
+import { THUMBNAIL_MAX_BYTES } from "../shared/images.ts";
 import type { MissingThumbnail } from "../server/image-thumbnails.ts";
 
 const [program, ...args] = process.argv.slice(2);
@@ -36,23 +37,43 @@ async function makeThumbnail({ id, url, longSide }: MissingThumbnail): Promise<v
   if (!res.ok) throw new Error(`Storage answered ${res.status}`);
   const [from, to] = [join(folder, "picture"), join(folder, "thumbnail.jpg")];
   writeFileSync(from, Buffer.from(await res.arrayBuffer()));
-  const scale = ["-s", "format", "jpeg", "-s", "formatOptions", "80", "-Z", String(longSide), from, "--out", to];
-  execFileSync("/usr/bin/sips", scale, { stdio: "ignore" });
-  const thumbnail = readFileSync(to);
+  const scaled = (quality: string) => {
+    rmSync(to, { force: true }); // sips may fail without an error: never the one before
+    const options = ["-s", "format", "jpeg", "-s", "formatOptions", quality, "-Z", String(longSide)];
+    execFileSync("/usr/bin/sips", [...options, from, "--out", to], { stdio: "ignore" });
+    return readFileSync(to);
+  };
+  let thumbnail = scaled("80");
+  for (const quality of ["60", "40"]) if (thumbnail.length > THUMBNAIL_MAX_BYTES) thumbnail = scaled(quality);
   server(["add", String(id)], thumbnail);
   console.log(`${id}: ${Math.round(thumbnail.length / 1024)} KB`);
 }
 
+async function tryThumbnail(image: MissingThumbnail): Promise<boolean> {
+  try {
+    await makeThumbnail(image);
+    return true;
+  } catch (err) {
+    console.error(`${image.id}: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+}
+
+const nextAfter = (id: number) => parse(server(["list", String(id)]).toString());
+
+let done = 0;
 let failed = 0;
 try {
-  const images = parse(server(["list"]).toString());
-  console.log(`${images.length} images without a thumbnail`);
-  for (const image of images) {
-    await makeThumbnail(image).catch((err: unknown) => {
-      failed++;
-      console.error(`${image.id}: ${err instanceof Error ? err.message : String(err)}`);
-    });
+  let images = nextAfter(0);
+  while (images.length > 0) {
+    for (const image of images) {
+      const made = await tryThumbnail(image);
+      done += made ? 1 : 0;
+      failed += made ? 0 : 1;
+    }
+    images = nextAfter(images.at(-1)?.id ?? 0);
   }
+  console.log(`${done} thumbnails made`);
 } finally {
   rmSync(folder, { recursive: true });
 }

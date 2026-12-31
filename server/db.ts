@@ -554,6 +554,12 @@ if (!hasColumn("images", "thumb_key")) {
       ALTER TABLE images ADD COLUMN thumb_key TEXT;
       ALTER TABLE images ADD COLUMN thumb_bytes INTEGER NOT NULL DEFAULT 0;
       DROP TRIGGER IF EXISTS images_deleted;
+      CREATE TRIGGER images_deleted AFTER DELETE ON images BEGIN
+        INSERT OR IGNORE INTO image_deletions (storage_key, bytes, queued_at)
+          VALUES (OLD.storage_key, OLD.bytes, unixepoch() * 1000);
+        INSERT OR IGNORE INTO image_deletions (storage_key, bytes, queued_at)
+          SELECT OLD.thumb_key, OLD.thumb_bytes, unixepoch() * 1000 WHERE OLD.thumb_key IS NOT NULL;
+      END;
     `);
   });
 }
@@ -567,14 +573,6 @@ if (!hasColumn("images", "board_z")) {
     `);
   });
 }
-db.exec(`
-  CREATE TRIGGER IF NOT EXISTS images_deleted AFTER DELETE ON images BEGIN
-    INSERT OR IGNORE INTO image_deletions (storage_key, bytes, queued_at)
-      VALUES (OLD.storage_key, OLD.bytes, unixepoch() * 1000);
-    INSERT OR IGNORE INTO image_deletions (storage_key, bytes, queued_at)
-      SELECT OLD.thumb_key, OLD.thumb_bytes, unixepoch() * 1000 WHERE OLD.thumb_key IS NOT NULL;
-  END;
-`);
 
 // Link previews (link-previews.ts): the picture on a saved link's card, one per address and place (a project, or
 // somebody's private links). storage_key is NULL while the address has no picture: next_try_at says when to ask again,

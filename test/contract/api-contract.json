@@ -1540,6 +1540,14 @@
               "z": "number"
             }
           ],
+          "previous": [
+            {
+              "id": "number",
+              "x": "number",
+              "y": "number",
+              "z": "number"
+            }
+          ],
           "projectId": "number"
         }
       }
@@ -1559,6 +1567,14 @@
         },
         "response": {
           "positions": [
+            {
+              "id": "number",
+              "x": "number",
+              "y": "number",
+              "z": "number"
+            }
+          ],
+          "previous": [
             {
               "id": "number",
               "x": "number",

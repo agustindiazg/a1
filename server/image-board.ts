@@ -1,6 +1,6 @@
 // Where each image sits on its project's Canvas (or on a person's, for their private ones). The server finds the
 // place for new images and tidies the board, so the web and Apple apps don't each keep the same algorithm.
-import { boardSize, BOARD_WIDTH, type BoardPosition } from "../shared/images.ts";
+import { BOARD_LAYER_MAX, BOARD_LIMIT, BOARD_WIDTH, boardSize, type BoardPosition } from "../shared/images.ts";
 import { all, db, one, tx } from "./db.ts";
 
 const GAP = 14;
@@ -27,7 +27,7 @@ const q = {
     WHERE ready = 1 AND deleted_at IS NULL AND project_id IS ? AND owner_id IS ? ORDER BY created_at DESC, id DESC`),
   top: db.prepare("SELECT COALESCE(MAX(board_z), 0) AS z FROM images WHERE project_id IS ? AND owner_id IS ?"),
   put: db.prepare("UPDATE images SET board_x = ?, board_y = ?, board_z = ? WHERE id = ?"),
-  waiting: db.prepare("SELECT DISTINCT project_id, owner_id FROM images WHERE ready = 1 AND board_z = 0"),
+  waiting: db.prepare("SELECT DISTINCT project_id, owner_id FROM images WHERE ready = 1 AND deleted_at IS NULL AND board_z = 0"),
 };
 
 const boxOf = (row: BoardRow): Box => ({ x: row.board_x, y: row.board_y, ...boardSize(row) });
@@ -48,13 +48,17 @@ export function inColumns<T extends { width: number; height: number }>(
 ): { image: T; x: number; y: number }[] {
   // About as wide as a window: images are around 200 tall.
   const columns = Math.max(1, Math.min(images.length, Math.max(3, Math.ceil(Math.sqrt(images.length * 1.15)))));
-  const ends = Array.from({ length: columns }, () => from.y);
-  return images.map((image) => {
+  const ends = Array.from({ length: columns }, () => 0);
+  const placed = images.map((image) => {
     const y = Math.min(...ends);
     const column = ends.indexOf(y);
     ends[column] = y + boardSize(image).height + GAP;
-    return { image, x: from.x + column * STEP, y: Math.round(y) };
+    return { image, x: column * STEP, y: Math.round(y) };
   });
+  // At the far edge of the board they start earlier, to fit.
+  const left = Math.min(from.x, BOARD_LIMIT - columns * STEP);
+  const top = Math.min(from.y, BOARD_LIMIT - Math.ceil(Math.max(...ends)));
+  return placed.map(({ image, x, y }) => ({ image, x: left + x, y: top + y }));
 }
 
 /** The first place, from the top left, where an image fits without covering others. */
@@ -82,7 +86,8 @@ function freeSpot(taken: readonly Box[], size: { width: number; height: number }
 /** Gives an image that just arrived (saved, or moved from elsewhere) its place, above the others. */
 export function placeOnBoard(row: BoardRow): void {
   const taken = boardRows(row).filter((other) => other.id !== row.id && other.board_z > 0);
-  putOnBoard({ id: row.id, ...freeSpot(taken.map(boxOf), boardSize(row)), z: topOf(row) + 1 });
+  const { x, y } = freeSpot(taken.map(boxOf), boardSize(row));
+  putOnBoard({ id: row.id, x: Math.min(x, BOARD_LIMIT), y: Math.min(y, BOARD_LIMIT), z: Math.min(topOf(row) + 1, BOARD_LAYER_MAX) });
 }
 
 /** Where the board's top left image starts. */

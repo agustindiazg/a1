@@ -1,6 +1,7 @@
 // Gives thumbnails to images saved before the apps made them. The server can't scale pictures (it runs without
 // dependencies), so scripts/backfill-image-thumbnails.ts does that on a Mac and runs this inside the container:
-//   node server/image-thumbnails.ts list       the images without one, as JSON, with URLs to download them
+//   node server/image-thumbnails.ts list [id]  the next images without one (after that id), as JSON, with URLs to
+//                                              download them: a few at a time, as the URLs expire
 //   node server/image-thumbnails.ts add <id>   stores the JPEG that comes in standard input
 import { buffer } from "node:stream/consumers";
 import { scaledSize, THUMBNAIL_MAX_BYTES, THUMBNAIL_SIDE } from "../shared/images.ts";
@@ -12,16 +13,20 @@ import { matchesMagic } from "./validation.ts";
 /** `longSide` is the size to scale it to. */
 export type MissingThumbnail = { id: number; url: string; longSide: number };
 
-function missing(): MissingThumbnail[] {
+const BATCH = 25;
+
+function missing(after: number): MissingThumbnail[] {
   const rows = all<ImageRow>(
-    db.prepare("SELECT * FROM images WHERE ready = 1 AND deleted_at IS NULL AND thumb_key IS NULL ORDER BY id"),
+    db.prepare("SELECT * FROM images WHERE ready = 1 AND deleted_at IS NULL AND thumb_key IS NULL AND id > ? ORDER BY id"),
+    after,
   );
-  return rows.flatMap((row) => {
+  const large = rows.flatMap((row) => {
     const { width, height } = scaledSize(row.width, row.height, THUMBNAIL_SIDE);
     // Dev has rows copied from prod, whose pictures it doesn't have.
     if (width >= row.width || !row.storage_key.startsWith(STORAGE_PREFIX)) return [];
-    return [{ id: row.id, url: readUrl(row.storage_key), longSide: Math.max(width, height) }];
+    return [{ row, longSide: Math.max(width, height) }];
   });
+  return large.slice(0, BATCH).map(({ row, longSide }) => ({ id: row.id, url: readUrl(row.storage_key), longSide }));
 }
 
 async function add(id: number, body: Buffer): Promise<void> {
@@ -45,6 +50,6 @@ async function add(id: number, body: Buffer): Promise<void> {
 }
 
 const [command, id] = process.argv.slice(2);
-if (command === "list") process.stdout.write(JSON.stringify(missing()));
+if (command === "list") process.stdout.write(JSON.stringify(missing(Number(id ?? 0))));
 else if (command === "add" && Number(id) > 0) await add(Number(id), await buffer(process.stdin));
-else throw new Error("Usage: image-thumbnails.ts list | add <id>");
+else throw new Error("Usage: image-thumbnails.ts list [id] | add <id>");

@@ -1337,8 +1337,8 @@ public final class AppStore {
       reloadLinks()
     case .imagesChanged:
       reloadImages()
-    case let .imageBoard(positions):
-      boardChanged(positions)
+    case let .imageBoard(projectId, positions):
+      boardChanged(positions, in: projectId)
     case let .noteCommentsChanged(noteId):
       if noteComments[noteId] != nil || noteCommentsFailed.contains(noteId) { Task { await loadNoteComments(noteId) } }
     case let .views(views):

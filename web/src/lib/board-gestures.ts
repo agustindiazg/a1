@@ -22,6 +22,8 @@ export type BoardActions = {
   lift(imageId: number, at: Point): void;
   drag(to: Point): void;
   drop(): void;
+  /** The system took the pointer away: the image goes back. */
+  letGo(): void;
   marquee(from: Point, to: Point, adding: boolean): void;
   marqueeEnd(): void;
   open(imageId: number): void;
@@ -43,6 +45,7 @@ const DOUBLE_CLICK_MS = 400;
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const middle = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+const pinchBetween = (a: Point, b: Point): Gesture => ({ kind: "pinch", distance: distance(a, b), middle: middle(a, b) });
 
 export class BoardGestures {
   private readonly pointers = new Map<number, Point>();
@@ -60,7 +63,7 @@ export class BoardGestures {
     const [first, second] = [...this.pointers.values()];
     if (first && second) {
       this.settle();
-      this.gesture = { kind: "pinch", distance: distance(first, second), middle: middle(first, second) };
+      this.gesture = pinchBetween(first, second);
       return;
     }
     this.gesture = down.grabbing ? { kind: "pan", last: down.at } : { kind: "waiting", down };
@@ -86,14 +89,14 @@ export class BoardGestures {
   up(id: number, { cancelled, time }: { cancelled: boolean; time: number }): void {
     if (!this.pointers.delete(id)) return;
     const { gesture } = this;
-    const [left] = this.pointers.values();
+    const [left, other] = this.pointers.values();
     if (gesture.kind === "pinch" && left) {
-      this.gesture = { kind: "pan", last: left };
+      this.gesture = other ? pinchBetween(left, other) : { kind: "pan", last: left };
       return;
     }
     if (left) return;
     if (gesture.kind === "waiting" && !cancelled) this.tap(gesture.down, time);
-    this.settle();
+    this.settle(cancelled);
   }
 
   /** It moved enough to be more than a tap. */
@@ -150,8 +153,8 @@ export class BoardGestures {
     return again;
   }
 
-  private settle(): void {
-    if (this.gesture.kind === "drag") this.actions?.drop();
+  private settle(cancelled = false): void {
+    if (this.gesture.kind === "drag") this.actions?.[cancelled ? "letGo" : "drop"]();
     if (this.gesture.kind === "marquee") this.actions?.marqueeEnd();
     this.gesture = { kind: "idle" };
   }

@@ -455,7 +455,7 @@ public enum ServerEvent: Sendable {
   /// Images you can see changed (saved, edited, moved, deleted): reload them.
   case imagesChanged
   /// Images moved on a Canvas you see.
-  case imageBoard([BoardPosition])
+  case imageBoard(projectId: ProjectID?, positions: [BoardPosition])
   /// A note's comments changed (no text: reload them if the note is open).
   case noteCommentsChanged(noteId: NoteID)
   /// Your custom views changed (all of them, in order).
@@ -521,7 +521,8 @@ public enum ServerEvent: Sendable {
     case "images-changed":
       return .imagesChanged
     case "image-board":
-      return .imageBoard(try d.decode(BoardChange.self, from: data).positions)
+      let change = try d.decode(BoardChange.self, from: data)
+      return .imageBoard(projectId: change.projectId, positions: change.positions)
     case "note-comments-changed":
       struct P: Decodable { var noteId: NoteID }
       return .noteCommentsChanged(noteId: try d.decode(P.self, from: data).noteId)

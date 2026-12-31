@@ -568,8 +568,8 @@ function projectIdOfEvent<K extends ServerEventName>(type: K, data: ServerEvents
   if (type === "project-seen") return (data as ServerEvents["project-seen"]).projectId;
   if (type === "reminder") return (data as ServerEvents["reminder"]).projectId;
   if (type === "note") return (data as ServerEvents["note"]).note.projectId;
-  // Both carry { noteId, projectId }.
-  if (type === "note-removed" || type === "note-comments-changed") return (data as ServerEvents["note-removed"]).projectId;
+  // They all carry a projectId, null for private ones.
+  if (type === "note-removed" || type === "note-comments-changed" || type === "image-board") return (data as { projectId: number | null }).projectId;
   return null;
 }
 
@@ -577,8 +577,8 @@ function eventAllowedForStream(s: { allowedProjectIds: ReadonlySet<number> | nul
   if (type === "views") return s.tokenId === null;
   if (!s.allowedProjectIds) return true;
   if (type === "projects-order") return false;
-  // Private notes belong to no project, so a token restricted to some projects never sees them.
-  if ((type === "note" || type === "note-removed" || type === "note-comments-changed") && projectId === null) return false;
+  // Private notes and images belong to no project, so a token restricted to some projects never sees them.
+  if ((type === "note" || type === "note-removed" || type === "note-comments-changed" || type === "image-board") && projectId === null) return false;
   if (projectId !== null) return s.allowedProjectIds.has(projectId);
   return true;
 }

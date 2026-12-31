@@ -17,7 +17,7 @@ import {
   type TaskPriority,
   type TokenScope,
 } from "../shared/types.ts";
-import { BOARD_LIMIT, BOARD_MOVE_MAX, BOARD_WIDTH, IMAGE_CAPTION_MAX, type BoardPosition } from "../shared/images.ts";
+import { BOARD_LAYER_MAX, BOARD_LIMIT, BOARD_MOVE_MAX, BOARD_WIDTH, IMAGE_CAPTION_MAX, type BoardPosition } from "../shared/images.ts";
 import { isRecord } from "../shared/decode.ts";
 import { TAG_COLORS, TAG_LIMIT, TAG_MAX_LENGTH, type TagColor } from "../shared/tags.ts";
 
@@ -855,7 +855,7 @@ const CANVAS_IMAGES_SCHEMA = {
       id: { type: "integer", minimum: 1 },
       x: { type: "number", minimum: -BOARD_LIMIT, maximum: BOARD_LIMIT },
       y: { type: "number", minimum: -BOARD_LIMIT, maximum: BOARD_LIMIT },
-      z: { type: "integer", minimum: 1, description: "Which one is above where they overlap. Left out, it goes on top." },
+      z: { type: "integer", minimum: 1, maximum: BOARD_LAYER_MAX, description: "Which one is above where they overlap. Left out, it goes on top." },
     },
     required: ["id", "x", "y"],
     additionalProperties: false,

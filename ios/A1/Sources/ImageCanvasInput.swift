@@ -55,11 +55,12 @@ extension CanvasInput: UIViewRepresentable {
 
     /// Goes where the model says, unless a finger is moving it.
     func follow(_ camera: BoardCamera) {
-      guard bounds.width > 0, !isTracking, !isDecelerating, !isZooming else { return }
+      guard bounds.width > 0, !isTracking, !isZooming, !isDecelerating || camera != agreed else { return }
       let all = model.bounds
       guard !all.isNull, camera != agreed || all != around || bounds.size != laidOut else { return }
       following = true
       defer { following = false }
+      if isDecelerating { setContentOffset(contentOffset, animated: false) } // or it would go on from there
       (agreed, around, laidOut) = (camera, all, bounds.size)
       zoomScale = 1
       board.frame = CGRect(origin: .zero, size: around.size)
@@ -159,6 +160,7 @@ extension CanvasInput: NSViewRepresentable {
         guard hypot(at.x - start.x, at.y - start.y) > Self.slop else { return }
         if let under {
           drag = .image
+          if !model.selected.contains(under) { model.select(under, adding: adds(event)) }
           model.take(under, at: start)
         } else {
           drag = .marquee
@@ -180,7 +182,7 @@ extension CanvasInput: NSViewRepresentable {
     override func scrollWheel(with event: NSEvent) {
       let step = event.hasPreciseScrollingDeltas ? 1.0 : 16
       if event.modifierFlags.contains(.command) {
-        model.move(to: model.camera.zoomed(by: exp(event.scrollingDeltaY * step * 0.01), at: point(event)))
+        model.move(to: model.camera.zoomed(by: exp(max(-40, min(40, event.scrollingDeltaY * step)) * 0.01), at: point(event)))
       } else {
         model.pan(by: CGSize(width: event.scrollingDeltaX * step, height: event.scrollingDeltaY * step))
       }

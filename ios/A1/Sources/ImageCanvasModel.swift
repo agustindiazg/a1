@@ -47,6 +47,8 @@ enum ImagesMode: String, CaseIterable {
   @ObservationIgnored private var hand = CGPoint.zero
   @ObservationIgnored private var edgeScroll: Task<Void, Never>?
   @ObservationIgnored private var selectedBefore: Set<ImageID> = []
+  /// The ones a search found, or nil without one.
+  @ObservationIgnored var matches: Set<ImageID>?
   @ObservationIgnored var onOpen: (ImageID) -> Void = { _ in }
 
   init(place: ProjectID?) { self.place = place }
@@ -98,11 +100,20 @@ enum ImagesMode: String, CaseIterable {
   private func loadAround() {
     guard screen.width > 0 else { return }
     let near = camera.onBoard(CGRect(origin: .zero, size: screen).insetBy(dx: -screen.width * Self.ahead, dy: -screen.height * Self.ahead))
-    // A picture 250 points wide, on a screen of up to 3 pixels per point.
-    let size = camera.zoom > 0.5 ? 800.0 : 400
     var next: [ImageID: Double] = [:]
-    for image in images where held[image.id] != nil || image.boardBox.intersects(near) { next[image.id] = size }
+    for image in images where held[image.id] != nil || image.boardBox.intersects(near) { next[image.id] = pixels(image) }
     if next != detail { detail = next }
+  }
+
+  /// Enough for its long side on screen. In steps, so a pinch doesn't load it again all the time.
+  private func pixels(_ image: SavedImage) -> Double {
+    #if os(macOS)
+    let scale = 2.0
+    #else
+    let scale = 3.0
+    #endif
+    let side = max(image.boardBox.width, image.boardBox.height) * camera.zoom * scale
+    return [100, 200, 400, 800].first { $0 >= side } ?? 1600
   }
 
   func image(at point: CGPoint) -> SavedImage? {
@@ -200,15 +211,15 @@ enum ImagesMode: String, CaseIterable {
     guard let store, !from.isEmpty, x != 0 || y != 0 else { return }
     // From the lowest to the highest, so they keep the order they had among them.
     let moves = from.sorted { $0.z < $1.z }.map { BoardMove(id: $0.id, x: $0.x.rounded() + x, y: $0.y.rounded() + y) }
-    record(from, store.moveOnBoard(place, moves))
+    record(store.moveOnBoard(place, moves))
   }
 
-  private func record(_ before: [BoardPosition], _ request: Task<[BoardPosition]?, Never>, then done: @escaping () -> Void = {}) {
-    let step = history.record(before)
+  private func record(_ request: Task<BoardResult?, Never>, then done: @escaping (_ step: Int) -> Void = { _ in }) {
+    let step = history.record()
     Task {
-      let after = await request.value
-      history.answered(step, after)
-      if after != nil { done() }
+      let result = await request.value
+      history.answered(step, result)
+      if result?.positions.isEmpty == false { done(step) }
     }
   }
 
@@ -216,24 +227,30 @@ enum ImagesMode: String, CaseIterable {
   func tidy() {
     guard let store, !images.isEmpty else { return }
     let some = selected.count > 1 ? selected : nil
-    let before = images.filter { some?.contains($0.id) ?? true }.map(\.position)
-    record(before, store.tidyBoard(place, only: some.map(Array.init))) { [weak self] in
+    record(store.tidyBoard(place, only: some.map(Array.init))) { [weak self] step in
       guard let self else { return }
       if some == nil {
         self.show(store.images(in: self.place))
         self.seeAll()
       }
       let shared = self.place.flatMap { store.projects[$0] }.map { $0.members.count > 1 } ?? false
-      if shared { self.nav?.show("Quedó ordenado para todo el proyecto", actionTitle: "Deshacer") { self.undo() } }
+      if shared { self.nav?.show("Quedó ordenado para todo el proyecto", actionTitle: "Deshacer") { self.undo(tidying: step) } }
     }
+  }
+
+  /// From the message, which may still be there after doing something else.
+  private func undo(tidying step: Int) {
+    if history.isLast(step) { undo() } else { nav?.show("Hiciste otros cambios después: deshacelos primero.") }
   }
 
   func undo() { apply(history.undo(images)) }
   func redo() { apply(history.redo(images)) }
 
-  private func apply(_ step: (moves: [BoardMove], skipped: Bool)?) {
-    guard let step, let store else { return }
-    if step.skipped { nav?.show("Algunas imágenes quedaron igual: se movieron después.") }
-    if !step.moves.isEmpty { store.moveOnBoard(place, step.moves) }
+  private func apply(_ travel: BoardHistory.Travel?) {
+    guard let travel, let store else { return }
+    if travel.skipped { nav?.show("Algunas imágenes quedaron igual: se movieron después.") }
+    guard !travel.moves.isEmpty else { return }
+    let request = store.moveOnBoard(place, travel.moves)
+    Task { if await request.value == nil { history.refused(travel.step) } }
   }
 }

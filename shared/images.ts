@@ -63,18 +63,22 @@ export type SavedImage = {
  * The Canvas: a board per project, the same for everyone in it, and one per person for their private images. Every
  * image is BOARD_WIDTH wide and as tall as boardSize says; x and y are its top left corner, and a higher z is above.
  *
- *   POST   /api/image-board/move     { projectId, images: { id, x, y, z? }[] } → BoardChange. Without z it goes on top.
+ *   POST   /api/image-board/move     { projectId, images: { id, x, y, z? }[] } → BoardResult. Without z it goes on top.
  *          All of them or none; 404 if one isn't there anymore.
- *   POST   /api/image-board/arrange  { projectId, imageIds? } → BoardChange. Lines up all of them, or only those.
+ *   POST   /api/image-board/arrange  { projectId, imageIds? } → BoardResult. Lines up all of them, or only those.
  *
- * Everyone who sees the board gets the same BoardChange as an `image-board` event. The server places new images.
+ * Everyone who sees the board gets the change as an `image-board` event. The server places new images.
  */
 export type BoardChange = { projectId: number | null; positions: BoardPosition[] };
+/** What move and arrange answer: also where those images were as the server changed them, to undo it. */
+export type BoardResult = BoardChange & { previous: BoardPosition[] };
 export type BoardPosition = { id: number; x: number; y: number; z: number };
 
 export const BOARD_WIDTH = 250;
 /** Positions go from -BOARD_LIMIT to BOARD_LIMIT. */
 export const BOARD_LIMIT = 1_000_000;
+/** The highest `z`: far from the numbers SQLite and JavaScript can't share. */
+export const BOARD_LAYER_MAX = 1_000_000_000_000;
 /** Images moved by one request. */
 export const BOARD_MOVE_MAX = 1000;
 

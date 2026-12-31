@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { startCamera, zoomAt, type Box, type Camera, type Point } from "./image-board.ts";
 
+/** The part of the page the board is on. */
+export type BoardStage = {
+  ref: RefObject<HTMLDivElement | null>;
+  /** It has its real size. */
+  ready: boolean;
+  /** What's free of it, above the bar with the buttons. */
+  room: () => { width: number; height: number };
+};
+
 /** Where each board was left, until the app closes. */
 const left = new Map<string, Camera>();
 const GLIDE_MS = 450;
@@ -15,7 +24,7 @@ const wheelBy = (event: WheelEvent): Point => {
 };
 
 /** What a board's screen shows, moved with the wheel or a trackpad too. `onMoved` runs after each of those. */
-export function useBoardCamera(stage: RefObject<HTMLDivElement | null>, { name, boxes, onMoved }: { name: string; boxes: readonly Box[]; onMoved: () => void }) {
+export function useBoardCamera({ ref: stage, ready, room }: BoardStage, { name, boxes, onMoved }: { name: string; boxes: readonly Box[]; onMoved: () => void }) {
   const [camera, setCamera] = useState<Camera>(() => left.get(name) ?? { x: 0, y: 0, zoom: 1 });
   const current = useRef(camera);
   const [gliding, setGliding] = useState(false);
@@ -33,10 +42,8 @@ export function useBoardCamera(stage: RefObject<HTMLDivElement | null>, { name, 
 
   const opening = useRef(boxes);
   useLayoutEffect(() => {
-    const element = stage.current;
-    if (!element || left.has(name)) return;
-    move(() => startCamera(opening.current, { width: element.clientWidth, height: element.clientHeight }));
-  }, [stage, name, move]);
+    if (ready && !left.has(name)) move(() => startCamera(opening.current, room()));
+  }, [ready, room, name, move]);
 
   const moved = useRef(onMoved);
   useEffect(() => { moved.current = onMoved; });

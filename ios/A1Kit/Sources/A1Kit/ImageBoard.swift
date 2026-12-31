@@ -35,95 +35,169 @@ struct BoardChange: Decodable, Sendable {
   var positions: [BoardPosition]
 }
 
+/// Where the server left the images of a request, and where they were for it, to undo it.
+public struct BoardResult: Decodable, Sendable {
+  public var positions: [BoardPosition]
+  public var previous: [BoardPosition]
+}
+
 extension APIClient {
-  func moveOnBoard(_ projectId: ProjectID?, _ images: [BoardMove]) async throws -> BoardChange {
+  func moveOnBoard(_ projectId: ProjectID?, _ images: [BoardMove]) async throws -> BoardResult {
     struct Body: Encodable { var projectId: ProjectID?; var images: [BoardMove] }
     return try await send("POST", "/api/image-board/move", body: Body(projectId: projectId, images: images))
   }
 
   /// All the board's images, or only some.
-  func arrangeBoard(_ projectId: ProjectID?, imageIds: [ImageID]?) async throws -> BoardChange {
+  func arrangeBoard(_ projectId: ProjectID?, imageIds: [ImageID]?) async throws -> BoardResult {
     struct Body: Encodable { var projectId: ProjectID?; var imageIds: [ImageID]? }
     return try await send("POST", "/api/image-board/arrange", body: Body(projectId: projectId, imageIds: imageIds))
   }
 }
 
-/// Which places are newer than the list being loaded, and which are on their way to the server.
+/// Where images are, ahead of the list from the server (web: `image-positions.ts`): moves made here show at once, and
+/// other people's arrive live.
 struct BoardMoves {
+  struct Place {
+    var position: BoardPosition
+    /// Whose board it's a place on: in another one it means nothing.
+    var projectId: ProjectID?
+    var since: Int
+  }
+
+  /// Moves of an image on their way. Until they're answered, what arrives live waits in `heard`.
+  private struct Flight {
+    var count = 1
+    var base: Place
+    var heard: [Place] = []
+  }
+
   /// Goes up with every change and every request, to tell which came first.
   private var clock = 0
-  private var since: [ImageID: Int] = [:]
-  private var sending: [ImageID: Int] = [:]
+  private var known: [ImageID: Place] = [:]
+  private var flights: [ImageID: Flight] = [:]
+  /// Another one after signing out: what was still waiting belonged to that account.
+  let session = UUID()
   /// One request at a time, so they arrive in order.
-  var last: Task<[BoardPosition]?, Never>?
+  var last: Task<BoardResult?, Never>?
 
   mutating func asked() -> Int { clock += 1; return clock }
 
-  mutating func changed(_ ids: some Sequence<ImageID>) {
-    clock += 1
-    for id in ids { since[id] = clock }
+  /// The place that's newer than what was asked for at `asked`.
+  func place(of id: ImageID, in projectId: ProjectID?, since asked: Int) -> BoardPlace? {
+    guard let place = known[id], place.projectId == projectId, place.since > asked || flights[id] != nil else { return nil }
+    return place.position.place
   }
 
-  mutating func started(_ ids: [ImageID]) { for id in ids { sending[id, default: 0] += 1 } }
+  /// A list replaces what was known before it was asked for.
+  mutating func listed(_ asked: Int) { known = known.filter { $1.since > asked || flights[$0] != nil } }
 
-  mutating func settled(_ ids: [ImageID]) {
-    for id in ids {
-      let left = (sending[id] ?? 1) - 1
-      sending[id] = left > 0 ? left : nil
+  private mutating func places(_ positions: [BoardPosition], _ projectId: ProjectID?) -> [Place] {
+    clock += 1
+    return positions.map { Place(position: $0, projectId: projectId, since: clock) }
+  }
+
+  mutating func show(_ positions: [BoardPosition], in projectId: ProjectID?) {
+    for place in places(positions, projectId) { known[place.position.id] = place }
+  }
+
+  mutating func arrived(_ positions: [BoardPosition], in projectId: ProjectID?) {
+    for place in places(positions, projectId) {
+      let id = place.position.id
+      if flights[id] == nil { known[id] = place } else { flights[id]?.heard.append(place) }
     }
   }
 
-  /// Until its move is answered, what arrives live is older than what you see.
-  func isSending(_ id: ImageID) -> Bool { sending[id] != nil }
+  mutating func takeOff(_ images: [SavedImage]) {
+    for image in images {
+      if flights[image.id] != nil {
+        flights[image.id]?.count += 1
+      } else {
+        flights[image.id] = Flight(base: known[image.id] ?? Place(position: image.position, projectId: image.projectId, since: 0))
+      }
+    }
+  }
 
-  /// The place on screen stays if it changed after `asked`.
-  func keeps(_ id: ImageID, since asked: Int) -> Bool { isSending(id) || (since[id] ?? 0) > asked }
+  /// `positions` is empty if the server refused: they go back to the last place heard, or the one before.
+  mutating func land(_ ids: [ImageID], _ positions: [BoardPosition], in projectId: ProjectID?) {
+    let answers = places(positions, projectId)
+    let answered = Dictionary(answers.map { ($0.position.id, $0) }) { $1 }
+    for id in ids {
+      guard var flight = flights[id] else { continue }
+      var place = flight.heard.last ?? flight.base
+      // Without its own event among them, what was heard came before it.
+      if let answer = answered[id], !flight.heard.contains(where: { $0.position == answer.position }) { place = answer }
+      flight.count -= 1
+      if flight.count > 0 {
+        if answered[id] != nil { (flight.base, flight.heard) = (place, []) }
+        flights[id] = flight
+      } else {
+        flights[id] = nil
+        known[id] = place
+      }
+    }
+    // Tidying also moves images this device hadn't heard of.
+    let sent = Set(ids)
+    for (id, place) in answered where !sent.contains(id) && flights[id] == nil { known[id] = place }
+  }
 }
 
 extension AppStore {
-  func show(_ positions: [BoardPosition]) {
-    let places = Dictionary(positions.map { ($0.id, $0.place) }) { $1 }
+  /// Puts images where `boardMoves` says they are.
+  private func placeImages(_ ids: some Sequence<ImageID>) {
     guard var changed = images else { return }
-    for i in changed.indices { if let place = places[changed[i].id] { changed[i].board = place } }
+    let ids = Set(ids)
+    for i in changed.indices where ids.contains(changed[i].id) {
+      if let place = boardMoves.place(of: changed[i].id, in: changed[i].projectId, since: -1) { changed[i].board = place }
+    }
     images = changed
-    boardMoves.changed(places.keys)
   }
 
   /// An `image-board` event.
-  func boardChanged(_ positions: [BoardPosition]) { show(positions.filter { !boardMoves.isSending($0.id) }) }
+  func boardChanged(_ positions: [BoardPosition], in projectId: ProjectID?) {
+    boardMoves.arrived(positions, in: projectId)
+    placeImages(positions.map(\.id))
+  }
 
   /// Moves images on the Canvas, at once. The task gives where the server left them, or nil if it refused: they go back.
   @discardableResult
-  public func moveOnBoard(_ projectId: ProjectID?, _ moves: [BoardMove]) -> Task<[BoardPosition]?, Never> {
+  public func moveOnBoard(_ projectId: ProjectID?, _ moves: [BoardMove]) -> Task<BoardResult?, Never> {
     let ids = Set(moves.map(\.id))
-    let before = images(in: projectId).filter { ids.contains($0.id) }.map(\.position)
-    let top = images(in: projectId).map(\.position.z).max() ?? 0
-    show(moves.enumerated().map { i, move in BoardPosition(id: move.id, x: move.x, y: move.y, z: move.z ?? top + Double(i) + 1) })
-    return sendBoard(before) { [api] in try await api.moveOnBoard(projectId, moves) }
+    let board = images(in: projectId)
+    let top = board.map(\.position.z).max() ?? 0
+    let moving = board.filter { ids.contains($0.id) }
+    boardMoves.takeOff(moving)
+    boardMoves.show(
+      moves.enumerated().map { i, move in BoardPosition(id: move.id, x: move.x, y: move.y, z: move.z ?? top + Double(i) + 1) }, in: projectId)
+    placeImages(ids)
+    return sendBoard(projectId, moving.map(\.id)) { [api] in try await api.moveOnBoard(projectId, moves) }
   }
 
   /// Lines up everything on a board (for everyone who sees it), or only some images.
   @discardableResult
-  public func tidyBoard(_ projectId: ProjectID?, only ids: [ImageID]? = nil) -> Task<[BoardPosition]?, Never> {
-    sendBoard([]) { [api] in try await api.arrangeBoard(projectId, imageIds: ids) }
+  public func tidyBoard(_ projectId: ProjectID?, only ids: [ImageID]? = nil) -> Task<BoardResult?, Never> {
+    let moving = images(in: projectId).filter { ids?.contains($0.id) ?? true }
+    boardMoves.takeOff(moving)
+    return sendBoard(projectId, moving.map(\.id)) { [api] in try await api.arrangeBoard(projectId, imageIds: ids) }
   }
 
   private func sendBoard(
-    _ before: [BoardPosition], _ request: @escaping @Sendable () async throws -> BoardChange
-  ) -> Task<[BoardPosition]?, Never> {
-    let ids = before.map(\.id)
-    let previous = boardMoves.last
-    boardMoves.started(ids)
-    let task = Task { () -> [BoardPosition]? in
+    _ projectId: ProjectID?, _ ids: [ImageID], _ request: @escaping @Sendable () async throws -> BoardResult
+  ) -> Task<BoardResult?, Never> {
+    let (session, previous) = (boardMoves.session, boardMoves.last)
+    let nothing = BoardResult(positions: [], previous: [])
+    let task = Task { () -> BoardResult? in
       _ = await previous?.value
+      guard boardMoves.session == session else { return nothing }
       do {
-        let positions = try await request().positions
-        boardMoves.settled(ids)
-        boardChanged(positions)
-        return positions
+        let result = try await request()
+        guard boardMoves.session == session else { return nothing }
+        boardMoves.land(ids, result.positions, in: projectId)
+        placeImages(ids + result.positions.map(\.id))
+        return result
       } catch {
-        boardMoves.settled(ids)
-        boardChanged(before)
+        guard boardMoves.session == session else { return nothing }
+        boardMoves.land(ids, [], in: projectId)
+        placeImages(ids)
         reloadImages() // it may be gone, or moved by someone else
         fail(error)
         return nil
@@ -197,9 +271,17 @@ public struct BoardCamera: Equatable, Sendable {
 public struct BoardHistory: Sendable {
   struct Step: Sendable {
     let id: Int
-    let before: [BoardPosition]
     /// Nil until the server answers.
-    var after: [BoardPosition]?
+    var moved: BoardResult?
+  }
+
+  /// Going back on a step, or doing it again.
+  public struct Travel: Sendable {
+    /// Leaves out images that somebody moved since.
+    public let moves: [BoardMove]
+    /// There were some.
+    public let skipped: Bool
+    public let step: Int
   }
 
   private var done: [Step] = []
@@ -208,44 +290,54 @@ public struct BoardHistory: Sendable {
 
   public init() {}
 
-  public var canUndo: Bool { done.last?.after != nil }
+  public var canUndo: Bool { done.last?.moved != nil }
   public var canRedo: Bool { !undone.isEmpty }
 
   /// Kept from now, in the order things were done. Pass what it returns to `answered`.
-  public mutating func record(_ before: [BoardPosition]) -> Int {
+  public mutating func record() -> Int {
     next += 1
-    done.append(Step(id: next, before: before))
+    done.append(Step(id: next))
     undone = []
     return next
   }
 
-  /// Nil: the server refused it, so there's nothing to go back on.
-  public mutating func answered(_ step: Int, _ after: [BoardPosition]?) {
+  /// Without a result, or with an empty one, nothing moved: there's nothing to go back on.
+  public mutating func answered(_ step: Int, _ result: BoardResult?) {
     guard let i = done.firstIndex(where: { $0.id == step }) else { return }
-    if let after { done[i].after = after } else { done.remove(at: i) }
+    if let result, !result.positions.isEmpty { done[i].moved = result } else { done.remove(at: i) }
   }
 
-  /// `moves` leaves out images that somebody moved since; `skipped` says there were some.
-  public mutating func undo(_ images: [SavedImage]) -> (moves: [BoardMove], skipped: Bool)? {
-    guard let step = done.last, let after = step.after else { return nil }
+  public func isLast(_ step: Int) -> Bool { done.last?.id == step }
+
+  public mutating func undo(_ images: [SavedImage]) -> Travel? {
+    guard let step = done.last, let moved = step.moved else { return nil }
     done.removeLast()
     undone.append(step)
-    return Self.moves(from: after, to: step.before, images)
+    return Self.travel(step.id, from: moved.positions, to: moved.previous, images)
   }
 
-  public mutating func redo(_ images: [SavedImage]) -> (moves: [BoardMove], skipped: Bool)? {
-    guard let step = undone.popLast(), let after = step.after else { return nil }
+  public mutating func redo(_ images: [SavedImage]) -> Travel? {
+    guard let step = undone.popLast(), let moved = step.moved else { return nil }
     done.append(step)
-    return Self.moves(from: step.before, to: after, images)
+    return Self.travel(step.id, from: moved.previous, to: moved.positions, images)
   }
 
-  private static func moves(from: [BoardPosition], to: [BoardPosition], _ images: [SavedImage]) -> (moves: [BoardMove], skipped: Bool) {
-    let now = Dictionary(uniqueKeysWithValues: images.map { ($0.id, $0.position) })
+  /// The server didn't take an undo or a redo: it can be tried again.
+  public mutating func refused(_ step: Int) {
+    if let i = undone.firstIndex(where: { $0.id == step }) {
+      done.append(undone.remove(at: i))
+    } else if let i = done.firstIndex(where: { $0.id == step }) {
+      undone.append(done.remove(at: i))
+    }
+  }
+
+  private static func travel(_ step: Int, from: [BoardPosition], to: [BoardPosition], _ images: [SavedImage]) -> Travel {
+    let now = Dictionary(images.map { ($0.id, $0.position) }) { $1 }
     let left = Dictionary(from.map { ($0.id, $0) }) { $1 }
     let moves = to.filter { position in
       guard let now = now[position.id], let left = left[position.id] else { return false }
       return now.x == left.x && now.y == left.y
     }
-    return (moves.map { BoardMove(id: $0.id, x: $0.x, y: $0.y, z: $0.z) }, moves.count < to.count)
+    return Travel(moves: moves.map { BoardMove(id: $0.id, x: $0.x, y: $0.y, z: $0.z) }, skipped: moves.count < to.count, step: step)
   }
 }

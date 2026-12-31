@@ -4,7 +4,7 @@ import { t, type I18nKey } from "./i18n.ts";
 import { undoable, type BoardStep } from "./image-board.ts";
 import { moveImages, tidyImages } from "./image-positions.ts";
 import { actions, getState } from "./store.ts";
-import type { BoardPosition, SavedImage } from "../../../shared/images.ts";
+import type { BoardPosition, BoardResult, SavedImage } from "../../../shared/images.ts";
 
 type History = { done: BoardStep[]; undone: BoardStep[] };
 
@@ -20,17 +20,20 @@ function failed(key: I18nKey) {
 export function useBoardEditing(projectId: number | null, images: readonly SavedImage[]) {
   const [history, setHistory] = useState<History>({ done: [], undone: [] });
 
-  async function record(before: BoardPosition[], request: Promise<BoardPosition[] | null>) {
-    // Kept from now, in the order things were done; what it left comes with the answer.
-    const step: BoardStep = { before, after: [] };
+  const top = Math.max(0, ...images.map((image) => image.board.z));
+
+  async function record(request: Promise<BoardResult | null>) {
+    // Kept from now, in the order things were done; where images were and are comes with the answer.
+    const step: BoardStep = { before: [], after: [] };
     setHistory(({ done }) => ({ done: [...done, step], undone: [] }));
-    const after = await request;
-    if (after === null) failed("canvas.moveError");
+    const result = await request;
+    if (result === null) failed("canvas.moveError");
+    const { positions: after, previous: before } = result ?? { positions: [], previous: [] };
     setHistory((old) => ({
       ...old,
-      done: old.done.flatMap((other) => other !== step ? [other] : after === null ? [] : [Object.assign(step, { after })]),
+      done: old.done.flatMap((other) => other !== step ? [other] : after.length === 0 ? [] : [Object.assign(step, { before, after })]),
     }));
-    return after !== null;
+    return after.length > 0;
   }
 
   function moveBy(ids: ReadonlySet<number>, by: { x: number; y: number }) {
@@ -39,13 +42,13 @@ export function useBoardEditing(projectId: number | null, images: readonly Saved
     if (before.length === 0 || (x === 0 && y === 0)) return;
     // From the lowest to the highest, so they keep the order they had among them.
     const moves = before.toSorted((a, b) => a.z - b.z).map((position) => ({ id: position.id, x: position.x + x, y: position.y + y }));
-    void record(before, moveImages(projectId, moves));
+    void record(moveImages(projectId, moves, top));
   }
 
   /** All of them, or only `ids`. */
   async function tidy(ids: ReadonlySet<number> | null) {
-    const before = positionsOf(images, ids ?? new Set(images.map((image) => image.id)));
-    const tidied = await record(before, tidyImages(projectId, ids && [...ids]));
+    if (images.length === 0) return false;
+    const tidied = await record(tidyImages(projectId, ids ? [...ids] : images.map((image) => image.id), ids === null));
     const others = projectId !== null && (getState().projects.get(projectId)?.members.length ?? 0) > 1;
     if (tidied && others) toast.info(t("canvas.tidied"));
     return tidied;
@@ -60,12 +63,19 @@ export function useBoardEditing(projectId: number | null, images: readonly Saved
       ? { done: done.slice(0, -1), undone: [...undone, step] }
       : { done: [...done, step], undone: undone.slice(0, -1) });
     if (moves.length < target.length) toast.info(t("canvas.movedByOthers"));
-    if (moves.length > 0 && (await moveImages(projectId, moves)) === null) failed("canvas.moveError");
+    if (moves.length === 0 || (await moveImages(projectId, moves, top)) !== null) return;
+    failed("canvas.moveError");
+    // Not done: it can be tried again.
+    setHistory(({ done, undone }) => {
+      const others = { done: done.filter((other) => other !== step), undone: undone.filter((other) => other !== step) };
+      return { ...others, [from]: [...others[from], step] };
+    });
   }
 
   return {
     moveBy, tidy,
-    canUndo: history.done.length > 0,
+    // The last one can be, once it's answered.
+    canUndo: Boolean(history.done.at(-1)?.after.length),
     canRedo: history.undone.length > 0,
     undo: () => void travel("done"),
     redo: () => void travel("undone"),

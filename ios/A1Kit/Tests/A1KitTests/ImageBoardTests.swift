@@ -10,13 +10,16 @@ private func image(_ id: ImageID, x: Double, y: Double = 0, z: Double = 1) throw
   return try JSONDecoder().decode(SavedImage.self, from: Data(json.utf8))
 }
 
+private func at(_ id: ImageID, _ x: Double) -> BoardPosition { BoardPosition(id: id, x: x, y: 0, z: 1) }
+
 @Suite struct ImageBoardTests {
   @Test func decodesTheLiveEvent() throws {
     let data = Data(#"{"projectId":1,"positions":[{"id":7,"x":-10,"y":20,"z":3}]}"#.utf8)
-    guard case let .imageBoard(positions)? = try ServerEvent.decode(name: "image-board", data: data) else {
+    guard case let .imageBoard(projectId, positions)? = try ServerEvent.decode(name: "image-board", data: data) else {
       Issue.record("image-board wasn't decoded")
       return
     }
+    #expect(projectId == 1)
     #expect(positions == [BoardPosition(id: 7, x: -10, y: 20, z: 3)])
   }
 
@@ -46,10 +49,10 @@ private func image(_ id: ImageID, x: Double, y: Double = 0, z: Double = 1) throw
   @Test func undoLeavesAloneWhatSomeoneMovedSince() throws {
     var history = BoardHistory()
     let before = [try image(1, x: 0), try image(2, x: 300)]
-    let step = history.record(before.map(\.position))
+    let step = history.record()
     #expect(!history.canUndo) // not answered yet
     let after = [try image(1, x: 50, z: 2), try image(2, x: 350, z: 3)]
-    history.answered(step, after.map(\.position))
+    history.answered(step, BoardResult(positions: after.map(\.position), previous: before.map(\.position)))
     let someoneMoved = [after[0], try image(2, x: 900)]
     let undoing = history.undo(someoneMoved)
     let undone = try #require(undoing)
@@ -60,25 +63,59 @@ private func image(_ id: ImageID, x: Double, y: Double = 0, z: Double = 1) throw
     let redone = try #require(redoing)
     #expect(redone.moves.map(\.x) == [50, 350])
     #expect(!redone.skipped)
+
+    // The server didn't take it: it can be done again.
+    history.refused(redone.step)
+    #expect(history.canRedo && !history.canUndo)
   }
 
   @Test func aRefusedMoveIsNotUndone() {
     var history = BoardHistory()
-    let step = history.record([])
+    let step = history.record()
     history.answered(step, nil)
     #expect(!history.canUndo)
   }
 
-  @Test func aLoadedListDoesNotUndoANewerMove() {
+  @Test func aLoadedListDoesNotUndoANewerMove() throws {
     var moves = BoardMoves()
-    moves.changed([1])
+    moves.arrived([at(1, 10)], in: 1)
     let asked = moves.asked()
-    #expect(!moves.keeps(1, since: asked))
-    moves.changed([2])
-    #expect(moves.keeps(2, since: asked))
-    moves.started([1])
-    #expect(moves.keeps(1, since: moves.asked()))
-    moves.settled([1])
-    #expect(!moves.isSending(1))
+    #expect(moves.place(of: 1, in: 1, since: asked) == nil)
+    moves.arrived([at(2, 20)], in: 1)
+    #expect(moves.place(of: 2, in: 1, since: asked)?.x == 20)
+    #expect(moves.place(of: 2, in: nil, since: asked) == nil) // it moved to another board
+    moves.takeOff([try image(1, x: 10)])
+    #expect(moves.place(of: 1, in: 1, since: moves.asked())?.x == 10)
+  }
+
+  @Test func whatOthersDidAfterAMoveWins() throws {
+    var moves = BoardMoves()
+    moves.takeOff([try image(1, x: 0)])
+    moves.show([at(1, 100)], in: 1)
+    for x in [5.0, 100, 300] { moves.arrived([at(1, x)], in: 1) } // the second is this move's own
+    #expect(moves.place(of: 1, in: 1, since: -1)?.x == 100)
+    moves.land([1], [at(1, 100)], in: 1)
+    #expect(moves.place(of: 1, in: 1, since: -1)?.x == 300)
+  }
+
+  @Test func aRefusedMoveGoesBackToTheLastPlaceHeard() throws {
+    var moves = BoardMoves()
+    moves.takeOff([try image(1, x: 10), try image(2, x: 20)])
+    moves.show([at(1, 100), at(2, 100)], in: 1)
+    moves.arrived([at(2, 30)], in: 1)
+    moves.land([1, 2], [], in: 1)
+    #expect(moves.place(of: 1, in: 1, since: -1)?.x == 10)
+    #expect(moves.place(of: 2, in: 1, since: -1)?.x == 30)
+  }
+
+  @Test func tidyingDoesNotTakeBackAMoveMadeMeanwhile() throws {
+    var moves = BoardMoves()
+    moves.takeOff([try image(1, x: 0), try image(2, x: 0)]) // tidying
+    moves.takeOff([try image(1, x: 0)])
+    moves.show([at(1, 100)], in: 1)
+    moves.land([1, 2], [at(1, 7), at(2, 7), at(3, 7)], in: 1)
+    #expect([1, 2, 3].map { moves.place(of: $0, in: 1, since: -1)?.x } == [100, 7, 7])
+    moves.land([1], [], in: 1)
+    #expect(moves.place(of: 1, in: 1, since: -1)?.x == 7)
   }
 }

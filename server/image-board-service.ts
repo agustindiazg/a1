@@ -1,6 +1,6 @@
 // Moving and tidying the images of a Canvas, for HTTP and MCP.
 import { isRecord } from "../shared/decode.ts";
-import { BOARD_LIMIT, BOARD_MOVE_MAX, type BoardChange, type BoardPosition } from "../shared/images.ts";
+import { BOARD_LAYER_MAX, BOARD_LIMIT, BOARD_MOVE_MAX, type BoardChange, type BoardPosition, type BoardResult } from "../shared/images.ts";
 import { tx } from "./db.ts";
 import { HttpError } from "./http.ts";
 import { boardRows, cornerOf, inColumns, putOnBoard, topOf, type BoardRow } from "./image-board.ts";
@@ -24,7 +24,9 @@ function parseId(value: unknown): number {
 
 function parseLayer(value: unknown): number | null {
   if (value === undefined || value === null) return null;
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) throw new HttpError(400, "z must be a positive integer");
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > BOARD_LAYER_MAX) {
+    throw new HttpError(400, `z must be an integer from 1 to ${BOARD_LAYER_MAX}`);
+  }
   return value;
 }
 
@@ -47,9 +49,6 @@ const positionOf = (row: BoardRow): BoardPosition => ({ id: row.id, x: row.board
 
 type SendTo = (userIds: number[], event: "image-board", data: BoardChange) => void;
 
-/** What changed, and where those images were, to undo it. */
-export type BoardResult = BoardChange & { previous: BoardPosition[] };
-
 export class ImageBoardService {
   private readonly sendTo: SendTo;
   constructor(sendTo: SendTo) {
@@ -62,7 +61,7 @@ export class ImageBoardService {
     return this.change(actor, projectId, (rows, place) => {
       const byId = new Map(rows.map((row) => [row.id, row]));
       if (!moves.every((move) => byId.has(move.id))) throw new HttpError(404, "Image not found");
-      let top = topOf(place);
+      let top = Math.min(topOf(place), BOARD_LAYER_MAX - moves.length);
       return moves.map(({ z, ...move }) => ({ ...move, z: z ?? ++top }));
     });
   }

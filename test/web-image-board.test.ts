@@ -51,7 +51,7 @@ function recorder() {
   const calls: string[] = [];
   const log = (name: string) => (...args: unknown[]) => void calls.push([name, ...args.map((arg) => JSON.stringify(arg))].join(" "));
   const actions: BoardActions = {
-    pan: log("pan"), zoom: log("zoom"), lift: log("lift"), drag: log("drag"), drop: log("drop"),
+    pan: log("pan"), zoom: log("zoom"), lift: log("lift"), drag: log("drag"), drop: log("drop"), letGo: log("letGo"),
     marquee: log("marquee"), marqueeEnd: log("marqueeEnd"), open: log("open"), select: log("select"),
   };
   const gestures = new BoardGestures();
@@ -113,4 +113,22 @@ test("two fingers zoom, and the one that stays goes on moving around", () => {
   gestures.move(2, { x: 210, y: 0 });
   up(0, 2);
   assert.deepEqual(taken(), ['pan {"x":10,"y":0}'], "and it isn't a tap");
+});
+
+test("a third finger that leaves doesn't make the board jump", () => {
+  const { gestures, down, up, taken } = recorder();
+  down({ touch: true });
+  down({ id: 2, touch: true, at: { x: 100, y: 0 } });
+  down({ id: 3, touch: true, at: { x: 100, y: 500 } });
+  up(0, 1);
+  gestures.move(2, { x: 100, y: 10 });
+  assert.deepEqual(taken(), ['pan {"x":0,"y":5}', 'zoom 0.98 {"x":100,"y":255}']);
+});
+
+test("an image goes back if the system takes the pointer away", () => {
+  const { gestures, down, taken } = recorder();
+  down({ imageId: 7 });
+  gestures.move(1, { x: 30, y: 0 });
+  gestures.up(1, { cancelled: true, time: 0 });
+  assert.deepEqual(taken(), ['lift 7 {"x":0,"y":0}', 'drag {"x":30,"y":0}', "letGo"]);
 });

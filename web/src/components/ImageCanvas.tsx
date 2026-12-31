@@ -1,14 +1,18 @@
-import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { LayoutGridIcon, MaximizeIcon, Redo2Icon, Undo2Icon } from "lucide-react";
 import { t, useLocale } from "@/lib/i18n";
 import { boxOf, fitCamera, revealCamera, type Camera, type Point } from "@/lib/image-board";
 import { imageThumbnailUrl } from "@/lib/images";
 import { useBoardEditing } from "@/lib/use-board-editing";
+import type { BoardStage } from "@/lib/use-board-camera";
 import { useBoardPointers } from "@/lib/use-board-pointers";
 import { cn } from "@/lib/utils";
 import type { SavedImage } from "../../../shared/images.ts";
 
 type TileProps = { image: SavedImage; dx: number; dy: number; selected: boolean; dimmed: boolean; onOpen: (id: number) => void; onFocus: (id: number) => void };
+
+/** Puts what's being dragged above everything, in the order it had. */
+const LIFTED = 1_000_000_000;
 
 const Tile = memo(function Tile({ image, dx, dy, selected, dimmed, onOpen, onFocus }: TileProps) {
   const locale = useLocale();
@@ -25,7 +29,7 @@ const Tile = memo(function Tile({ image, dx, dy, selected, dimmed, onOpen, onFoc
         lifted ? "cursor-grabbing" : "transition-[translate,opacity] duration-300 motion-reduce:transition-none",
         dimmed && "opacity-15",
       )}
-      style={{ width, height, translate: `${x + dx}px ${y + dy}px`, zIndex: image.board.z }}
+      style={{ width, height, translate: `${x + dx}px ${y + dy}px`, zIndex: image.board.z + (lifted ? LIFTED : 0) }}
     >
       <span
         data-flight
@@ -67,15 +71,16 @@ function Dock({ zoom, canUndo, canRedo, onUndo, onRedo, onTidy, onFit }: DockPro
 }
 
 /** From where the stage starts to the bottom of the page, under the phone's dock too. */
-function useStageHeight(stage: RefObject<HTMLDivElement | null>) {
-  const [size, setSize] = useState({ height: 420, under: 0 });
-  useEffect(() => {
+function useStage(stage: RefObject<HTMLDivElement | null>): BoardStage & { style: CSSProperties } {
+  const [size, setSize] = useState({ height: 420, under: 0, ready: false });
+  // Before the first paint, so the board opens for the size it will have.
+  useLayoutEffect(() => {
     const page = stage.current?.closest("main");
     if (!page) return;
     const measure = () => {
       if (!stage.current) return;
       const top = stage.current.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop;
-      setSize({ height: Math.max(420, page.clientHeight - top), under: parseFloat(getComputedStyle(page).paddingBottom) });
+      setSize({ height: Math.max(420, page.clientHeight - top), under: parseFloat(getComputedStyle(page).paddingBottom), ready: true });
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -83,7 +88,11 @@ function useStageHeight(stage: RefObject<HTMLDivElement | null>) {
     if (stage.current?.previousElementSibling) observer.observe(stage.current.previousElementSibling);
     return () => observer.disconnect();
   }, [stage]);
-  return { height: size.height, marginBottom: -size.under };
+  const room = useCallback(() => {
+    const [box, bar] = [stage.current, stage.current?.querySelector("[role=toolbar]")].map((element) => element?.getBoundingClientRect());
+    return { width: box?.width ?? 0, height: box && bar ? bar.top - box.top : 0 };
+  }, [stage]);
+  return { ref: stage, ready: size.ready, room, style: { height: size.height, marginBottom: -size.under } };
 }
 
 /** Dots that stay about as far apart at any zoom. */
@@ -114,18 +123,18 @@ type CanvasProps = {
 /** A board where a project's images stay where people put them. */
 export function ImageCanvas({ projectId, images, matches, onOpen }: CanvasProps) {
   const locale = useLocale();
-  const stage = useRef<HTMLDivElement>(null);
-  const size = useStageHeight(stage);
+  const element = useRef<HTMLDivElement>(null);
+  const { style, ...stage } = useStage(element);
   const board = useBoard({ stage, projectId, images, onOpen });
   const { camera, selected, drag, marquee } = board;
   return (
     <div
-      ref={stage} role="group" aria-label={t("canvas.label", locale)} tabIndex={-1} onKeyDown={board.onKeyDown} onKeyUp={board.onKeyUp}
-      className="relative touch-none overflow-hidden border-t bg-[radial-gradient(circle,var(--app-separator)_1.2px,transparent_1.5px)] outline-none" style={{ ...size, ...dots(camera) }}
+      ref={element} role="group" aria-label={t("canvas.label", locale)} tabIndex={-1} onKeyDown={board.onKeyDown} onKeyUp={board.onKeyUp} onBlur={board.onBlur}
+      className="relative touch-none overflow-hidden border-t bg-[radial-gradient(circle,var(--app-separator)_1.2px,transparent_1.5px)] outline-none" style={{ ...style, ...dots(camera) }}
       // The browser scrolls to what has the focus; here the camera does.
       onScroll={(event) => { event.currentTarget.scrollTo(0, 0); }}
     >
-      <div className={cn("absolute inset-0", board.grabbing && "cursor-grab")} {...board.pointers(board.grabbing)} onPointerDownCapture={() => stage.current?.focus({ preventScroll: true })}>
+      <div className={cn("absolute inset-0", board.grabbing && "cursor-grab")} {...board.pointers(board.grabbing)} onPointerDownCapture={() => element.current?.focus({ preventScroll: true })}>
         <div
           className={cn("absolute top-0 left-0 origin-top-left", board.gliding && "transition-transform duration-[450ms] ease-out motion-reduce:transition-none")}
           style={worldStyle(camera)}
@@ -147,23 +156,24 @@ export function ImageCanvas({ projectId, images, matches, onOpen }: CanvasProps)
   );
 }
 
-type BoardInput = Omit<CanvasProps, "matches"> & { stage: RefObject<HTMLDivElement | null> };
+type BoardInput = Omit<CanvasProps, "matches"> & { stage: BoardStage };
 
 function useBoard({ stage, projectId, images, onOpen }: BoardInput) {
   const editing = useBoardEditing(projectId, images);
   const [chosen, setSelected] = useState(NOTHING);
-  const selected = images.some((image) => chosen.has(image.id)) ? chosen : NOTHING;
+  // Some may be gone.
+  const selected: Selection = new Set(images.map((image) => image.id).filter((id) => chosen.has(id)));
   const { drag, marquee, view, handlers } = useBoardPointers({ stage, projectId, images, onOpen, selected, setSelected, onDrop: editing.moveBy });
   const { move } = view;
-  const screen = useCallback(() => ({ width: stage.current?.clientWidth ?? 0, height: stage.current?.clientHeight ?? 0 }), [stage]);
-  const fit = (among: readonly SavedImage[]) => { move(() => fitCamera(among.map(boxOf), screen()), true); };
+  const { room } = stage;
+  const fit = (among: readonly SavedImage[]) => { move(() => fitCamera(among.map(boxOf), room()), true); };
   const latest = useRef(images);
   useEffect(() => { latest.current = images; });
   const reveal = useCallback((id: number) => {
     const image = latest.current.find((other) => other.id === id);
-    if (image) move((camera) => revealCamera(camera, boxOf(image), screen()), true);
+    if (image) move((camera) => revealCamera(camera, boxOf(image), room()), true);
     setSelected(new Set([id]));
-  }, [move, screen]);
+  }, [move, room]);
   const [grabbing, setGrabbing] = useState(false);
 
   async function tidy() {
@@ -198,6 +208,8 @@ function useBoard({ stage, projectId, images, onOpen }: BoardInput) {
       if (done) event.preventDefault();
     },
     onKeyUp: (event: KeyboardEvent) => { if (event.key === " ") setGrabbing(false); },
+    // Letting go of the space bar elsewhere isn't heard here.
+    onBlur: (event: FocusEvent) => { if (!event.currentTarget.contains(event.relatedTarget)) setGrabbing(false); },
     dock: { canUndo: editing.canUndo, canRedo: editing.canRedo, onUndo: editing.undo, onRedo: editing.redo, onTidy: () => void tidy(), onFit: () => fit(images) },
   };
 }

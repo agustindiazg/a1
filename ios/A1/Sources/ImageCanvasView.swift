@@ -76,10 +76,11 @@ struct ImageCanvasView: View {
       model.connect(store, nav)
       model.onOpen = { id in
         let among = store.images(in: model.place)
-        let found = among.filter { matches?.contains($0.id) ?? true }
+        let found = among.filter { model.matches?.contains($0.id) ?? true }
         nav.viewer = ImageGallery(found.contains { $0.id == id } ? found : among, at: id, from: source)
       }
     }
+    .onChange(of: matches, initial: true) { _, matches in model.matches = matches }
     .onChange(of: images, initial: true) { _, images in model.show(images) }
   }
 

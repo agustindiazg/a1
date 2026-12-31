@@ -735,6 +735,17 @@ final class A1UITests: XCTestCase {
     waitFor(image("Dos"))
   }
 
+  /// A project with nothing but images shows them without choosing a view: it has the Canvas too.
+  func testCanvasOfOnlyImages() async throws {
+    try await signInWithTasks([], images: ["Uno", "Dos"], prefix: "onlyimg") { _, _ in }
+    try await openMyTasks()
+    waitFor(app.buttons["Canvas"].firstMatch)
+    app.buttons["Canvas"].firstMatch.tap()
+    waitFor(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'canvas.image.'")).firstMatch)
+    app.buttons["Grilla"].firstMatch.tap()
+    waitFor(image("Dos"))
+  }
+
   /// Opens "My tasks" from Inicio (or the sidebar) right after signing in.
   func openMyTasks() async throws {
     let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
