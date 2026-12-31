@@ -1,5 +1,6 @@
 // Apply live events to the store. Single-task events also drive UI effects.
 // Batch updates use the same conflict rules without showing individual notifications.
+import { positionsArrived } from "./image-positions.ts";
 import type { Me, Project, ServerEvents, Task } from "../../../shared/types.ts";
 import type { LiveHandlers } from "./live-sync.ts";
 import type { State } from "./store.ts";
@@ -95,6 +96,7 @@ export function storeEvents(store: LiveStore): LiveHandlers {
     me: ({ me }) => store.applyMe(me),
     "links-changed": () => store.invalidateLinks(),
     "images-changed": () => store.invalidateImages(),
+    "image-board": positionsArrived,
     "note-comments-changed": () => store.invalidateNoteComments(),
     views: ({ views }) => store.set({ customViews: views }),
     note: ({ note }) => store.set((s) => ({ notes: withEntry(s.notes, note.id, note) })),

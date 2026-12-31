@@ -58,7 +58,7 @@ export function inColumns<T extends { width: number; height: number }>(
 }
 
 /** The first place, from the top left, where an image fits without covering others. */
-export function freeSpot(taken: readonly Box[], size: { width: number; height: number }): { x: number; y: number } {
+function freeSpot(taken: readonly Box[], size: { width: number; height: number }): { x: number; y: number } {
   if (taken.length === 0) return { x: 0, y: 0 };
   const left = Math.min(...taken.map((box) => box.x));
   const right = Math.max(...taken.map((box) => box.x + box.width));

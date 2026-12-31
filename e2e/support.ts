@@ -122,3 +122,25 @@ export async function reload(page: Page): Promise<void> {
 
 /** The server's snapshot has loaded and the live connection is up (the sidebar badge says "Live"). */
 export const waitUntilLive = (page: Page) => expect(page.getByRole("status").filter({ hasText: /^Live$/ })).toBeVisible();
+
+/** Saves a drawn picture for each caption, the last one newest. */
+export async function saveImages(page: Page, captions: string[], projectId: number | null): Promise<number[]> {
+  const ids: number[] = [];
+  for (const [i, caption] of captions.entries()) {
+    const [width, height] = i % 2 ? [600, 900] : [1200, 800];
+    const base64 = await page.evaluate<string>(`(() => {
+      const canvas = Object.assign(document.createElement("canvas"), { width: ${width}, height: ${height} });
+      const context = canvas.getContext("2d");
+      context.fillStyle = "hsl(${i * 67} 60% 55%)";
+      context.fillRect(0, 0, ${width}, ${height});
+      return canvas.toDataURL("image/png").replace(/^.*,/, "");
+    })()`);
+    const bytes = Buffer.from(base64, "base64");
+    const reserve = { contentType: "image/png", bytes: bytes.length, width, height, caption, projectId };
+    const { image, upload } = await (await page.request.post("/api/images", { data: reserve })).json();
+    expect((await fetch(upload.url, { method: "PUT", headers: upload.headers, body: bytes })).status).toBe(200);
+    await page.request.post(`/api/images/${image.id}/complete`);
+    ids.push(image.id);
+  }
+  return ids;
+}

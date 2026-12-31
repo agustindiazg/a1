@@ -51,7 +51,8 @@ import { ProjectMural, ProjectViewChips } from "@/components/ProjectMural";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { SortMenu } from "@/components/SortMenu";
 import { ConnectionBadge } from "@/components/Sidebar";
-import { ImageGrid, useImageViewer, useVisibleImages } from "@/components/ImagesView";
+import { ImagesBrowser } from "@/components/ImagesBrowser";
+import { useImageViewer, useVisibleImages } from "@/components/ImagesView";
 import { useVisibleLinks } from "@/components/LinksView";
 import { CoverIcon, PageCover } from "@/components/PageCover";
 import { TagFilterBanner } from "@/components/TagField";
@@ -237,6 +238,10 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
     notes: !shownNotes.length,
     links: !shownLinks.length,
   }[view];
+
+  // A project with nothing else shows its images right away.
+  const onlyImages = kinds.size === 1 && kinds.has("images");
+  const showsImages = !nothingTagged && (view === "images" || onlyImages);
 
   const now = Date.now();
   const keepInline = mode === "inline" && !expanded;
@@ -485,7 +490,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
     <PageCover cover={project.cover} onChange={(cover) => void actions.updateProject(project.id, { cover }).catch(() => {})} />
     <div
       className={cn(
-        "task-view mx-auto flex w-full flex-col gap-4 px-4 pt-0 pb-6 md:gap-6",
+        "task-view mx-auto flex w-full flex-col gap-4 px-4 pt-0 pb-6 md:gap-6", showsImages && "!pb-4",
         splitOpen ? "max-w-none md:px-6 md:py-6" : "max-w-[960px] md:px-8 md:py-8",
       )}
     >
@@ -620,9 +625,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         <EmptyProject project={project} onTask={startTask} />
       ) : nothingTagged ? (
         <p role="status" className="py-6 text-center text-sm text-muted-foreground">{t("tags.empty", locale)}</p>
-      ) : view === "images" ? (
-        <section aria-label={t("nav.images", locale)}><ImageGrid images={projectImages} onOpen={openImage} /></section>
-      ) : view !== "tasks" ? (
+      ) : showsImages ? null : view !== "tasks" ? (
         <div {...focusFix}>
           <ProjectMural
             tasks={projectTasks}
@@ -841,6 +844,9 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
         {announcement}
       </p>
     </div>
+    {showsImages && images !== null && (
+      <section aria-label={t("nav.images", locale)}><ImagesBrowser images={projectImages} place={project.id} onOpen={openImage} /></section>
+    )}
     </>
   );
 }
