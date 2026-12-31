@@ -375,7 +375,7 @@ extension PreparedImage {
   }
 }
 
-/// "Nueva imagen": pick or paste one, with an optional note, and where to save it.
+/// "Nueva imagen": pick, paste or drop one, with an optional note, and where to save it.
 struct NewImageSheet: View {
   @Environment(AppStore.self) private var store
   @Environment(Nav.self) private var nav
@@ -383,68 +383,37 @@ struct NewImageSheet: View {
   let initialProjectId: ProjectID?
   /// From "+": what else can be created instead.
   var kind: Binding<CaptureSheet.Kind>?
+  /// From "+", which keeps it while another kind is on screen.
+  var shared: ImageDraft?
 
-  @State private var prepared: PreparedImage?
-  @State private var thumbnail: CGImage?
-  @State private var photo: PhotosPickerItem?
-  @State private var choosingFile = false
-  @State private var preparing = false
-  /// Counts the pictures chosen: only the last one may show, however long each takes to prepare.
-  @State private var choice = 0
-  @State private var caption = ""
-  @State private var projectId: ProjectID?
+  @State private var own = ImageDraft()
   @State private var busy = false
-  @State private var error: String?
-  @State private var ready = false
-  @State private var detent = PresentationDetent.medium
+
+  private var draft: ImageDraft { shared ?? own }
 
   var body: some View {
+    @Bindable var draft = draft
     NavigationStack {
       Form {
-        #if os(macOS)
-        if let kind {
-          Section {
-            HStack {
-              Spacer(minLength: 0)
-              CaptureKindPicker(kind: kind).labelsHidden()
-              Spacer(minLength: 0)
-            }
-          }
-        }
-        #endif
+        if let kind { CaptureKindSection(kind: kind) }
         Section {
-          if let thumbnail {
-            Image(decorative: thumbnail, scale: 1)
-              .resizable()
-              .scaledToFit()
-              .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-              .frame(maxWidth: .infinity, maxHeight: 240)
-          }
-          let pickTitle = prepared == nil ? "Elegir de Fotos" : "Elegir otra de Fotos"
-          PhotosPicker(selection: $photo, matching: .images) {
-            Label(pickTitle, systemImage: "photo.on.rectangle")
-          }
-          .accessibilityIdentifier("image.fromPhotos")
-          Button("Elegir un archivo", systemImage: "folder") { choosingFile = true }
-          PasteButton(supportedContentTypes: [.image]) { providers in
-            if let provider = providers.first { paste(provider) }
-          }
-          if preparing { ProgressView() }
+          ImageWell(draft: draft)
         } footer: {
-          if let error { Text(error).foregroundStyle(.red) }
+          if let error = draft.error { Text(error).foregroundStyle(.red) }
         }
 
         Section {
-          TextField("Nota", text: $caption, prompt: Text("Nota (opcional)"), axis: .vertical)
+          TextField("Nota", text: $draft.caption, prompt: Text("Nota (opcional)"), axis: .vertical)
             .a1PlaceholderField()
             .lineLimit(1...4)
-          DestinationRow(title: "Guardar en", selection: $projectId)
+          DestinationRow(title: "Guardar en", selection: $draft.projectId)
         } footer: {
-          if projectId != nil { Text("Visible para todos los miembros del proyecto.") }
+          if draft.projectId != nil { Text("Visible para todos los miembros del proyecto.") }
         }
       }
       // While it uploads, what's on screen is what is being saved.
       .disabled(busy)
+      .captureFormSpacing()
       .a1SheetFrame(minWidth: 440, minHeight: 420)
       .navigationTitle("Nueva imagen")
       .inlineNavigationTitle()
@@ -454,87 +423,186 @@ struct NewImageSheet: View {
             .disabled(busy)
             .accessibilityLabel("Cancelar")
         }
-        #if os(iOS)
-        if let kind {
-          ToolbarItem(placement: .principal) { CaptureKindPicker(kind: kind).disabled(busy) }
-        }
-        #endif
         ToolbarItem(placement: .confirmationAction) {
           Button(role: .confirm, action: submit) { SheetButtonLabel("Guardar", systemImage: "checkmark", busy: busy) }
-            .disabled(busy || preparing || prepared == nil)
+            .disabled(busy || draft.preparing || draft.prepared == nil)
             .accessibilityLabel("Guardar imagen")
         }
       }
-      .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.image]) { result in
-        guard case let .success(url) = result else { return }
-        prepare {
-          let scoped = url.startAccessingSecurityScopedResource()
-          defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-          return PreparedImage(contentsOf: url)
-        }
-      }
-      .onChange(of: photo) { _, item in
-        guard let item else { return }
-        photo = nil // so picking the same one again counts
-        prepare { try await item.loadTransferable(type: Data.self).flatMap { PreparedImage($0) } }
-      }
       .onAppear {
-        guard !ready else { return }
-        ready = true
-        projectId = initialProjectId.flatMap { store.projects[$0] }?.id
+        guard !draft.started else { return }
+        draft.started = true
+        draft.projectId = initialProjectId.flatMap { store.projects[$0] }?.id
         if let pasted = nav.pastedImage {
           nav.pastedImage = nil
-          show(pasted, choice: choice)
+          draft.show(pasted, choice: draft.startPreparing())
         }
       }
     }
     .interactiveDismissDisabled(busy)
-    .presentationDetents([.medium, .large], selection: $detent)
-  }
-
-  private func paste(_ provider: NSItemProvider) {
-    let mine = startPreparing()
-    PreparedImage.load(from: provider) { show($0, choice: mine) }
-  }
-
-  /// Scales the picture down off the main thread.
-  private func prepare(_ read: @escaping @Sendable () async throws -> PreparedImage?) {
-    let mine = startPreparing()
-    Task {
-      show(await Task.detached { try? await read() }.value, choice: mine)
-    }
-  }
-
-  private func startPreparing() -> Int {
-    choice += 1
-    preparing = true
-    return choice
-  }
-
-  private func show(_ image: PreparedImage?, choice mine: Int) {
-    guard mine == choice else { return }
-    preparing = false
-    error = image == nil ? "No se pudo abrir esa imagen." : nil
-    prepared = image
-    guard let image else { return thumbnail = nil }
-    detent = .large // room for the picture and, below it, the note and where to save it
-    thumbnail = ImageDecoder.thumbnail(image.data, maxPixel: 900)
+    .presentationDetents([.medium, .large])
   }
 
   private func submit() {
-    guard let prepared, !busy else { return }
+    guard let prepared = draft.prepared, !busy else { return }
     busy = true
-    error = nil
-    let note = SavedImage.clippedCaption(caption)
+    draft.error = nil
+    let note = SavedImage.clippedCaption(draft.caption)
     Task {
       do {
-        try await store.addImage(prepared, caption: note.isEmpty ? nil : note, projectId: projectId)
+        try await store.addImage(prepared, caption: note.isEmpty ? nil : note, projectId: draft.projectId)
         dismiss()
       } catch {
-        self.error = imageErrorMessage(error)
+        draft.error = imageErrorMessage(error)
         busy = false
       }
     }
+  }
+}
+
+/// The picture's place in "Nueva imagen": one button to choose it (from Fotos or Archivos), then the picture itself,
+/// at the same height so nothing below moves.
+private struct ImageWell: View {
+  let draft: ImageDraft
+
+  @State private var photo: PhotosPickerItem?
+  @State private var choosingPhoto = false
+  @State private var choosingFile = false
+  @State private var dropping = false
+  #if os(iOS)
+  @Environment(\.horizontalSizeClass) private var sizeClass
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var imageCopied = false
+  private var height: CGFloat { sizeClass == .regular ? 260 : 176 }
+  #else
+  private let imageCopied = true // the button itself knows; the Mac has no cheap way to ask
+  private let height: CGFloat = 200
+  #endif
+
+  var body: some View {
+    Group {
+      if let thumbnail = draft.thumbnail {
+        picture(thumbnail)
+      } else {
+        empty
+      }
+    }
+    .frame(maxWidth: .infinity)
+    .overlay {
+      if dropping { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.tint, lineWidth: 2).padding(6) }
+    }
+    .listRowInsets(EdgeInsets())
+    .onDrop(of: [.image], isTargeted: $dropping) { providers in
+      guard let provider = providers.first else { return false }
+      load(provider)
+      return true
+    }
+    .photosPicker(isPresented: $choosingPhoto, selection: $photo, matching: .images)
+    .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.image]) { result in
+      guard case let .success(url) = result else { return }
+      draft.prepare {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        return PreparedImage(contentsOf: url)
+      }
+    }
+    .onChange(of: photo) { _, item in
+      guard let item else { return }
+      photo = nil // so picking the same one again counts
+      draft.prepare { try await item.loadTransferable(type: Data.self).flatMap { PreparedImage($0) } }
+    }
+    #if os(iOS)
+    // Asking whether there is a picture doesn't read it, so iOS doesn't ask for permission.
+    .onChange(of: scenePhase, initial: true) { _, phase in
+      if phase == .active { imageCopied = UIPasteboard.general.hasImages }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+      imageCopied = UIPasteboard.general.hasImages
+    }
+    #endif
+  }
+
+  @ViewBuilder private var empty: some View {
+    if draft.preparing {
+      ProgressView("Preparando imagen…").frame(height: height)
+    } else {
+      VStack(spacing: 0) {
+        Menu {
+          sources
+        } label: {
+          VStack(spacing: 3) {
+            Image(systemName: "photo.badge.plus")
+              .font(.system(size: 30))
+              .foregroundStyle(.tint)
+              .padding(.bottom, 6)
+            Text("Elegir imagen").font(.body.weight(.medium)).foregroundStyle(.primary)
+            Text("De Fotos o Archivos").font(.footnote).foregroundStyle(.secondary)
+          }
+          .padding(.vertical, 12)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .accessibilityLabel("Elegir imagen")
+        .accessibilityIdentifier("image.choose")
+        if imageCopied {
+          PasteButton(supportedContentTypes: [.image]) { providers in
+            if let provider = providers.first { load(provider) }
+          }
+          .buttonBorderShape(.capsule)
+          .padding(.bottom, 16)
+        }
+      }
+      .frame(minHeight: height) // grows with large text
+    }
+  }
+
+  private func picture(_ thumbnail: CGImage) -> some View {
+    Image(thumbnail, scale: 1, label: Text("Imagen elegida"))
+      .resizable()
+      .scaledToFit()
+      .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .opacity(draft.preparing ? 0.4 : 1)
+      .overlay { if draft.preparing { ProgressView() } }
+      .padding(10)
+      .frame(maxWidth: .infinity)
+      .frame(height: height)
+      .overlay(alignment: .bottomTrailing) {
+        Menu {
+          sources
+          Divider()
+          Button("Quitar imagen", systemImage: "trash", role: .destructive) { draft.removeImage() }
+        } label: {
+          // Not glass: over a colorful picture its text was hard to read.
+          Text("Cambiar")
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.thickMaterial, in: .capsule)
+            .padding(6) // a 44 pt target
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Cambiar imagen")
+        .accessibilityIdentifier("image.change")
+        .padding(10)
+      }
+  }
+
+  @ViewBuilder private var sources: some View {
+    Button("Fotos", systemImage: "photo.on.rectangle") { choosingPhoto = true }
+    Button("Archivos", systemImage: "folder") { choosingFile = true }
+  }
+
+  private func load(_ provider: NSItemProvider) {
+    let mine = draft.startPreparing()
+    PreparedImage.load(from: provider) { [draft] in draft.show($0, choice: mine) }
   }
 }
 

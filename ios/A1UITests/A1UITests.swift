@@ -480,13 +480,17 @@ final class A1UITests: XCTestCase {
     shot("images-01-empty")
 
     app.buttons["Nueva imagen"].firstMatch.tap()
-    waitFor(app.buttons["image.fromPhotos"])
-    app.buttons["image.fromPhotos"].tap()
+    waitFor(app.buttons["image.choose"])
+    app.buttons["image.choose"].tap()
+    waitFor(app.buttons["Archivos"])
+    Thread.sleep(forTimeInterval: 1)
+    shot("images-02-menu")
+    app.buttons["Fotos"].tap()
     let photo = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info'")).firstMatch
     waitFor(photo, 20)
     photo.tap()
     let save = app.buttons["Guardar imagen"]
-    waitFor(app.buttons["image.fromPhotos"], 15)
+    waitFor(app.buttons["image.change"], 15)
     expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: save)
     waitForExpectations(timeout: 15)
     type("Cascada", into: "Nota (opcional)")
@@ -668,17 +672,19 @@ final class A1UITests: XCTestCase {
     app.buttons["Cancelar"].firstMatch.tap()
     XCTAssertTrue(app.navigationBars["Nuevo link"].waitForNonExistence(timeout: 5))
     app.buttons["empty.Imagen"].tap()
-    waitFor(app.buttons["image.fromPhotos"])
+    waitFor(app.buttons["image.choose"])
     app.buttons["Cancelar"].firstMatch.tap()
-    XCTAssertTrue(app.buttons["image.fromPhotos"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["image.choose"].waitForNonExistence(timeout: 5))
 
     // The task's form becomes the image's and back, with what was typed.
     app.buttons["empty.Tarea"].tap()
     let kinds = app.descendants(matching: .any)["capture.kind"].firstMatch
     waitFor(kinds)
+    // The selector has a row of its own: squeezed between the top bar's buttons, "Imagen" touched the edge.
+    XCTAssertGreaterThanOrEqual(kinds.buttons["Imagen"].frame.width, 80)
     app.typeText("Comprar pintura")
     kinds.buttons["Imagen"].tap()
-    waitFor(app.buttons["image.fromPhotos"])
+    waitFor(app.buttons["image.choose"])
     XCTAssertTrue(row("Guardar en").label.contains("My tasks"))
     Thread.sleep(forTimeInterval: 1)
     shot("add-\(layout)-03-image")
@@ -745,6 +751,35 @@ final class A1UITests: XCTestCase {
     save.tap()
     waitFor(image("Desde el más"))
     shot("paste-06-project")
+
+    // From "Imagen" in "+": becoming a task and back keeps the picture and its note, and it can be taken out.
+    Thread.sleep(forTimeInterval: 1)
+    tabBarButton("Nueva tarea").tap()
+    let kinds = app.descendants(matching: .any)["capture.kind"].firstMatch
+    waitFor(kinds)
+    kinds.buttons["Imagen"].tap()
+    waitFor(app.buttons["image.choose"])
+    waitFor(paste)
+    Thread.sleep(forTimeInterval: 1)
+    shot("paste-07-empty")
+    paste.tap()
+    waitFor(app.buttons["image.change"], 15)
+    type("Sigue acá", into: "Nota (opcional)")
+    kinds.buttons["Tarea"].tap()
+    XCTAssertTrue(app.buttons["image.change"].waitForNonExistence(timeout: 5))
+    kinds.buttons["Imagen"].tap()
+    waitFor(app.buttons["image.change"])
+    XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "value == 'Sigue acá'")).firstMatch.exists)
+    Thread.sleep(forTimeInterval: 1)
+    shot("paste-08-kept")
+    app.buttons["image.change"].tap()
+    waitFor(app.buttons["Quitar imagen"])
+    Thread.sleep(forTimeInterval: 1)
+    shot("paste-09-change")
+    app.buttons["Quitar imagen"].tap()
+    waitFor(app.buttons["image.choose"])
+    app.buttons["Cancelar"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["image.choose"].waitForNonExistence(timeout: 5))
 
     // Without a picture copied, "+" is as always.
     UIPasteboard.general.items = []
