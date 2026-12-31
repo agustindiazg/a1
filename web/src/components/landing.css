@@ -34,7 +34,7 @@ html[data-landing] body {
 }
 
 .landing {
-  --pic: url(/landing/lake.jpg);
+  --pic: url(/landing/bariloche.jpg);
   height: 100%;
   overflow-y: auto;
   overscroll-behavior-y: contain;
