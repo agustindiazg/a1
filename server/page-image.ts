@@ -48,7 +48,7 @@ export function pictureInfo(b: Buffer): PictureInfo | null {
   try {
     const type = (["image/jpeg", "image/png", "image/webp"] as const).find((t) => matchesMagic(t, b));
     if (!type) return null;
-    const size = type === "image/png" ? { width: b.readUInt32BE(16), height: b.readUInt32BE(20) } : type === "image/webp" ? webpSize(b) : jpegSize(b);
+    const size = type === "image/png" ? pngSize(b) : type === "image/webp" ? webpSize(b) : jpegSize(b);
     return size && size.width > 0 && size.height > 0 ? { type, ...size } : null;
   } catch {
     return null; // cut short
@@ -56,6 +56,10 @@ export function pictureInfo(b: Buffer): PictureInfo | null {
 }
 
 type Size = { width: number; height: number };
+
+function pngSize(b: Buffer): Size | null {
+  return b.toString("latin1", 12, 16) === "IHDR" ? { width: b.readUInt32BE(16), height: b.readUInt32BE(20) } : null;
+}
 
 function webpSize(b: Buffer): Size | null {
   switch (b.toString("latin1", 12, 16)) {

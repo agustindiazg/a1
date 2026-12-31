@@ -104,7 +104,7 @@ The [Dockerfile](../Dockerfile) sets the following defaults.
 | `RESEND_API_KEY`, `MAIL_FROM` | Unset | Send password reset emails through Resend. Without them, "Forgot your password?" says email reset isn't set up. |
 | `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Unset | Store saved images in Cloudflare R2 ([setup](#image-storage)). Without all four, saving an image says storage isn't set up. |
 | `IMAGE_STORAGE_LIMIT_GB` | `9` | Total size of everyone's images. R2's free tier is 10 GB. |
-| `LINK_PREVIEWS` | On | With image storage set up, the server visits the links people save to get a picture for their cards. `0` turns it off. |
+| `LINK_PREVIEWS` | On | With image storage set up, the server visits the links people save to get a picture for their cards. `0` turns it off. Dev is off unless its `.env` says `1`. |
 | `MAIL_OUTBOX` | Unset | Local development: write outgoing mail to this file as JSON lines instead of sending it. |
 
 Use `TRUST_PROXY=1` behind a single trusted proxy that appends the client IP to

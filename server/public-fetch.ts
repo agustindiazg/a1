@@ -75,7 +75,13 @@ function open(url: URL, accept: string, signal: AbortSignal): Promise<IncomingMe
       headers: { Accept: accept, "Accept-Encoding": "gzip, deflate, br", "Accept-Language": "en,es;q=0.8", "User-Agent": USER_AGENT },
       lookup: publicLookup,
     };
-    get(url, options, resolve).on("error", reject);
+    get(url, options, resolve)
+      .on("error", reject)
+      .on("upgrade", (_res, socket) => {
+        socket.destroy();
+        reject(new RefusedError("Answered 101"));
+      })
+      .on("close", () => reject(new Error("Closed without an answer"))); // does nothing after an answer
   });
 }
 
@@ -117,14 +123,15 @@ async function readUpTo(res: IncomingMessage, maxBytes: number): Promise<{ body:
   return { body: Buffer.concat(chunks).subarray(0, maxBytes), cut: size > maxBytes };
 }
 
-/** Follows redirects to a 200 answer and reads up to `maxBytes` of it. Throws RefusedError when there's no point in retrying. */
-export async function fetchPublic(address: string, opts: { accept: string; maxBytes: number; timeoutMs: number }): Promise<PublicFile> {
-  // One clock for all of it, so a server that answers a byte at a time can't hold on to us.
-  const signal = AbortSignal.timeout(opts.timeoutMs);
+/**
+ * Follows redirects to a 200 answer and reads up to `maxBytes` of it. Throws RefusedError when there's no point in retrying.
+ * Give `signal` a timeout: a server that answers a byte at a time would hold on to us.
+ */
+export async function fetchPublic(address: string, opts: { accept: string; maxBytes: number; signal: AbortSignal }): Promise<PublicFile> {
   let url = new URL(address);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     checkUrl(url);
-    const res = await open(url, opts.accept, signal);
+    const res = await open(url, opts.accept, opts.signal);
     try {
       const next = redirectOf(res, url);
       if (!next) return { url: url.href, contentType: (res.headers["content-type"] ?? "").toLowerCase(), ...(await readUpTo(res, opts.maxBytes)) };

@@ -376,14 +376,6 @@ private struct LinkTile: View {
             if let loaded { Image(decorative: loaded, scale: 1).resizable().scaledToFill() }
           }
           .clipped()
-          .task {
-            guard loaded == nil else { return }
-            do {
-              loaded = try await store.linkPreviews.thumbnail(for: picture, maxPixel: 800)
-            } catch {
-              if !Task.isCancelled { failed = true }
-            }
-          }
       } else {
         let color = ProjectMural.siteColor(site).color
         Text(site.prefix(1).uppercased())
@@ -395,6 +387,16 @@ private struct LinkTile: View {
       }
     }
     .accessibilityHidden(true)
+    // Coming back online tries again what couldn't load.
+    .task(id: store.connection == .live) {
+      guard let picture = link.picture, loaded == nil else { return }
+      do {
+        loaded = try await store.linkPreviews.thumbnail(for: picture, maxPixel: 800)
+        failed = false
+      } catch {
+        if !Task.isCancelled { failed = true }
+      }
+    }
   }
 }
 

@@ -2496,7 +2496,10 @@ const qLinks = {
     WHERE l.deleted_at IS NULL AND (l.owner_id = ?1 OR l.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?1))
     ORDER BY l.created_at DESC, l.id DESC`),
   any: db.prepare("SELECT * FROM links WHERE id = ?"),
-  withUrl: db.prepare("SELECT * FROM links WHERE url = ? AND deleted_at IS NULL"),
+  /** Links to a URL that count for an account: its own private ones and those in its projects. */
+  ofAccount: db.prepare(`
+    SELECT l.* FROM links l LEFT JOIN projects p ON p.id = l.project_id
+    WHERE l.url = ? AND COALESCE(l.owner_id, p.owner_id) = ? AND l.deleted_at IS NULL`),
   live: db.prepare("SELECT * FROM links WHERE id = ? AND deleted_at IS NULL"),
   /** A live link to this URL in this place, preferring one that isn't a line of some note or pinned to one. */
   sameUrl: db.prepare(`
@@ -2527,7 +2530,7 @@ const qLinks = {
 };
 
 function toSavedLink(link: LinkRow): SavedLink {
-  const preview = previewOf(link.url);
+  const preview = previewOf(link);
   return {
     id: link.id, projectId: link.project_id, ownerId: link.owner_id, url: link.url, title: link.title,
     noteId: link.note_id, pinnedNoteId: link.pinned_note_id, createdAt: link.created_at, ...tagFields(link.tags),
@@ -2591,9 +2594,9 @@ function linkNoteId(link: LinkRow): number | null {
   return link.note_id ?? link.pinned_note_id;
 }
 
-/** A link's picture is ready: whoever can see a link to that address gets it. */
-const linkPreviews = new LinkPreviews((url) => {
-  const audience = new Set(all<LinkRow>(qLinks.withUrl, url).flatMap(linkAudience));
+/** A picture is ready: whoever can see one of the account's links to that address gets it. */
+const linkPreviews = new LinkPreviews((url, account) => {
+  const audience = new Set(all<LinkRow>(qLinks.ofAccount, url, account).flatMap(linkAudience));
   sendTo([...audience], "links-changed", {});
 }, (err) => logError("Couldn't save a link's preview", err));
 
@@ -2741,6 +2744,7 @@ function restoreLink(actor: NoteActor, id: number): LinkRow {
   if (access !== "edit") throw new HttpError(403, DENIED["edit-links"]);
   if (existing.deleted_at === null) throw new HttpError(409, "Link is not deleted");
   qLinks.untrash.run(existing.id);
+  linkPreviews.wake();
   unpinIfAway(existing);
   const row = one<LinkRow>(qLinks.any, existing.id)!;
   unpinLineTwins(row);
@@ -2903,7 +2907,7 @@ registerLinkRoutes({
   trash: (user, id, pinnedTo) => trashLink(user, id, { pinnedTo }),
   restore: (user, id) => toSavedLink(restoreLink(user, id)),
   previewUrl: (user, id) => {
-    const key = previewKey(requireLink(user, id, "view").url);
+    const key = previewKey(requireLink(user, id, "view"));
     if (!key || !storageConfigured()) throw new HttpError(404, "This link has no preview");
     return readUrl(key);
   },

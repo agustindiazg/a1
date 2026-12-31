@@ -1,11 +1,9 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type FocusEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
@@ -61,6 +59,7 @@ import { matchesTag, tagKey, uniqueTags } from "../../../shared/tags.ts";
 import { TaskComposer } from "@/components/TaskComposer";
 import { TaskItem } from "@/components/TaskItem";
 import { addDaysIso, todayIso } from "@/lib/dates";
+import { useFocusFixup } from "@/lib/focus-fixup";
 import { t, tf, useLocale } from "@/lib/i18n";
 import { parseProjectView, projectViews, shownView, type ProjectKind, type ProjectViewName } from "@/lib/project-mural";
 import { projectColorVar } from "@/lib/project-style";
@@ -141,9 +140,12 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   if (projectImages.length > 0 || (savedView === "images" && images === null && !imagesFailed)) kinds.add("images");
   if (projectNotes.length > 0) kinds.add("notes");
   if (projectLinks.length > 0 || (savedView === "links" && links === null && !linksFailed)) kinds.add("links");
-  const view = shownView(showingTasks ? "tasks" : savedView, kinds);
+  const activeFilter = assigneeFilter !== null && project.members.some((m) => m.id === assigneeFilter) ? assigneeFilter : null;
+  // A person's tasks are in the list, until the filter is cleared.
+  const listed = showingTasks || activeFilter !== null;
+  const view = shownView(listed ? "tasks" : savedView, kinds);
   // The first one is kept too: a list of tasks doesn't turn into a mural when it gets its first note.
-  if (savedView === null && !showingTasks && links !== null && images !== null && kinds.size > 0) setSavedView(view);
+  if (savedView === null && !listed && links !== null && images !== null && kinds.size > 0) setSavedView(view);
   useEffect(() => { if (savedView !== null) storageSet(viewKey, savedView); }, [viewKey, savedView]);
 
   function changeView(next: ProjectViewName) {
@@ -186,7 +188,6 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
   }, [project.id]);
 
   // Clear assignee filter if the filtered member leaves the project.
-  const activeFilter = assigneeFilter !== null && project.members.some((m) => m.id === assigneeFilter) ? assigneeFilter : null;
 
   // Keyboard shortcut: `n` or `c` opens the new-task form when not typing.
   useEffect(() => {
@@ -439,10 +440,7 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
             aria-label={label}
             title={`${name} (@${m.username})${online ? ` · ${t("people.online", locale)}` : ""}`}
             disabled={!hasTasks}
-            onClick={() => {
-              setAssigneeFilter((cur) => (cur === m.id ? null : m.id));
-              setShowingTasks(true);
-            }}
+            onClick={() => setAssigneeFilter((cur) => (cur === m.id ? null : m.id))}
             className={cn(
               "relative rounded-full transition-transform outline-none hover:z-10 hover:scale-105 active:scale-95 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring",
               selected && "z-10",
@@ -902,40 +900,4 @@ function CompletedSection({
       </CollapsiblePanel>
     </Collapsible>
   );
-}
-
-type FocusedRow = { row: HTMLElement; project: HTMLElement; index: number };
-
-/**
- * When the focused task row leaves the DOM (checked into another section, hidden, removed by
- * someone else), focus the next row, else the previous one, else the project's heading.
- * Spread the returned handlers on the element around the task projects.
- */
-function useFocusFixup() {
-  const focused = useRef<FocusedRow | null>(null);
-
-  useLayoutEffect(() => {
-    const f = focused.current;
-    if (!f || f.row.isConnected) return;
-    focused.current = null;
-    if (document.activeElement && document.activeElement !== document.body) return;
-    const rows = f.project.isConnected ? [...f.project.querySelectorAll<HTMLElement>(":scope > li[data-task-id]")] : [];
-    (rows[f.index] ?? rows[f.index - 1] ?? document.querySelector<HTMLElement>("[data-list-heading]"))?.focus();
-  });
-
-  return {
-    onFocus(e: FocusEvent) {
-      const row = (e.target as HTMLElement).closest<HTMLElement>("li[data-task-id]");
-      const project = row?.parentElement;
-      focused.current = row && project ? { row, project, index: [...project.children].indexOf(row) } : null;
-    },
-    onBlur(e: FocusEvent) {
-      if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget)) return; // onFocus takes over
-      const row = focused.current?.row;
-      // A blur caused by the row's removal keeps the record, so the layout effect can move focus.
-      queueMicrotask(() => {
-        if (row?.isConnected && focused.current?.row === row) focused.current = null;
-      });
-    },
-  };
 }

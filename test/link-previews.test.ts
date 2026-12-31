@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pageImages, pictureInfo } from "../server/page-image.ts";
 import { fetchPublic, isPublicAddress, RefusedError } from "../server/public-fetch.ts";
 import type { Project, SavedLink } from "../shared/types.ts";
-import { asToken, client, newAccount, startServer, subscribe, type Client, type TestServer } from "./helpers.ts";
+import { asToken, client, newAccount, newGuest, startServer, subscribe, type Client, type TestServer } from "./helpers.ts";
 import { startFakeStorage } from "./fake-storage.ts";
 
 function png(width: number, height: number, padding = 0): Buffer {
@@ -40,7 +40,7 @@ test("a request refuses private hosts, however they're written", async () => {
     "http://localhost/", "https://example.com:8443/", "https://user:pass@example.com/", "ftp://example.com/",
   ];
   for (const url of urls) {
-    await assert.rejects(fetchPublic(url, { accept: "*/*", maxBytes: 100, timeoutMs: 2000 }), RefusedError, url);
+    await assert.rejects(fetchPublic(url, { accept: "*/*", maxBytes: 100, signal: AbortSignal.timeout(2000) }), RefusedError, url);
   }
 });
 
@@ -83,7 +83,7 @@ test("a picture's size is read from its bytes", () => {
   assert.deepEqual(pictureInfo(webp("VP8 ", [0, 0, 0, 0x9d, 1, 0x2a, 0xb0, 4, 0x76, 2])), { type: "image/webp", width: 1200, height: 630 });
   assert.deepEqual(pictureInfo(webp("VP8L", [0x2f, 0xaf, 0x44, 0x9d, 0])), { type: "image/webp", width: 1200, height: 630 });
 
-  for (const bytes of [Buffer.alloc(0), Buffer.from("<svg/>"), Buffer.from("GIF89a"), png(0, 5), png(10, 10).subarray(0, 18), jpeg(), jpeg(frame.subarray(0, 6))]) {
+  for (const bytes of [Buffer.alloc(0), Buffer.from("<svg/>"), Buffer.from("GIF89a"), png(0, 5), png(10, 10).subarray(0, 18), Buffer.concat([png(1, 1).subarray(0, 12), Buffer.from("JUNK"), Buffer.alloc(20, 1)]), jpeg(), jpeg(frame.subarray(0, 6))]) {
     assert.equal(pictureInfo(bytes), null);
   }
 });
@@ -110,10 +110,16 @@ const answers: Record<string, (res: ServerResponse) => void> = {
   "/svg.png": picture("<svg xmlns='http://www.w3.org/2000/svg'/>"),
   "/moved": redirect("/lamp"),
   "/loop": redirect("/loop"),
+  "/inside": redirect("http://169.254.169.254/latest/meta-data/"),
+  "/switch": (res) => void res.socket?.end("HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n"),
+  "/hang-up": (res) => void res.socket?.destroy(),
+  "/vast.png": picture(png(6000, 6000)),
+  "/heavy.png": picture(png(1200, 630, 1.9 * 1024 * 1024)),
   "/plain": html("<title>Nothing</title>"),
   "/lamp": (res) => page(res, "/lamp.png"),
   "/page-icon": (res) => page(res, "/icon.png"),
   "/page-huge": (res) => page(res, "/huge.png"),
+  "/page-vast": (res) => page(res, "/vast.png"),
   "/page-svg": (res) => page(res, "/svg.png"),
   "/page-missing": (res) => page(res, "/missing.png"),
   "/flaky": (res) => (flakyDown ? void res.writeHead(503).end() : page(res, "/lamp.png")),
@@ -194,25 +200,34 @@ test("a saved link gets its page's picture, for those who can see the link", asy
   assert.equal(file.status, 200);
   assert.deepEqual(Buffer.from(await file.arrayBuffer()), PICTURE);
   assert.equal((await outsider.c("GET", `/api/links/${link.id}/preview`)).status, 404);
-  const token = (await alice.c<{ secret: string }>("POST", "/api/tokens", { name: "agent", scopes: ["read"], projectIds: [projectId] })).body.secret;
+  const token = (await alice.c<{ secret: string }>("POST", "/api/tokens", { name: "agent", scopes: ["read"], allowedProjectIds: [projectId] })).body.secret;
   assert.equal((await asToken(server.base, token)("GET", `/api/links/${link.id}/preview`)).status, 200);
 
-  // The same address again: no new visit.
+  // The same address again: no new visit. Another account gets its own, not a sign that somebody else saved it.
   const visited = visits.length;
-  const again = await save(outsider.c, "/moved");
-  assert.equal(again.preview?.id, ready.id);
+  assert.equal((await save(alice.c, "/moved", { projectId })).preview?.id, ready.id);
   assert.equal(visits.length, visited);
+  const theirs = await save(outsider.c, "/moved");
+  assert.equal(theirs.preview, undefined);
+  assert.notEqual((await eventually("their preview", async () => (await linkOf(outsider.c, theirs.id))?.preview)).id, ready.id);
+  const mine = (await alice.c<SavedLink>("POST", "/api/links", { url: `${origin}/lamp?private` })).body;
+  await eventually("a private preview", async () => (await linkOf(alice.c, mine.id))?.preview);
+  assert.equal((await asToken(server.base, token)("GET", `/api/links/${mine.id}/preview`)).status, 404);
 
   // Another address, another picture, and those who see it hear about it.
   await alice.c("PATCH", `/api/links/${link.id}`, { url: `${origin}/lamp?2` });
   const changed = await eventually("the new preview", async () => (await linkOf(alice.c, link.id))?.preview);
   assert.notEqual(changed.id, ready.id);
   await stream.next("links-changed");
+
+  // The project changes hands, picture included.
+  assert.equal((await alice.c("PATCH", `/api/projects/${projectId}/owner`, { userId: bob.id })).status, 200);
+  assert.equal((await linkOf(bob.c, link.id))?.preview?.id, changed.id);
 });
 
 test("pages without a picture worth showing leave the link without one, and aren't visited again", async () => {
   const { c } = await newAccount(server.base, "prev_none");
-  for (const path of ["/plain", "/missing", "/loop", "/page-icon", "/page-huge", "/page-svg", "/page-missing"]) {
+  for (const path of ["/plain", "/missing", "/loop", "/inside", "/switch", "/page-icon", "/page-huge", "/page-vast", "/page-svg", "/page-missing"]) {
     const link = await save(c, path);
     const row = await eventually(path, () => rowOf(path));
     assert.deepEqual([row["storage_key"], row["next_try_at"]], [null, null], path);
@@ -223,8 +238,22 @@ test("pages without a picture worth showing leave the link without one, and aren
   await eventually("a link to a picture shows that picture", async () => (await linkOf(c, direct.id))?.preview);
 });
 
+test("a guest's previews stop at their limit, and don't hold up anyone else's", async () => {
+  const guest = await newGuest(server.base);
+  for (let i = 0; i < 6; i++) await save(guest.c, `/heavy.png?${i}`);
+  const kept = async () => (await guest.c<SavedLink[]>("GET", "/api/links")).body.filter((l) => l.preview).length;
+  const last = await eventually("the one over the limit", () => [0, 1, 2, 3, 4, 5].map((i) => rowOf(`/heavy.png?${i}`)).find((row) => row && row["storage_key"] === null));
+  assert.equal(await kept(), 5);
+  assert.ok(Number(last["next_try_at"]) > Date.now() + 60 * 60_000, "tried again when there may be room");
+  const { c } = await newAccount(server.base, "prev_after_guest");
+  const link = await save(c, "/lamp?after");
+  await eventually("somebody else's preview", async () => (await linkOf(c, link.id))?.preview);
+});
+
 test("a site or storage that's down is tried again later, and bytes nobody uses are deleted", async () => {
   const { c, username } = await newAccount(server.base, "prev_retry");
+  await save(c, "/hang-up");
+  assert.ok((await eventually("a connection closed without an answer", () => rowOf("/hang-up")))["next_try_at"]);
   const link = await save(c, "/flaky");
   const row = await eventually("the first try", () => rowOf("/flaky"));
   assert.equal(row["attempts"], 1);

@@ -549,21 +549,31 @@ db.exec(`
   END;
 `);
 
-// Link previews (link-previews.ts): the picture on a saved link's card, one per address. storage_key is NULL while the
-// address has no picture: next_try_at says when to ask again, NULL for never. Goes with the last link to the address.
+// Link previews (link-previews.ts): the picture on a saved link's card, one per address and account (the link's owner,
+// or its project's). storage_key is NULL while the address has no picture: next_try_at says when to ask again, NULL for
+// never. Goes with the account's last link to the address.
 db.exec(`
   CREATE TABLE IF NOT EXISTS link_previews (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    url         TEXT NOT NULL UNIQUE,
+    account_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    url         TEXT NOT NULL,
     storage_key TEXT UNIQUE,
     bytes       INTEGER NOT NULL,
     width       INTEGER,
     height      INTEGER,
     attempts    INTEGER NOT NULL,
     next_try_at INTEGER,
-    updated_at  INTEGER NOT NULL
+    updated_at  INTEGER NOT NULL,
+    UNIQUE (account_id, url)
   );
   CREATE INDEX IF NOT EXISTS links_url ON links(url);
+  -- A project that changes hands takes its previews along, except those the old owner still has a link for.
+  CREATE TRIGGER IF NOT EXISTS link_previews_follow_project AFTER UPDATE OF owner_id ON projects WHEN NEW.owner_id <> OLD.owner_id BEGIN
+    UPDATE OR IGNORE link_previews SET account_id = NEW.owner_id
+      WHERE account_id = OLD.owner_id AND url IN (SELECT url FROM links WHERE project_id = NEW.id) AND NOT EXISTS (
+        SELECT 1 FROM links l LEFT JOIN projects p ON p.id = l.project_id
+        WHERE l.url = link_previews.url AND COALESCE(l.owner_id, p.owner_id) = OLD.owner_id);
+  END;
   CREATE TRIGGER IF NOT EXISTS link_previews_deleted AFTER DELETE ON link_previews WHEN OLD.storage_key IS NOT NULL BEGIN
     INSERT OR IGNORE INTO image_deletions (storage_key, bytes, queued_at)
       VALUES (OLD.storage_key, OLD.bytes, unixepoch() * 1000);

@@ -1,9 +1,10 @@
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LinkMenu } from "@/components/LinksView";
 import { NoteMenu } from "@/components/NoteList";
 import { TagPills, useTagColors } from "@/components/TagField";
 import { formatDueDateTime, formatRelativeTime } from "@/lib/dates";
+import { useFocusFixup } from "@/lib/focus-fixup";
 import { t, tf, useLocale, type I18nKey } from "@/lib/i18n";
 import { imageFileUrl, linkPreviewUrl } from "@/lib/images";
 import { muralColumns, muralLayout, nextTasks, noteColor, siteColor, siteOf, type ProjectViewName } from "@/lib/project-mural";
@@ -83,6 +84,13 @@ function NoteCard({ note, tasks }: { note: NoteMeta; tasks: readonly Task[] }) {
 function LinkTile({ link, site }: { link: SavedLink; site: string }) {
   const [state, setState] = useState<"loading" | "loaded" | "failed">("loading");
   const { preview } = link;
+  // It may have failed for lack of a connection.
+  useEffect(() => {
+    if (state !== "failed") return;
+    const retry = () => setState("loading");
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [state]);
   if (preview && state !== "failed") {
     return (
       <span className="block bg-muted" style={{ aspectRatio: Math.min(2, Math.max(1, preview.width / preview.height)) }}>
@@ -179,6 +187,7 @@ type TaskSummary = { tasks: readonly Task[]; onAll: () => void };
 function TasksCard({ tasks, onAll }: TaskSummary) {
   const locale = useLocale();
   const [checked, setChecked] = useState<ReadonlySet<number>>(new Set());
+  const focusFix = useFocusFixup(); // a checked task leaves on its own, without the page rendering
   const open = tasks.filter((task) => !task.done);
   const next = nextTasks(tasks.filter((task) => !task.done || checked.has(task.id)), NEXT_TASKS);
 
@@ -190,7 +199,7 @@ function TasksCard({ tasks, onAll }: TaskSummary) {
   }
 
   return (
-    <section aria-label={t("project.tasks", locale)} className="flex flex-col gap-1 rounded-2xl bg-[var(--mural-tasks)] p-4">
+    <section {...focusFix} aria-label={t("project.tasks", locale)} className="flex flex-col gap-1 rounded-2xl bg-[var(--mural-tasks)] p-4">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-base font-semibold">{t("project.tasks", locale)}</h3>
         <button

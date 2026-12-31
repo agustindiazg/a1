@@ -44,7 +44,7 @@ export const test = base.extend<Fixtures>({
     await deleteAccount(request, account);
   },
   signedInPage: async ({ page, account }, use) => {
-    const signup = await page.request.post("/api/signup", { data: account });
+    const signup = await page.request.post("/api/signup", { data: account, headers: { "X-Forwarded-For": `test-${account.username}` } });
     expect(signup.status(), "sign up through the API").toBe(200);
     await page.goto("/");
     await expect(page).toHaveURL(/\/projects\/\d+$/);

@@ -35,8 +35,11 @@ test("the mural shows what comes next and the rest, and each project opens in th
   await expect(page.getByRole("complementary", { name: "Details" })).toBeVisible();
   await expect(tasks).toBeVisible();
   await page.keyboard.press("Escape");
-  await taskCheckbox(page, "Sooner").check(); // crossed out for a moment, in case it was a mistake
+  await taskCheckbox(page, "Sooner").focus();
+  await page.keyboard.press("Space"); // crossed out for a moment, in case it was a mistake
+  await expect(taskCheckbox(page, "Sooner")).toBeChecked();
   await expect(taskCheckbox(page, "Sooner")).toHaveCount(0);
+  await expect(tasks.getByRole("listitem").first()).toBeFocused();
   await expect(tasks.getByRole("checkbox")).toHaveCount(3);
 
   await tasks.getByRole("button", { name: "See all (4)" }).click();
@@ -124,6 +127,11 @@ test("filtering by a person shows the list, and going back to the mural clears i
     await main.getByRole("group", { name: "Filter by member" }).getByRole("button", { name: new RegExp(pal.username) }).click();
     await expect(taskCheckbox(page, "Theirs")).toBeVisible();
     await expect(taskCheckbox(page, "Anyone's")).toHaveCount(0);
+    const person = main.getByRole("group", { name: "Filter by member" }).getByRole("button", { name: new RegExp(pal.username) });
+    await person.click(); // clearing the filter goes back too
+    await expect(main.getByRole("article")).toHaveCount(1);
+    await person.click();
+    await expect(main.getByRole("article")).toHaveCount(0);
     await chooseView(page, "All");
     await expect(main.getByRole("article")).toHaveCount(1);
     await expect(taskCheckbox(page, "Anyone's")).toBeVisible();
@@ -158,4 +166,8 @@ test("a link shows its page's picture, and its site's initial when there is none
     await expect(cardOf(title).locator("img")).toHaveCount(0);
     await expect(cardOf(title).getByText("e", { exact: true })).toBeVisible();
   }
+  // Back online, it's asked for again.
+  await page.route("**/api/links/*/preview?v=2", (route) => route.fulfill({ contentType: "image/svg+xml", body: picture }));
+  await page.evaluate("window.dispatchEvent(new Event('online'))");
+  await expect(cardOf("Broken").locator("img")).toBeVisible();
 });

@@ -88,9 +88,10 @@ struct ProjectDetailView: View {
   private var kinds: Set<ProjectViewName> {
     var kinds: Set<ProjectViewName> = []
     if store.tasks.values.contains(where: { $0.projectId == projectId }) { kinds.insert(.tasks) }
-    if !store.images(in: projectId).isEmpty { kinds.insert(.images) }
+    // The view it was left in stays while its things load.
+    if !store.images(in: projectId).isEmpty || (savedView == ProjectViewName.images.rawValue && store.images == nil && !store.imagesFailed) { kinds.insert(.images) }
     if !store.notes(in: projectId).isEmpty { kinds.insert(.notes) }
-    if !store.links(in: projectId).isEmpty { kinds.insert(.links) }
+    if !store.links(in: projectId).isEmpty || (savedView == ProjectViewName.links.rawValue && store.links == nil && !store.linksFailed) { kinds.insert(.links) }
     return kinds
   }
 
@@ -829,6 +830,8 @@ private struct EmptyProjectChoices: View {
       .fixedSize(horizontal: false, vertical: true)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+    // Not known to be empty until its links and images have loaded.
+    .opacity((store.links != nil || store.linksFailed) && (store.images != nil || store.imagesFailed) ? 1 : 0)
   }
 
   private var task: some View {
