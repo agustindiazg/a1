@@ -93,6 +93,8 @@ test("a picture's size is read from its bytes", () => {
 const PICTURE = png(1200, 630, 500);
 const visits: string[] = [];
 let flakyDown = true;
+/** Visits to /slow waiting for their answer. */
+const slow: (() => void)[] = [];
 
 function page(res: ServerResponse, image: string): void {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -122,6 +124,7 @@ const answers: Record<string, (res: ServerResponse) => void> = {
   "/page-vast": (res) => page(res, "/vast.png"),
   "/page-svg": (res) => page(res, "/svg.png"),
   "/page-missing": (res) => page(res, "/missing.png"),
+  "/slow": (res) => void slow.push(() => page(res, "/lamp.png")),
   "/flaky": (res) => (flakyDown ? void res.writeHead(503).end() : page(res, "/lamp.png")),
 };
 const site = createServer((req, res) => {
@@ -212,6 +215,8 @@ test("a saved link gets its page's picture, for those who can see the link", asy
   assert.notEqual((await eventually("their preview", async () => (await linkOf(outsider.c, theirs.id))?.preview)).id, ready.id);
   const mine = (await alice.c<SavedLink>("POST", "/api/links", { url: `${origin}/lamp?private` })).body;
   await eventually("a private preview", async () => (await linkOf(alice.c, mine.id))?.preview);
+  const guessed = await save(bob.c, "/lamp?private", { projectId });
+  assert.equal(guessed.preview, undefined, "a member can't tell that the project's owner saved it privately");
   assert.equal((await asToken(server.base, token)("GET", `/api/links/${mine.id}/preview`)).status, 404);
 
   // Another address, another picture, and those who see it hear about it.
@@ -219,6 +224,8 @@ test("a saved link gets its page's picture, for those who can see the link", asy
   const changed = await eventually("the new preview", async () => (await linkOf(alice.c, link.id))?.preview);
   assert.notEqual(changed.id, ready.id);
   await stream.next("links-changed");
+  assert.equal((await alice.c("GET", `/api/links/${link.id}/preview?v=${ready.id}`)).status, 404, "never the new picture as if it were the old");
+  assert.equal((await alice.c.fetch(`/api/links/${link.id}/preview?v=${changed.id}`)).status, 200);
 
   // The project changes hands, picture included.
   assert.equal((await alice.c("PATCH", `/api/projects/${projectId}/owner`, { userId: bob.id })).status, 200);
@@ -244,10 +251,37 @@ test("a guest's previews stop at their limit, and don't hold up anyone else's", 
   const kept = async () => (await guest.c<SavedLink[]>("GET", "/api/links")).body.filter((l) => l.preview).length;
   const last = await eventually("the one over the limit", () => [0, 1, 2, 3, 4, 5].map((i) => rowOf(`/heavy.png?${i}`)).find((row) => row && row["storage_key"] === null));
   assert.equal(await kept(), 5);
+  assert.equal(new Set(visits.filter((path) => path.startsWith("/heavy.png"))).size, 5, "the last one isn't even visited");
   assert.ok(Number(last["next_try_at"]) > Date.now() + 60 * 60_000, "tried again when there may be room");
   const { c } = await newAccount(server.base, "prev_after_guest");
   const link = await save(c, "/lamp?after");
   await eventually("somebody else's preview", async () => (await linkOf(c, link.id))?.preview);
+});
+
+test("a project that changes hands during a visit keeps one picture, and no stray bytes", async () => {
+  const from = await newAccount(server.base, "prev_from");
+  const to = await newAccount(server.base, "prev_to");
+  const { id: projectId } = (await from.c<Project>("POST", "/api/projects", { name: "Moving" })).body;
+  assert.equal((await from.c("POST", `/api/projects/${projectId}/members`, { userId: to.id })).status, 200);
+  const link = await save(from.c, "/slow", { projectId });
+  await eventually("the first visit", () => slow.length === 1);
+  assert.equal((await from.c("PATCH", `/api/projects/${projectId}/owner`, { userId: to.id })).status, 200);
+  await save(to.c, "/slow", { projectId }); // the new owner's turn
+  await eventually("the second visit", () => slow.length === 2);
+  slow[0]?.();
+  const first = await eventually("the picture", async () => (await linkOf(to.c, link.id))?.preview);
+  const key = String(rowOf("/slow")?.["storage_key"]);
+  const uploads = storage.objects.size;
+  slow[1]?.();
+  await eventually("the second upload", () => storage.objects.size === uploads + 1);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal((await linkOf(to.c, link.id))?.preview?.id, first.id);
+  assert.equal(rowOf("/slow")?.["storage_key"], key);
+  const file = new DatabaseSync(database, { readOnly: true });
+  const queued = file.prepare("SELECT storage_key FROM image_deletions").all().map((row) => row["storage_key"]);
+  file.close();
+  const [extra] = [...storage.objects.keys()].slice(-1);
+  assert.ok(extra !== key && queued.includes(extra ?? ""), "the unused upload is deleted later");
 });
 
 test("a site or storage that's down is tried again later, and bytes nobody uses are deleted", async () => {

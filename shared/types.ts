@@ -461,7 +461,8 @@ export type LinkPreview = { id: number; width: number; height: number };
  *   DELETE /api/links/:id          soft delete, restorable for 24 hours (?pinnedTo=<noteId>: a note's
  *                                  links panel; 409 unless the link is still pinned to that note)
  *   POST   /api/links/:id/restore  → SavedLink
- *   GET    /api/links/:id/preview  → 302 to a signed URL of its picture (see SavedImage's /file); 404 without `preview`
+ *   GET    /api/links/:id/preview  → 302 to a signed URL of its picture (see SavedImage's /file); 404 without `preview`,
+ *                                  or if `?v=<preview.id>` isn't the current one
  */
 export type SavedLink = {
   tags?: string[];

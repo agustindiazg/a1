@@ -183,6 +183,7 @@ struct ProjectMuralView: View {
           .foregroundStyle(.secondary)
           .frame(maxWidth: .infinity)
           .padding(.vertical, 48)
+          .opacity(store.linksAndImagesLoaded ? 1 : 0)
       } else {
         HStack(alignment: .top, spacing: gap) {
           if span > 0 {

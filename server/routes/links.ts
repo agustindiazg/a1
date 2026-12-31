@@ -14,7 +14,8 @@ type LinkRoutes = {
   change(user: SessionUser, id: number, change: LinkChange): SavedLink;
   trash(user: SessionUser, id: number, pinnedTo: number | null): void;
   restore(user: SessionUser, id: number): SavedLink;
-  previewUrl(user: SessionUser, id: number): string;
+  /** `previewId`: 404 unless it is still that one. */
+  previewUrl(user: SessionUser, id: number, previewId: number | null): string;
 };
 
 export function registerLinkRoutes(links: LinkRoutes): void {
@@ -73,7 +74,7 @@ export function registerLinkRoutes(links: LinkRoutes): void {
   route(
     "GET",
     "/api/links/:id/preview",
-    (_req, res, { user, params }) => redirectToFile(res, links.previewUrl(user, Number(params["id"]))),
+    (_req, res, { user, params, query }) => redirectToFile(res, links.previewUrl(user, Number(params["id"]), query.has("v") ? Number(query.get("v")) : null)),
     { scope: "read" },
   );
 

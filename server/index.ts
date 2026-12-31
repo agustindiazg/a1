@@ -2173,6 +2173,7 @@ function updateNote(actor: NoteActor, existing: NoteRow, change: NoteChange, opt
         requireLinkContainer(actor, existing.project_id);
         requireLinkContainer(actor, projectId);
         qLinks.movePinned.run(projectId, ownerId, existing.id);
+        linkPreviews.wake();
         linksChanged = true;
       }
     }
@@ -2233,6 +2234,7 @@ function restoreNote(actor: NoteActor, id: number): NoteRow {
     qNotes.restore.run(now, existing.id);
     for (const t of tasks) unmarkTaskDeleted(t.id, now);
     for (const l of links) qLinks.untrash.run(l.id);
+    linkPreviews.wake();
   });
   const row = one<NoteRow>(qNotes.any, existing.id)!;
   announceNote(row);
@@ -2496,10 +2498,6 @@ const qLinks = {
     WHERE l.deleted_at IS NULL AND (l.owner_id = ?1 OR l.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?1))
     ORDER BY l.created_at DESC, l.id DESC`),
   any: db.prepare("SELECT * FROM links WHERE id = ?"),
-  /** Links to a URL that count for an account: its own private ones and those in its projects. */
-  ofAccount: db.prepare(`
-    SELECT l.* FROM links l LEFT JOIN projects p ON p.id = l.project_id
-    WHERE l.url = ? AND COALESCE(l.owner_id, p.owner_id) = ? AND l.deleted_at IS NULL`),
   live: db.prepare("SELECT * FROM links WHERE id = ? AND deleted_at IS NULL"),
   /** A live link to this URL in this place, preferring one that isn't a line of some note or pinned to one. */
   sameUrl: db.prepare(`
@@ -2594,10 +2592,9 @@ function linkNoteId(link: LinkRow): number | null {
   return link.note_id ?? link.pinned_note_id;
 }
 
-/** A picture is ready: whoever can see one of the account's links to that address gets it. */
-const linkPreviews = new LinkPreviews((url, account) => {
-  const audience = new Set(all<LinkRow>(qLinks.ofAccount, url, account).flatMap(linkAudience));
-  sendTo([...audience], "links-changed", {});
+/** A picture is ready for whoever can see the links in its place. */
+const linkPreviews = new LinkPreviews((link) => {
+  sendTo(linkAudience(link), "links-changed", {});
 }, (err) => logError("Couldn't save a link's preview", err));
 
 type NewLink = { url: string; title: string; noteId?: number; pinnedNoteId?: number; createdAt: number; tags?: string[] | undefined };
@@ -2698,7 +2695,7 @@ function changeLink(actor: NoteActor, id: number, change: LinkChange): LinkRow {
   const after = one<LinkRow>(qLinks.update, projectId, ownerId, url, title, before.note_id, pinAfterChange(before, { project_id: projectId, owner_id: ownerId }, url), before.id)!;
   unpinLineTwins(after);
   announceLinkChange(before, after);
-  linkPreviews.wake(); // the address may be another
+  linkPreviews.wake(); // the address or the place may be another
   return reread(after);
 }
 
@@ -2841,7 +2838,7 @@ function reconcileNoteLinks(actor: NoteActor, noteId: number, place: Pick<LinkRo
       qLinks.update.run(place.project_id, place.owner_id, line.url, title, noteId, null, linkId);
       if (link.deleted_at !== null) qLinks.untrash.run(linkId);
       qLinks.unpinUrl.run(noteId, line.url, linkId); // see unpinLineTwins
-      linkPreviews.wake(); // the address may be another
+      linkPreviews.wake(); // the address or the place may be another
     }
     if (line.id !== linkId || line.title === null) lineEdits.set(line.index, renderLinkLine({ ...line, title, id: linkId }));
   }
@@ -2906,8 +2903,8 @@ registerLinkRoutes({
   change: (user, id, change) => toSavedLink(changeLink(user, id, change)),
   trash: (user, id, pinnedTo) => trashLink(user, id, { pinnedTo }),
   restore: (user, id) => toSavedLink(restoreLink(user, id)),
-  previewUrl: (user, id) => {
-    const key = previewKey(requireLink(user, id, "view"));
+  previewUrl: (user, id, previewId) => {
+    const key = previewKey(requireLink(user, id, "view"), previewId);
     if (!key || !storageConfigured()) throw new HttpError(404, "This link has no preview");
     return readUrl(key);
   },

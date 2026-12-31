@@ -831,7 +831,7 @@ private struct EmptyProjectChoices: View {
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     // Not known to be empty until its links and images have loaded.
-    .opacity((store.links != nil || store.linksFailed) && (store.images != nil || store.imagesFailed) ? 1 : 0)
+    .opacity(store.linksAndImagesLoaded ? 1 : 0)
   }
 
   private var task: some View {

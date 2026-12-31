@@ -1,6 +1,6 @@
 // A project's page: a mural with everything in it, a view for each kind of thing, and a plain list while it only has tasks.
 import type { Page } from "@playwright/test";
-import { addTask, chooseView, expect, pageTitle, reload, sidebar, taskCheckbox, taskList, test, waitUntilLive } from "./support.ts";
+import { addTask, chooseView, expect, ownAddress, pageTitle, reload, sidebar, taskCheckbox, taskList, test, waitUntilLive } from "./support.ts";
 
 const projectOf = (page: Page) => Number(page.url().split("/").pop());
 const views = (page: Page) => page.getByRole("group", { name: "View" }).getByRole("button");
@@ -35,7 +35,9 @@ test("the mural shows what comes next and the rest, and each project opens in th
   await expect(page.getByRole("complementary", { name: "Details" })).toBeVisible();
   await expect(tasks).toBeVisible();
   await page.keyboard.press("Escape");
-  await taskCheckbox(page, "Sooner").focus();
+  await expect(tasks.getByRole("listitem").first()).toBeFocused(); // closing it gives the focus back
+  await page.keyboard.press("Tab");
+  await expect(taskCheckbox(page, "Sooner")).toBeFocused();
   await page.keyboard.press("Space"); // crossed out for a moment, in case it was a mistake
   await expect(taskCheckbox(page, "Sooner")).toBeChecked();
   await expect(taskCheckbox(page, "Sooner")).toHaveCount(0);
@@ -116,7 +118,7 @@ test("on a touch screen the mural has two columns, with its menus in sight", asy
 test("filtering by a person shows the list, and going back to the mural clears it", async ({ signedInPage: page, browser, baseURL }) => {
   const pal = { username: `samwise_ui_pal_${Date.now().toString(36)}`, password: "Ui-pal-password-1" };
   const other = await browser.newContext({ baseURL: baseURL ?? "" });
-  expect((await other.request.post("/api/signup", { data: pal })).status()).toBe(200);
+  expect((await other.request.post("/api/signup", { data: pal, headers: ownAddress(pal.username) })).status()).toBe(200);
   try {
     await fill(page, { notes: [{ title: "Plan" }] });
     const joined = await (await page.request.post(`/api/projects/${projectOf(page)}/members`, { data: { username: pal.username } })).json();

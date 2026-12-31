@@ -16,7 +16,7 @@ public struct LinkPicture: StoredPicture, Hashable {
   public var aspectRatio: Double { Double(preview.width) / Double(max(1, preview.height)) }
   /// Links to the same address share it.
   public var fileName: String { "\(preview.id)-\(preview.width)x\(preview.height)" }
-  public var path: String { "/api/links/\(linkId)/preview" }
+  public var path: String { "/api/links/\(linkId)/preview?v=\(preview.id)" }
 }
 
 /// A saved URL (web: SavedLink). Private (`projectId` nil, only its owner sees it) or in a project, where

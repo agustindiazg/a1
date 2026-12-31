@@ -187,8 +187,6 @@ export function ProjectView({ project, onOpenProjects }: { project: Project; onO
     void actions.markProjectSeen(project.id);
   }, [project.id]);
 
-  // Clear assignee filter if the filtered member leaves the project.
-
   // Keyboard shortcut: `n` or `c` opens the new-task form when not typing.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {

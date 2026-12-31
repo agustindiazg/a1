@@ -11,9 +11,12 @@ function newAccount(): Account {
   return { username: `samwise_ui_${RUN}_${randomBytes(3).toString("hex")}`, password: `Ui-${randomBytes(9).toString("base64url")}` };
 }
 
+/** Every test comes from an address of its own, or the suite would reach the limits per IP. */
+export const ownAddress = (username: string) => ({ "X-Forwarded-For": `test-${username}` });
+
 /** Deletes the account (and with it its projects) whatever state the test left the browser in. */
 async function deleteAccount(request: APIRequestContext, account: Account): Promise<void> {
-  const login = await request.post("/api/login", { data: account });
+  const login = await request.post("/api/login", { data: account, headers: ownAddress(account.username) });
   if (login.status() === 401) return; // never created, or already gone
   expect(login.ok(), `log in to clean up ${account.username}`).toBe(true);
   const res = await request.delete("/api/me", { data: { password: account.password } });
@@ -44,7 +47,7 @@ export const test = base.extend<Fixtures>({
     await deleteAccount(request, account);
   },
   signedInPage: async ({ page, account }, use) => {
-    const signup = await page.request.post("/api/signup", { data: account, headers: { "X-Forwarded-For": `test-${account.username}` } });
+    const signup = await page.request.post("/api/signup", { data: account, headers: ownAddress(account.username) });
     expect(signup.status(), "sign up through the API").toBe(200);
     await page.goto("/");
     await expect(page).toHaveURL(/\/projects\/\d+$/);

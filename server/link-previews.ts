@@ -1,7 +1,7 @@
 // The picture on a saved link's card. In the background, the server opens each saved address, takes the picture the
 // page offers and keeps a copy in object storage, so opening A1 never tells those sites who is looking.
-// Each account has its own, never another's: one appearing at once would tell that somebody else saved the address.
-// A link counts for its owner, or for its project's. Links saved before this existed get theirs the same way.
+// Each project has its own, and so do each person's private links: one appearing at once would tell that the address was
+// saved somewhere else. They count for an account: the project's owner, or whose link it is. Links saved before this existed get theirs the same way.
 import { randomBytes } from "node:crypto";
 import type { LinkPreview } from "../shared/types.ts";
 import { env } from "./app-env.ts";
@@ -34,51 +34,58 @@ const RETRY_AFTER_MS = [60 * 60_000, DAY_MS];
 
 type PreviewRow = { id: number; storage_key: string | null; width: number | null; height: number | null };
 type LinkPlace = { url: string; owner_id: number | null; project_id: number | null };
-type Pending = { account: number; url: string; attempts: number };
+type Pending = LinkPlace & { account: number; attempts: number };
 type Picture = PictureInfo & { bytes: Buffer };
 
 const q = {
   ofLink: db.prepare(`
     SELECT id, storage_key, width, height FROM link_previews
-    WHERE url = ? AND account_id = COALESCE(?, (SELECT owner_id FROM projects WHERE id = ?))`),
+    WHERE url = ? AND IFNULL(project_id, 0) = IFNULL(?, 0) AND IFNULL(owner_id, 0) = IFNULL(?, 0)`),
   /** Each account's latest link without an answer yet, or due for another try. In any order: nobody goes first. */
   pending: db.prepare(`
-    SELECT account, url, attempts FROM (
-      SELECT COALESCE(l.owner_id, pr.owner_id) AS account, l.url, COALESCE(p.attempts, 0) AS attempts, MAX(l.id)
+    SELECT account, url, project_id, owner_id, attempts FROM (
+      SELECT COALESCE(l.owner_id, pr.owner_id) AS account, l.url, l.project_id, l.owner_id, COALESCE(p.attempts, 0) AS attempts, MAX(l.id)
       FROM links l LEFT JOIN projects pr ON pr.id = l.project_id
-        LEFT JOIN link_previews p ON p.url = l.url AND p.account_id = COALESCE(l.owner_id, pr.owner_id)
+        LEFT JOIN link_previews p ON p.url = l.url
+          AND IFNULL(p.project_id, 0) = IFNULL(l.project_id, 0) AND IFNULL(p.owner_id, 0) = IFNULL(l.owner_id, 0)
       WHERE l.deleted_at IS NULL AND (p.id IS NULL OR p.next_try_at <= ?)
       GROUP BY account
     ) ORDER BY random()`),
+  /** Writes nothing if the place is gone, or already has the picture: a project that changed hands may be visited twice. */
   save: db.prepare(`
-    INSERT INTO link_previews (account_id, url, storage_key, bytes, width, height, attempts, next_try_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (account_id, url) DO UPDATE SET storage_key = excluded.storage_key, bytes = excluded.bytes, width = excluded.width,
-      height = excluded.height, attempts = excluded.attempts, next_try_at = excluded.next_try_at, updated_at = excluded.updated_at`),
+    INSERT INTO link_previews (project_id, owner_id, url, storage_key, bytes, width, height, attempts, next_try_at, updated_at)
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+    WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?1) OR EXISTS (SELECT 1 FROM users WHERE id = ?2)
+    ON CONFLICT (url, IFNULL(project_id, 0), IFNULL(owner_id, 0)) DO UPDATE SET storage_key = excluded.storage_key,
+      bytes = excluded.bytes, width = excluded.width, height = excluded.height, attempts = excluded.attempts,
+      next_try_at = excluded.next_try_at, updated_at = excluded.updated_at
+    WHERE link_previews.storage_key IS NULL`),
   used: db.prepare(`
-    SELECT COALESCE(SUM(bytes), 0) AS total, COALESCE(SUM(bytes) FILTER (WHERE account_id = ?1), 0) AS mine,
+    SELECT COALESCE(SUM(p.bytes), 0) AS total, COALESCE(SUM(p.bytes) FILTER (WHERE COALESCE(p.owner_id, pr.owner_id) = ?1), 0) AS mine,
       (SELECT is_guest FROM users WHERE id = ?1) AS guest
-    FROM link_previews`),
+    FROM link_previews p LEFT JOIN projects pr ON pr.id = p.project_id`),
   queueDeletion: db.prepare("INSERT INTO image_deletions (storage_key, bytes, queued_at) VALUES (?, ?, ?)"),
   keep: db.prepare("DELETE FROM image_deletions WHERE storage_key = ?"),
   purge: db.prepare(`
-    DELETE FROM link_previews WHERE NOT EXISTS (
-      SELECT 1 FROM links l LEFT JOIN projects p ON p.id = l.project_id
-      WHERE l.url = link_previews.url AND COALESCE(l.owner_id, p.owner_id) = link_previews.account_id)`),
+    DELETE FROM link_previews AS p WHERE NOT EXISTS (
+      SELECT 1 FROM links l WHERE l.url = p.url AND l.project_id IS p.project_id AND l.owner_id IS p.owner_id)`),
 };
 
-const rowOf = (link: LinkPlace) => one<PreviewRow>(q.ofLink, link.url, link.owner_id, link.project_id);
+const rowOf = (link: LinkPlace) => one<PreviewRow>(q.ofLink, link.url, link.project_id, link.owner_id);
 
 export function previewOf(link: LinkPlace): LinkPreview | null {
+  if (!storageConfigured()) return null;
   const row = rowOf(link);
   return row?.storage_key && row.width && row.height ? { id: row.id, width: row.width, height: row.height } : null;
 }
 
-export function previewKey(link: LinkPlace): string | null {
-  return rowOf(link)?.storage_key ?? null;
+/** `id`: only that picture. Whoever asks for one that has changed since would keep the new one as if it were the old. */
+export function previewKey(link: LinkPlace, id: number | null): string | null {
+  const row = rowOf(link);
+  return row && (id === null || row.id === id) ? row.storage_key : null;
 }
 
-/** Drops the previews of addresses their account has no links to anymore. A trigger queues their bytes for deletion. */
+/** Drops the previews of addresses their place has no links to anymore. A trigger queues their bytes for deletion. */
 export function purgeLinkPreviews(): void {
   q.purge.run();
 }
@@ -114,55 +121,57 @@ async function findPicture(url: string): Promise<Picture | null> {
   return null;
 }
 
-function saveWithout({ account, url }: Pending, attempts: number, nextTryAt: number | null): void {
-  q.save.run(account, url, null, 0, null, null, attempts, nextTryAt, Date.now());
+function save(link: Pending, picture: { key: string; bytes: number; width: number; height: number } | null, attempts: number, nextTryAt: number | null): boolean {
+  const { key = null, bytes = 0, width = null, height = null } = picture ?? {};
+  return q.save.run(link.project_id, link.owner_id, link.url, key, bytes, width, height, attempts, nextTryAt, Date.now()).changes === 1;
 }
 
-function hasRoom(account: number, bytes: number): boolean {
+/** Room for a picture of any size: sites aren't visited for one that may not fit. */
+function hasRoom(account: number): boolean {
   const used = one<{ total: number; mine: number; guest: 0 | 1 | null }>(q.used, account);
   if (!used) return false;
-  return used.total + bytes <= TOTAL_MAX_BYTES && used.mine + bytes <= (used.guest ? GUEST_MAX_BYTES : ACCOUNT_MAX_BYTES) && hasRoomFor(bytes);
+  const limit = used.guest ? GUEST_MAX_BYTES : ACCOUNT_MAX_BYTES;
+  return used.total + PICTURE_MAX_BYTES <= TOTAL_MAX_BYTES && used.mine + PICTURE_MAX_BYTES <= limit && hasRoomFor(PICTURE_MAX_BYTES);
 }
 
-async function store({ account, url }: Pending, picture: Picture): Promise<void> {
-  const size = picture.bytes.length;
+async function store(link: Pending, { bytes, type, width, height }: Picture): Promise<boolean> {
   const key = `${STORAGE_PREFIX}previews/${randomBytes(24).toString("hex")}`;
   // Queued for deletion until its row exists: if the server stops halfway, the sweep takes the bytes away.
-  q.queueDeletion.run(key, size, Date.now());
-  await putObject(key, { contentType: picture.type, body: picture.bytes });
-  tx(() => {
-    q.save.run(account, url, key, size, picture.width, picture.height, 0, null, Date.now());
-    q.keep.run(key);
+  q.queueDeletion.run(key, bytes.length, Date.now());
+  await putObject(key, { contentType: type, body: bytes });
+  return tx(() => {
+    const saved = save(link, { key, bytes: bytes.length, width, height }, 0, null);
+    if (saved) q.keep.run(key);
+    return saved;
   });
 }
 
-/** Whether the link has a picture now. Without one it still leaves a row, so an address is never asked for in a loop. */
+/** Whether the link got its picture. Without one it still leaves a row, so an address is never asked for in a loop. */
 async function findPreview(link: Pending): Promise<boolean> {
   const { account, url, attempts } = link;
+  if (!hasRoom(account)) {
+    save(link, null, attempts, Date.now() + DAY_MS); // space may be freed by tomorrow
+    return false;
+  }
   try {
-    // Without room it isn't even visited. Space may be freed by tomorrow.
-    const picture = hasRoom(account, 1) ? await findPicture(url) : undefined;
-    if (picture === null) saveWithout(link, attempts, null);
-    else if (picture === undefined || !hasRoom(account, picture.bytes.length)) saveWithout(link, attempts, Date.now() + DAY_MS);
-    else {
-      await store(link, picture);
-      return true;
-    }
+    const picture = await findPicture(url);
+    if (picture) return await store(link, picture);
+    save(link, null, attempts, null);
   } catch (err) {
     const wait = err instanceof RefusedError ? undefined : RETRY_AFTER_MS[attempts];
-    saveWithout(link, attempts + 1, wait === undefined ? null : Date.now() + wait);
+    save(link, null, attempts + 1, wait === undefined ? null : Date.now() + wait);
   }
   return false;
 }
 
 export class LinkPreviews {
-  private readonly onReady: (url: string, account: number) => void;
+  private readonly onReady: (link: LinkPlace) => void;
   private readonly onError: (err: unknown) => void;
   /** The accounts being served. */
   private readonly busy = new Set<number>();
   private waking = false;
 
-  constructor(onReady: (url: string, account: number) => void, onError: (err: unknown) => void) {
+  constructor(onReady: (link: LinkPlace) => void, onError: (err: unknown) => void) {
     this.onReady = onReady;
     this.onError = onError;
   }
@@ -191,7 +200,7 @@ export class LinkPreviews {
   private async serve(link: Pending): Promise<void> {
     this.busy.add(link.account);
     try {
-      if (await findPreview(link)) this.onReady(link.url, link.account);
+      if (await findPreview(link)) this.onReady(link);
       this.wake();
     } catch (err) {
       // The database didn't take the answer. Not woken here, or it could be asked for in a loop.
