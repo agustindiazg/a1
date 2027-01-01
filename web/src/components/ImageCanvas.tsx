@@ -102,15 +102,19 @@ type CanvasProps = {
   /** Covers its top. */
   bar: RefObject<HTMLElement | null>;
   onOpen: (id: number) => void;
+  /** Just saved from here: shown as soon as it arrives. */
+  added: number | null;
 };
 
 /** A board where a project's images stay where people put them. */
-export function ImageCanvas({ projectId, images, bar, onOpen }: CanvasProps) {
+export function ImageCanvas({ projectId, images, bar, onOpen, added }: CanvasProps) {
   const locale = useLocale();
   const element = useRef<HTMLDivElement>(null);
   const stage = useStage(element, bar);
   const board = useBoard({ stage, projectId, images, onOpen });
-  const { camera, selected, drag, marquee } = board;
+  const { camera, selected, drag, marquee, reveal } = board;
+  const arrived = images.some((image) => image.id === added) ? added : null;
+  useEffect(() => { if (arrived !== null) reveal(arrived); }, [arrived, reveal]);
   return (
     <div
       ref={element} role="group" aria-label={t("canvas.label", locale)} tabIndex={-1} onKeyDown={board.onKeyDown} onKeyUp={board.onKeyUp} onBlur={board.onBlur}
@@ -140,7 +144,7 @@ export function ImageCanvas({ projectId, images, bar, onOpen }: CanvasProps) {
   );
 }
 
-type BoardInput = Omit<CanvasProps, "bar"> & { stage: BoardStage };
+type BoardInput = Omit<CanvasProps, "bar" | "added"> & { stage: BoardStage };
 
 function useBoard({ stage, projectId, images, onOpen }: BoardInput) {
   const editing = useBoardEditing(projectId, images);

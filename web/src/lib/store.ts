@@ -12,6 +12,7 @@ import { storeEvents } from "./store-events";
 import { Outbox, queuedCreation, queuedDeletion, subtaskIdsOf } from "./outbox";
 import { normalizeProject } from "./project-style";
 import { isOneOf } from "../../../shared/decode.ts";
+import type { SavedImage } from "../../../shared/images.ts";
 import {
   applyProfile, firstProjectId, normalizeMe, normalizeTask, reorderProjectMap, snapshotEntities, withEntry, without, withProject,
 } from "./store-entities";
@@ -104,7 +105,7 @@ export type State = {
   noteCommentRevision: number;
   linkComposer: { projectId: number | null } | null;
   /** The open "new image" form, with the picture already pasted or dropped, if any. */
-  imageComposer: { projectId: number | null; file: File | null } | null;
+  imageComposer: { projectId: number | null; file: File | null; onSaved?: ((image: SavedImage) => void) | undefined } | null;
   /** A task to point out: its project's page shows the list, and then calls `taskRevealed`. */
   revealTaskId: number | null;
   /** The note open in the note view. */
@@ -1372,10 +1373,10 @@ export const actions = {
     set({ linkComposer: null });
   },
 
-  openImageComposer(projectId: number | null = null, file: File | null = null): void {
+  openImageComposer(projectId: number | null = null, file: File | null = null, onSaved?: (image: SavedImage) => void): void {
     if (projectId !== null && !state.projects.has(projectId)) return;
     if (projectId === null && state.view !== "images") actions.selectView("images");
-    set({ imageComposer: { projectId, file } });
+    set({ imageComposer: { projectId, file, onSaved } });
   },
 
   closeImageComposer(): void {

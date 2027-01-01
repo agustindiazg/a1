@@ -32,6 +32,7 @@ import SwiftUI
   /// What's free of it, between the buttons at the top and the dock.
   @ObservationIgnored private var clear = CGRect.zero
   @ObservationIgnored private var opened = false
+  @ObservationIgnored private var revealing: ImageID?
   /// The point of the board an image was taken by, and where the finger is.
   @ObservationIgnored private var grip = CGPoint.zero
   @ObservationIgnored private var hand = CGPoint.zero
@@ -51,6 +52,7 @@ import SwiftUI
     if !selected.isSubset(of: ids) { selected.formIntersection(ids) }
     if held.keys.contains(where: { !ids.contains($0) }) { letGo() }
     openIfReady()
+    revealIfReady()
     loadAround()
   }
 
@@ -87,6 +89,18 @@ import SwiftUI
 
   func seeAll() {
     withAnimation(.smooth(duration: 0.4)) { move(to: placed(BoardCamera.fitting)) }
+  }
+
+  /// Goes to an image just saved from here, if it's off the screen. It may not have arrived yet.
+  func reveal(_ id: ImageID) {
+    revealing = id
+    revealIfReady()
+  }
+
+  private func revealIfReady() {
+    guard opened, let box = images.first(where: { $0.id == revealing })?.boardBox else { return }
+    revealing = nil
+    withAnimation(.smooth(duration: 0.4)) { move(to: camera.revealing(box, in: clear)) }
   }
 
   private func loadAround() {

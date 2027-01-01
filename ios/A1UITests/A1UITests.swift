@@ -755,6 +755,38 @@ final class A1UITests: XCTestCase {
     waitFor(row("Pintar"))
   }
 
+  /// A new image is saved from the Canvas, in its project, and the board goes to it.
+  func testAddImageOnCanvas() async throws {
+    try await signInWithTasks([], images: ["Uno", "Dos"], prefix: "addimg")
+    try await openMyTasks()
+    waitFor(app.buttons["images.canvas"])
+    app.buttons["images.canvas"].tap()
+    let tiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'canvas.image.'"))
+    waitFor(tiles.firstMatch)
+    app.swipeLeft(velocity: .fast)
+    app.buttons["canvas.add"].tap()
+    waitFor(app.buttons["image.choose"])
+    XCTAssertTrue(app.staticTexts["Visible para todos los miembros del proyecto."].exists, "it starts in the project")
+    try await Task.sleep(for: .seconds(1))
+    let layout = UIDevice.current.userInterfaceIdiom == .pad ? "pad" : "phone"
+    shot("add-\(layout)-01-form")
+    app.buttons["image.choose"].tap()
+    waitFor(app.buttons["Fotos"])
+    app.buttons["Fotos"].tap()
+    let photo = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info'")).firstMatch
+    waitFor(photo, 20)
+    photo.tap()
+    waitFor(app.buttons["image.change"], 15)
+    await fulfillment(of: [expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: app.buttons["Guardar imagen"])], timeout: 15)
+    type("Tres", into: "Nota (opcional)")
+    app.buttons["Guardar imagen"].tap()
+    let new = tiles.matching(NSPredicate(format: "label == 'Tres'")).firstMatch
+    waitFor(new, 15)
+    try await Task.sleep(for: .seconds(2))
+    shot("add-\(layout)-02-added")
+    XCTAssertTrue(app.windows.firstMatch.frame.contains(new.frame), "the board goes to it")
+  }
+
   /// A project with nothing but images shows them without choosing a view: it has the Canvas too.
   func testCanvasOfOnlyImages() async throws {
     try await signInWithTasks([], images: ["Uno", "Dos"], prefix: "onlyimg") { _, _ in }

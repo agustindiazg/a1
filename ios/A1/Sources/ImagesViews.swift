@@ -398,6 +398,7 @@ struct NewImageSheet: View {
   var kind: Binding<CaptureSheet.Kind>?
   /// From "+", which keeps it while another kind is on screen.
   var shared: ImageDraft?
+  var onSaved: (SavedImage) -> Void = { _ in }
 
   @State private var own = ImageDraft()
   @State private var busy = false
@@ -463,7 +464,7 @@ struct NewImageSheet: View {
     let note = SavedImage.clippedCaption(draft.caption)
     Task {
       do {
-        try await store.addImage(prepared, caption: note.isEmpty ? nil : note, projectId: draft.projectId)
+        onSaved(try await store.addImage(prepared, caption: note.isEmpty ? nil : note, projectId: draft.projectId))
         dismiss()
       } catch {
         draft.error = imageErrorMessage(error)
