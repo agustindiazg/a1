@@ -102,3 +102,31 @@ test("a task the server rejects comes back to the form with its text", async ({ 
   await expect(newTaskBox(page)).toHaveValue("Keep me");
   await expect(taskCheckbox(page, "Keep me")).toHaveCount(0);
 });
+
+test("on a short phone screen, as with the keyboard open, the new-task sheet scrolls instead of cutting its cards", async ({ signedInPage: page }) => {
+  await page.setViewportSize({ width: 360, height: 480 });
+  await page.getByRole("region", { name: "What do you want to add?" }).getByRole("button", { name: "Task" }).click();
+  const sheet = page.getByRole("dialog", { name: "New task" });
+  await expect(newTaskBox(page)).toHaveAttribute("autocomplete", "off");
+
+  // Every card keeps its full height: nothing is hidden behind a card's rounded edge.
+  const clipped = await sheet.locator(".ios-grouped-card").evaluateAll((cards) =>
+    cards.filter((card) => card.scrollHeight > card.clientHeight + 1).length,
+  );
+  expect(clipped).toBe(0);
+  const tagsRow = sheet.getByRole("button", { name: "Tags" });
+  await tagsRow.scrollIntoViewIfNeeded();
+  await expect(tagsRow).toBeInViewport();
+
+  // On a common Android width the date chips share one row with their icon, even with a date chosen.
+  // (Narrower, how many fit depends on the fonts, and the row wraps.)
+  await page.setViewportSize({ width: 412, height: 480 });
+  const dates = sheet.getByRole("group", { name: "Due date" });
+  await dates.getByRole("button", { name: "Tomorrow" }).click();
+  expect((await dates.boundingBox())?.height ?? 0).toBeLessThan(60);
+  // A picked date is cleared beside its picker.
+  await dates.getByRole("button", { name: "Pick date" }).click();
+  await sheet.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(sheet.locator('input[type="date"]')).toHaveCount(0);
+  await expect(dates.getByRole("button", { name: "Tomorrow" })).not.toHaveAttribute("data-active", "true");
+});

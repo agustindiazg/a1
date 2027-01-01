@@ -193,10 +193,11 @@ export function MobileCapture({ userId }: { userId: number }) {
             <form
               id="mobile-capture-form"
               onSubmit={submit}
+              autoComplete="off"
               className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-y-contain px-4 pt-1 pb-4"
             >
               {/* Title card */}
-              <div className="ios-grouped-card flex flex-col">
+              <div className="ios-grouped-card flex shrink-0 flex-col">
                 <input
                   autoFocus
                   required
@@ -204,6 +205,7 @@ export function MobileCapture({ userId }: { userId: number }) {
                   value={title}
                   disabled={pending}
                   enterKeyHint="done"
+                  autoComplete="off"
                   aria-label={t("task.new", locale)}
                   placeholder={t("capture.placeholder", locale)}
                   className="w-full border-0 bg-transparent px-4 py-3 text-base leading-snug font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
@@ -236,7 +238,7 @@ export function MobileCapture({ userId }: { userId: number }) {
               </div>
 
               {/* Grouped Details card: Project drill-down, Date chips + inline picker, Assignee drill-down */}
-              <div className="ios-grouped-card flex flex-col">
+              <div className="ios-grouped-card flex shrink-0 flex-col">
                 {selected && (
                   <button
                     type="button"
@@ -256,26 +258,9 @@ export function MobileCapture({ userId }: { userId: number }) {
                 <div className="ml-4 h-[0.5px] bg-[var(--app-separator)]" />
 
                 <div className="flex flex-col gap-3 px-4 py-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 text-base text-muted-foreground">
-                      <CalendarIcon aria-hidden="true" className="size-4" />
-                      {t("task.dueDate", locale)}
-                    </span>
-                    {date && (
-                      <button
-                        type="button"
-                        disabled={pending}
-                        onClick={() => {
-                          setDate("");
-                          setShowCustomDate(false);
-                        }}
-                        className="text-sm font-medium text-[var(--app-tint)] active:opacity-60"
-                      >
-                        {t("task.clear", locale)}
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  {/* One row (icon + chips) so more of the form fits above a phone keyboard; it wraps only on a narrow screen or with large text */}
+                  <div role="group" aria-label={t("task.dueDate", locale)} className="flex flex-wrap items-center gap-2">
+                    <CalendarIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                     <button
                       type="button"
                       className="ios-chip"
@@ -310,15 +295,31 @@ export function MobileCapture({ userId }: { userId: number }) {
                       <span>{isCustomDate ? formatDueDate(date, locale).label : t("task.duePick", locale)}</span>
                     </button>
                   </div>
+                  {/* Tapping an active chip clears it; a picked date is cleared beside its picker. */}
                   {showCustomDate && (
-                    <input
-                      type="date"
-                      value={date || today}
-                      disabled={pending}
-                      aria-label={t("task.dueDate", locale)}
-                      onChange={(e) => setDate(e.target.value)}
-                      className="h-11 w-full rounded-xl bg-[var(--app-sheet-pill)] px-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    />
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="date"
+                        value={date || today}
+                        disabled={pending}
+                        aria-label={t("task.dueDate", locale)}
+                        onChange={(e) => setDate(e.target.value)}
+                        className="h-11 min-w-0 flex-1 rounded-xl bg-[var(--app-sheet-pill)] px-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                      {date && (
+                        <button
+                          type="button"
+                          disabled={pending}
+                          onClick={() => {
+                            setDate("");
+                            setShowCustomDate(false);
+                          }}
+                          className="shrink-0 text-sm font-medium text-[var(--app-tint)] active:opacity-60"
+                        >
+                          {t("task.clear", locale)}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
 
@@ -351,7 +352,7 @@ export function MobileCapture({ userId }: { userId: number }) {
               </div>
 
               {/* Progressive disclosure: collapsed by default so casual capture stays minimal */}
-              <div className="ios-grouped-card flex flex-col">
+              <div className="ios-grouped-card flex shrink-0 flex-col">
                 <button
                   type="button"
                   disabled={pending}
@@ -506,7 +507,7 @@ export function MobileCapture({ userId }: { userId: number }) {
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain px-4 pt-1 pb-6">
-              <div className="ios-grouped-card">
+              <div className="ios-grouped-card shrink-0">
                 {available.map((l) => {
                   const isSelected = l.id === selected?.id;
                   const color = l.color ? projectColorVar(l.color) : "var(--app-tint)";
@@ -560,7 +561,7 @@ export function MobileCapture({ userId }: { userId: number }) {
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain px-4 pt-1 pb-6">
-              <div className="ios-grouped-card">
+              <div className="ios-grouped-card shrink-0">
                 <button
                   type="button"
                   onClick={() => {
