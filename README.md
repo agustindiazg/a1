@@ -10,7 +10,7 @@ projects your team uses.
 [Try it](https://a1.cientocincostudio.com) (no sign-up: choose **Try A1** to start as a guest) ·
 [Run your own](#run-your-own-server) · [Contribute](CONTRIBUTING.md)
 
-<img src="web/public/og-image.png" width="720" alt="A1 Todo: the MCP command and a task list shared by a person and two AI agents">
+<img src="web/public/og-image.png" width="720" alt="A1 Todo: One less thing on your mind. Share tasks, notes and links with your people.">
 
 ## Why A1
 
