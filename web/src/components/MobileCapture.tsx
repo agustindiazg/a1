@@ -258,7 +258,7 @@ export function MobileCapture({ userId }: { userId: number }) {
                 <div className="ml-4 h-[0.5px] bg-[var(--app-separator)]" />
 
                 <div className="flex flex-col gap-3 px-4 py-3">
-                  {/* One row (icon + chips) so more of the form fits above a phone keyboard */}
+                  {/* One row (icon + chips) so more of the form fits above a phone keyboard; it wraps only on a narrow screen or with large text */}
                   <div role="group" aria-label={t("task.dueDate", locale)} className="flex flex-wrap items-center gap-2">
                     <CalendarIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                     <button

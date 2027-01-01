@@ -118,7 +118,9 @@ test("on a short phone screen, as with the keyboard open, the new-task sheet scr
   await tagsRow.scrollIntoViewIfNeeded();
   await expect(tagsRow).toBeInViewport();
 
-  // The date chips share one row with their icon, even with a date chosen.
+  // On a common Android width the date chips share one row with their icon, even with a date chosen.
+  // (Narrower, how many fit depends on the fonts, and the row wraps.)
+  await page.setViewportSize({ width: 412, height: 480 });
   const dates = sheet.getByRole("group", { name: "Due date" });
   await dates.getByRole("button", { name: "Tomorrow" }).click();
   expect((await dates.boundingBox())?.height ?? 0).toBeLessThan(60);
