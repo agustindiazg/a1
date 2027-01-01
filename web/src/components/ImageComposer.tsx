@@ -9,7 +9,7 @@ import { t, useLocale, type Locale } from "@/lib/i18n";
 import { canPasteImage, imageFileIn, prepareImage, readCopiedImage, UnreadableImageError, uploadImage, type PreparedImage } from "@/lib/images";
 import { actions, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import { IMAGE_CAPTION_MAX } from "../../../shared/images.ts";
+import { IMAGE_CAPTION_MAX, type SavedImage } from "../../../shared/images.ts";
 
 /** Accepts a picture dropped from the computer or another page; leaves other drags alone. */
 export function dropHandlers(onFile: (file: File) => void) {
@@ -133,7 +133,9 @@ function usePreparedImage(file: File | null): Preparing {
   return done.file === file ? done : NOT_READY;
 }
 
-function ImageComposer({ projectId, initialFile, onClose }: { projectId: number | null; initialFile: File | null; onClose: () => void }) {
+type ComposerProps = { projectId: number | null; initialFile: File | null; onSaved: ((image: SavedImage) => void) | undefined; onClose: () => void };
+
+function ImageComposer({ projectId, initialFile, onSaved, onClose }: ComposerProps) {
   const { projects } = useStore();
   const locale = useLocale();
   const [file, setFile] = useState(initialFile);
@@ -165,8 +167,9 @@ function ImageComposer({ projectId, initialFile, onClose }: { projectId: number 
     setPending(true);
     setError("");
     try {
-      await uploadImage(picture, { caption: caption.trim() || null, sourceUrl: sourceUrl.trim() || null, projectId: destination });
+      const saved = await uploadImage(picture, { caption: caption.trim() || null, sourceUrl: sourceUrl.trim() || null, projectId: destination });
       actions.invalidateImages();
+      onSaved?.(saved);
       onClose();
     } catch (err) {
       setError(uploadError(err, locale));
@@ -205,5 +208,5 @@ function ImageComposer({ projectId, initialFile, onClose }: { projectId: number 
 
 export function ImageComposerDialog() {
   const { imageComposer } = useStore();
-  return imageComposer && <ImageComposer projectId={imageComposer.projectId} initialFile={imageComposer.file} onClose={() => actions.closeImageComposer()} />;
+  return imageComposer && <ImageComposer projectId={imageComposer.projectId} initialFile={imageComposer.file} onSaved={imageComposer.onSaved} onClose={() => actions.closeImageComposer()} />;
 }

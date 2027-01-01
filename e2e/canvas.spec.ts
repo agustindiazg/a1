@@ -129,6 +129,30 @@ test("from all the images it opens the Canvas you choose, private images too", a
   await openCanvas(page);
   await expect(tile(page, "Fern"), "the one it shows").toBeVisible();
   await stage(page).getByRole("button", { name: "Close" }).click();
+
+  // What's pasted or dropped there is for that project, not for the page behind.
+  await page.getByRole("combobox", { name: "Filter by place" }).selectOption({ label: "All images" });
+  await openCanvas(page);
+  await page.getByRole("menuitem", { name: "Garden" }).click();
+  for (const kind of ["drop", "paste"] as const) {
+    await page.evaluate(`(async () => {
+      const canvas = Object.assign(document.createElement("canvas"), { width: 40, height: 30 });
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve));
+      const data = new DataTransfer();
+      data.items.add(new File([blob], "a.png", { type: "image/png" }));
+      const init = { bubbles: true, cancelable: true };
+      const event = "${kind}" === "drop"
+        ? new DragEvent("drop", { ...init, dataTransfer: data })
+        : new ClipboardEvent("paste", { ...init, clipboardData: data });
+      document.querySelector("[role=dialog] [data-image-id]").dispatchEvent(event);
+    })()`);
+    const form = page.getByRole("dialog", { name: "New image" });
+    await expect(form.getByRole("img", { name: "Chosen image" }), kind).toBeVisible();
+    await expect(form.getByLabel("Save to")).toHaveValue(String(garden.id));
+    await form.press("Escape");
+    await expect(form).toHaveCount(0);
+  }
+  await stage(page).getByRole("button", { name: "Close" }).click();
   await page.getByRole("combobox", { name: "Filter by place" }).selectOption({ label: "Private" });
   await openCanvas(page);
   await expect(tile(page, "Secret")).toBeVisible();
@@ -136,6 +160,39 @@ test("from all the images it opens the Canvas you choose, private images too", a
   const before = await savedPlaces(page);
   await dragBy(page, tile(page, "Secret"), { x: 60, y: 40 });
   await expect.poll(async () => (await savedPlaces(page))["Secret"]).not.toEqual(before["Secret"]);
+});
+
+test("a picture is added from the board and the grid, and the board shows it", async ({ signedInPage: page }) => {
+  await saveImages(page, ["Sofa", "Lamp"], Number(page.url().split("/").pop()));
+  await openCanvas(page);
+  const composer = page.getByRole("dialog", { name: "New image" });
+  const png = Buffer.from(await page.evaluate<string>(`(() => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 600, height: 400 });
+    canvas.getContext("2d").fillRect(0, 0, 600, 400);
+    return canvas.toDataURL("image/png").replace(/^.*,/, "");
+  })()`), "base64");
+  const add = async (note: string) => {
+    await stage(page).getByRole("button", { name: "New image" }).click();
+    await composer.getByLabel("Choose an image").setInputFiles({ name: "rug.png", mimeType: "image/png", buffer: png });
+    await composer.getByLabel("Note (optional)").fill(note);
+    await composer.getByRole("button", { name: "Save image" }).click();
+    await expect(composer).toHaveCount(0);
+  };
+  // Far from everything, so the board has to come back to it.
+  await board(page).hover({ position: { x: 20, y: 400 } });
+  await page.mouse.wheel(3000, 2000);
+  await expect(tile(page, "Lamp")).not.toBeInViewport();
+  await add("Rug");
+  await expect(tile(page, "Rug")).toBeInViewport({ ratio: 0.99 });
+  await expect(tile(page, "Rug")).toHaveAttribute("aria-pressed", "true");
+
+  await stage(page).getByRole("button", { name: "Grid" }).click();
+  await stage(page).getByRole("button", { name: "New image" }).click();
+  await page.keyboard.press("Escape");
+  await expect(composer).toHaveCount(0);
+  await expect(stage(page), "only the form closes").toBeVisible();
+  await add("Chair");
+  await expect(stage(page).getByRole("button", { name: "Chair" })).toBeVisible();
 });
 
 test("pictures fly from their place in the grid", async ({ signedInPage: page }) => {

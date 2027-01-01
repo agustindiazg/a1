@@ -78,6 +78,7 @@ struct ImagesStageView: View {
   let projectId: ProjectID?
   @State private var mode = ImagesMode.canvas
   @State private var model: ImageCanvasModel
+  @State private var adding = false
   #if os(iOS)
   @Namespace private var imageZoom
   #endif
@@ -101,6 +102,9 @@ struct ImagesStageView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background { Color.a1SurfaceBackground.ignoresSafeArea() }
     .overlay(alignment: .top) { controls }
+    .sheet(isPresented: $adding) {
+      NewImageSheet(initialProjectId: projectId, onSaved: { model.reveal($0.id) }).presentationSizing(.form)
+    }
     // The project is gone, or its last image is.
     .onChange(of: images.isEmpty) { _, none in if none { nav.closeCanvas() } }
     #if os(iOS)
@@ -122,6 +126,14 @@ struct ImagesStageView: View {
         .accessibilityLabel("Cerrar")
         .accessibilityIdentifier("canvas.close")
         Spacer()
+        Button { adding = true } label: {
+          Image(systemName: "plus").font(.body.weight(.semibold)).frame(width: 44, height: 44).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .help("Nueva imagen")
+        .accessibilityLabel("Nueva imagen")
+        .accessibilityIdentifier("canvas.add")
       }
       Picker("Vista", selection: $mode) {
         Text("Grilla").tag(ImagesMode.grid)

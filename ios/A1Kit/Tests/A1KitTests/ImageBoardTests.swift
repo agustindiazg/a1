@@ -46,6 +46,14 @@ private func at(_ id: ImageID, _ x: Double) -> BoardPosition { BoardPosition(id:
     #expect(abs(big.x - (24 + 500 * 0.42)) < 0.001)
   }
 
+  @Test func goesToAnImageOnlyIfItIsOff() {
+    let camera = BoardCamera(x: 0, y: 0, zoom: 1)
+    let free = CGRect(x: 0, y: 60, width: 1000, height: 600)
+    #expect(camera.revealing(CGRect(x: 100, y: 100, width: 250, height: 250), in: free) == camera)
+    let moved = camera.revealing(CGRect(x: 1200, y: -300, width: 250, height: 250), in: free)
+    #expect(moved == BoardCamera(x: -474, y: 384, zoom: 1))
+  }
+
   @Test func neverShowsAnEmptyPart() {
     let phone = CGSize(width: 390, height: 600)
     let far = [CGRect(x: 0, y: 6000, width: 250, height: 250), CGRect(x: 6000, y: 0, width: 250, height: 250)]

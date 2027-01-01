@@ -1,11 +1,14 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
-import { Maximize2Icon, XIcon } from "lucide-react";
+import { Maximize2Icon, PlusIcon, XIcon } from "lucide-react";
 import { ImageCanvas } from "@/components/ImageCanvas";
 import { ImageColumns, savedSize } from "@/components/ImageColumns";
+import { dropHandlers } from "@/components/ImageComposer";
 import { useImageViewer } from "@/components/use-image-viewer";
 import { t, useLocale } from "@/lib/i18n";
+import { imageFileIn } from "@/lib/images";
+import { actions, useStore } from "@/lib/store";
 import { storageGet, storageSet } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import type { SavedImage } from "../../../shared/images.ts";
@@ -46,6 +49,7 @@ function useFlight(mode: Mode) {
 }
 
 const floating = "pointer-events-auto border bg-[var(--app-surface-elevated)] shadow-lg";
+const roundButton = cn(floating, "inline-flex size-11 cursor-pointer items-center justify-center rounded-full p-0 text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-5");
 const segment =
   "h-full cursor-pointer rounded-full border-0 bg-transparent px-4 text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-muted aria-pressed:font-medium aria-pressed:text-foreground";
 
@@ -62,6 +66,24 @@ function ModeSwitch({ mode, onChange }: { mode: Mode; onChange: (mode: Mode) => 
   );
 }
 
+/** Takes a pasted picture before the page behind does. */
+function usePastedPicture(active: boolean, onFile: (file: File) => void) {
+  const latest = useRef(onFile);
+  useEffect(() => { latest.current = onFile; });
+  useEffect(() => {
+    if (!active) return;
+    const onPaste = (event: ClipboardEvent) => {
+      const file = imageFileIn(event.clipboardData?.files);
+      if (!file) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      latest.current(file);
+    };
+    window.addEventListener("paste", onPaste, true);
+    return () => window.removeEventListener("paste", onPaste, true);
+  }, [active]);
+}
+
 type StageProps = { projectId: number | null; name: string; images: SavedImage[]; onClose: () => void };
 
 /** A project's images, or your private ones, over the whole screen: on their Canvas, or as a grid. */
@@ -72,10 +94,15 @@ function ImagesStage({ projectId, name, images: all, onClose }: StageProps) {
   const { root, depart } = useFlight(mode);
   const images = useMemo(() => all.filter((image) => image.projectId === projectId), [all, projectId]);
   const { viewer, onOpen } = useImageViewer(images);
+  const [added, setAdded] = useState<number | null>(null);
+  const { imageComposer } = useStore();
+  const add = (file: File | null = null) => actions.openImageComposer(projectId, file, (image) => setAdded(image.id));
+  usePastedPicture(imageComposer === null && !viewer, add);
 
   function changeMode(next: Mode) {
     if (next === mode) return;
     depart();
+    setAdded(null);
     setMode(next);
   }
 
@@ -85,14 +112,17 @@ function ImagesStage({ projectId, name, images: all, onClose }: StageProps) {
       <DialogContent className="m-0 h-dvh max-h-none w-screen max-w-none gap-0 overflow-hidden rounded-none border-0 bg-[var(--app-canvas)] p-0 text-foreground shadow-none md:bg-background">
         <DialogTitle className="sr-only">{t("nav.images", locale)}: {name}</DialogTitle>
         <div ref={bar} className="pointer-events-none absolute inset-x-0 top-0 z-20 grid grid-cols-[1fr_auto_1fr] items-center px-3 pt-[max(0.75rem,env(safe-area-inset-top))] md:px-4">
-          <DialogClose className={cn(floating, "inline-flex size-11 cursor-pointer items-center justify-center rounded-full p-0 text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-5")} aria-label={t("common.close", locale)} title={t("common.close", locale)}>
+          <DialogClose className={roundButton} aria-label={t("common.close", locale)} title={t("common.close", locale)}>
             <XIcon aria-hidden="true" />
           </DialogClose>
           <ModeSwitch mode={mode} onChange={changeMode} />
+          <button type="button" className={cn(roundButton, "justify-self-end")} onClick={() => add()} aria-label={t("images.new", locale)} title={t("images.new", locale)}>
+            <PlusIcon aria-hidden="true" />
+          </button>
         </div>
-        <div ref={root} className="absolute inset-0">
+        <div ref={root} className="absolute inset-0" {...dropHandlers(add)}>
           {mode === "canvas" ? (
-            <ImageCanvas projectId={projectId} images={images} bar={bar} onOpen={(id) => onOpen(id, images)} />
+            <ImageCanvas projectId={projectId} images={images} bar={bar} added={added} onOpen={(id) => onOpen(id, images)} />
           ) : (
             <div className="h-full overflow-y-auto overscroll-contain px-3 pt-[calc(4.5rem+env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] md:px-6">
               <ImageColumns images={images} size={savedSize()} onOpen={onOpen} />

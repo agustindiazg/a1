@@ -257,6 +257,18 @@ public struct BoardCamera: Equatable, Sendable {
     return BoardCamera(x: point.x - board.x * zoom, y: point.y - board.y * zoom, zoom: zoom)
   }
 
+  /// Moves the least needed to see all of `box` in `free`, a part of the screen.
+  public func revealing(_ box: CGRect, in free: CGRect) -> BoardCamera {
+    func shift(_ from: Double, _ length: Double, _ room: Double) -> Double {
+      if from < Self.margin { return Self.margin - from }
+      let over = from + length + Self.margin - room
+      return over > 0 ? -min(over, from - Self.margin) : 0
+    }
+    return BoardCamera(
+      x: x + shift(box.minX * zoom + x - free.minX, box.width * zoom, free.width),
+      y: y + shift(box.minY * zoom + y - free.minY, box.height * zoom, free.height), zoom: zoom)
+  }
+
   /// The same camera, or the one that shows the image nearest to its middle if it would show none.
   private func notEmpty(_ boxes: [CGRect], in screen: CGSize) -> BoardCamera {
     let seen = onBoard(CGRect(origin: .zero, size: screen))
