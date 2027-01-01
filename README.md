@@ -99,4 +99,9 @@ Please report security problems privately as [SECURITY.md](SECURITY.md) describe
 
 ## License
 
-A1 is released under the [MIT License](LICENSE).
+A1 is released under the [MIT License](LICENSE). Third-party assets retain their own licenses.
+
+- The landing page’s [Bariloche photo](web/public/landing/bariloche.jpg) is by
+  [Delfina Iacub](https://unsplash.com/photos/green-trees-near-lake-and-mountain-under-blue-sky-during-daytime-zsgJdHDP4IE),
+  used under the [Unsplash License](https://unsplash.com/license).
+- The landing page’s fonts have license notices in [web/public/landing](web/public/landing).

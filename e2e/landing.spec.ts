@@ -29,6 +29,19 @@ test("small wheel deltas accumulate in both directions and resizing keeps the sa
   await expect(cover).toBeInViewport({ ratio: 1 });
 });
 
+test("the trip story loads the licensed Bariloche background", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "The trip", exact: true }).click();
+  const background = page.locator("#trip .surface");
+  await expect(background).toHaveCSS("background-image", /\/landing\/bariloche\.jpg/);
+  const photo = await page.request.get("/landing/bariloche.jpg");
+  expect(photo.ok()).toBe(true);
+  expect(photo.headers()["content-type"]).toContain("image/jpeg");
+  const bytes = await photo.body();
+  expect([...bytes.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
+  expect(bytes.length).toBeGreaterThan(10_000);
+});
+
 test("the four examples are interactive and make no account or project writes", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "reduce" });
