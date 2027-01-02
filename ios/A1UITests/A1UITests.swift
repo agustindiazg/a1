@@ -971,8 +971,12 @@ final class A1UITests: XCTestCase {
     // The selector has a row of its own: squeezed between the top bar's buttons, "Imagen" touched the edge.
     XCTAssertGreaterThanOrEqual(kinds.buttons["Imagen"].frame.width, 80)
     app.typeText("Comprar pintura")
+    // Within "+", the four kinds share one sheet height: "Imagen" doesn't drop to half.
+    let sheetTop = kinds.frame.minY
     kinds.buttons["Imagen"].tap()
     waitFor(app.buttons["image.choose"])
+    Thread.sleep(forTimeInterval: 0.6)
+    XCTAssertEqual(kinds.frame.minY, sheetTop, accuracy: 1)
     XCTAssertTrue(row("Guardar en").label.contains("My tasks"))
     Thread.sleep(forTimeInterval: 1)
     shot("add-\(layout)-03-image")

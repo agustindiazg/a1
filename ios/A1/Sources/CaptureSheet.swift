@@ -41,7 +41,10 @@ struct CaptureSheet: View {
   @State private var linkBusy = false
   @FocusState private var linkURLFocused: Bool
   @State private var ready = false
+  /// Shared by the four kinds, so switching keeps the sheet's height.
+  @State private var detent = PresentationDetent.medium
   #if os(iOS)
+  @State private var keyboardUp = false
   @Environment(\.scenePhase) private var scenePhase
   @State private var imageCopied = false
   @State private var pasting = false
@@ -59,11 +62,16 @@ struct CaptureSheet: View {
   var body: some View {
     Group {
       if kind == .image {
-        NewImageSheet(initialProjectId: here, kind: $kind, shared: imageDraft)
+        NewImageSheet(initialProjectId: here, kind: kindSelection, shared: imageDraft)
       } else {
         form
       }
     }
+    .presentationDetents([.medium, .large], selection: $detent)
+    #if os(iOS)
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
+    #endif
     .onChange(of: nav.capturePrefill) { _, prefill in
       guard let prefill else { return }
       nav.capturePrefill = nil
@@ -79,6 +87,19 @@ struct CaptureSheet: View {
     }
   }
 
+  /// The kind picker's selection. The keyboard lifts the half-height sheet to full height, and a new kind can take the
+  /// keyboard away ("Imagen" has nothing to type in first; "Link" moves to its URL field): the sheet stays where it
+  /// is instead of dropping with it. "Link" takes the focus in the same update, so the keyboard doesn't go and come back.
+  private var kindSelection: Binding<Kind> {
+    Binding(get: { kind }, set: { next in
+      #if os(iOS)
+      if keyboardUp { detent = .large }
+      #endif
+      if next == .link, kind != .image { linkURLFocused = true }
+      kind = next
+    })
+  }
+
   private var form: some View {
     let available = store.orderedProjects
     let selected = projectId.flatMap { store.projects[$0] } ?? available.first
@@ -88,7 +109,7 @@ struct CaptureSheet: View {
 
     return NavigationStack {
       Form {
-        CaptureKindSection(kind: $kind)
+        CaptureKindSection(kind: kindSelection)
 
         #if os(iOS)
         if imageCopied { copiedImageSection }
@@ -272,7 +293,6 @@ struct CaptureSheet: View {
       .onChange(of: title) { _, t in if kind != .link { UserDefaults.standard.set(t, forKey: draftKey) } }
       .onChange(of: noteBody) { _, t in UserDefaults.standard.set(t, forKey: noteDraftKey) }
     }
-    .presentationDetents([.medium, .large])
   }
 
   /// The project on screen: "+" inside a project starts there, for a task, a note, a link or a picture.
