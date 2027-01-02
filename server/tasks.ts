@@ -1,6 +1,7 @@
 import type { RecurrenceRule, ReminderInput, Subtask, Task, TaskPriority } from "../shared/types.ts";
 import { db, isProjectMember, one, type SubtaskRow, type TaskRow } from "./db.ts";
 import { HttpError } from "./http.ts";
+import { can, requireCan, type ProjectAction } from "./permissions.ts";
 
 export type NewTask = {
   title: string;
@@ -52,6 +53,22 @@ export function getTask(id: number): TaskRow {
   const t = findLiveTask(id);
   if (!t) throw new HttpError(404, "Task not found");
   return t;
+}
+
+/**
+ * A task the actor may act on. One that doesn't exist and one in a project they can't see get the
+ * same 404, so ids can't be probed; a member who lacks `action` gets 403. `deleted` also finds trashed ones.
+ */
+export function requireTask(
+  actor: { id: number; allowedProjectIds?: ReadonlySet<number> | null },
+  id: number,
+  action: ProjectAction,
+  { deleted = false }: { deleted?: boolean } = {},
+): TaskRow {
+  const row = deleted ? findTaskIncludingDeleted(id) : findLiveTask(id);
+  if (!row || !can(actor, row.project_id, "view")) throw new HttpError(404, "Task not found");
+  requireCan(actor, row.project_id, action);
+  return row;
 }
 
 export function nextTaskPosition(projectId: number): number {

@@ -10,7 +10,7 @@ import {
   replaceRemindersForTask,
   spawnNextRecurrence,
 } from "./task-schedule.ts";
-import { getTask, nextTaskPosition, parseAssignee, userTimezone, type NewTask } from "./tasks.ts";
+import { getTask, nextTaskPosition, parseAssignee, requireTask, userTimezone, type NewTask } from "./tasks.ts";
 import {
   parseDueDate,
   parseDueTime,
@@ -274,8 +274,7 @@ function updateRelatedRows(
 
 /** Applies one edit inside the caller's transaction, including any dependent rows. */
 export function applyTaskUpdate(user: TaskActor, input: Edit, surface: TaskSurface, now: number): TaskUpdateResult {
-  const existing = getTask(input.taskId);
-  requireCan(user, existing.project_id, "edit-tasks");
+  const existing = requireTask(user, input.taskId, "edit-tasks");
   const title = input.title === undefined ? existing.title : text(input.title, "Title");
   const { done, completedBy, viaTokenId, viaName } = updatedCompletion(existing, input, user);
   const dates = updatedDates(existing, input, user.id);

@@ -7,7 +7,7 @@ import { pickTaskUpdate } from "../task-input.ts";
 import { clientOpIdOf, recalledTask, rememberCreatedTask } from "../task-ops.ts";
 import type { TaskService } from "../task-service.ts";
 import { parseNewTask } from "../task-writes.ts";
-import { findLiveTask, getTask, markTaskDeleted, type TaskEvents } from "../tasks.ts";
+import { findLiveTask, getTask, markTaskDeleted, requireTask, type TaskEvents } from "../tasks.ts";
 import { parseRecurrence, parseTags } from "../validation.ts";
 
 type TaskRoutes = Pick<TaskEvents, "toTask" | "broadcastTaskRow"> & {
@@ -130,8 +130,7 @@ function registerRecurrenceUndo(tasks: TaskRoutes): void {
     "POST",
     "/api/tasks/:id/undo-recurrence",
     async (req, res, { user, params }) => {
-      const existing = getTask(Number(params["id"]));
-      requireCan(user, existing.project_id, "edit-tasks");
+      const existing = requireTask(user, Number(params["id"]), "edit-tasks");
       const body = await readJson(req);
       const recurrence = parseRecurrence(body["recurrence"]);
       if (!recurrence) throw new HttpError(400, "recurrence is required to undo recurring completion");

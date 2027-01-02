@@ -1,10 +1,10 @@
 import { HttpError, json, readJson } from "../http.ts";
-import { requireCan } from "../permissions.ts";
+import { can, requireCan } from "../permissions.ts";
 import { route, type SessionUser } from "../router.ts";
 import { db, one, tx, type SubtaskRow } from "../db.ts";
 import type { Subtask } from "../../shared/types.ts";
 import { clientOpIdOf, recallTaskOp, rememberTaskOp, type TaskOp } from "../task-ops.ts";
-import { getTask, nextTaskPosition, toSubtask, type TaskEvents } from "../tasks.ts";
+import { findLiveTask, getTask, nextTaskPosition, requireTask, toSubtask, type TaskEvents } from "../tasks.ts";
 import { text } from "../validation.ts";
 
 const q = {
@@ -16,17 +16,19 @@ const q = {
   remove: db.prepare("DELETE FROM subtasks WHERE id = ?"),
 };
 
+/** Like requireTask: a subtask whose task the user can't see answers like one that doesn't exist. */
+function requireSubtask(user: SessionUser, id: number) {
+  const existing = one<SubtaskRow>(q.subtaskById, id);
+  const parent = existing ? findLiveTask(existing.task_id) : undefined;
+  if (!existing || !parent || !can(user, parent.project_id, "view")) throw new HttpError(404, "Subtask not found");
+  requireCan(user, parent.project_id, "edit-tasks");
+  return { existing, parent };
+}
+
 function getSubtask(id: number): SubtaskRow {
   const subtask = one<SubtaskRow>(q.subtaskById, id);
   if (!subtask) throw new HttpError(404, "Subtask not found");
   return subtask;
-}
-
-function editableSubtask(user: SessionUser, id: number) {
-  const existing = getSubtask(id);
-  const parent = getTask(existing.task_id);
-  requireCan(user, parent.project_id, "edit-tasks");
-  return { existing, parent };
 }
 
 function subtaskPosition(value: unknown, fallback: number): number {
@@ -41,8 +43,7 @@ export function registerSubtaskRoutes(tasks: TaskEvents): void {
     "POST",
     "/api/tasks/:id/subtasks",
     async (req, res, { user, params }) => {
-      const parent = getTask(Number(params["id"]));
-      requireCan(user, parent.project_id, "edit-tasks");
+      const parent = requireTask(user, Number(params["id"]), "edit-tasks");
       const body = await readJson(req);
       const op: TaskOp = { userId: user.id, taskId: parent.id, kind: "subtasks", opKey: clientOpIdOf(body) };
       const replay = recallTaskOp(op);
@@ -82,7 +83,7 @@ function registerSubtaskEdits(tasks: TaskEvents): void {
     "PATCH",
     "/api/subtasks/:id",
     async (req, res, { user, params }) => {
-      const { existing, parent } = editableSubtask(user, Number(params["id"]));
+      const { existing, parent } = requireSubtask(user, Number(params["id"]));
       const body = await readJson(req);
       const title = body["title"] === undefined ? existing.title : text(body["title"], "Subtask title");
       const done = body["done"] === undefined ? existing.done === 1 : body["done"] === true;
@@ -109,7 +110,7 @@ function registerSubtaskEdits(tasks: TaskEvents): void {
     "DELETE",
     "/api/subtasks/:id",
     (_req, res, { user, params }) => {
-      const { existing, parent } = editableSubtask(user, Number(params["id"]));
+      const { existing, parent } = requireSubtask(user, Number(params["id"]));
       const now = Date.now();
       const updatedParent = tx(() => {
         q.remove.run(existing.id);
@@ -126,7 +127,7 @@ function registerSubtaskEdits(tasks: TaskEvents): void {
     "POST",
     "/api/subtasks/:id/promote",
     (_req, res, { user, params }) => {
-      const { existing, parent } = editableSubtask(user, Number(params["id"]));
+      const { existing, parent } = requireSubtask(user, Number(params["id"]));
       const now = Date.now();
       const { updatedParent, promotedRow } = tx(() => {
         const pos = nextTaskPosition(parent.project_id);
