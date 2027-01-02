@@ -3916,7 +3916,8 @@ const server = createServer((req, res) =>
   requestActor.run({ actor: null }, () =>
     handleRequest(req, res).catch((err: unknown) => {
       // handleRequest answers its own errors; this only keeps a bug there from ending the process.
-      logError(`${req.method} ${req.url}:`, err);
+      // The path only: a query can carry a reset token or OAuth state.
+      logError(`${req.method} ${(req.url ?? "").split("?")[0]}:`, err);
       if (!res.headersSent) json(res, 500, { error: "Internal error" });
       else res.destroy();
     }),
@@ -3924,10 +3925,12 @@ const server = createServer((req, res) =>
 );
 
 async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<unknown> {
-  // The request target is read as a path on this server: "//" or "http://elsewhere/" must not throw or
-  // become another host.
-  const url = URL.parse(`http://x${req.url?.startsWith("/") ? req.url : "/"}`);
-  if (!url) return json(res, 400, { error: "Bad request" });
+  // "/path" is read as a path on this server, even "//" (which as a URL would name a host and used to crash
+  // the process). A full "http://host/path" (absolute form, which HTTP/1.1 servers must accept) keeps its
+  // path and query; anything else ("*", garbage) is refused.
+  const target = req.url ?? "/";
+  const url = URL.parse(target.startsWith("/") ? `http://x${target}` : target);
+  if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) return json(res, 400, { error: "Bad request" });
   const { pathname, searchParams } = url;
   try {
     if (!uatAllows(req.method, pathname, req.headers.authorization)) {

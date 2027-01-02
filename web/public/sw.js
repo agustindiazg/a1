@@ -41,8 +41,9 @@ self.addEventListener("fetch", (e) => {
   e.respondWith(
     fetch(e.request)
       .then((res) => {
-        // A 502 while a deploy restarts the app must not replace the app that works offline.
-        if (!res.ok) return page && res.status >= 500 ? cached().then((r) => r ?? res) : res;
+        // A 502 while a deploy restarts the app must not replace the app that works offline, and the
+        // cached page needs its cached scripts and styles too.
+        if (!res.ok) return res.status >= 500 ? cached().then((r) => r ?? res) : res;
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));
         return res;

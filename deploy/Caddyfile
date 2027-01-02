@@ -9,9 +9,10 @@
 	encode @compress zstd gzip
 	# Nothing frames A1: refusing it keeps pages like the OAuth consent screen from being clicked through
 	# from inside another site.
+	# "?": only when the app didn't already send one.
 	header {
-		X-Content-Type-Options nosniff
-		X-Frame-Options DENY
+		?X-Content-Type-Options nosniff
+		?X-Frame-Options DENY
 	}
 	reverse_proxy {args[0]}
 }

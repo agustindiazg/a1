@@ -1,6 +1,7 @@
-// GETs pages and files that people link to, OAuth client documents, and POSTs Web Push. The addresses are theirs, not ours, so a request may only reach the
-// public internet: never this machine, its network or the host's metadata service. The address is checked when the
-// connection is made, which a name that changes between a check and the request (DNS rebinding) can't get around.
+// GETs pages and files that people link to and OAuth client documents, and POSTs Web Push. The addresses are
+// theirs, not ours, so a request may only reach the public internet: never this machine, its network or the
+// host's metadata service. The address is checked when the connection is made, which a name that changes
+// between a check and the request (DNS rebinding) can't get around.
 import { lookup } from "node:dns";
 import { get as httpGet, type IncomingMessage } from "node:http";
 import { get as httpsGet, request as httpsRequest } from "node:https";
@@ -171,14 +172,14 @@ export function isPublicHttpsUrl(address: string): boolean {
  * POSTs `body` to an HTTPS address someone gave us (a Web Push endpoint) and answers its status. Like `fetchPublic`
  * it reaches only the public internet; it never follows a redirect and doesn't read the answer.
  */
-export function postPublic(
+export async function postPublic(
   address: string,
   opts: { headers: Record<string, string>; body: Uint8Array; signal: AbortSignal },
 ): Promise<number> {
   const url = new URL(address);
-  if (url.protocol !== "https:") return Promise.reject(new RefusedError("Not an HTTPS address"));
+  if (url.protocol !== "https:") throw new RefusedError("Not an HTTPS address");
   checkUrl(url, LOCAL_ONLY);
-  return new Promise((resolve, reject) => {
+  return await new Promise((resolve, reject) => {
     const req = httpsRequest(url, {
       method: "POST",
       agent: false,
@@ -190,7 +191,13 @@ export function postPublic(
       res.destroy();
       resolve(res.statusCode ?? 0);
     });
-    req.on("error", reject);
+    req
+      .on("error", reject)
+      .on("upgrade", (_res, socket) => {
+        socket.destroy();
+        reject(new RefusedError("Answered 101"));
+      })
+      .on("close", () => reject(new Error("Closed without an answer"))); // does nothing after an answer
     req.end(opts.body);
   });
 }

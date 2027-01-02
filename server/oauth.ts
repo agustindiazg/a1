@@ -16,6 +16,7 @@ import {
 } from "../shared/types.ts";
 import { isRecord } from "../shared/decode.ts";
 import { fetchPublic, type PublicFile } from "./public-fetch.ts";
+import { IS_DEV_DEPLOY } from "./app-env.ts";
 
 const AUTH_CODE_TTL_MS = 5 * 60_000;
 const ACCESS_TOKEN_TTL_SEC = 3600; // 1 hour
@@ -76,15 +77,25 @@ function sendOAuthJson(res: ServerResponse, status: number, body?: unknown, extr
 }
 
 /**
+ * Caddy serves A1_DOMAIN (A1_DEV_DOMAIN on dev) over HTTPS (deploy/Caddyfile), and the app reads the same .env.
+ * Only a bare host counts: Caddy also takes lists and schemes there, which aren't one origin.
+ */
+const domainOrigin = ((): string => {
+  const domain = (process.env[IS_DEV_DEPLOY ? "A1_DEV_DOMAIN" : "A1_DOMAIN"] ?? "").trim();
+  if (!domain) return "";
+  // Anything else is left to PUBLIC_ORIGIN (or, as before, the request).
+  const url = /^[a-z0-9.-]+(:\d+)?$/i.test(domain) ? URL.parse(`https://${domain}`) : null;
+  return url?.origin ?? "";
+})();
+
+/**
  * The address people reach this server at, for links it sends out (password resets, OAuth metadata). The Host
  * header is only the last resort: anyone can send any Host, so a reset mail could otherwise link to their site.
  */
 export function publicOrigin(req: IncomingMessage, trustProxy: string): string {
   const configured = (process.env["PUBLIC_ORIGIN"] ?? "").trim().replace(/\/+$/, "");
   if (configured) return configured;
-  // Prod's Caddy serves A1_DOMAIN over HTTPS (deploy/Caddyfile), and the app reads the same .env.
-  const domain = (process.env["A1_DOMAIN"] ?? "").trim();
-  if (domain) return `https://${domain}`;
+  if (domainOrigin) return domainOrigin;
   const host = (req.headers.host ?? "localhost:3000").trim();
   const forwardedProto = typeof req.headers["x-forwarded-proto"] === "string"
     ? req.headers["x-forwarded-proto"].split(",")[0]!.trim().toLowerCase()
@@ -206,7 +217,8 @@ async function fetchCimdClient(clientId: string): Promise<OAuthClientRow> {
   if (file.cut) {
     throw new OAuthError(400, "invalid_client", "Client metadata document too large");
   }
-  const text = file.body.toString("utf8");
+  // TextDecoder drops a leading BOM, as Response.text() did.
+  const text = new TextDecoder().decode(file.body);
   let doc: Record<string, unknown>;
   try {
     const parsed: unknown = JSON.parse(text);

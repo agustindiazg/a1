@@ -2,13 +2,14 @@
 // a forged Host on a password reset. None may crash the server, corrupt data or point it somewhere it shouldn't.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isRecord } from "../shared/decode.ts";
+import { postPublic, RefusedError } from "../server/public-fetch.ts";
 import { newAccount, startServer, type TestServer } from "./helpers.ts";
 
 const OUTBOX = join(mkdtempSync(join(tmpdir(), "a1-hardening-")), "outbox.jsonl");
@@ -18,34 +19,38 @@ before(async () => {
   srv = await startServer(":memory:", { MAIL_OUTBOX: OUTBOX, A1_DOMAIN: "a1.example.com" });
   port = Number(new URL(srv.base).port);
 });
-after(() => srv.stop());
+after(async () => {
+  await srv.stop();
+  rmSync(dirname(OUTBOX), { recursive: true, force: true });
+});
 
 function textField(value: unknown, key: string): string | undefined {
   const field = isRecord(value) ? value[key] : undefined;
   return typeof field === "string" ? field : undefined;
 }
 
-/** Sends `head` as the raw start of a request and answers the status line the server sends back. */
-function rawStatusLine(head: string): Promise<string> {
+/** Sends `head` as the raw start of a request and answers the response's status and content type. */
+function rawRequest(head: string): Promise<{ status: number; type: string }> {
   return new Promise((resolve, reject) => {
     const socket = connect(port, "127.0.0.1", () => socket.write(head));
     let got = "";
-    socket.on("data", (chunk) => {
-      got += String(chunk);
-      if (got.includes("\r\n")) {
-        socket.destroy();
-        resolve(got.split("\r\n")[0] ?? "");
-      }
+    socket.setEncoding("utf8").on("data", (chunk: string) => (got += chunk));
+    socket.on("end", () => {
+      const [status = "0"] = /^HTTP\/1\.1 (\d{3}) /.exec(got)?.slice(1) ?? [];
+      resolve({ status: Number(status), type: /\r\ncontent-type: ([^;\r]+)/i.exec(got)?.[1] ?? "" });
     });
     socket.on("error", reject);
   });
 }
 
-test("a request line that isn't a valid URL is answered, and the server keeps running", async () => {
-  for (const target of ["//", "//x/../api/health", "http://elsewhere.example/api/health"]) {
-    const line = await rawStatusLine(`GET ${target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`);
-    assert.match(line, /^HTTP\/1\.1 \d{3} /, `${target} got an answer`);
-  }
+const get = (target: string, method = "GET") => rawRequest(`${method} ${target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`);
+
+test("odd request targets are answered for what they are, and the server keeps running", async () => {
+  // "//" used to end the process. It's a path here, never a host.
+  for (const target of ["//", "//x/../api/health"]) assert.ok((await get(target)).status < 500, target);
+  // The absolute form (RFC 9112 §3.2.2) keeps its path and query.
+  assert.deepEqual(await get("http://elsewhere.example/api/health"), { status: 200, type: "application/json" });
+  assert.deepEqual(await get("*", "OPTIONS"), { status: 400, type: "application/json" });
   assert.equal((await fetch(`${srv.base}/api/health`)).status, 200);
 });
 
@@ -87,6 +92,15 @@ test("push subscriptions only take public HTTPS endpoints", async () => {
     assert.equal((await ben.c("POST", "/api/push/subscribe", { endpoint, keys })).status, 400, endpoint);
   }
   assert.equal((await ben.c("POST", "/api/push/subscribe", { endpoint: "https://push.example.invalid/sub/1", keys })).status, 201);
+});
+
+test("a push is only ever posted to the public internet, whatever the endpoint's name resolves to", async () => {
+  const send = (endpoint: string) =>
+    postPublic(endpoint, { headers: {}, body: new Uint8Array([1]), signal: AbortSignal.timeout(2000) });
+  // "localhost" passes the check at subscribe time (it's a name); the lookup when connecting refuses it.
+  for (const endpoint of ["https://localhost/x", "https://127.0.0.1/x", "http://push.example.invalid/x"]) {
+    await assert.rejects(send(endpoint), RefusedError, endpoint);
+  }
 });
 
 test("a password-reset link points at A1_DOMAIN, whatever Host the request sent", async () => {
