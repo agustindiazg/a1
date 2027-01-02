@@ -15,7 +15,7 @@ Run commands from the repository root unless a guide says otherwise.
 
 | Area | Start with | Focused tests under `test/` |
 | --- | --- | --- |
-| HTTP routes, permissions, live events | `server/routes/` (domain handlers), `server/index.ts` (registration and remaining handlers), `server/router.ts` (route access), `server/permissions.ts` (project actions), `shared/types.ts` | `tokens.test.ts`, `project-settings.test.ts`, `realtime.test.ts` |
+| HTTP routes, permissions, live events | `server/routes/` (domain handlers), `server/index.ts` (registration and remaining handlers), `server/router.ts` (route access), `server/permissions.ts` (project actions), `shared/types.ts` | `tokens.test.ts`, `project-settings.test.ts`, `realtime.test.ts`, `id-probing.test.ts` |
 | Projects, members and invites | `server/projects.ts` (shared settings, preferences and membership), `server/routes/projects.ts`, `server/routes/sharing.ts` | `project-settings.test.ts`, `mcp-http.test.ts`, `realtime.test.ts`, `scopes.test.ts` |
 | Task writes shared by HTTP, MCP and notes | `server/task-input.ts` (accepted fields), `server/task-writes.ts` (validation and SQL), `server/task-schedule.ts` (reminders and recurrence), `server/task-service.ts` (transactions and events), `server/tags.ts` | `mcp-http.test.ts`, `task-update.test.ts`, `note-tasks.test.ts`, `power-features.test.ts`, `tags.test.ts` |
 | Task and subtask routes | `server/routes/tasks.ts`, `server/routes/subtasks.ts`, `server/tasks.ts`, `server/task-ops.ts` (client retries) | `task-update.test.ts`, `client-op-keys.test.ts`, `power-features.test.ts` |
@@ -35,6 +35,7 @@ Run commands from the repository root unless a guide says otherwise.
 - The server runs TypeScript directly with Node built-ins. Use erasable syntax and explicit `.ts` extensions in Node imports. The runtime image has no `node_modules`.
 - Web and server can both import `shared/`. Neither imports the other, and shared imports neither. Reuse helpers and validate unknown input with guards such as those in `shared/decode.ts`.
 - Register domain routes explicitly from `server/index.ts`. Match the route's access model (`route` with a token scope, `sessionRoute` or `publicRoute`). Use `can` / `requireCan` for project actions. Test both allowed and denied access.
+- Ids are small and guessable. A missing row and one the caller can't see must answer the same 404 (`requireTask`, `requireNote`, `requireImage`). Anything reachable without a session carries a random secret. List new `:id` routes and id-taking MCP tools in `test/id-probing.test.ts`.
 - Classify new API resources and exported data in `test/agent-parity.test.ts`. List the tools from `server/mcp.ts` or explain why the data is app-only.
 - For wire changes, check the HTTP response, `/api/state` snapshot and `/api/events` stream together. Update affected Swift models and contract scenarios. Existing installed apps may still use the old contract.
 - Emit task events after the transaction commits. Note edits call `applyTaskUpdate` inside the note transaction and publish their own events. Record retry keys in the same transaction as the write.

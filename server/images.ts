@@ -298,6 +298,8 @@ export class ImageService {
       if (!row || row.uploaded_by !== actor.id || row.deleted_at !== null) throw new HttpError(404, "Image not found");
       // Someone else in the project may have moved it to their private images since.
       if (row.project_id === null && row.owner_id !== actor.id) throw new HttpError(404, "Image not found");
+      // It's in a project they left (or their token can't reach): no different from a missing one.
+      if (row.project_id !== null && !can(actor, row.project_id, "view")) throw new HttpError(404, "Image not found");
       requireContainer(actor, row.project_id);
       return row;
     };

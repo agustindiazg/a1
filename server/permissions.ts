@@ -12,7 +12,7 @@ export function isProjectAllowed(user: { allowedProjectIds?: ReadonlySet<number>
 }
 
 /** Everything a user may do to a project. Routes ask for one of these instead of checking roles themselves. */
-type ProjectAction =
+export type ProjectAction =
   | "view" // see the project, its tasks and its invite link; per-user state (prefs, seen); leave it
   | "edit-tasks" // add, edit, move, delete, restore tasks
   | "edit-notes" // create, edit, move, delete, restore the project's notes

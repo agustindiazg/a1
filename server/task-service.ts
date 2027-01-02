@@ -13,14 +13,7 @@ import {
   type TaskSurface,
   type TaskUpdateResult,
 } from "./task-writes.ts";
-import {
-  findTaskIncludingDeleted,
-  getTask,
-  markTaskDeleted,
-  unmarkTaskDeleted,
-  type NewTask,
-  type TaskEvents,
-} from "./tasks.ts";
+import { getTask, markTaskDeleted, requireTask, unmarkTaskDeleted, type NewTask, type TaskEvents } from "./tasks.ts";
 
 type Events = Pick<TaskEvents, "broadcastTaskRow" | "broadcastTaskRows"> & {
   broadcast<K extends "task-removed" | "tasks-removed">(id: number, type: K, data: ServerEvents[K]): void;
@@ -42,8 +35,7 @@ function pushTask(actorId: number, row: TaskRow, action: "added to" | "completed
 }
 
 function deleteOne(user: TaskActor, taskId: number, now: number): TaskRow {
-  const existing = getTask(taskId);
-  requireCan(user, existing.project_id, "edit-tasks");
+  const existing = requireTask(user, taskId, "edit-tasks");
   markTaskDeleted(existing.id, now);
   return existing;
 }
@@ -142,9 +134,7 @@ export class TaskService {
   }
 
   restoreTrashedTask(user: TaskActor, taskId: number): TaskRow {
-    const existing = findTaskIncludingDeleted(taskId);
-    if (!existing) throw new HttpError(404, "Task not found");
-    requireCan(user, existing.project_id, "edit-tasks");
+    const existing = requireTask(user, taskId, "edit-tasks", { deleted: true });
     if (existing.deleted_at === null) throw new HttpError(409, "Task is not deleted");
     unmarkTaskDeleted(existing.id, Date.now());
     const row = getTask(existing.id);

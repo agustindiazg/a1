@@ -31,7 +31,7 @@ import { registerTagRoutes, type TagEntity } from "./routes/tags.ts";
 import { registerSubtaskRoutes } from "./routes/subtasks.ts";
 import { registerTaskRoutes } from "./routes/tasks.ts";
 import { clientOpIdOf, recallTaskOp, rememberTaskOp, type TaskOp } from "./task-ops.ts";
-import { findTaskIncludingDeleted, getTask, markTaskDeleted, nextTaskPosition, toSubtask, unmarkTaskDeleted } from "./tasks.ts";
+import { findLiveTask, findTaskIncludingDeleted, getTask, markTaskDeleted, nextTaskPosition, requireTask, toSubtask, unmarkTaskDeleted } from "./tasks.ts";
 import type { TaskUpdateInput } from "./task-input.ts";
 import { applyTaskUpdate, parseNewTask, type TaskUpdateResult } from "./task-writes.ts";
 import { TaskService } from "./task-service.ts";
@@ -1542,8 +1542,7 @@ registerSubtaskRoutes({ toTask, broadcastTaskRow, broadcastTaskRows });
 // ---------- personal task reminders ----------
 
 route("POST", "/api/tasks/:id/reminders", async (req, res, { user, params }) => {
-  const parent = getTask(Number(params["id"]));
-  requireCan(user, parent.project_id, "view");
+  const parent = requireTask(user, Number(params["id"]), "view");
   const body = await readJson(req);
   const op: TaskOp = { userId: user.id, taskId: parent.id, kind: "reminder", opKey: clientOpIdOf(body) };
   const replay = recallTaskOp(op);
@@ -1570,11 +1569,16 @@ route("POST", "/api/tasks/:id/reminders", async (req, res, { user, params }) => 
   json(res, 201, { task, reminder });
 }, { scope: "tasks:write" });
 
+/** One of the user's own reminders and its task, while they can still see it; 404 otherwise, as if it didn't exist. */
+function requireReminder(user: SessionUser, id: number): { existing: TaskReminderRow; parent: TaskRow } {
+  const existing = one<TaskReminderRow>(q.reminderById, id);
+  const parent = existing?.user_id === user.id ? findLiveTask(existing.task_id) : undefined;
+  if (!existing || !parent || !can(user, parent.project_id, "view")) throw new HttpError(404, "Reminder not found");
+  return { existing, parent };
+}
+
 route("DELETE", "/api/reminders/:id", (_req, res, { user, params }) => {
-  const existing = one<TaskReminderRow>(q.reminderById, Number(params["id"]));
-  if (!existing || existing.user_id !== user.id) throw new HttpError(404, "Reminder not found");
-  const parent = getTask(existing.task_id);
-  requireCan(user, parent.project_id, "view");
+  const { existing, parent } = requireReminder(user, Number(params["id"]));
   db.prepare("DELETE FROM task_reminders WHERE id = ? AND user_id = ?").run(existing.id, user.id);
   const task = toTask(parent, user.id);
   sendTo([user.id], "task", { task });
@@ -1594,10 +1598,7 @@ function snoozeUntil(body: Record<string, unknown>): number {
 }
 
 route("POST", "/api/reminders/:id/snooze", async (req, res, { user, params }) => {
-  const existing = one<TaskReminderRow>(q.reminderById, Number(params["id"]));
-  if (!existing || existing.user_id !== user.id) throw new HttpError(404, "Reminder not found");
-  const parent = getTask(existing.task_id);
-  requireCan(user, parent.project_id, "view");
+  const { existing, parent } = requireReminder(user, Number(params["id"]));
   const body = await readJson(req);
   // A snooze sent again with the same client key (its answer was lost) answers the first one's reminder.
   const op: TaskOp = { userId: user.id, taskId: parent.id, kind: "snooze", opKey: clientOpIdOf(body) };
@@ -2995,8 +2996,7 @@ function changeTags(actor: NoteActor, entity: TagEntity, id: number, change: { a
   let announce: () => void;
   switch (entity) {
     case "tasks": {
-      const task = getTask(id);
-      requireCan(actor, task.project_id, "edit-tasks");
+      const task = requireTask(actor, id, "edit-tasks");
       raw = task.tags;
       announce = () => broadcastTaskRow(task.project_id, getTask(id));
       break;
@@ -3406,8 +3406,7 @@ const mcpService: McpService = {
   },
 
   getTask(user, taskId) {
-    const row = getTask(taskId);
-    requireCan(user, row.project_id, "view");
+    const row = requireTask(user, taskId, "view");
     const projectRow = one<ProjectRow>(q.project, row.project_id);
     return toMcpTasks([row], new Map([[row.project_id, projectRow?.name ?? ""]]), user.id)[0]!;
   },
