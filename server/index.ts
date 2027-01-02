@@ -110,7 +110,8 @@ const SESSION_TOUCH_MS = 60_000;
 
 // ---------- rate limiting (in-memory sliding window) ----------
 
-const rateBuckets = new Map<string, number[]>();
+/** Each key's hits, and the window they count in. */
+const rateBuckets = new Map<string, { hits: number[]; windowMs: number }>();
 
 // X-Forwarded-For is only trusted when the app runs behind a proxy that sets it (TRUST_PROXY=1).
 // Otherwise any client could send a new value per request and dodge every per-IP rate limit.
@@ -133,15 +134,23 @@ function clientIp(req: IncomingMessage): string {
 function checkRateLimit(key: string, max: number, windowMs: number): void {
   const now = Date.now();
   const cutoff = now - windowMs;
-  const hits = (rateBuckets.get(key) ?? []).filter((t) => t > cutoff);
+  const hits = (rateBuckets.get(key)?.hits ?? []).filter((t) => t > cutoff);
   if (hits.length >= max) {
     const retryAfter = Math.max(1, Math.ceil((hits[0]! + windowMs - now) / 1000));
-    rateBuckets.set(key, hits);
+    rateBuckets.set(key, { hits, windowMs });
     throw new HttpError(429, "Too many attempts. Try again shortly.", { "Retry-After": String(retryAfter) });
   }
   hits.push(now);
-  rateBuckets.set(key, hits);
+  rateBuckets.set(key, { hits, windowMs });
 }
+
+/** Keys hold whatever a caller sent (a username to log in as), so ones whose hits no longer count are dropped. */
+function pruneRateBuckets(now = Date.now()): void {
+  for (const [key, { hits, windowMs }] of rateBuckets) {
+    if ((hits.at(-1) ?? 0) <= now - windowMs) rateBuckets.delete(key);
+  }
+}
+setInterval(pruneRateBuckets, 10 * 60 * 1000).unref();
 
 const SOFT_DELETE_TTL_MS = 24 * 60 * 60 * 1000;
 function logError(what: string, err: unknown): void {
@@ -3903,10 +3912,26 @@ async function serveStatic(res: ServerResponse, pathname: string): Promise<void>
 
 // ---------- server ----------
 
-const server = createServer((req, res) => requestActor.run({ actor: null }, () => handleRequest(req, res)));
+const server = createServer((req, res) =>
+  requestActor.run({ actor: null }, () =>
+    handleRequest(req, res).catch((err: unknown) => {
+      // handleRequest answers its own errors; this only keeps a bug there from ending the process.
+      // The path only: a query can carry a reset token or OAuth state.
+      logError(`${req.method} ${(req.url ?? "").split("?")[0]}:`, err);
+      if (!res.headersSent) json(res, 500, { error: "Internal error" });
+      else res.destroy();
+    }),
+  ),
+);
 
 async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<unknown> {
-  const { pathname, searchParams } = new URL(req.url ?? "/", "http://x");
+  // "/path" is read as a path on this server, even "//" (which as a URL would name a host and used to crash
+  // the process). A full "http://host/path" (absolute form, which HTTP/1.1 servers must accept) keeps its
+  // path and query; anything else ("*", garbage) is refused.
+  const target = req.url ?? "/";
+  const url = URL.parse(target.startsWith("/") ? `http://x${target}` : target);
+  if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) return json(res, 400, { error: "Bad request" });
+  const { pathname, searchParams } = url;
   try {
     if (!uatAllows(req.method, pathname, req.headers.authorization)) {
       return json(res, 401, { error: "UAT access required" }, {

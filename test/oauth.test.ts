@@ -5,6 +5,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { createGzip } from "node:zlib";
 import type { Project, OAuthAppGrant, OAuthAuthorizePreview } from "../shared/types.ts";
 import { newAccount, startServer, type TestServer } from "./helpers.ts";
 
@@ -383,6 +384,25 @@ test("OAuth 2.1 CIMD (MCP 2025-11-25 Client ID Metadata Document) works and enfo
       );
       return;
     }
+    if (req.url === "/huge-client.json") {
+      // A gzip stream that never ends: refused once 32 KB are in, long before the 5 s timeout (which is
+      // all a client that reads the whole answer first would ever get to).
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Encoding": "gzip" });
+      const gzip = createGzip();
+      gzip.pipe(res);
+      const spaces = Buffer.alloc(64 * 1024, " ");
+      const pump = () => {
+        while (!res.destroyed && gzip.write(spaces));
+        if (!res.destroyed) gzip.once("drain", pump);
+      };
+      res.on("close", () => gzip.destroy());
+      pump();
+      return;
+    }
+    if (req.url === "/moved-client.json") {
+      res.writeHead(302, { Location: "/mcp-client.json" }).end();
+      return;
+    }
     res.writeHead(404).end();
   });
   await new Promise<void>((resolve) => cimdServer.listen(0, "127.0.0.1", resolve));
@@ -412,6 +432,17 @@ test("OAuth 2.1 CIMD (MCP 2025-11-25 Client ID Metadata Document) works and enfo
     const prev = await user.c<OAuthAuthorizePreview>("GET", `/api/oauth/authorize/preview?${qs}`);
     assert.equal(prev.status, 200);
     assert.equal(prev.body.clientName, "CIMD Assistant");
+
+    // A document past the size limit (however well it compresses) and a redirect are both refused.
+    for (const [path, error] of [["/huge-client.json", /too large/], ["/moved-client.json", /Redirects/]] as const) {
+      const other = new URLSearchParams(qs);
+      other.set("client_id", `http://127.0.0.1:${cimdPort}${path}`);
+      const started = Date.now();
+      const refused = await user.c<{ error: string; error_description?: string }>("GET", `/api/oauth/authorize/preview?${other.toString()}`);
+      assert.equal(refused.status, 400, path);
+      assert.match(JSON.stringify(refused.body), error, path);
+      assert.ok(Date.now() - started < 2000, `${path} was refused without waiting for the timeout`);
+    }
 
     const app = await user.c<{ redirectTo: string }>("POST", "/api/oauth/authorize", {
       clientId: cimdUrl,

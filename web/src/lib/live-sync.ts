@@ -101,7 +101,8 @@ export class LiveSync {
   }
 
   private async checkSession(source: EventSource): Promise<void> {
-    const response = await fetch("/api/state", { credentials: "same-origin" }).catch(() => null);
+    // Only the status matters here: ask for the smallest signed-in answer, not the whole snapshot.
+    const response = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
     // A replacement stream or sign-out can win the race with this probe or its retry.
     if (source !== this.source) return;
     if (response?.status === 401) return this.hooks.signedOut();

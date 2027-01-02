@@ -35,14 +35,20 @@ self.addEventListener("fetch", (e) => {
     return;
   }
   // Network first so deploys show up immediately; fall back to cache offline.
+  const page = e.request.mode === "navigate";
+  // Every page is the same app: offline, a page not visited yet opens from the cached "/".
+  const cached = () => caches.match(e.request).then((r) => r ?? (page ? caches.match("/") : undefined));
   e.respondWith(
     fetch(e.request)
       .then((res) => {
+        // A 502 while a deploy restarts the app must not replace the app that works offline, and the
+        // cached page needs its cached scripts and styles too.
+        if (!res.ok) return res.status >= 500 ? cached().then((r) => r ?? res) : res;
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));
         return res;
       })
-      .catch(() => caches.match(e.request).then((r) => r ?? caches.match("/index.html"))),
+      .catch(() => cached().then((r) => r ?? Response.error())),
   );
 });
 

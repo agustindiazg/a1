@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { StringDecoder } from "node:string_decoder";
 import { isRecord } from "../shared/decode.ts";
 
 export class HttpError extends Error {
@@ -44,11 +45,14 @@ export async function readJson(req: IncomingMessage): Promise<Record<string, unk
 
 async function parseJsonBody(req: IncomingMessage, maxChars = 64_000): Promise<Record<string, unknown>> {
   if (!(req.headers["content-type"] ?? "").startsWith("application/json")) throw new HttpError(415, "Expected JSON");
+  // One decoder for the whole body: a character split between two chunks must not become "\uFFFD\uFFFD".
+  const decoder = new StringDecoder("utf8");
   let raw = "";
-  for await (const chunk of req) {
-    raw += chunk;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    raw += decoder.write(chunk);
     if (raw.length > maxChars) throw new HttpError(413, "Body too large");
   }
+  raw += decoder.end();
   try {
     const parsed: unknown = raw ? JSON.parse(raw) : {};
     if (!isRecord(parsed)) throw new Error();
