@@ -103,7 +103,7 @@ struct AgentSheet: View {
       } header: {
         Text("Abrir en")
       } footer: {
-        Text("El agente lee las tareas y notas con el conector de A1. Conectalo en Perfil › Asistentes de IA.")
+        Text("El agente lee las tareas, notas, links e imágenes con el conector de A1. Si todavía no está conectado, el primer mensaje le explica cómo conectarlo.")
       }
 
       Section {
@@ -133,7 +133,7 @@ struct AgentSheet: View {
         ProjectBadge(project: project, size: 36)
         VStack(alignment: .leading, spacing: 2) {
           Text(project.name).font(.body.weight(.medium)).lineLimit(1)
-          Text("Sus tareas y notas").font(.caption).foregroundStyle(.secondary)
+          Text("Sus tareas, notas, links e imágenes").font(.caption).foregroundStyle(.secondary)
         }
       case let .view(view, projects):
         CustomViewBadge(view: view, size: 36)
@@ -173,14 +173,18 @@ struct AgentSheet: View {
     .accessibilityIdentifier("agent.\(agent.rawValue)")
   }
 
-  private func prompt(_ context: AgentContext) -> String {
-    AgentPrompt.make(context, request: request, today: DueDates.today())
+  /// The first message: for one agent, with how to connect A1 when its connector is missing or limited.
+  private func prompt(_ context: AgentContext, for agent: Agent? = nil) -> String {
+    let access = agent.flatMap { grantsLoaded ? $0.access(to: context.projectIds, grants: grants) : nil }
+    let origin = store.api.baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    return AgentPrompt.make(
+      context, request: request, today: DueDates.today(), agent: agent, access: access, mcpURL: "\(origin)/mcp")
   }
 
   /// Tries the agent's links in order (its app, then the web) and closes the sheet once one opens.
   private func open(_ agent: Agent, context: AgentContext) {
     error = nil
-    tryOpen(agent.urls(prompt: prompt(context), desktop: desktop)[...]) { opened in
+    tryOpen(agent.urls(prompt: prompt(context, for: agent), desktop: desktop)[...]) { opened in
       if opened {
         dismiss()
       } else {
@@ -221,7 +225,7 @@ extension AgentAccess {
     switch self {
     case .connected: "Conectado"
     case .restricted: "Conectado sin acceso a esto"
-    case .notConnected: "Sin conectar"
+    case .notConnected: "Sin conectar: te guía para conectarlo"
     }
   }
 }
