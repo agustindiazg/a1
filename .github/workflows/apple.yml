@@ -14,6 +14,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same PR replaces the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   a1kit:
     runs-on: macos-26

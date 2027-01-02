@@ -23,7 +23,7 @@
     "start": "node --disable-warning=ExperimentalWarning server/index.ts",
     "check": "npm run typecheck && npm test && npm run build",
     "typecheck": "tsc -p tsconfig.web.json && tsc -p tsconfig.server.json && tsc -p tsconfig.web-tests.json && tsc -p tsconfig.e2e.json",
-    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\"",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=6 \"test/*.test.ts\"",
     "lint": "node --disable-warning=ExperimentalWarning scripts/lint.ts",
     "measure": "node --disable-warning=ExperimentalWarning scripts/measure.ts",
     "test:ui": "playwright test",
