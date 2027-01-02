@@ -388,6 +388,12 @@ extension PreparedImage {
   }
 }
 
+private extension View {
+  @ViewBuilder func halfOrFullHeight(_ on: Bool) -> some View {
+    if on { presentationDetents([.medium, .large]) } else { self }
+  }
+}
+
 /// "Nueva imagen": pick, paste or drop one, with an optional note, and where to save it.
 struct NewImageSheet: View {
   @Environment(AppStore.self) private var store
@@ -454,7 +460,8 @@ struct NewImageSheet: View {
       }
     }
     .interactiveDismissDisabled(busy)
-    .presentationDetents([.medium, .large])
+    // Inside "+", the capture sheet sets the height for all four kinds.
+    .halfOrFullHeight(kind == nil)
   }
 
   private func submit() {
