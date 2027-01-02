@@ -47,7 +47,8 @@ const get = (target: string, method = "GET") => rawRequest(`${method} ${target} 
 
 test("odd request targets are answered for what they are, and the server keeps running", async () => {
   // "//" used to end the process. It's a path here, never a host.
-  for (const target of ["//", "//x/../api/health"]) assert.ok((await get(target)).status < 500, target);
+  // The app's page, or 404 where the web app isn't built: either way an answer, not a crash.
+  for (const target of ["//", "//x/../api/health"]) assert.ok([200, 404].includes((await get(target)).status), target);
   // The absolute form (RFC 9112 §3.2.2) keeps its path and query.
   assert.deepEqual(await get("http://elsewhere.example/api/health"), { status: 200, type: "application/json" });
   assert.deepEqual(await get("*", "OPTIONS"), { status: 400, type: "application/json" });

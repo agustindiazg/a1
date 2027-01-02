@@ -77,7 +77,7 @@ function sendOAuthJson(res: ServerResponse, status: number, body?: unknown, extr
 }
 
 /**
- * Caddy serves A1_DOMAIN (A1_DEV_DOMAIN on dev) over HTTPS (deploy/Caddyfile), and the app reads the same .env.
+ * Caddy serves A1_DOMAIN (A1_DEV_DOMAIN on dev) over HTTPS (deploy/Caddyfile); the compose files pass them to the app.
  * Only a bare host counts: Caddy also takes lists and schemes there, which aren't one origin.
  */
 const domainOrigin = ((): string => {

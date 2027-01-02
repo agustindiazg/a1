@@ -13,6 +13,8 @@ services:
     environment:
       NODE_ENV: production
       A1_ENV: development
+      # Where reset links and OAuth metadata point (server/oauth.ts). deploy-dev.sh reads it from prod's .env.
+      A1_DEV_DOMAIN: ${A1_DEV_DOMAIN:-}
       DATABASE_PATH: /data/todo.db
       TRUST_PROXY: "1"
       # Off: this is a copy of prod's links, and those pages aren't ours to visit twice. LINK_PREVIEWS=1 in .env to try it.

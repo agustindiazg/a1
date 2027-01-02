@@ -22,6 +22,8 @@ log() { echo "$@" >&2; }
 
 docker network inspect a1-edge >/dev/null 2>&1 || { log "Network a1-edge is missing: deploy prod first."; exit 1; }
 DEV_DOMAIN=$(sed -n 's/^A1_DEV_DOMAIN=//p' /srv/a1/.env 2>/dev/null | tail -n 1)
+# For docker compose: the app builds its own links from it.
+export A1_DEV_DOMAIN="$DEV_DOMAIN"
 
 # Answers when the server inside container $1 is up (busybox wget, as in the image's HEALTHCHECK).
 wait_healthy() {
