@@ -767,7 +767,9 @@ function processDueReminders(): void {
     });
   }
 }
-setInterval(processDueReminders, 15_000).unref();
+// How often due reminders go out. Tests shorten it (REMINDER_CHECK_MS) so they don't sit out the 15 s.
+const REMINDER_CHECK_MS = Math.max(50, Number(process.env["REMINDER_CHECK_MS"]) || 15_000);
+setInterval(processDueReminders, REMINDER_CHECK_MS).unref();
 
 // ---------- routes ----------
 

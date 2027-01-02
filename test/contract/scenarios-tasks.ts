@@ -20,11 +20,11 @@ export async function projectScenarios(ctx: Ctx, a: Account): Promise<number> {
 
 export async function taskScenarios(ctx: Ctx, a: Account, projectId: number): Promise<void> {
   const { rec } = ctx;
-  const quick = bodyOf(await rec.call<Task>(a.c, `POST /api/projects/${projectId}/tasks`, { title: "Quick", dueDate: "2026-12-24", clientOpId: "contract-quick" }), "quick add");
+  const quick = bodyOf(await rec.call<Task>(a.c, `POST /api/projects/${projectId}/tasks`, { title: "Quick", dueDate: "2099-12-24", clientOpId: "contract-quick" }), "quick add");
   const full = bodyOf(
     await rec.call<Task>(a.c, `POST /api/projects/${projectId}/tasks`, {
       title: "Full",
-      dueDate: "2026-12-24",
+      dueDate: "2099-12-24",
       dueTime: "09:30",
       dueTz: "America/Buenos_Aires",
       priority: 2,
@@ -63,7 +63,7 @@ async function subtaskScenarios(ctx: Ctx, a: Account, task: Task): Promise<void>
 async function recurrenceScenarios(ctx: Ctx, a: Account, projectId: number): Promise<void> {
   const { rec } = ctx;
   const repeating = bodyOf(
-    await rec.call<Task>(a.c, `POST /api/projects/${projectId}/tasks`, { title: "Daily", dueDate: "2026-12-24", priority: 0, recurrence: DAILY, clientOpId: "contract-daily" }),
+    await rec.call<Task>(a.c, `POST /api/projects/${projectId}/tasks`, { title: "Daily", dueDate: "2099-12-24", priority: 0, recurrence: DAILY, clientOpId: "contract-daily" }),
     "repeating add",
   );
   const done = bodyOf(await rec.call<TaskPatchResponse>(a.c, `PATCH /api/tasks/${repeating.id}`, { done: true }), "complete repeating");
@@ -71,7 +71,7 @@ async function recurrenceScenarios(ctx: Ctx, a: Account, projectId: number): Pro
 }
 
 /**
- * A reminder due now: the server's 15 s tick sends the "reminder" event (awaited at the end of the
+ * A reminder due now: the next reminder check (REMINDER_CHECK_MS) sends the "reminder" event (awaited at the end of the
  * run). On an account of its own, so when it fires never shows in the other recorded responses.
  */
 export async function dueReminder(ctx: Ctx, a: Account): Promise<void> {

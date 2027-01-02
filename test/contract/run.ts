@@ -68,7 +68,7 @@ async function recordStream(ctx: Ctx, a: Account): Promise<void> {
 export async function runContract(): Promise<Contract> {
   const dir = mkdtempSync(join(tmpdir(), "a1-contract-"));
   const storage = await startFakeStorage();
-  const srv = await startServer(join(dir, "db"), { ...storage.env, LINK_PREVIEWS: "local" });
+  const srv = await startServer(join(dir, "db"), { ...storage.env, LINK_PREVIEWS: "local", REMINDER_CHECK_MS: "100" });
   const ctx: Ctx = { rec: new Recorder(srv.base), base: srv.base, dbPath: join(dir, "db") };
   try {
     await authScenarios(ctx);
@@ -81,8 +81,8 @@ export async function runContract(): Promise<Contract> {
     await recordStream(ctx, a);
     await dueReminder(ctx, ringer);
     const bStream = await scenarios(ctx, a, b);
-    // The server checks due reminders every 15 s; then one last event marks the end of the stream.
-    await until(() => ringerStream.raw().includes("event: reminder"), "the due reminder", 20_000);
+    // The server checks due reminders every REMINDER_CHECK_MS; then one last event marks the end of the stream.
+    await until(() => ringerStream.raw().includes("event: reminder"), "the due reminder", 5000);
     const seen = () => aStream.raw().split("event: project-seen").length;
     const before = seen();
     await a.c("POST", `/api/projects/${a.projectId}/seen`);
