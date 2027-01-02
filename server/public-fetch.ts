@@ -1,9 +1,9 @@
-// GETs pages and files that people link to. The addresses are theirs, not ours, so a request may only reach the
+// GETs pages and files that people link to, OAuth client documents, and POSTs Web Push. The addresses are theirs, not ours, so a request may only reach the
 // public internet: never this machine, its network or the host's metadata service. The address is checked when the
 // connection is made, which a name that changes between a check and the request (DNS rebinding) can't get around.
 import { lookup } from "node:dns";
 import { get as httpGet, type IncomingMessage } from "node:http";
-import { get as httpsGet } from "node:https";
+import { get as httpsGet, request as httpsRequest } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import type { Readable } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
@@ -52,10 +52,10 @@ const publicLookup: LookupFunction = (hostname, options, callback) => {
   });
 };
 
-function checkUrl(url: URL): void {
+function checkUrl(url: URL, localOnly: boolean): void {
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new RefusedError("Not an HTTP address");
   if (url.username || url.password) throw new RefusedError("The address has credentials");
-  if (LOCAL_ONLY) {
+  if (localOnly) {
     if (url.hostname !== "127.0.0.1") throw new RefusedError("Not on this machine");
     return;
   }
@@ -123,14 +123,26 @@ async function readUpTo(res: IncomingMessage, maxBytes: number): Promise<{ body:
   return { body: Buffer.concat(chunks).subarray(0, maxBytes), cut: size > maxBytes };
 }
 
+export type FetchPublicOptions = {
+  accept: string;
+  maxBytes: number;
+  signal: AbortSignal;
+  /** Default 5. 0 refuses any redirect. */
+  maxRedirects?: number;
+  /** For tests, never in prod: reach only 127.0.0.1 instead of only the public internet. */
+  localOnly?: boolean;
+};
+
 /**
  * Follows redirects to a 200 answer and reads up to `maxBytes` of it. Throws RefusedError when there's no point in retrying.
  * Give `signal` a timeout: a server that answers a byte at a time would hold on to us.
  */
-export async function fetchPublic(address: string, opts: { accept: string; maxBytes: number; signal: AbortSignal }): Promise<PublicFile> {
+export async function fetchPublic(address: string, opts: FetchPublicOptions): Promise<PublicFile> {
+  const localOnly = LOCAL_ONLY || (!IS_PROD_DEPLOY && opts.localOnly === true);
+  const maxRedirects = opts.maxRedirects ?? MAX_REDIRECTS;
   let url = new URL(address);
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    checkUrl(url);
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    checkUrl(url, localOnly);
     const res = await open(url, opts.accept, opts.signal);
     try {
       const next = redirectOf(res, url);
@@ -141,4 +153,44 @@ export async function fetchPublic(address: string, opts: { accept: string; maxBy
     }
   }
   throw new RefusedError("Redirects too many times");
+}
+
+/** Whether an address someone gave us is HTTPS on a public host: checked once more, when connecting, by `postPublic`. */
+export function isPublicHttpsUrl(address: string): boolean {
+  const url = URL.parse(address);
+  if (!url || url.protocol !== "https:") return false;
+  try {
+    checkUrl(url, LOCAL_ONLY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * POSTs `body` to an HTTPS address someone gave us (a Web Push endpoint) and answers its status. Like `fetchPublic`
+ * it reaches only the public internet; it never follows a redirect and doesn't read the answer.
+ */
+export function postPublic(
+  address: string,
+  opts: { headers: Record<string, string>; body: Uint8Array; signal: AbortSignal },
+): Promise<number> {
+  const url = new URL(address);
+  if (url.protocol !== "https:") return Promise.reject(new RefusedError("Not an HTTPS address"));
+  checkUrl(url, LOCAL_ONLY);
+  return new Promise((resolve, reject) => {
+    const req = httpsRequest(url, {
+      method: "POST",
+      agent: false,
+      signal: opts.signal,
+      maxHeaderSize: MAX_HEADER_BYTES,
+      headers: { ...opts.headers, "Content-Length": String(opts.body.byteLength) },
+      lookup: publicLookup,
+    }, (res) => {
+      res.destroy();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on("error", reject);
+    req.end(opts.body);
+  });
 }

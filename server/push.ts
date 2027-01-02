@@ -3,6 +3,7 @@
 import { createCipheriv, createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign } from "node:crypto";
 import { all, db, one, type PushSubscriptionRow } from "./db.ts";
 import { avatarUrl } from "../shared/types.ts";
+import { postPublic } from "./public-fetch.ts";
 
 type VapidKeys = { publicKey: string; privateKeyPem: string; subject: string };
 
@@ -115,8 +116,8 @@ function deliverPush(subs: PushSubscriptionRow[], payload: PushPayload): void {
     void (async () => {
       try {
         const body = encryptAes128Gcm(raw, sub.p256dh, sub.auth);
-        const res = await fetch(sub.endpoint, {
-          method: "POST",
+        // The endpoint is whatever the subscriber sent: it may only reach the public internet (push services are there).
+        const status = await postPublic(sub.endpoint, {
           headers: {
             TTL: "60",
             "Content-Encoding": "aes128gcm",
@@ -126,7 +127,7 @@ function deliverPush(subs: PushSubscriptionRow[], payload: PushPayload): void {
           body: new Uint8Array(body),
           signal: AbortSignal.timeout(8000),
         });
-        if (res.status === 404 || res.status === 410) qDeleteSub.run(sub.endpoint);
+        if (status === 404 || status === 410) qDeleteSub.run(sub.endpoint);
       } catch {
         // best-effort delivery; ignore transient push service failures
       }

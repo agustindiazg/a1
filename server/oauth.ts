@@ -5,8 +5,6 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
 import { db, tx, one, all, type OAuthClientRow, type OAuthCodeRow, type OAuthRefreshTokenRow } from "./db.ts";
 import {
   TOKEN_SCOPES,
@@ -17,6 +15,7 @@ import {
   type TokenScope,
 } from "../shared/types.ts";
 import { isRecord } from "../shared/decode.ts";
+import { fetchPublic, type PublicFile } from "./public-fetch.ts";
 
 const AUTH_CODE_TTL_MS = 5 * 60_000;
 const ACCESS_TOKEN_TTL_SEC = 3600; // 1 hour
@@ -76,14 +75,22 @@ function sendOAuthJson(res: ServerResponse, status: number, body?: unknown, extr
   res.end(body === undefined ? "" : JSON.stringify(body));
 }
 
+/**
+ * The address people reach this server at, for links it sends out (password resets, OAuth metadata). The Host
+ * header is only the last resort: anyone can send any Host, so a reset mail could otherwise link to their site.
+ */
 export function publicOrigin(req: IncomingMessage, trustProxy: string): string {
   const configured = (process.env["PUBLIC_ORIGIN"] ?? "").trim().replace(/\/+$/, "");
   if (configured) return configured;
+  // Prod's Caddy serves A1_DOMAIN over HTTPS (deploy/Caddyfile), and the app reads the same .env.
+  const domain = (process.env["A1_DOMAIN"] ?? "").trim();
+  if (domain) return `https://${domain}`;
   const host = (req.headers.host ?? "localhost:3000").trim();
   const forwardedProto = typeof req.headers["x-forwarded-proto"] === "string"
     ? req.headers["x-forwarded-proto"].split(",")[0]!.trim().toLowerCase()
     : "";
-  const isHttps = trustProxy ? forwardedProto === "https" : forwardedProto === "https";
+  // Without a proxy in front, X-Forwarded-Proto is whatever the client sent.
+  const isHttps = trustProxy !== "" && forwardedProto === "https";
   return `${isHttps ? "https" : "http"}://${host}`;
 }
 
@@ -154,28 +161,6 @@ function validateOptionalClientUri(raw: unknown): string | null {
   return null;
 }
 
-function isPrivateIp(addr: string): boolean {
-  const lower = addr.toLowerCase();
-  if (lower.startsWith("::ffff:")) return isPrivateIp(lower.slice(7));
-  const v = isIP(lower);
-  if (v === 4) {
-    const parts = lower.split(".").map(Number);
-    const [a = 0, b = 0] = parts;
-    if (a === 10 || a === 127 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    return false;
-  }
-  if (v === 6) {
-    if (lower === "::1" || lower === "::") return true;
-    if (lower.startsWith("fc") || lower.startsWith("fd") || lower.startsWith("fe80")) return true;
-    return false;
-  }
-  return true;
-}
-
 function isCimdClientId(clientId: string): boolean {
   const allowLocal = process.env["ALLOW_LOCAL_CIMD"] === "1";
   if (!clientId.startsWith("https://") && !(allowLocal && clientId.startsWith("http://"))) return false;
@@ -199,38 +184,29 @@ async function fetchCimdClient(clientId: string): Promise<OAuthClientRow> {
 
   const allowLocal = process.env["ALLOW_LOCAL_CIMD"] === "1";
   const u = new URL(clientId);
-  if (!allowLocal) {
-    if (isLoopbackHostname(u.hostname)) {
-      throw new OAuthError(400, "invalid_client", "Client metadata URL cannot target localhost");
-    }
-    let addresses: { address: string }[];
-    try {
-      addresses = await lookup(u.hostname, { all: true });
-    } catch {
-      throw new OAuthError(400, "invalid_client", "Could not resolve client metadata host");
-    }
-    if (addresses.length === 0 || addresses.some((a) => isPrivateIp(a.address))) {
-      throw new OAuthError(400, "invalid_client", "Client metadata URL resolved to a private address");
-    }
+  if (!allowLocal && isLoopbackHostname(u.hostname)) {
+    throw new OAuthError(400, "invalid_client", "Client metadata URL cannot target localhost");
   }
-
-  let res: Response;
+  // Anyone signed in (a one-click guest too) picks this address: fetch it like a link preview, public internet
+  // only (checked when connecting, so DNS rebinding can't get around it), no redirects, and never more than
+  // the limit in memory, however much the server sends or how well it compresses.
+  let file: PublicFile;
   try {
-    res = await fetch(clientId, {
-      headers: { Accept: "application/json" },
-      redirect: "error",
+    file = await fetchPublic(clientId, {
+      accept: "application/json",
+      maxBytes: CIMD_MAX_BYTES,
+      maxRedirects: 0,
+      localOnly: allowLocal,
       signal: AbortSignal.timeout(5000),
     });
-  } catch {
-    throw new OAuthError(400, "invalid_client", "Failed to fetch client metadata document");
+  } catch (err) {
+    const why = err instanceof Error && err.message ? `: ${err.message}` : "";
+    throw new OAuthError(400, "invalid_client", `Failed to fetch client metadata document${why}`);
   }
-  if (!res.ok) {
-    throw new OAuthError(400, "invalid_client", `Client metadata document returned HTTP ${res.status}`);
-  }
-  const text = await res.text();
-  if (text.length > CIMD_MAX_BYTES) {
+  if (file.cut) {
     throw new OAuthError(400, "invalid_client", "Client metadata document too large");
   }
+  const text = file.body.toString("utf8");
   let doc: Record<string, unknown>;
   try {
     const parsed: unknown = JSON.parse(text);

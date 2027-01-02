@@ -76,7 +76,7 @@ test("a late session check from a closed stream cannot sign out a replacement", 
   const { world, api } = await livePage();
   world.closeStream();
   const probe = world.inFlight[0];
-  assert.equal(probe?.path, "/api/state");
+  assert.equal(probe?.path, "/api/me");
   probe.reply = { status: 401, body: {} };
   await world.goOnline();
   await world.serveAll();
@@ -91,7 +91,7 @@ test("the active stream signs out on 401 and ignores an older in-flight refresh"
   assert.ok(world.process());
   world.closeStream();
   const probe = world.inFlight[1];
-  assert.equal(probe?.path, "/api/state");
+  assert.equal(probe?.path, "/api/me");
   probe.reply = { status: 401, body: {} };
   await world.respond(1);
   assert.equal(api.getState().phase, "signed-out");

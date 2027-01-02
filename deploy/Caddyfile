@@ -7,15 +7,24 @@
 	# The live event stream must not be buffered by compression.
 	@compress not path /api/events
 	encode @compress zstd gzip
+	# Nothing frames A1: refusing it keeps pages like the OAuth consent screen from being clicked through
+	# from inside another site.
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+	}
 	reverse_proxy {args[0]}
 }
 
+# The HTTPS sites also tell browsers to never try plain HTTP for them again (a year; subdomains not included).
 {$A1_DOMAIN:localhost} {
+	header Strict-Transport-Security "max-age=31536000"
 	import app app:3000
 }
 
 {$A1_DEV_DOMAIN:dev.localhost} {
 	header X-Robots-Tag "noindex, nofollow"
+	header Strict-Transport-Security "max-age=31536000"
 	import app a1-dev-app:3000
 }
 
